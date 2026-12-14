@@ -294,9 +294,15 @@ fn set_app_id() {}
 #[cfg(windows)]
 fn icon_at(px: u32) -> Option<tao::window::Icon> {
     use tao::platform::windows::IconExtWindows;
+    // Only the caption is taken from the resource for now. The taskbar slot
+    // gets the bitmap it has always had: the resource icon put the generic
+    // window glyph on the taskbar button, which is worse than a soft mark, and
+    // this way the two sources can be compared on the same screenshot.
+    if px <= 20 {
     if let Ok(icon) = tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(px, px))) {
         log_line(&format!("icon: {px}px taken from the exe's own resource"));
         return Some(icon);
+    }
     }
     // A bitmap is worse than the frame drawn for this size, but a real icon is
     // better than the generic window glyph Windows draws when there is none.

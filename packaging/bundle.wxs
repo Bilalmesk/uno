@@ -6,15 +6,16 @@
   <Bundle Name="Uno" Version="0.1.42" Manufacturer="Bilal"
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
-    <BootstrapperApplication SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe">
+    <BootstrapperApplication>
       <!-- Our own window, not Burn's stock one. The window is only a front:
            the chain below does the work, and the program falls back to a
            silent install if it cannot draw itself, so a broken window can
            never leave someone with an install that did nothing. -->
       <bal:WixManagedBootstrapperApplicationHost />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe.config" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe" bal:BAFactoryAssembly="yes" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.BootstrapperApplicationApi.dll" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe.config" Name="WixToolset.Mba.Host.config" />
     </BootstrapperApplication>
 
     <Chain>

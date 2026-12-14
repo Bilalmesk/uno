@@ -45,6 +45,12 @@ jobs:
       # The setup window is built before WiX runs: the bootstrapper embeds it.
       - name: Build the setup window
         run: dotnet build installer/ui/UnoSetup.csproj -c Release
+      # The bootstrapper embeds the setup window's program, so its output is
+      # listed here: the payload names below have to match what the build
+      # actually produced, and this is where a mismatch shows up.
+      - name: Show the setup window's files
+        shell: pwsh
+        run: Get-ChildItem -Recurse installer\ui\bin\Release | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
       - name: Install WiX
         run: dotnet tool install --global wix --version 4.0.5
       # The wizard dialogs and the launch-on-finish action live in extensions,

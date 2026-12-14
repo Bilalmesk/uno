@@ -277,6 +277,31 @@ fn json_escape(s: &str) -> String {
 /// The application's identity on the taskbar. Without it Windows guesses, and
 /// a pinned shortcut and the running window can end up as two different apps.
 #[cfg(windows)]
+/// Whether this process can load its own icon group, asked from inside the
+/// process the taskbar is looking at.
+#[cfg(windows)]
+fn log_exe_icon() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn LoadIconW(instance: *mut core::ffi::c_void, name: *const u16) -> *mut core::ffi::c_void;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
+    }
+    unsafe {
+        let module = GetModuleHandleW(core::ptr::null());
+        let icon = LoadIconW(module, 1 as *const u16);
+        log_line(&format!(
+            "icon: this process loads its own group: {}",
+            if icon.is_null() { "no" } else { "yes" }
+        ));
+    }
+}
+
+#[cfg(not(windows))]
+fn log_exe_icon() {}
+
 fn set_app_id() {
     #[link(name = "shell32")]
     extern "system" {
@@ -490,6 +515,7 @@ fn main() {
             32,
         ).ok());
     }
+    log_exe_icon();
     let window = builder.build(&event_loop).expect("window");
     // The window ends up with a caption icon and no taskbar icon, and Windows
     // draws the generic button when the large slot is empty. Both slots are

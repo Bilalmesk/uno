@@ -53,6 +53,7 @@
         <p class="hint">Telegram sent a code to your other devices. It can arrive in the app instead of by SMS.</p>
         <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" /></label>
         <button class="primary" type="submit">Sign in</button>
+        <button class="link-btn" type="button" id="resend-code">Send a new code</button>
       </form>
 
       <form id="form-password" class="pane" hidden>
@@ -60,6 +61,7 @@
         <p class="hint">This account has two-step verification turned on.</p>
         <label>Password<input name="password" type="password" autocomplete="current-password" /></label>
         <button class="primary" type="submit">Unlock</button>
+        <p class="hint" style="margin:14px 0 0">This is the password you set in Telegram's settings under Privacy and Security, not the code. It is typed here and sent straight to Telegram.</p>
       </form>
 
       <div id="login-busy" class="pane busy" hidden>

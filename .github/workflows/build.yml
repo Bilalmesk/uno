@@ -9,6 +9,7 @@ jobs:
   windows:
     name: Windows core and installer
     runs-on: windows-latest
+    needs: shell
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -16,19 +17,25 @@ jobs:
           go-version: '1.26.x'
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # The installer ships the shell as the program a user runs, so it has to
+      # be in dist/ before WiX runs.
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: dist
       # WiX v4 rather than v7: v7 requires accepting the Open Source
       # Maintenance Fee EULA, which is a legal agreement for the account owner
       # to make, not something CI should click through.
       - name: Install WiX
         run: dotnet tool install --global wix --version 4.*
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -o dist/uno-0.1.10-x64.msi
+        run: wix build packaging/uno.wxs -o dist/uno-0.1.11-x64.msi
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows
           path: |
             dist/uno.exe
-            dist/uno-0.1.10-x64.msi
+            dist/uno-0.1.11-x64.msi
 
   linux:
     name: Linux core

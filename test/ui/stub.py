@@ -5,6 +5,8 @@ MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0}
 STATE_READY = {"state": "ready", "self": SELF, "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
 STATE_PHONE = {"state": "need_phone", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
+STATE_2FA = {"state": "need_password", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
+STATE_SETUP = {"state": "unconfigured", "has_api_id": False, "configured": False, "device_name": "Uno Desktop"}
 
 def peer(kind, i, title, username="", verified=False, bot=False):
     return {"key": f"{kind}:{i}", "kind": kind, "id": i, "access_hash": 0, "title": title,
@@ -63,7 +65,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         p = self.path.split('?')[0]
-        if p == '/api/state': return self._json(STATE_READY if MODE == 'app' else STATE_PHONE)
+        if p == '/api/state':
+            return self._json({'app': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
         if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})

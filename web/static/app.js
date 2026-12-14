@@ -189,9 +189,11 @@ function bindLogin() {
     $('#login-error').hidden = true;
     loginBusy(f, true);
     try {
+      const phone = f.phone.value.trim();
+      state.lastPhone = phone;
       const status = await api('/api/auth/phone', {
         method: 'POST',
-        body: JSON.stringify({ phone: f.phone.value.trim() }),
+        body: JSON.stringify({ phone }),
       });
       state.status = status;
       renderLogin(status);
@@ -214,6 +216,22 @@ function bindLogin() {
       if (status.state === 'ready') enterApp();
     } catch (err) { loginFail(err); }
     finally { loginBusy(f, false); }
+  });
+
+  $('#resend-code').addEventListener('click', async () => {
+    const phone = (state.lastPhone || '').trim();
+    if (!phone) {
+      $('#login-error').hidden = false;
+      $('#login-error').textContent = 'Enter your number again to get a new code.';
+      $$('#login .pane').forEach((p) => { p.hidden = p.id !== 'form-phone'; });
+      return;
+    }
+    $('#login-error').hidden = true;
+    try {
+      const status = await api('/api/auth/phone', { method: 'POST', body: JSON.stringify({ phone }) });
+      state.status = status;
+      renderLogin(status);
+    } catch (err) { loginFail(err); }
   });
 
   $('#form-password').addEventListener('submit', async (e) => {

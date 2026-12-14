@@ -310,3 +310,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .emoji-pop { position: absolute; bottom: 74px; left: 18px; width: 322px; max-height: 232px; overflow-y: auto; display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); z-index: 20; }
 .emoji-pop button { width: 32px; height: 32px; border-radius: 8px; font-size: 19px; line-height: 1; display: grid; place-items: center; }
 .emoji-pop button:hover { background: var(--panel-2); }
+
+/* secondary action inside a login pane */
+.link-btn { display: block; width: 100%; margin-top: 10px; padding: 8px; font-size: 13px; color: var(--text-2); border-radius: 9px; }
+.link-btn:hover { background: var(--panel-2); color: var(--text); }

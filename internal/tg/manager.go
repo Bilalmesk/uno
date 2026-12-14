@@ -15,6 +15,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
 	"uno/internal/store"
@@ -208,7 +209,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.10",
+			AppVersion:     "0.1.11",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -316,7 +317,7 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 	}
 	sent, err := m.client.Auth().SendCode(ctx, phone, auth.SendCodeOptions{})
 	if err != nil {
-		return err
+		return humanError(err)
 	}
 	switch v := sent.(type) {
 	case *tg.AuthSentCode:
@@ -356,7 +357,7 @@ func (m *Manager) SignIn(ctx context.Context, code string) error {
 			m.setState(StateNeedPassword, "")
 			return nil
 		}
-		return err
+		return humanError(err)
 	}
 	return m.finishLogin(ctx, authz)
 }
@@ -368,7 +369,7 @@ func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
 	}
 	authz, err := m.client.Auth().Password(ctx, password)
 	if err != nil {
-		return err
+		return humanError(err)
 	}
 	return m.finishLogin(ctx, authz)
 }
@@ -404,12 +405,49 @@ func (m *Manager) Logout(ctx context.Context) error {
 	return nil
 }
 
+// humanError turns the errors a person can actually hit during login into
+// sentences. Anything else is passed through untouched rather than guessed at.
+func humanError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
+		return errors.New("that password is not correct")
+	case tgerr.Is(err, "PHONE_CODE_INVALID"):
+		return errors.New("that login code is not correct")
+	case tgerr.Is(err, "PHONE_CODE_EXPIRED"):
+		return errors.New("that login code has expired, ask for a new one")
+	case tgerr.Is(err, "PHONE_CODE_EMPTY"):
+		return errors.New("enter the code Telegram sent you")
+	case tgerr.Is(err, "PHONE_NUMBER_INVALID"):
+		return errors.New("that phone number does not look right, use the international format")
+	case tgerr.Is(err, "PHONE_NUMBER_BANNED"):
+		return errors.New("Telegram has banned this phone number")
+	case tgerr.Is(err, "FLOOD"):
+		return errors.New("too many attempts, wait a few minutes and try again")
+	case tgerr.Is(err, "AUTH_RESTART"):
+		return errors.New("the login expired, start again with your phone number")
+	}
+	return err
+}
+
+// isPasswordNeeded reports whether Telegram answered a sign-in with "you need
+// the two-step password". gotd returns its own sentinel here, whose message is
+// just "2FA required", so matching on the RPC error name alone is not enough -
+// that mistake is what showed Bilal a raw error instead of a password screen.
 func isPasswordNeeded(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, auth.ErrPasswordAuthNeeded) {
+		return true
+	}
+	if tgerr.Is(err, "SESSION_PASSWORD_NEEDED") {
+		return true
+	}
 	msg := err.Error()
-	return contains(msg, "SESSION_PASSWORD_NEEDED") || contains(msg, "PASSWORD_NEEDED")
+	return contains(msg, "SESSION_PASSWORD_NEEDED") || contains(msg, "2FA required")
 }
 
 func contains(s, sub string) bool {

@@ -2,7 +2,7 @@
 <!-- WiX v4 source for the Uno installer. CI builds it on a Windows runner
      with the wix dotnet tool; see .github/workflows/build.yml. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.10" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.11" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -13,19 +13,29 @@
       <Directory Id="AppMenuFolder" Name="Uno" />
     </StandardDirectory>
 
+    <Icon Id="UnoIcon" SourceFile="packaging\uno.ico" />
+    <Property Id="ARPPRODUCTICON" Value="UnoIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
     <Feature Id="Main">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
 
+    <!-- The shell is the program a user runs: it opens the window and starts
+         the core beside it. Both files must be installed, and the shortcut must
+         point at the shell, or "Uno" opens a console and a browser tab. -->
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="UnoShellExe">
+        <File Id="UnoShellExeFile" Source="dist\uno-shell.exe" KeyPath="yes" />
+      </Component>
       <Component Id="UnoExe">
         <File Id="UnoExeFile" Source="dist\uno.exe" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder">
-      <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno.exe" WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe" WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon" />
       <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="installed" Type="integer" Value="1" KeyPath="yes" />
     </Component>

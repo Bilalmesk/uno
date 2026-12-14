@@ -11,9 +11,12 @@
            probes for its own thm.wxl inside its payload, and a partial theme
            override makes it fail to initialize and exit 2 before drawing a
            window. That is what made 0.1.22 and 0.1.23 dead on arrival. The
-           stock theme is used until a complete theme is a deliberate change. -->
+           stock theme is used until a complete theme is a deliberate change.
+           Theme="none" still probes for thm.wxl and dies without it, so the
+           hyperlink theme with an empty LicenseUrl is used: same single page,
+           no license link. -->
       <bal:WixStandardBootstrapperApplication
-          Theme="none"
+          Theme="hyperlinkLicense"
           LogoFile="packaging\uno-256.png"
           LicenseUrl=""
           ShowVersion="yes"

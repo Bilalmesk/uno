@@ -1,3 +1,4 @@
+import base64
 import json
 import os, sys, time as _t, http.server, socketserver
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', 'static')
@@ -62,9 +63,26 @@ MESSAGES = [
   msg(411, now-10, "", kind="photo", mj='{"w": 320, "h": 200}'),
 ]
 
-_PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-
 STATS = {"typing": 0}
+
+
+
+def _make_png(w=320, h=200):
+    """A real image, generated here, so <img> loads something and the viewer
+    has a photo to open."""
+    import struct, zlib
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)  # filter: none
+        for x in range(w):
+            rows.extend(((x * 255) // w, (y * 255) // h, 180))
+    rows = bytes(rows)
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows))
+            + chunk(b'IEND', b''))
 
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -113,20 +131,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.
-            import struct, zlib
-            w, h = 320, 200
-            rows = bytearray()
-            for y in range(h):
-                rows.append(0)  # filter: none
-                for x in range(w):
-                    rows.extend(((x * 255) // w, (y * 255) // h, 180))
-            rows = bytes(rows)
-            def chunk(tag, data):
-                return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
-            png = (b'\x89PNG\r\n\x1a\n'
-                   + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
-                   + chunk(b'IDAT', zlib.compress(rows))
-                   + chunk(b'IEND', b''))
+            png = _make_png()
             self.send_response(200)
             self.send_header('Content-Type', 'image/png')
             self.send_header('Content-Length', str(len(png)))
@@ -135,9 +140,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         if p == '/api/media-b64':
             # The window's pipe carries JSON, so the real core serves pictures
-            # encoded too. The stub has to answer the same route or the harness
-            # tests a page the app never loads.
-            self._json({"mime": "image/png", "size": 3, "data": _PNG_1PX})
+            # encoded too, and the harness has to answer the same route or it
+            # tests a page the app never loads. The picture is the same one the
+            # plain route serves, at the same size, so a click lands on it.
+            png = _make_png()
+            self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return

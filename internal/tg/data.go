@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -175,6 +176,7 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 		Limit:      100,
 	})
 	if err != nil {
+		log.Printf("uno: getDialogs failed: %v", err)
 		return err
 	}
 	var dialogs []tg.DialogClass
@@ -189,6 +191,7 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 	case *tg.MessagesDialogsNotModified:
 		return nil
 	}
+	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 
 	latest := map[string]*tg.Message{}
@@ -491,6 +494,7 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 		return nil, err
 	}
 	msgs, users, chats := unpackMessages(res)
+	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 	for _, msg := range msgs {
 		m.cacheMessage(peerKey, msg)
@@ -913,6 +917,7 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 		return nil
 	}
 	users, chats := entitiesToSlices(e)
+	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 	sm := m.cacheMessage(key, msg)
 	inc := 0

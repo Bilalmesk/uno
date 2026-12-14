@@ -1031,7 +1031,9 @@ function renderSettings() {
       const box = $('#diagnostics');
       try {
         const info = await api('/api/diagnostics');
-        const text = JSON.stringify(info, null, 2);
+        let tail = [];
+        try { tail = (await api('/api/log')).lines || []; } catch (e) { tail = []; }
+        const text = JSON.stringify(info, null, 2) + '\n\n--- log ---\n' + tail.join('\n');
         box.hidden = false;
         box.textContent = text;
         try { await navigator.clipboard.writeText(text); } catch (e) { /* shown above */ }

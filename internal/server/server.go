@@ -60,6 +60,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
+	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
@@ -304,6 +305,21 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+// handleLog returns the tail of the core's own log, so a screenshot is not the
+// only evidence of what happened.
+func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(filepath.Join(s.dir, "uno.log"))
+	if err != nil && !os.IsNotExist(err) {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(lines) > 200 {
+		lines = lines[len(lines)-200:]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 
 // handleDiagnostics reports what the core actually holds, so an empty screen

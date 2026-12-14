@@ -26,6 +26,8 @@ use wry::WebViewBuilder;
 const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
+const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
+const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 const WINDOW_ICON: &[u8] = include_bytes!("../../packaging/uno-256.rgba");
 
@@ -50,6 +52,8 @@ fn asset(path: &str) -> (&'static str, &'static [u8]) {
     match path {
         "/app.css" => ("text/css", APP_CSS),
         "/app.js" => ("text/javascript", APP_JS),
+        "/mark.png" => ("image/png", MARK_PNG),
+        "/mark-32.png" => ("image/png", MARK_32_PNG),
         _ => ("text/html", INDEX_HTML),
     }
 }

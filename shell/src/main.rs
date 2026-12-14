@@ -69,6 +69,39 @@ impl CloseAction {
     }
 }
 
+// One Uno at a time. A second copy would start a second core against the same
+// database, and the loser sits on a lock until it gives up, which looks like a
+// window that never loads.
+#[cfg(windows)]
+mod single_instance {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// Brings an existing Uno window to the front and reports that it did.
+    pub fn focus_existing() -> bool {
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), wide("Uno").as_ptr());
+            if hwnd == 0 {
+                return false;
+            }
+            ShowWindow(hwnd, 9); // SW_RESTORE
+            SetForegroundWindow(hwnd);
+            true
+        }
+    }
+}
+
 fn state_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -102,6 +135,11 @@ fn json_escape(s: &str) -> String {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if single_instance::focus_existing() {
+        return;
+    }
+
     let path = core_path();
     let mut command = Command::new(&path);
     command

@@ -1,0 +1,79 @@
+const puppeteer = require('puppeteer-core');
+
+// Drives the real UI against test/ui/stub.py, so every interaction here is
+// actually exercised: reply, edit, forward, delete.
+//   python3 test/ui/stub.py 8840 app &
+//   node test/ui/test.js http://127.0.0.1:8840/#peer=user:1
+const URL = process.argv[2] || 'http://127.0.0.1:8840/#peer=user:1';
+const results = [];
+function check(name, ok, detail) { results.push({ name, ok, detail }); }
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900'],
+    defaultViewport: { width: 1440, height: 900 },
+  });
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    const t = m.text();
+    // The stub has no avatars, so /api/avatar 404s on purpose.
+    if (m.type() === 'error' && !/avatar|404/.test(t)) errors.push(t);
+  });
+  page.on('dialog', async (d) => { await d.accept(); });
+
+  await page.goto(URL, { waitUntil: 'networkidle2' });
+  await page.waitForSelector('.msg', { timeout: 8000 });
+  check('messages render', (await page.$$('.msg')).length > 0);
+
+  // reply
+  await page.hover('.msg[data-id="405"]');
+  await page.click('.msg[data-id="405"] [data-act="reply"]');
+  const replyVisible = await page.$eval('#reply-bar', (el) => !el.hidden);
+  const replyText = await page.$eval('#reply-text', (el) => el.textContent);
+  check('reply bar opens with the target text', replyVisible && replyText.includes('what about media'), replyText);
+  await page.click('#reply-cancel');
+
+  // edit
+  await page.hover('.msg[data-id="402"]');
+  await page.click('.msg[data-id="402"] [data-act="edit"]');
+  const editVisible = await page.$eval('#edit-bar', (el) => !el.hidden);
+  const composer = await page.$eval('#composer', (el) => el.value);
+  check('edit loads the text into the composer', editVisible && composer.length > 10, composer.slice(0, 40));
+  await page.keyboard.press('Escape');
+  const editHidden = await page.$eval('#edit-bar', (el) => el.hidden);
+  check('escape cancels editing', editHidden);
+
+  // forward
+  await page.hover('.msg[data-id="405"]');
+  await page.click('.msg[data-id="405"] [data-act="forward"]');
+  await page.waitForSelector('#palette-results .hit', { timeout: 4000 });
+  const picks = (await page.$$('#palette-results .hit')).length;
+  check('forward lists the other chats', picks >= 3, picks + ' chats');
+  await page.screenshot({ path: '/tmp/ui-forward.png' });
+  await page.click('#palette-results .hit');
+  await new Promise((r) => setTimeout(r, 400));
+  const overlayClosed = await page.$eval('#overlay', (el) => el.hidden);
+  check('picking a chat closes the picker', overlayClosed);
+
+  // delete
+  const before = (await page.$$('.msg')).length;
+  await page.hover('.msg[data-id="404"]');
+  await page.click('.msg[data-id="404"] [data-act="delete"]');
+  await new Promise((r) => setTimeout(r, 500));
+  const after = (await page.$$('.msg')).length;
+  check('delete removes the message', after === before - 1, `${before} -> ${after}`);
+
+  check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+
+  await browser.close();
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error('HARNESS ERROR', e.message); process.exit(2); });

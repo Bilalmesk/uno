@@ -1,0 +1,78 @@
+import json, os, sys, http.server, socketserver
+ROOT = os.path.expanduser('~/work/uno/web/static')
+MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
+
+SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0}
+STATE_READY = {"state": "ready", "self": SELF, "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
+STATE_PHONE = {"state": "need_phone", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
+
+def peer(kind, i, title, username="", verified=False, bot=False):
+    return {"key": f"{kind}:{i}", "kind": kind, "id": i, "access_hash": 0, "title": title,
+            "username": username, "photo_id": 0, "photo_dc": 0, "bot": bot, "self": False,
+            "verified": verified, "updated_at": 0}
+
+P = {
+  "user:1": peer("user", 1, "Amina Benali", "aminabn"),
+  "channel:2": peer("channel", 2, "Telegram Tips", "telegramtips", True),
+  "chat:3": peer("chat", 3, "Studio · Oujda"),
+  "user:4": peer("user", 4, "Youssef K.", "youssefk"),
+  "channel:5": peer("channel", 5, "Design Weekly", "designweekly", True),
+  "user:6": peer("user", 6, "Sara Idrissi", "saraid"),
+}
+import time
+now = int(time.time())
+DIALOGS = [
+  {"peer": P["user:1"], "dialog": {"peer_key": "user:1", "pinned": True, "unread": 0, "top_message": 412, "folder": 0, "order_ts": now-120},
+   "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-120, "text": "send me the build when it finishes, I'll test it tonight", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["chat:3"], "dialog": {"peer_key": "chat:3", "pinned": False, "unread": 4, "top_message": 88, "folder": 0, "order_ts": now-900},
+   "last": {"peer_key": "chat:3", "msg_id": 88, "sender_key": "user:4", "ts": now-900, "text": "The new palette is on the shared drive", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:2"], "dialog": {"peer_key": "channel:2", "pinned": False, "unread": 0, "top_message": 990, "folder": 0, "order_ts": now-5400},
+   "last": {"peer_key": "channel:2", "msg_id": 990, "sender_key": "channel:2", "ts": now-5400, "text": "You can now schedule messages to send later", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["user:6"], "dialog": {"peer_key": "user:6", "pinned": False, "unread": 0, "top_message": 51, "folder": 0, "order_ts": now-86400},
+   "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-86400, "text": "Photo", "media_kind": "photo", "media_json": "{}", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:5"], "dialog": {"peer_key": "channel:5", "pinned": False, "unread": 0, "top_message": 33, "folder": 0, "order_ts": now-172800},
+   "last": {"peer_key": "channel:5", "msg_id": 33, "sender_key": "channel:5", "ts": now-172800, "text": "48 hours left to submit", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+]
+def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
+    return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
+            "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
+MESSAGES = [
+  msg(401, now-7200, "did the login flow finally work with the two-step password?"),
+  msg(402, now-7180, "yes. code came through the app, then it asked for the password, then straight in", out=True),
+  msg(403, now-7100, "nice. and the history?"),
+  msg(404, now-7080, "loads 50 at a time when I scroll up, cached after that", out=True),
+  msg(405, now-7020, "what about media", out=False),
+  msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
+  msg(407, now-120, "send me the build when it finishes, I'll test it tonight", reply=404),
+]
+
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=ROOT, **k)
+    def log_message(self, *a): pass
+    def _json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        p = self.path.split('?')[0]
+        if p == '/api/state': return self._json(STATE_READY if MODE == 'app' else STATE_PHONE)
+        if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
+        if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P})
+        if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
+        if p == '/api/events':
+            self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers(); return
+        if p == '/api/avatar':
+            self.send_response(404); self.end_headers(); return
+        return super().do_GET()
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0)); self.rfile.read(length)
+        self._json({"ok": True})
+
+socketserver.TCPServer.allow_reuse_address = True
+port = int(sys.argv[1])
+with socketserver.ThreadingTCPServer(("127.0.0.1", port), H) as httpd:
+    httpd.serve_forever()

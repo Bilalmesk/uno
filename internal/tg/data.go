@@ -479,6 +479,55 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	return store.Message{}, fmt.Errorf("uploaded, but the server did not echo the message back")
 }
 
+// ForwardMessages copies messages from one chat to another.
+func (m *Manager) ForwardMessages(ctx context.Context, fromKey, toKey string, ids []int) ([]store.Message, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no messages to forward")
+	}
+	from, err := m.inputPeer(fromKey)
+	if err != nil {
+		return nil, err
+	}
+	to, err := m.inputPeer(toKey)
+	if err != nil {
+		return nil, err
+	}
+	random := make([]int64, len(ids))
+	for i := range random {
+		random[i] = rand.Int63()
+	}
+	res, err := m.client.API().MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
+		FromPeer: from,
+		ToPeer:   to,
+		ID:       ids,
+		RandomID: random,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Message
+	var ups []tg.UpdateClass
+	switch v := res.(type) {
+	case *tg.Updates:
+		ups = v.Updates
+	case *tg.UpdatesCombined:
+		ups = v.Updates
+	}
+	for _, u := range ups {
+		if nu, ok := u.(*tg.UpdateNewMessage); ok {
+			if msg, ok := nu.Message.(*tg.Message); ok {
+				sm := m.cacheMessage(toKey, msg)
+				out = append(out, sm)
+			}
+		}
+	}
+	if len(out) > 0 {
+		last := out[len(out)-1]
+		_ = m.st.TouchDialog(toKey, last.MsgID, last.TS, 0)
+	}
+	return out, nil
+}
+
 // EditMessage rewrites the text of one of your messages.
 func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text string) (store.Message, error) {
 	ip, err := m.inputPeer(peerKey)

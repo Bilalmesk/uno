@@ -50,7 +50,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Edit a message | done | Pencil on your own text messages loads the text into the composer; Enter saves, Esc cancels. Incoming edits update in place |
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
-| Forward | missing | `messages.forwardMessages` |
+| Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
 | Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | missing | Selection mode |
 | Message formatting (bold, italic, code, links) | missing | Entities are parsed from the server but not rendered |

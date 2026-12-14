@@ -14,3 +14,4 @@ config.json
 .DS_Store
 .idea/
 .vscode/
+test/ui/node_modules/

@@ -1,0 +1,11 @@
+{
+  "name": "uno-ui-test",
+  "private": true,
+  "description": "Drives the Uno interface in headless Chrome against a stub API",
+  "scripts": {
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

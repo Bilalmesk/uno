@@ -340,6 +340,38 @@ function startReply(msgID) {
   $('#composer').focus();
 }
 
+function startForward(msgID) {
+  state.forwardID = msgID;
+  $('#overlay').hidden = false;
+  $('#palette-input').value = '';
+  $('#palette-input').placeholder = 'Forward to which chat?';
+  const rows = state.dialogs
+    .filter((d) => d.peer.key !== state.active)
+    .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
+        <div class="hit-title">${esc(d.peer.title || 'Unnamed')}</div>
+        <div class="hit-text">${esc(d.peer.kind)}</div>
+      </button>`).join('');
+  $('#palette-results').innerHTML = rows || '<div class="hit-empty">No other chats yet.</div>';
+  $$('#palette-results .hit').forEach((b) => b.addEventListener('click', () => doForward(b.dataset.forwardTo)));
+  $('#palette-input').focus();
+}
+
+async function doForward(toKey) {
+  const id = state.forwardID;
+  if (!id || !toKey) return;
+  closeOverlays();
+  try {
+    await api('/api/forward', { method: 'POST', body: JSON.stringify({ from: state.active, to: toKey, ids: [id] }) });
+    const row = state.dialogs.find((d) => d.peer.key === toKey);
+    toast('Forwarded' + (row ? ' to ' + row.peer.title : ''));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.forwardID = null;
+    $('#palette-input').placeholder = 'Search every message you have cached';
+  }
+}
+
 function startEdit(msgID) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !target.text) return;
@@ -424,6 +456,7 @@ function renderMessages() {
         ${bubbleContent(m)}
         <div class="msg-actions">
           <button data-act="reply" title="Reply">↩</button>
+          <button data-act="forward" title="Forward">➦</button>
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
           ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : ''}
@@ -606,6 +639,10 @@ async function runSearch(q) {
 function closeOverlays() {
   $('#overlay').hidden = true;
   $('#settings').hidden = true;
+  if (state.forwardID) {
+    state.forwardID = null;
+    $('#palette-input').placeholder = 'Search every message you have cached';
+  }
 }
 
 /* ---------- settings ---------- */
@@ -744,6 +781,7 @@ function bindApp() {
     if (btn.dataset.act === 'reply') startReply(id);
     if (btn.dataset.act === 'delete') deleteMessage(id);
     if (btn.dataset.act === 'edit') startEdit(id);
+    if (btn.dataset.act === 'forward') startForward(id);
     if (btn.dataset.act === 'copy') {
       const m = state.messages.find((x) => x.msg_id === id);
       if (m && m.text) {

@@ -7,10 +7,13 @@
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
     <BootstrapperApplication>
+      <!-- No ThemeFile and no LocalizationFile: Burn's standard application
+           probes for its own thm.wxl inside its payload, and a partial theme
+           override makes it fail to initialize and exit 2 before drawing a
+           window. That is what made 0.1.22 and 0.1.23 dead on arrival. The
+           stock theme is used until a complete theme is a deliberate change. -->
       <bal:WixStandardBootstrapperApplication
           Theme="none"
-          ThemeFile="packaging\theme.xml"
-          LocalizationFile="packaging\theme.wxl"
           LogoFile="packaging\uno-256.png"
           LicenseUrl=""
           ShowVersion="yes"

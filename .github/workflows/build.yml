@@ -533,6 +533,35 @@ jobs:
       # Installing proves the installer. This proves the program: it is started
       # the way a person starts it, and the log has to show a window, a page
       # that reached the shell with its token, and a core that answered.
+      # The taskbar caches icons by path, so a runner image that has seen an
+      # earlier Uno can hand a correct build a stale, generic icon. Clearing it
+      # first makes this gate measure the build rather than the machine.
+      - name: Start from a clean icon cache
+        shell: pwsh
+        run: |
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item "$env:LOCALAPPDATA\IconCache.db" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\Microsoft\Windows\Explorer\iconcache*" -Force -ErrorAction SilentlyContinue
+          Start-Process explorer.exe
+          Start-Sleep -Seconds 4
+          Write-Host "icon cache cleared"
+
+      # A picture of the taskbar with nothing of ours running, so any extra
+      # button in the later picture can be attributed.
+      - name: Photograph the taskbar before anything of ours runs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\shots\before.png")
+          Write-Host "saved shots/before.png"
+
       - name: Install quietly
         shell: pwsh
         run: |

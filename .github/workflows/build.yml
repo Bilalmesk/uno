@@ -72,7 +72,6 @@ jobs:
       # asks Windows for the icon it actually associates with the exe and
       # compares it with the icon it gives a program that has none.
       - name: The exe's icon is not the generic one
-        if: false  # EXPERIMENT: the embed is off in this build
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
@@ -96,6 +95,30 @@ jobs:
           }
           if ($same) { Write-Error "the shell exe carries the same icon Windows shows for a program with no icon: the icon group is not usable"; exit 1 }
           Write-Host "the shell exe carries an icon Windows can read, and it is not the generic one"
+
+          # ExtractAssociatedIcon and the taskbar do not use the same call. The
+          # shell's own lookup is LoadImage against the exe's group, so that is
+          # asked directly: a zero handle here is exactly the generic button.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class R {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string f, IntPtr h, uint flags);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImageW(IntPtr h, IntPtr name, uint type, int cx, int cy, uint flags);
+            [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr h);
+          }
+          "@
+          $mod = [R]::LoadLibraryExW((Resolve-Path "dist\uno-shell.exe"), [IntPtr]::Zero, 0x00000002)
+          if ($mod -eq [IntPtr]::Zero) { Write-Error "the exe could not be opened as a data file"; exit 1 }
+          $bad = @()
+          foreach ($size in 16, 32, 48) {
+            $h = [R]::LoadImageW($mod, [IntPtr]1, 1, $size, $size, 0)
+            Write-Host "LoadImage ${size}px: $h"
+            if ($h -eq [IntPtr]::Zero) { $bad += $size }
+          }
+          [void][R]::FreeLibrary($mod)
+          if ($bad.Count -gt 0) { Write-Error "the exe's icon group cannot be loaded at $($bad -join ', ')px, which is what the taskbar asks for"; exit 1 }
+          Write-Host "the exe's icon group loads at the sizes the shell asks for"
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows-x64

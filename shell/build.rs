@@ -6,8 +6,7 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
-        // EXPERIMENT: the icon embed is off to see whether it is what the
-        // taskbar rejects. Restore with res.set_icon("../packaging/uno.ico");
+        res.set_icon("../packaging/uno.ico");
         res.set("ProductName", "Uno");
         res.set("FileDescription", "Uno");
         // Loud on purpose: an exe without its icon is a regression nobody

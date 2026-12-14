@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 )
 

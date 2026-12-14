@@ -15,7 +15,7 @@ jobs:
         with:
           go-version: '1.26.x'
       - name: Build the core
-        run: go build -trimpath -ldflags "-s -w" -o dist/uno.exe ./cmd/uno
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
       # WiX v4 rather than v7: v7 requires accepting the Open Source
       # Maintenance Fee EULA, which is a legal agreement for the account owner
       # to make, not something CI should click through.
@@ -39,7 +39,7 @@ jobs:
         with:
           go-version: '1.26.x'
       - name: Build the core
-        run: go build -trimpath -ldflags "-s -w" -o dist/uno ./cmd/uno
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
       - uses: actions/upload-artifact@v4
         with:
           name: uno-linux

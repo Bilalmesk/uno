@@ -534,9 +534,12 @@ function renderSettings() {
   hydrateAvatars($('#account'));
   const about = state.about;
   if (about) {
-    $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong><br/>
+    const commit = about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build';
+    $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong> <span class="soon">${esc(commit)}</span><br/>
       Made by ${esc(about.author)}. Licensed ${esc(about.license)}.<br/>
-      ${esc(about.telegram)}`;
+      ${esc(about.telegram)}<br/>
+      Uno is not affiliated with Telegram. It uses the Telegram API and is part of the
+      Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.`;
   }
 }
 

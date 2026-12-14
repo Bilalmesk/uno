@@ -25,6 +25,14 @@ import (
 	"uno/web"
 )
 
+// Version and Commit describe the build. Commit is filled in at link time:
+//
+//	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
+var (
+	Version = "0.1.0"
+	Commit  = "dev"
+)
+
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
 	cfg config.Config
@@ -94,7 +102,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":        "Uno",
-		"version":     "0.1.0",
+		"version":     Version,
+		"commit":      Commit,
 		"author":      "Bilal",
 		"description": "An unofficial Telegram client for the desktop.",
 		"license":     "GPL-3.0",

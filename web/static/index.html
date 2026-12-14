@@ -58,10 +58,15 @@
 
       <form id="form-password" class="pane" hidden>
         <h2>Two-step password</h2>
-        <p class="hint">This account has two-step verification turned on.</p>
-        <label>Password<input name="password" type="password" autocomplete="current-password" /></label>
-        <button class="primary" type="submit">Unlock</button>
-        <p class="hint" style="margin:14px 0 0">This is the password you set in Telegram's settings under Privacy and Security, not the code. It is typed here and sent straight to Telegram.</p>
+        <p class="hint">Your account has two-step verification on. This is the password you set in
+          Telegram under Settings, Privacy and Security. It is typed here and sent straight to Telegram.</p>
+        <label for="two-step-password">Telegram two-step password
+          <span class="pw-field">
+            <input id="two-step-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" />
+            <button type="button" class="pw-toggle" id="pw-toggle">Show</button>
+          </span>
+        </label>
+        <button class="primary" type="submit">Sign in</button>
       </form>
 
       <div id="login-busy" class="pane busy" hidden>

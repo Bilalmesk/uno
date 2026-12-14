@@ -20,7 +20,70 @@ const state = {
 
 /* ---------- helpers ---------- */
 
+// The packaged app has no server: the shell owns a webview and a pipe to the
+// core. When that bridge exists, requests go through it; otherwise the same
+// code runs against the standalone HTTP mode used in development and tests.
+const bridge = {
+  seq: 0,
+  pending: new Map(),
+  request(path, method, body) {
+    return new Promise((resolve, reject) => {
+      const id = ++this.seq;
+      this.pending.set(id, { resolve, reject });
+      try {
+        window.ipc.postMessage(JSON.stringify({ id, path, method, body }));
+      } catch (err) {
+        this.pending.delete(id);
+        reject(new Error('the app shell is not reachable'));
+      }
+    });
+  },
+};
+
+function useBridge() {
+  return typeof window.ipc !== 'undefined' && window.ipc && typeof window.ipc.postMessage === 'function';
+}
+
+window.__unoReply = (id, status, body) => {
+  const pending = bridge.pending.get(id);
+  if (!pending) return;
+  bridge.pending.delete(id);
+  if (status >= 400) pending.reject(new Error((body && body.error) || 'request failed'));
+  else pending.resolve(body);
+};
+
+window.__unoEvent = (name, data) => handleEvent(name, data);
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(new Error('could not read the file'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function api(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  if (useBridge()) {
+    let body = null;
+    if (options.body instanceof FormData) {
+      const file = options.body.get('file');
+      body = {
+        peer: options.body.get('peer'),
+        caption: options.body.get('caption') || '',
+        filename: file && file.name,
+        mime: file && file.type,
+        data_b64: file ? await fileToBase64(file) : '',
+      };
+      return bridge.request('/api/upload-b64', 'POST', body);
+    }
+    if (typeof options.body === 'string') {
+      try { body = JSON.parse(options.body); } catch (e) { body = null; }
+    }
+    return bridge.request(path, method, body);
+  }
+
   const res = await fetch(path, {
     headers: options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
     ...options,
@@ -141,6 +204,11 @@ function renderLogin(status) {
   $('#boot').hidden = true;
   const pane = PANES[status.state] || 'form-api';
   $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
+  if (state.lastPane && state.lastPane !== pane) {
+    $('#login-error').hidden = true;
+    $('#login-error').textContent = '';
+  }
+  state.lastPane = pane;
   $('#login-error').hidden = !status.error;
   $('#login-error').textContent = status.error || '';
 
@@ -216,6 +284,14 @@ function bindLogin() {
       if (status.state === 'ready') enterApp();
     } catch (err) { loginFail(err); }
     finally { loginBusy(f, false); }
+  });
+
+  $('#pw-toggle').addEventListener('click', () => {
+    const input = $('#two-step-password');
+    const shown = input.type === 'text';
+    input.type = shown ? 'password' : 'text';
+    $('#pw-toggle').textContent = shown ? 'Show' : 'Hide';
+    input.focus();
   });
 
   $('#resend-code').addEventListener('click', async () => {
@@ -862,87 +938,100 @@ function renderSettings() {
 
 /* ---------- live events ---------- */
 
-function connectEvents() {
-  const src = new EventSource('/api/events');
-  src.addEventListener('state', (e) => {
-    const status = JSON.parse(e.data);
-    const wasReady = state.status?.state === 'ready';
-    state.status = status;
-    $('#sync-dot').classList.toggle('off', status.state !== 'ready');
-    renderLogin(status);
-    if (status.state === 'ready' && !wasReady) enterApp();
-    if (status.state !== 'ready') { state.dialogs = []; state.messages = []; }
-  });
-  src.addEventListener('dialogs', async () => {
-    await refreshDialogs();
-  });
-  src.addEventListener('message', (e) => {
-    const payload = JSON.parse(e.data);
-    const msg = payload.message;
-    if (!msg) return;
-    if (payload.peer_key === state.active) {
-      appendMessage(msg);
+// One place where a pushed update is applied, whether it arrived over the
+// shell's pipe or over server-sent events in standalone mode.
+function handleEvent(name, payload) {
+  switch (name) {
+    case 'state': {
+      const wasReady = state.status && state.status.state === 'ready';
+      state.status = payload;
+      $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      renderLogin(payload);
+      if (payload.state === 'ready' && !wasReady) enterApp();
+      if (payload.state !== 'ready') { state.dialogs = []; state.messages = []; }
+      break;
     }
-    const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
-    if (row) {
-      row.last = msg;
-      row.dialog.order_ts = msg.ts;
-      if (!msg.out && payload.peer_key !== state.active) row.dialog.unread = (row.dialog.unread || 0) + 1;
-      state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
+    case 'dialogs':
+      refreshDialogs();
+      break;
+    case 'message': {
+      const msg = payload && payload.message;
+      if (!msg) break;
+      if (payload.peer_key === state.active) appendMessage(msg);
+      const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
+      if (row) {
+        row.last = msg;
+        row.dialog.order_ts = msg.ts;
+        if (!msg.out && payload.peer_key !== state.active) row.dialog.unread = (row.dialog.unread || 0) + 1;
+        state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
+        renderDialogs();
+      }
+      break;
+    }
+    case 'notice':
+      if (payload && payload.text) toast(payload.text, true);
+      break;
+    case 'reset':
+      state.dialogs = [];
+      state.messages = [];
+      state.active = null;
       renderDialogs();
+      break;
+    case 'delete': {
+      const ids = (payload && payload.ids) || [];
+      if (!ids.length) break;
+      state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
+      if (state.active) renderMessages();
+      break;
     }
-  });
-  src.addEventListener('notice', (e) => {
-    const payload = JSON.parse(e.data);
-    if (payload.text) toast(payload.text, true);
-  });
-  src.addEventListener('status', (e) => {
-    const payload = JSON.parse(e.data);
-    const peer = state.peers[payload.peer_key];
-    if (peer) {
-      peer.status = payload.status;
-      peer.status_at = payload.status_at;
+    case 'read': {
+      if (!payload || payload.peer_key !== state.active) break;
+      state.readOutbox = Math.max(state.readOutbox || 0, payload.max_id || 0);
+      renderMessages();
+      break;
     }
-    if (state.active === payload.peer_key) {
-      const p = peerOf(state.active);
-      if (p) $('#chat-sub').textContent = peerSubtitle(p);
+    case 'typing': {
+      if (!payload || !state.active || payload.user_key !== state.active) break;
+      const label = typingLabel(payload.action);
+      const sub = $('#chat-sub');
+      if (!label) {
+        const peer = peerOf(state.active);
+        sub.textContent = peer ? peerSubtitle(peer) : '';
+        break;
+      }
+      sub.textContent = label;
+      clearTimeout(state.typingTimer);
+      state.typingTimer = setTimeout(() => {
+        const peer = peerOf(state.active);
+        sub.textContent = peer ? peerSubtitle(peer) : '';
+      }, 5000);
+      break;
     }
-  });
-  src.addEventListener('typing', (e) => {
-    const payload = JSON.parse(e.data);
-    if (!state.active || payload.user_key !== state.active) return;
-    const label = typingLabel(payload.action);
-    const sub = $('#chat-sub');
-    if (!label) {
-      const peer = peerOf(state.active);
-      sub.textContent = peer ? peerSubtitle(peer) : '';
-      return;
+    case 'status': {
+      if (!payload) break;
+      const peer = state.peers[payload.peer_key];
+      if (peer) { peer.status = payload.status; peer.status_at = payload.status_at; }
+      if (state.active === payload.peer_key) {
+        const p = peerOf(state.active);
+        if (p) $('#chat-sub').textContent = peerSubtitle(p);
+      }
+      break;
     }
-    sub.textContent = label;
-    clearTimeout(state.typingTimer);
-    state.typingTimer = setTimeout(() => {
-      const peer = peerOf(state.active);
-      sub.textContent = peer ? peerSubtitle(peer) : '';
-    }, 5000);
-  });
-  src.addEventListener('read', (e) => {
-    const payload = JSON.parse(e.data);
-    if (payload.peer_key !== state.active) return;
-    state.readOutbox = Math.max(state.readOutbox || 0, payload.max_id || 0);
-    renderMessages();
-  });
-  src.addEventListener('delete', (e) => {
-    const ids = JSON.parse(e.data).ids || [];
-    if (!ids.length) return;
-    state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
-    if (state.active) renderMessages();
-  });
-  src.addEventListener('reset', () => {
-    state.dialogs = [];
-    state.messages = [];
-    state.active = null;
-    renderDialogs();
-  });
+  }
+}
+
+function connectEvents() {
+  // In the packaged app the shell pushes events over its pipe; there is no
+  // server to subscribe to.
+  if (useBridge()) return;
+  const src = new EventSource('/api/events');
+  for (const name of ['state', 'dialogs', 'message', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
+    src.addEventListener(name, (e) => {
+      let payload = null;
+      try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
+      handleEvent(name, payload);
+    });
+  }
   src.onerror = () => { $('#sync-dot').classList.add('off'); };
 }
 

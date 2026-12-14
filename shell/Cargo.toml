@@ -9,3 +9,4 @@ description = "Native window host for the Uno Telegram client"
 [dependencies]
 tao = "0.30"
 wry = "0.47"
+serde_json = "1"

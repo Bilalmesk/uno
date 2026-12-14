@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +63,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
+	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/avatar", s.handleAvatar)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
@@ -73,6 +75,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	}
 	return s
 }
+
+// Handler returns the router, so the same routes can be driven over IPC
+// without a listening socket.
+func (s *Server) Handler() http.Handler { return s.mux }
 
 // Serve runs the HTTP server on ln.
 func (s *Server) Serve(ln net.Listener) error {
@@ -442,6 +448,64 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+// handleUploadBase64 is the same upload for the shell's pipe, which carries
+// JSON rather than multipart.
+func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer     string `json:"peer"`
+		Caption  string `json:"caption"`
+		Filename string `json:"filename"`
+		Mime     string `json:"mime"`
+		DataB64  string `json:"data_b64"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.DataB64 == "" {
+		fail(w, http.StatusBadRequest, errors.New("no file data"))
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(req.DataB64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	tmpDir := filepath.Join(s.dir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	tmp, err := os.CreateTemp(tmpDir, "upload-*")
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	tmp.Close()
+	name := req.Filename
+	if name == "" {
+		name = "file"
+	}
+	mime := req.Mime
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
+	defer cancel()
+	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return

@@ -1,23 +1,40 @@
 //! Uno's native shell.
 //!
-//! It owns the window and the lifecycle of the Go core: it starts the core,
-//! waits for the port it prints, and points a webview at it. Everything about
-//! Telegram lives in the core; everything about the operating system lives
-//! here.
+//! The user runs this. It owns the window, the icon and the tray, serves the
+//! interface from inside its own binary, and talks to the Go core over a pipe:
+//! one JSON request per line in, one JSON response per line out, events pushed
+//! on the same stream. No TCP port, no browser, no URL.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
-/// The core binary sits next to the shell, so a portable folder works.
+/// Assets compiled into the shell, so the interface has no server behind it.
+const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
+const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
+const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
+
+#[derive(Debug)]
+enum UserEvent {
+    /// A script for the webview to run: a reply or a pushed event.
+    Eval(String),
+}
+
+fn asset(path: &str) -> (&'static str, &'static [u8]) {
+    match path {
+        "/app.css" => ("text/css", APP_CSS),
+        "/app.js" => ("text/javascript", APP_JS),
+        _ => ("text/html", INDEX_HTML),
+    }
+}
+
 fn core_path() -> PathBuf {
     let mut dir = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     dir.pop();
@@ -25,57 +42,65 @@ fn core_path() -> PathBuf {
     dir.join(name)
 }
 
-/// Starts the core and waits for the URL it prints on stdout.
-fn start_core() -> (Child, String) {
-    let path = core_path();
-    let mut child = Command::new(&path)
-        .args(["-no-open", "-addr", "127.0.0.1:0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap_or_else(|err| {
-            panic!(
-                "could not start the Uno core at {}: {err}\n\
-                 The shell expects the core binary beside it.",
-                path.display()
-            )
-        });
-
-    let stdout = child.stdout.take().expect("core stdout");
-    let mut reader = BufReader::new(stdout);
-    let mut url = String::new();
-    let mut line = String::new();
-    for _ in 0..40 {
-        line.clear();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            break;
-        }
-        if let Some(idx) = line.find("http://") {
-            url = line[idx..].trim().to_string();
-            break;
-        }
-    }
-    if url.is_empty() {
-        let _ = child.kill();
-        panic!("the Uno core did not report a listening address");
-    }
-
-    // Keep draining stdout so the core never blocks on a full pipe.
-    thread::spawn(move || {
-        let mut sink = String::new();
-        while reader.read_line(&mut sink).unwrap_or(0) > 0 {
-            sink.clear();
-        }
-    });
-
-    (child, url)
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "")
 }
 
 fn main() {
-    let (child, url) = start_core();
-    let child = Arc::new(Mutex::new(child));
+    let path = core_path();
+    let mut child: Child = Command::new(&path)
+        .arg("-ipc")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap_or_else(|err| panic!("could not start the Uno core at {}: {err}", path.display()));
 
-    let event_loop = EventLoop::new();
+    let stdin: Arc<Mutex<ChildStdin>> = Arc::new(Mutex::new(child.stdin.take().expect("core stdin")));
+    let stdout = child.stdout.take().expect("core stdout");
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    // Core -> shell -> webview.
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let script = match serde_json::from_str::<serde_json::Value>(&line) {
+                Ok(value) => {
+                    if let Some(id) = value.get("id").and_then(|v| v.as_i64()) {
+                        let status = value.get("status").and_then(|v| v.as_i64()).unwrap_or(500);
+                        let body = value.get("body").cloned().unwrap_or(serde_json::Value::Null);
+                        let error = value.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                        let payload = if error.is_empty() {
+                            body.to_string()
+                        } else {
+                            format!("{{\"error\":\"{}\"}}", json_escape(error))
+                        };
+                        format!("window.__unoReply({id}, {status}, {payload});")
+                    } else if let Some(name) = value.get("event").and_then(|v| v.as_str()) {
+                        let data = value.get("data").cloned().unwrap_or(serde_json::Value::Null);
+                        format!(
+                            "window.__unoEvent(\"{}\", {});",
+                            json_escape(name),
+                            data.to_string()
+                        )
+                    } else {
+                        continue;
+                    }
+                }
+                Err(_) => continue,
+            };
+            if proxy.send_event(UserEvent::Eval(script)).is_err() {
+                break;
+            }
+        }
+    });
+
     let window = WindowBuilder::new()
         .with_title("Uno")
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
@@ -83,35 +108,44 @@ fn main() {
         .build(&event_loop)
         .expect("window");
 
-    let _webview = WebViewBuilder::new()
-        .with_url(&url)
-        .with_devtools(cfg!(debug_assertions))
+    let ipc_stdin = stdin.clone();
+    let webview = WebViewBuilder::new()
+        .with_custom_protocol("uno".into(), move |_id, request| {
+            let path = request.uri().path().to_string();
+            let (mime, body) = asset(&path);
+            wry::http::Response::builder()
+                .header("Content-Type", mime)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(body.to_vec().into())
+                .unwrap()
+        })
+        .with_url("uno://localhost/index.html")
+        .with_ipc_handler(move |request| {
+            let body = request.body().clone();
+            if let Ok(mut core) = ipc_stdin.lock() {
+                let _ = core.write_all(body.as_bytes());
+                let _ = core.write_all(b"\n");
+                let _ = core.flush();
+            }
+        })
         .build(&window)
         .expect("webview");
 
-    let handle = child.clone();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(UserEvent::Eval(script)) => {
+                let _ = webview.evaluate_script(&script);
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if let Ok(mut proc) = handle.lock() {
-                    let _ = proc.kill();
-                    let _ = proc.wait();
-                }
+                let _ = child.kill();
+                let _ = child.wait();
                 *control_flow = ControlFlow::Exit;
-            }
-            Event::LoopDestroyed => {
-                if let Ok(mut proc) = handle.lock() {
-                    let _ = proc.kill();
-                }
             }
             _ => {}
         }
     });
-
-    // Give the core a moment to exit before the process ends.
-    thread::sleep(Duration::from_millis(50));
 }

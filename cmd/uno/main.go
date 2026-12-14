@@ -15,14 +15,16 @@ import (
 	"syscall"
 
 	"uno/internal/config"
+	"uno/internal/ipc"
 	"uno/internal/server"
 	"uno/internal/store"
 	"uno/internal/tg"
 )
 
 func main() {
-	addr := flag.String("addr", "", "listen address, e.g. 127.0.0.1:8787")
+	addr := flag.String("addr", "", "listen address for standalone mode, e.g. 127.0.0.1:8787")
 	noOpen := flag.Bool("no-open", false, "do not open a browser window")
+	ipcMode := flag.Bool("ipc", false, "serve the shell over stdin/stdout instead of a socket")
 	flag.Parse()
 
 	dir, err := config.Dir()
@@ -33,11 +35,16 @@ func main() {
 	if err != nil {
 		log.Printf("uno: config was unreadable, starting from defaults: %v", err)
 	}
-	if *addr != "" {
+	// A listen address passed on the command line belongs to this run only. It
+	// used to be saved, so a shell that asked for an ephemeral port left the
+	// config pointing at a random port for every later launch.
+	if *addr != "" && !*ipcMode {
 		cfg.Addr = *addr
 	}
-	if err := cfg.Save(dir); err != nil {
-		log.Printf("uno: cannot save config: %v", err)
+	if !*ipcMode {
+		if err := cfg.Save(dir); err != nil {
+			log.Printf("uno: cannot save config: %v", err)
+		}
 	}
 
 	st, err := store.Open(filepath.Join(dir, "uno.db"))
@@ -50,6 +57,15 @@ func main() {
 	mgr := tg.New(dir, cfg, st, hub)
 	mgr.Start()
 	defer mgr.Stop()
+
+	if *ipcMode {
+		// No socket at all: the shell owns the window and talks over stdio.
+		srv := server.New(cfg, dir, st, mgr, hub)
+		if err := ipc.Serve(srv.Handler(), hub, os.Stdin, os.Stdout); err != nil {
+			log.Printf("uno: ipc closed: %v", err)
+		}
+		return
+	}
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {

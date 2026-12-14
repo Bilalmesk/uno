@@ -90,22 +90,19 @@ which builds both the `.exe` and the `.msi` on a Windows runner.
 
 ## Status
 
-Version 0.1.0, and honest about it: the code in this repository has not been
-compiled yet. It was written against signatures read out of gotd/td v0.180.0,
-the UI was rendered and checked in a headless browser, and `internal/config`
-and `internal/store` build clean - but `internal/tg`, `internal/server` and
-`cmd/uno` have never been through a compiler, and nothing has logged in to a
-real account.
+Version 0.1.0, released. CI builds the Linux core, the Windows core, the MSI and
+the Rust shell, all green on the tagged commit, and the release carries those
+four files with hashes that match the run's artifacts.
 
-Built and awaiting their first build: phone login with code and two-step
-password, chat list with folders and unread counts, history paging, sending
-text and files, photo and sticker rendering, media download with a local
-cache, full-text search over everything cached, live updates over SSE, three
-themes.
+What that does and does not prove: the code compiles, links, packages and the
+interface renders. Nobody has signed in to Telegram with it yet, so the login
+flow, history, sending and media are unproven against a real account. Try it,
+expect rough edges, and read `docs/PARITY.md` before assuming a feature exists.
 
-`docs/PARITY.md` tracks the rest against Telegram Desktop and AyuGram, honestly,
-item by item, with each feature's scope marked. Read it before assuming
-something works.
+Built: phone login with code and two-step password, chat list with folders and
+unread counts, history paging, sending text and files, photo and sticker
+rendering, media download with a local cache, full-text search, live updates
+over SSE, three themes, About panel with the build commit.
 
 ## Legal
 

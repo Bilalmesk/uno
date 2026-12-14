@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Uno - an unofficial Telegram client</title>
+<meta name="description" content="A desktop Telegram client in Go and Rust. Fast, local-first, and honest about what it can do." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235b8cff'/%3E%3Cpath d='M18 22h28v16a6 6 0 0 1-6 6H30l-8 8v-8h-4z' fill='%230b0d12'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #080a0f;
+    --panel: #10131b;
+    --panel-2: #151926;
+    --line: #232a3a;
+    --text: #eef1f7;
+    --text-2: #b3bccd;
+    --muted: #7b869c;
+    --accent: #5b8cff;
+    --accent-2: #8b5bff;
+    --radius: 18px;
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text); font-family: var(--font);
+    -webkit-font-smoothing: antialiased; line-height: 1.6;
+    background-image:
+      radial-gradient(900px 500px at 15% -5%, rgba(91,140,255,.16), transparent 60%),
+      radial-gradient(700px 400px at 90% 5%, rgba(139,91,255,.13), transparent 65%);
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header.site { padding: 28px 0; }
+  .nav { display: flex; align-items: center; gap: 14px; }
+  .mark { width: 38px; height: 38px; border-radius: 12px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 8px 24px rgba(91,140,255,.35); }
+  .nav h1 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+  .nav .spacer { flex: 1; }
+  .nav a.link { color: var(--text-2); font-size: 14px; margin-left: 18px; }
+  .hero { padding: 54px 0 30px; }
+  .hero h2 { margin: 0 0 16px; font-size: clamp(34px, 5vw, 56px); line-height: 1.06; letter-spacing: -.035em; font-weight: 700; }
+  .hero h2 span { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p.lead { margin: 0 0 26px; font-size: 18px; color: var(--text-2); max-width: 620px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .btn { display: inline-flex; align-items: center; gap: 9px; padding: 12px 20px; border-radius: 12px; font-weight: 600; font-size: 14.5px; }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+  .btn.primary:hover { text-decoration: none; filter: brightness(1.07); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text-2); }
+  .btn.ghost:hover { text-decoration: none; background: var(--panel); color: var(--text); }
+  .shot { margin: 40px 0 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+  .shot img { display: block; width: 100%; height: auto; }
+  .shot figcaption { padding: 11px 16px; font-size: 12.5px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); }
+  section { padding: 56px 0; border-top: 1px solid rgba(255,255,255,.05); }
+  section h3 { margin: 0 0 10px; font-size: 26px; letter-spacing: -.025em; }
+  section p.sub { margin: 0 0 30px; color: var(--muted); max-width: 640px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .card h4 { margin: 0 0 6px; font-size: 15px; letter-spacing: -.01em; }
+  .card p { margin: 0; font-size: 13.5px; color: var(--text-2); }
+  .two { display: grid; gap: 34px; grid-template-columns: 1.05fr .95fr; align-items: start; }
+  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+  ol.steps { margin: 0; padding-left: 20px; color: var(--text-2); font-size: 14.5px; }
+  ol.steps li { margin-bottom: 12px; }
+  code { font-family: var(--mono); font-size: 12.8px; background: var(--panel-2); border: 1px solid var(--line); padding: 2px 6px; border-radius: 6px; color: #cfd7e8; }
+  pre { margin: 12px 0 0; background: #0b0e15; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; }
+  pre code { background: none; border: none; padding: 0; font-size: 12.6px; color: #d7deee; }
+  .note { background: rgba(91,140,255,.07); border: 1px solid rgba(91,140,255,.22); border-radius: 14px; padding: 16px 18px; font-size: 13.8px; color: var(--text-2); }
+  .note strong { color: var(--text); }
+  .status { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f0b429; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,.06); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td.yes { color: #6ee7a8; }
+  td.no { color: #f0a5a5; }
+  footer { padding: 40px 0 60px; border-top: 1px solid rgba(255,255,255,.05); color: var(--muted); font-size: 13px; }
+  footer p { margin: 0 0 8px; }
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap nav">
+    <div class="mark"></div>
+    <h1>Uno</h1>
+    <div class="spacer"></div>
+    <a class="link" href="#features">Features</a>
+    <a class="link" href="#install">Install</a>
+    <a class="link" href="https://github.com/Bilalmesk/uno">GitHub</a>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h2>A Telegram client that <span>opens instantly</span> and keeps your history.</h2>
+    <p class="lead">
+      Uno is a desktop client written in Go with a Rust window host. It caches every chat,
+      message and photo on your own disk, so the window is useful before the network answers.
+      No ads, no telemetry, no account in the middle.
+    </p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/Bilalmesk/uno/releases/latest">Download for Windows</a>
+      <a class="btn ghost" href="https://github.com/Bilalmesk/uno">Read the source</a>
+    </div>
+
+    <figure class="shot">
+      <img src="assets/chat.png" alt="The Uno window: chat list on the left, an open conversation in the middle, composer at the bottom." />
+      <figcaption>Interface preview, rendered against a stub API. Not a live session.</figcaption>
+    </figure>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h3>What it does</h3>
+      <p class="sub">Everything below runs locally. The full list, including what is still missing, is in the <a href="https://github.com/Bilalmesk/uno/blob/main/docs/PARITY.md">parity document</a>.</p>
+      <div class="grid">
+        <div class="card"><h4>Sign in with your number</h4><p>Phone, login code, and two-step password, the same flow the official apps use. Your session stays on your machine.</p></div>
+        <div class="card"><h4>Local message cache</h4><p>Chats, history and media in one SQLite file. Reopen the window and everything is already there.</p></div>
+        <div class="card"><h4>Instant search</h4><p>Full-text search across every message you have cached, from <code>Ctrl K</code>.</p></div>
+        <div class="card"><h4>Media that loads once</h4><p>Thumbnails first, full size on open, cached after that. Avatars download once and stay.</p></div>
+        <div class="card"><h4>Live updates</h4><p>New, edited and deleted messages arrive without a refresh, over server-sent events.</p></div>
+        <div class="card"><h4>Three themes</h4><p>Midnight, Graphite and Daylight. Hand-written CSS, no framework, no build step.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap two">
+      <div>
+        <h3>Install</h3>
+        <p class="sub">Windows is the target platform. Uno is two files: the shell that owns the window, and the core that speaks to Telegram. They go in the same folder.</p>
+        <ol class="steps">
+          <li>Download <code>uno-shell.exe</code>, <code>uno.exe</code> and <code>uno-0.1.0-x64.msi</code> from the <a href="https://github.com/Bilalmesk/uno/releases/latest">latest release</a>.</li>
+          <li>Run the MSI, or unzip the two executables into one folder and run <code>uno-shell.exe</code>.</li>
+          <li>Create your own Telegram API credentials at <a href="https://my.telegram.org/apps">my.telegram.org/apps</a>. Every third-party client needs its own, and Telegram's terms require it.</li>
+          <li>Paste the <code>api_id</code> and <code>api_hash</code> into Uno, enter your number, then the code Telegram sends you.</li>
+        </ol>
+      </div>
+      <div>
+        <div class="note">
+          <p><strong>This is an early build.</strong> It compiles and the interface renders, but it has not been tested on a real desktop with a real account yet. Treat it as something to try, not something to depend on.</p>
+          <p style="margin-top:10px">It also needs your own <code>api_id</code>; there is no shared key, by design.</p>
+        </div>
+        <pre><code># from source, with Go 1.26
+git clone https://github.com/Bilalmesk/uno
+cd uno
+go run ./cmd/uno</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h3>What Uno deliberately does not do</h3>
+      <p class="sub">The Telegram forks add features that change what other people see: ghost mode, anti-recall, saved deleted messages. Telegram's API terms forbid them by name, and the penalty lands on whoever owns the <code>api_id</code>.</p>
+      <table>
+        <tr><th>Feature</th><th>In Uno</th><th>Why</th></tr>
+        <tr><td>Ghost mode (hide online, read, typing)</td><td class="no">No</td><td>API terms 1.4: statuses must display correctly</td></tr>
+        <tr><td>Anti-recall / saved deleted messages</td><td class="no">No</td><td>Same clause: self-destructing content must disappear</td></tr>
+        <tr><td>Local Telegram Premium</td><td class="no">No</td><td>Misrepresents a paid server-side state</td></tr>
+        <tr><td>Streamer mode, custom fonts, wide messages</td><td class="yes">Yes, planned</td><td>Local only: changes your screen, not other people's</td></tr>
+        <tr><td>Search, themes, message shot, context menus</td><td class="yes">Yes</td><td>Local only</td></tr>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>Uno</strong> is made by <a href="https://github.com/Bilalmesk">Bilal</a> and licensed GPL-3.0.</p>
+    <p>Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.</p>
+    <p><a href="https://github.com/Bilalmesk/uno/blob/main/docs/PARITY.md">Parity</a> &middot; <a href="https://github.com/Bilalmesk/uno/blob/main/docs/BEST-OF.md">Design brief</a> &middot; <a href="https://github.com/Bilalmesk/uno/blob/main/docs/RUST-SHELL.md">Architecture</a></p>
+  </div>
+</footer>
+
+</body>
+</html>

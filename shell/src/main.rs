@@ -231,7 +231,7 @@ fn main() {
                 }
                 Err(_) => continue,
             };
-            if proxy.send_event(UserEvent::Eval(script)).is_err() {
+            if reader_proxy.send_event(UserEvent::Eval(script)).is_err() {
                 return;
             }
         }

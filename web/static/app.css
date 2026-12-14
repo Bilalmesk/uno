@@ -570,3 +570,11 @@ body { padding-top: 34px; }
 /* A quiet button for a side action, like opening the page where credentials are made. */
 .pane .secondary { width: 100%; min-height: 44px; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .pane .secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+/* The photo viewer: the picture at full size over a dimmed chat. */
+.viewer { position: fixed; inset: 34px 0 0 0; background: rgba(0, 0, 0, .82); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 28px 28px 56px; }
+.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.viewer-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; color: #fff; font-size: 13px; background: linear-gradient(to top, rgba(0,0,0,.55), transparent); }
+.viewer-bar button { background: rgba(255,255,255,.14); border: 0; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+.viewer-bar button:hover { background: rgba(255,255,255,.24); }
+.bubble img { cursor: zoom-in; }

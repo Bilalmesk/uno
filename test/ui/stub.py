@@ -58,6 +58,8 @@ MESSAGES = [
   # text-url entity doing the same. Neither may become a clickable link.
   {**msg(409, now-30, 'click javascript:alert(1) now', sender="user:1"), "entities": '[{"t": "url", "o": 6, "l": 22}, {"t": "texturl", "o": 6, "l": 22, "u": "javascript:alert(1)"}]'},
   {**msg(410, now-20, 'and file:///C:/Windows/System32/calc.exe here', sender="user:1"), "entities": '[{"t": "url", "o": 4, "l": 37}]'},
+  # A photo, so the image path and the viewer are exercised rather than assumed.
+  msg(411, now-10, "", kind="photo", mj='{"w": 320, "h": 200}'),
 ]
 
 STATS = {"typing": 0}
@@ -106,6 +108,29 @@ class H(http.server.SimpleHTTPRequestHandler):
             _t.sleep(30)
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"]})
+        if p == '/api/media':
+            # A real image, generated here, so <img> loads something and the
+            # viewer has a photo to open.
+            import struct, zlib
+            w, h = 320, 200
+            rows = bytearray()
+            for y in range(h):
+                rows.append(0)  # filter: none
+                for x in range(w):
+                    rows.extend(((x * 255) // w, (y * 255) // h, 180))
+            rows = bytes(rows)
+            def chunk(tag, data):
+                return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+            png = (b'\x89PNG\r\n\x1a\n'
+                   + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                   + chunk(b'IDAT', zlib.compress(rows))
+                   + chunk(b'IEND', b''))
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(png)))
+            self.end_headers()
+            self.wfile.write(png)
+            return
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return
         return super().do_GET()

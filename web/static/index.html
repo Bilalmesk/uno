@@ -257,6 +257,16 @@
   </div>
 
   <div id="toasts" class="toasts"></div>
+
+  <!-- A photo opened at full size. The list shows the thumbnail; this shows the
+       photo itself, on its own, with the chat behind it dimmed. -->
+  <div id="viewer" class="viewer" hidden>
+    <img id="viewer-img" alt="" />
+    <div class="viewer-bar">
+      <span id="viewer-name"></span>
+      <button id="viewer-close" title="Close">Close</button>
+    </div>
+  </div>
   <script src="/app.js"></script>
 </body>
 </html>

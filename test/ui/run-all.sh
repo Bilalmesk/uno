@@ -36,6 +36,10 @@ p6=$(start_stub 8906); sleep 1
 run node test/ui/links-safety.js http://127.0.0.1:8906/#peer=user:1
 kill $p6 2>/dev/null
 
+p7=$(start_stub 8907); sleep 1
+run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
+kill $p7 2>/dev/null
+
 run node test/ui/contract.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

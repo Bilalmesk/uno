@@ -1484,6 +1484,25 @@ async function openLink(raw) {
   openExternal(url);
 }
 
+// openViewer shows one photo at full size. The list loads thumbnails, so a
+// photo has to be openable to be worth anything.
+function openViewer(m) {
+  const box = $('#viewer');
+  const img = $('#viewer-img');
+  if (!box || !img) return;
+  img.src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
+  img.alt = m.text || 'photo';
+  $('#viewer-name').textContent = m.text || timeOf(m.ts);
+  box.hidden = false;
+}
+
+function closeViewer() {
+  const box = $('#viewer');
+  if (box) box.hidden = true;
+  const img = $('#viewer-img');
+  if (img) img.src = '';
+}
+
 // jumpToMessage loads until the message is on screen, then marks it. A link
 // that points into a long chat has to land on the message, not on the chat.
 async function jumpToMessage(id) {
@@ -1540,6 +1559,26 @@ function bindLinks() {
 /* ---------- wiring ---------- */
 
 function bindApp() {
+  // Photos open at full size; Escape and a click on the dimmed area close them.
+  const viewer = $('#viewer');
+  if (viewer) {
+    viewer.addEventListener('click', (e) => {
+      if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
+    });
+  }
+  const msgs = $('#messages');
+  if (msgs) {
+    msgs.addEventListener('click', (e) => {
+      const img = e.target.closest('.bubble img');
+      if (!img) return;
+      const row = img.closest('.msg');
+      const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
+      if (m) openViewer(m);
+    });
+  }
   $$('#folders .chip').forEach((chip) => chip.addEventListener('click', () => {
     $$('#folders .chip').forEach((c) => c.classList.remove('active'));
     chip.classList.add('active');

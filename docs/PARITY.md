@@ -49,9 +49,9 @@ Last updated: 14 December 2026, v0.1.0.
 | History paging | done | Scroll to the top loads 50 at a time |
 | Edit a message | part | Incoming edits update the cache; editing from Uno is missing |
 | Delete a message | part | Incoming deletes drop from the cache; deleting from Uno is missing |
-| Reply | part | Reply-to is sent and stored; the quoted bar in the UI is missing |
+| Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | missing | `messages.forwardMessages` |
-| Copy text | missing | Clipboard button on selection |
+| Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | missing | Selection mode |
 | Message formatting (bold, italic, code, links) | missing | Entities are parsed from the server but not rendered |
 | Link previews | part | Detected as a `page` attachment, not rendered |

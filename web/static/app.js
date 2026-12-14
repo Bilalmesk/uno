@@ -321,6 +321,25 @@ function bubbleContent(m) {
   return html;
 }
 
+function quoteHTML(m) {
+  if (!m.reply_to) return '';
+  const target = state.messages.find((x) => x.msg_id === m.reply_to);
+  if (!target) return '<div class="quote"><span class="quote-name">Reply</span><span class="quote-text">message not in view</span></div>';
+  const who = target.out ? 'You' : (peerOf(target.sender_key)?.title || '');
+  const text = target.text || (target.media_kind ? target.media_kind : '');
+  return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(text.slice(0, 120))}</span></div>`;
+}
+
+function startReply(msgID) {
+  const target = state.messages.find((x) => x.msg_id === msgID);
+  if (!target) return;
+  state.replyTo = target.msg_id;
+  const who = target.out ? 'you' : (peerOf(target.sender_key)?.title || 'them');
+  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  $('#reply-bar').hidden = false;
+  $('#composer').focus();
+}
+
 function renderMessages() {
   const box = $('#messages');
   const msgs = state.messages;
@@ -344,7 +363,12 @@ function renderMessages() {
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${quoteHTML(m)}
         ${bubbleContent(m)}
+        <div class="msg-actions">
+          <button data-act="reply" title="Reply">↩</button>
+          ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
+        </div>
       </div>
     </div>`;
     lastSender = m.sender_key;
@@ -639,6 +663,23 @@ function bindApp() {
     e.target.value = '';
   });
   $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#reply-cancel').addEventListener('click', () => {
+    state.replyTo = null;
+    $('#reply-bar').hidden = true;
+  });
+  $('#messages').addEventListener('click', (e) => {
+    const btn = e.target.closest('.msg-actions button');
+    if (!btn) return;
+    const row = btn.closest('.msg');
+    const id = parseInt(row.dataset.id, 10);
+    if (btn.dataset.act === 'reply') startReply(id);
+    if (btn.dataset.act === 'copy') {
+      const m = state.messages.find((x) => x.msg_id === id);
+      if (m && m.text) {
+        navigator.clipboard.writeText(m.text).then(() => toast('Copied'), () => toast('Could not copy', true));
+      }
+    }
+  });
 
   $('#messages').addEventListener('scroll', () => {
     const box = $('#messages');

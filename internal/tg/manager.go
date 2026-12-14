@@ -324,8 +324,10 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 		m.setState(StateNeedCode, "")
 		return nil
 	case *tg.AuthSentCodeSuccess:
-		if u, ok := v.Authorization.User.(*tg.User); ok {
-			m.setSelf(u)
+		if authz, ok := v.Authorization.(*tg.AuthAuthorization); ok {
+			if u, ok := authz.User.(*tg.User); ok {
+				m.setSelf(u)
+			}
 		}
 		m.setState(StateReady, "")
 		return nil

@@ -30,7 +30,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.24"
+	Version = "0.1.25"
 	Commit  = "dev"
 )
 
@@ -326,12 +326,12 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	peer, err := s.mgr.OpenLink(ctx, req.URL)
+	peer, post, err := s.mgr.OpenLink(ctx, req.URL)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkTelegram, "peer": peer})
+	writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post})
 }
 
 // handleLog returns the tail of the core's own log, so a screenshot is not the

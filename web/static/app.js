@@ -1454,7 +1454,9 @@ async function openLink(raw) {
   if (result && result.kind === 'telegram') {
     if (result.peer) {
       await refreshDialogs();
-      openPeer(result.peer);
+      await openPeer(result.peer);
+      // t.me/<channel>/<id> opens that message, not just the chat.
+      if (result.post) await jumpToMessage(result.post);
     } else {
       await refreshDialogs();
       toast('Joined. The chat is in your list.');
@@ -1462,6 +1464,24 @@ async function openLink(raw) {
     return;
   }
   openExternal(url);
+}
+
+// jumpToMessage loads until the message is on screen, then marks it. A link
+// that points into a long chat has to land on the message, not on the chat.
+async function jumpToMessage(id) {
+  for (let i = 0; i < 20; i++) {
+    if (state.messages.some((m) => m.msg_id === id)) break;
+    if (!state.hasMore) break;
+    await loadOlder();
+  }
+  const row = document.querySelector(`.msg[data-id="${id}"]`);
+  if (!row) {
+    toast('That message is further back than this build can scroll. Open the chat and scroll up.');
+    return;
+  }
+  row.scrollIntoView({ block: 'center' });
+  row.classList.add('linked');
+  setTimeout(() => row.classList.remove('linked'), 2400);
 }
 
 function openExternal(url) {

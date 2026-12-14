@@ -480,3 +480,6 @@ body { padding-top: 34px; }
   color: #ffb3b3; font-size: 12px; cursor: pointer;
 }
 .msg.failed .retry:hover { background: rgba(255, 107, 107, .2); }
+
+/* A message opened from a link, held for a moment so the eye finds it. */
+.msg.linked .bubble { box-shadow: 0 0 0 2px var(--accent); }

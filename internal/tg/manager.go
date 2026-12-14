@@ -251,7 +251,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.24",
+			AppVersion:     "0.1.25",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -652,7 +652,44 @@ func humanError(err error) error {
 	case tgerr.Is(err, "AUTH_RESTART"):
 		return errors.New("the login expired, start again with your phone number")
 	}
-	return err
+	// Anything else that Telegram named is still a sentence, with the raw name
+	// kept in the log. A transport error on screen tells the person nothing and
+	// looks like the app broke.
+	if e, ok := tgerr.As(err); ok {
+		log.Printf("uno: telegram refused: %s (%d): %v", e.Type, e.Code, err)
+		return fmt.Errorf("%s (Telegram said %s)", sentenceFor(e.Type), e.Type)
+	}
+	log.Printf("uno: request failed: %v", err)
+	return errors.New("Telegram did not answer that request. The log has the reason.")
+}
+
+// sentenceFor turns the RPC error names people actually hit into words.
+func sentenceFor(kind string) string {
+	switch kind {
+	case "USERNAME_INVALID", "USERNAME_NOT_OCCUPIED":
+		return "that link points at a chat that does not exist"
+	case "INVITE_HASH_EXPIRED":
+		return "that invite has expired, ask for a new one"
+	case "INVITE_HASH_INVALID", "INVITE_HASH_EMPTY":
+		return "that invite link is not valid"
+	case "CHANNEL_PRIVATE":
+		return "that chat is private"
+	case "CHANNEL_INVALID", "PEER_ID_INVALID":
+		return "that chat cannot be opened from here"
+	case "CHAT_ADMIN_REQUIRED":
+		return "you need to be an admin in that chat for this"
+	case "CHAT_WRITE_FORBIDDEN":
+		return "you cannot write in that chat"
+	case "STICKERSET_INVALID":
+		return "that sticker set does not exist"
+	case "CHATLISTS_TOO_MUCH":
+		return "you have too many folders already"
+	case "FOLDER_ID_INVALID", "FILTER_ID_INVALID":
+		return "that folder link is not valid"
+	case "MSG_ID_INVALID":
+		return "that message is not there any more"
+	}
+	return "Telegram would not do that"
 }
 
 // isPasswordNeeded reports whether Telegram answered a sign-in with "you need

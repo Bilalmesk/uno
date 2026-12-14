@@ -494,7 +494,6 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 		return nil, err
 	}
 	msgs, users, chats := unpackMessages(res)
-	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 	for _, msg := range msgs {
 		m.cacheMessage(peerKey, msg)
@@ -917,7 +916,6 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 		return nil
 	}
 	users, chats := entitiesToSlices(e)
-	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 	sm := m.cacheMessage(key, msg)
 	inc := 0

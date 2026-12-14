@@ -135,6 +135,35 @@ jobs:
             Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" }
           if (-not $entry) { Write-Error "no uninstall entry was registered"; exit 1 }
           Write-Host "installed, files present, uninstall entry registered"
+      # The taskbar on Windows 11 takes its icon from the shortcut once one
+      # exists, so the shortcut's icon has to be checked as well as the exe's.
+      - name: The installed shortcut carries a real icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function IconPixels($path) {
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $path))
+            if (-not $icon) { return $null }
+            $bmp = $icon.ToBitmap()
+            $out = @()
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) { $out += $bmp.GetPixel($x, $y).ToArgb() }
+            }
+            return @{ Pixels = $out }
+          }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lnk) { Write-Error "no Uno shortcut was installed"; exit 1 }
+          Write-Host "shortcut: $($lnk.FullName)"
+          $generic = IconPixels "dist\uno.exe"
+          $shortcut = IconPixels $lnk.FullName
+          if (-not $shortcut) { Write-Error "Windows would not give an icon for the shortcut"; exit 1 }
+          $same = $true
+          for ($i = 0; $i -lt $shortcut.Pixels.Count; $i++) {
+            if ($shortcut.Pixels[$i] -ne $generic.Pixels[$i]) { $same = $false; break }
+          }
+          if ($same) { Write-Error "the installed shortcut shows the generic application icon"; exit 1 }
+          Write-Host "the installed shortcut carries a real icon"
+
       - name: Uninstall and check the data policy
         shell: pwsh
         run: |

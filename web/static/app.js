@@ -1679,7 +1679,7 @@ function bindApp() {
     } catch (err) { toast(err.message, true); }
   });
 
-  const savedTheme = localStorage.getItem('uno-theme') || 'midnight';
+  const savedTheme = localStorage.getItem('uno-theme') || 'telegram-dark';
   document.documentElement.dataset.theme = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {

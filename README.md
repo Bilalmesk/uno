@@ -48,6 +48,13 @@ Not built yet: media rendering, avatars, profile editing, creating groups and
 channels, voice notes, notifications, account folders, QR login, auto-update,
 and a themed installer.
 
+## Themes
+
+The default pair are Telegram's own palettes, dark and light, so the app looks
+like the client people already know. Uno's own blue-purple is kept as a third
+theme, and the graphite theme is still there. The theme is picked in Settings
+and remembered.
+
 ## Status
 
 Early. It signs in and shows real chats against the live Telegram API. Treat it

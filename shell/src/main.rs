@@ -32,6 +32,9 @@ const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 enum UserEvent {
     /// A script for the webview to run: a reply or a pushed event.
     Eval(String),
+    /// The core's output ended. The event loop collects the exit code and the
+    /// log tail, because the reader thread cannot reach the child handle.
+    CoreGone,
 }
 
 fn asset(path: &str) -> (&'static str, &'static [u8]) {
@@ -123,6 +126,15 @@ fn save_close_action(action: CloseAction) {
     let _ = std::fs::write(state_dir().join("shell.txt"), action.as_str());
 }
 
+/// The last lines of the core's log, which is the only evidence left when the
+/// core itself is not running to answer questions.
+fn log_tail(limit: usize) -> Vec<String> {
+    let text = std::fs::read_to_string(state_dir().join("uno.log")).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(limit);
+    lines[start..].iter().map(|l| l.to_string()).collect()
+}
+
 fn core_path() -> PathBuf {
     let mut dir = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     dir.pop();
@@ -185,9 +197,7 @@ fn main() {
     let reader_proxy = proxy.clone();
     thread::spawn(move || {
         let Some(stdout) = stdout else {
-            let _ = reader_proxy.send_event(UserEvent::Eval(
-                "window.__unoEvent && window.__unoEvent(\"core_exit\", {reason: \"the core did not start\"});".to_string(),
-            ));
+            let _ = reader_proxy.send_event(UserEvent::CoreGone);
             return;
         };
         let reader = BufReader::new(stdout);
@@ -225,11 +235,8 @@ fn main() {
                 return;
             }
         }
-        // The pipe closed: the core exited. Say so rather than leaving the
-        // window waiting on a process that is gone.
-        let _ = proxy.send_event(UserEvent::Eval(
-            "window.__unoEvent && window.__unoEvent(\"core_exit\", {reason: \"the core stopped\"});".to_string(),
-        ));
+        // The pipe closed: the core exited.
+        let _ = proxy.send_event(UserEvent::CoreGone);
     });
 
     // The same artwork the installer and the Start Menu entry use.
@@ -244,6 +251,7 @@ fn main() {
         .expect("window");
 
     let ipc_stdin = stdin.clone();
+    let shell_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
@@ -257,6 +265,27 @@ fn main() {
         .with_url("uno://localhost/index.html")
         .with_ipc_handler(move |request| {
             let body = request.body().clone();
+            // Anything the shell can answer itself is answered here, so the
+            // interface still works when the core is not running.
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if path.starts_with("/__shell/") {
+                    let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let payload = match path {
+                        "/__shell/log" => serde_json::json!({ "lines": log_tail(120) }),
+                        "/__shell/info" => serde_json::json!({
+                            "core_path": core_path().display().to_string(),
+                            "core_exists": core_path().exists(),
+                            "log_path": state_dir().join("uno.log").display().to_string(),
+                            "lines": log_tail(120),
+                        }),
+                        _ => serde_json::json!({ "error": "unknown shell request" }),
+                    };
+                    let script = format!("window.__unoReply({}, 200, {});", id, payload);
+                    let _ = shell_proxy.send_event(UserEvent::Eval(script));
+                    return;
+                }
+            }
             if let Ok(mut guard) = ipc_stdin.lock() {
                 if let Some(core) = guard.as_mut() {
                     let _ = core.write_all(body.as_bytes());
@@ -327,6 +356,25 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Eval(script)) => {
                 let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UserEvent::CoreGone) => {
+                let code = child
+                    .as_mut()
+                    .and_then(|c| c.try_wait().ok().flatten())
+                    .map(|status| status.code().map(|c| c.to_string()).unwrap_or_else(|| "none".into()))
+                    .unwrap_or_else(|| "still running".into());
+                let info = serde_json::json!({
+                    "reason": format!("the core exited (code {code})"),
+                    "core_path": core_path().display().to_string(),
+                    "core_exists": core_path().exists(),
+                    "exit_code": code,
+                    "log_path": state_dir().join("uno.log").display().to_string(),
+                    "lines": log_tail(120),
+                });
+                let _ = webview.evaluate_script(&format!(
+                    "window.__unoEvent && window.__unoEvent(\"core_exit\", {});",
+                    info
+                ));
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

@@ -1203,8 +1203,16 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
-      const reason = (payload && payload.reason) || 'the core stopped';
-      bootFailed(new Error(`The Uno core stopped running (${reason}). Try again; if it keeps happening, press Copy diagnostics and send it.`));
+      // One sentence, one cause, one action. The shell sends the exit code and
+      // the log tail, because the core is gone and cannot be asked.
+      const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';
+      state.coreExit = payload || {};
+      // Put the last thing the core said on the card, so a screenshot alone
+      // carries the reason.
+      const lines = (payload && payload.lines) || [];
+      const last = lines.length ? String(lines[lines.length - 1]).slice(0, 300) : '';
+      const detail = last ? ` Last line of its log: ${last}` : '';
+      bootFailed(new Error(`Uno's background process stopped${code}.${detail}`));
       break;
     }
     case 'notice':
@@ -1549,18 +1557,38 @@ function bootFailed(err) {
 async function copyDiagnostics(button) {
   const box = $('#boot-diagnostics-text');
   let text = '';
+  // The shell can answer this even when the core is dead, which is exactly when
+  // it is needed.
   try {
-    const info = await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer');
-    text = JSON.stringify(info, null, 2);
-    try {
-      const tail = (await withTimeout(api('/api/log'), 4000, 'no log')).lines || [];
-      text += '\n\n--- log ---\n' + tail.join('\n');
-    } catch (e) { text += '\n\n(log unavailable)'; }
+    const info = await withTimeout(api('/__shell/info'), 4000, 'the shell did not answer');
+    const head = 'core: ' + info.core_path + (info.core_exists ? ' (present)' : ' (MISSING)') + '\nlog: ' + info.log_path;
+    text = head + '\n\n--- log ---\n' + (info.lines || []).join('\n');
+    state.logPath = info.log_path;
   } catch (err) {
-    text = 'The core did not answer: ' + err.message;
+    try {
+      const info = await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer');
+      text = JSON.stringify(info, null, 2);
+    } catch (err2) {
+      text = 'Neither the shell nor the core answered.';
+    }
   }
-  if (box) { box.hidden = false; box.textContent = text; }
-  try { await navigator.clipboard.writeText(text); if (button) button.textContent = 'Copied'; } catch (e) { /* shown above */ }
+  if (box) {
+    box.hidden = false;
+    box.textContent = text;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(box);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) { /* selection is a convenience */ }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    if (button) button.textContent = 'Copied';
+  } catch (e) {
+    if (button) button.textContent = 'Selected below';
+  }
 }
 
 async function boot() {

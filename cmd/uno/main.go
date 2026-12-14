@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
 
 	"uno/internal/config"
 	"uno/internal/ipc"
@@ -55,9 +56,19 @@ func main() {
 		}
 	}
 
-	st, err := store.Open(filepath.Join(dir, "uno.db"))
-	if err != nil {
-		log.Fatalf("uno: cannot open the local store: %v", err)
+	// Another Uno may still hold the database (an older build left running, or
+	// a second launch). Wait for it rather than dying on the lock.
+	var st *store.Store
+	for attempt := 1; attempt <= 6; attempt++ {
+		st, err = store.Open(filepath.Join(dir, "uno.db"))
+		if err == nil {
+			break
+		}
+		log.Printf("uno: local store not ready (attempt %d): %v", attempt, err)
+		time.Sleep(2 * time.Second)
+	}
+	if st == nil {
+		log.Fatalf("uno: cannot open the local store after retrying: %v", err)
 	}
 	defer st.Close()
 

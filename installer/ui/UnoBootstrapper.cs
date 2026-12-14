@@ -10,6 +10,11 @@ namespace UnoSetup
     /// </summary>
     public class UnoBootstrapper : BootstrapperApplication
     {
+        public UnoBootstrapper(IEngine engine)
+            : base(engine)
+        {
+        }
+
         private SetupWindow window;
         private bool headless;
         private bool installed;

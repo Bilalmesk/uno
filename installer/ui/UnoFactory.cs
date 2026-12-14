@@ -13,7 +13,7 @@ namespace UnoSetup
     {
         protected override IBootstrapperApplication Create(IEngine engine, IBootstrapperCommand command)
         {
-            return new UnoBootstrapper();
+            return new UnoBootstrapper(engine);
         }
     }
 }

@@ -333,7 +333,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		return kind, info
 
 	case *tg.MessageMediaWebPage:
-		if wp, ok := v.WebPage.(*tg.WebPage); ok && wp != nil {
+		if wp, ok := v.Webpage.(*tg.WebPage); ok && wp != nil {
 			return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
 		}
 		return "page", MediaInfo{Kind: "page"}
@@ -640,6 +640,23 @@ func mimeFor(info MediaInfo, path string) string {
 	return "application/octet-stream"
 }
 
+// entitiesToSlices flattens the update entity maps into the slices the cache
+// takes. Channels arrive separately from basic chats.
+func entitiesToSlices(e tg.Entities) ([]tg.UserClass, []tg.ChatClass) {
+	users := make([]tg.UserClass, 0, len(e.Users))
+	for _, u := range e.Users {
+		users = append(users, u)
+	}
+	chats := make([]tg.ChatClass, 0, len(e.Chats)+len(e.Channels))
+	for _, c := range e.Chats {
+		chats = append(chats, c)
+	}
+	for _, c := range e.Channels {
+		chats = append(chats, c)
+	}
+	return users, chats
+}
+
 func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage) error {
 	msg, ok := u.Message.(*tg.Message)
 	if !ok {
@@ -649,7 +666,8 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 	if !ok {
 		return nil
 	}
-	m.absorbEntities(e.Users.ToSlice(), e.Chats.ToSlice())
+	users, chats := entitiesToSlices(e)
+	m.absorbEntities(users, chats)
 	sm := m.cacheMessage(key, msg)
 	inc := 0
 	if !msg.Out {

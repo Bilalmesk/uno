@@ -77,6 +77,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
         if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404, "read_inbox": 404})
+        if p == '/api/stats': return self._json(STATS)
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)

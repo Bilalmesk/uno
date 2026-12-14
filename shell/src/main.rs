@@ -28,7 +28,6 @@ const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 
-#[derive(Debug)]
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
     Minimize,

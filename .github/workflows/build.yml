@@ -129,12 +129,40 @@ jobs:
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type @"
           using System;
+          using System.Text;
           using System.Runtime.InteropServices;
           public class Win {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
             [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+
+            // The bundle hands its window to a second process, so the handle
+            // that Start-Process returns owns nothing. The window is found by
+            // title instead: the setup window is the only visible window whose
+            // title carries the product name.
+            public static IntPtr Find(string part) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows(delegate(IntPtr h, IntPtr l) {
+                if (!IsWindowVisible(h)) return true;
+                var sb = new StringBuilder(512);
+                if (GetWindowText(h, sb, 512) <= 0) return true;
+                if (sb.ToString().IndexOf(part, StringComparison.OrdinalIgnoreCase) < 0) return true;
+                found = h;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
+
+            public static string Title(IntPtr h) {
+              var sb = new StringBuilder(512);
+              GetWindowText(h, sb, 512);
+              return sb.ToString();
+            }
           }
           "@
 
@@ -150,16 +178,17 @@ jobs:
 
           # A blank or clipped banner shows up as a window that is almost one
           # colour, so the window itself is measured rather than trusted.
-          function WindowStats($hwnd) {
+          function WindowStats($hwnd, $name) {
             $r = New-Object -TypeName "Win+RECT"
             [void][Win]::GetWindowRect($hwnd, [ref]$r)
             $w = $r.R - $r.L; $h = $r.B - $r.T
             Write-Host "window rect: $($r.L),$($r.T) ${w}x${h}"
+            if ($w -lt 100 -or $h -lt 60) { return @{ Width = $w; Height = $h; Colours = 0 } }
             $bmp = New-Object System.Drawing.Bitmap $w, $h
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             $g.CopyFromScreen((New-Object System.Drawing.Point $r.L, $r.T), [System.Drawing.Point]::Empty, (New-Object System.Drawing.Size $w, $h))
             $g.Dispose()
-            $bmp.Save("$PWD\shots\setup-window.png")
+            $bmp.Save("$PWD\shots\$name-window.png")
             $seen = @{}
             for ($y = 0; $y -lt $h; $y += 3) {
               for ($x = 0; $x -lt $w; $x += 3) { $seen[$bmp.GetPixel($x, $y).ToArgb()] = $true }
@@ -170,19 +199,23 @@ jobs:
             return @{ Width = $w; Height = $h; Colours = $colours }
           }
 
-          function Buttons($hwnd) {
+          function Elements($hwnd, $type) {
             $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
             $cond = New-Object System.Windows.Automation.PropertyCondition(
-              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-              [System.Windows.Automation.ControlType]::Button)
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
             return $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
           }
 
+          function Names($hwnd) {
+            $out = @()
+            foreach ($b in (Elements $hwnd ([System.Windows.Automation.ControlType]::Button))) { $out += "'" + $b.Current.Name + "'" }
+            return ($out -join ", ")
+          }
+
           function Press($hwnd, $pattern) {
-            foreach ($b in (Buttons $hwnd)) {
-              $n = $b.Current.Name
-              if ($n -match $pattern) {
-                Write-Host "pressing '$n'"
+            foreach ($b in (Elements $hwnd ([System.Windows.Automation.ControlType]::Button))) {
+              if ($b.Current.Name -match $pattern) {
+                Write-Host "pressing '$($b.Current.Name)'"
                 $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
                 return $true
               }
@@ -190,29 +223,29 @@ jobs:
             return $false
           }
 
-          function Names($hwnd) {
-            $out = @()
-            foreach ($b in (Buttons $hwnd)) { $out += "'" + $b.Current.Name + "'" }
-            return ($out -join ", ")
-          }
-
           $exe = Resolve-Path "dist\Uno-Setup-0.1.41.exe"
           $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
-          for ($i = 0; $i -lt 60; $i++) {
+          for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Seconds 1
+            $hwnd = [Win]::Find("Uno")
+            if ($hwnd -ne [IntPtr]::Zero) { break }
+            if ($i % 20 -eq 19) { Shot "wait-$i" }
             $proc.Refresh()
-            if ($proc.HasExited) { Write-Error "the setup exe exited ($($proc.ExitCode)) before showing a window"; exit 1 }
-            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $proc.MainWindowHandle; break }
+            if ($proc.HasExited -and $i -gt 20) { Write-Host "the launcher process exited with $($proc.ExitCode)" }
           }
-          if ($hwnd -eq [IntPtr]::Zero) { Write-Error "the setup exe never showed a window"; exit 1 }
-          Write-Host "setup window title: '$($proc.MainWindowTitle)'"
+          if ($hwnd -eq [IntPtr]::Zero) {
+            Shot "no-window"
+            Write-Error "the setup exe never showed a window"
+            exit 1
+          }
+          Write-Host "setup window: '$([Win]::Title($hwnd))'"
 
           [void][Win]::ShowWindow($hwnd, 5)
           [void][Win]::SetForegroundWindow($hwnd)
           Start-Sleep -Seconds 2
           Shot "setup-1"
-          $stats = WindowStats $hwnd
+          $stats = WindowStats $hwnd "setup-1"
           Write-Host "buttons on the first screen: $(Names $hwnd)"
           if ($stats.Colours -lt 12) { Write-Error "the setup window is blank ($($stats.Colours) colours)"; exit 1 }
 
@@ -221,11 +254,7 @@ jobs:
           $screen = 2
           for ($step = 0; $step -lt 6; $step++) {
             Start-Sleep -Seconds 1
-            $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-            $ccond = New-Object System.Windows.Automation.PropertyCondition(
-              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-              [System.Windows.Automation.ControlType]::CheckBox)
-            foreach ($c in $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $ccond)) {
+            foreach ($c in (Elements $hwnd ([System.Windows.Automation.ControlType]::CheckBox))) {
               $toggle = $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
               if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
                 Write-Host "ticking '$($c.Current.Name)'"
@@ -241,27 +270,29 @@ jobs:
               [void][Win]::SetForegroundWindow($hwnd)
               try { [System.Windows.Forms.SendKeys]::SendWait("{ENTER}") } catch { Write-Host "keyboard fallback failed: $_" }
             }
-            Start-Sleep -Seconds 2
+            Start-Sleep -Seconds 3
             Shot "setup-$screen"
+            WindowStats $hwnd "setup-$screen" | Out-Null
             $screen++
             $proc.Refresh()
-            if ($proc.HasExited) { Write-Host "setup exited with $($proc.ExitCode)"; break }
-          }
-
-          $proc.Refresh()
-          if (-not $proc.HasExited) {
-            Write-Host "setup window still open; closing it so the run can finish"
-            try { Press $hwnd "^Close" | Out-Null } catch {}
-            Start-Sleep -Seconds 5
-            $proc.Refresh()
-            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
-          } else {
-            Write-Host "setup exit code: $($proc.ExitCode)"
+            if ($proc.HasExited) { Write-Host "launcher exited with $($proc.ExitCode)"; break }
           }
 
           $dir = Join-Path $env:LOCALAPPDATA "Uno"
-          if (-not (Test-Path (Join-Path $dir "uno-shell.exe"))) {
-            Write-Error "the wizard finished but the app is not installed"
+          $installed = Test-Path (Join-Path $dir "uno-shell.exe")
+          if (-not $installed) {
+            # The wizard may still be open on its last screen; close it and
+            # give the install a moment before judging.
+            $hwnd = [Win]::Find("Uno")
+            if ($hwnd -ne [IntPtr]::Zero) { try { Press $hwnd "^Close" | Out-Null } catch {} }
+            Start-Sleep -Seconds 5
+            $installed = Test-Path (Join-Path $dir "uno-shell.exe")
+          }
+          foreach ($p in (Get-Process -Name "Uno-Setup*" -ErrorAction SilentlyContinue)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          }
+          if (-not $installed) {
+            Write-Error "the wizard never finished installing the app"
             exit 1
           }
           Write-Host "the wizard installed the app"

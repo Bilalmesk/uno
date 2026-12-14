@@ -321,7 +321,9 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
     if let Some(icon) = icon_at(small) {
         window.set_window_icon(Some(icon));
     }
-    let _ = big;
+    if let Some(icon) = icon_at(big) {
+        window.set_taskbar_icon(Some(icon));
+    }
 }
 
 fn main() {
@@ -484,6 +486,11 @@ fn main() {
         ).ok());
     }
     let window = builder.build(&event_loop).expect("window");
+    // Set again through the window rather than the builder: the builder path
+    // left the taskbar slot empty and the button fell back to the generic
+    // glyph. The methods write straight to the window's two icon slots.
+    #[cfg(windows)]
+    set_window_icons(&window, 1.0);
 
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();

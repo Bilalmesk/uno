@@ -670,10 +670,14 @@ func humanError(err error) error {
 	// looks like the app broke.
 	if e, ok := tgerr.As(err); ok {
 		log.Printf("uno: telegram refused: %s (%d): %v", e.Type, e.Code, err)
-		return fmt.Errorf("%s (Telegram said %s)", sentenceFor(e.Type), e.Type)
+		// The person gets the sentence. Telegram's name for the refusal is in
+		// the log, where it is useful, and not on the screen, where it is not.
+		return errors.New(sentenceFor(e.Type))
 	}
+	// A failure that Telegram did not name is passed through as it is: it is
+	// a network or transport problem and the message is already the truth.
 	log.Printf("uno: request failed: %v", err)
-	return errors.New("Telegram did not answer that request. The log has the reason.")
+	return err
 }
 
 // sentenceFor turns the RPC error names people actually hit into words.
@@ -701,6 +705,12 @@ func sentenceFor(kind string) string {
 		return "that folder link is not valid"
 	case "MSG_ID_INVALID":
 		return "that message is not there any more"
+	case "PHONE_PASSWORD_PROTECTED":
+		return "this account has a two-step password, enter it to continue"
+	case "USER_DEACTIVATED_BAN", "USER_DEACTIVATED":
+		return "this account has been deactivated"
+	case "SESSION_EXPIRED", "SESSION_REVOKED":
+		return "this session is no longer valid, sign in again"
 	}
 	return "Telegram would not do that"
 }

@@ -40,22 +40,30 @@ const LinkUnsupported = "unsupported"
 func ParseLinkEx(raw string) Link {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil {
 		return Link{Kind: LinkExternal}
 	}
-	// The host is not enough: ftp://t.me/x and javascript://t.me/x have the
-	// same host and are not Telegram links. Only these schemes are ours.
-	switch strings.ToLower(u.Scheme) {
-	case "tg":
-		// The app's own scheme carries the same things in query parameters.
+	if strings.EqualFold(u.Scheme, "tg") {
 		q := u.Query()
 		switch strings.ToLower(u.Host) {
 		case "resolve":
 			return Link{Kind: LinkTelegram, Username: strings.TrimPrefix(q.Get("domain"), "@")}
 		case "joinchat":
+			if q.Get("invite") == "" {
+				return Link{Kind: LinkUnsupported, What: "that is an invite link with no invite in it"}
+			}
 			return Link{Kind: LinkTelegram, Invite: q.Get("invite")}
 		}
+		// tg:// with nothing after it is still a Telegram link, just not one
+		// that points anywhere.
 		return Link{Kind: LinkUnsupported, What: "that is a Telegram link this build does not handle yet"}
+	}
+	if u.Host == "" {
+		return Link{Kind: LinkExternal}
+	}
+	// The host is not enough: ftp://t.me/x and javascript://t.me/x have the
+	// same host and are not Telegram links. Only these schemes are ours.
+	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
 	default:
 		return Link{Kind: LinkExternal}
@@ -83,6 +91,9 @@ func ParseLinkEx(raw string) Link {
 		return Link{Kind: LinkTelegram, Username: parts[1]}
 	case parts[0] == "joinchat" && len(parts) > 1:
 		return Link{Kind: LinkTelegram, Invite: parts[1]}
+	case parts[0] == "joinchat":
+		// /joinchat with nothing after it is not a username called joinchat.
+		return Link{Kind: LinkUnsupported, What: "that is an invite link with no invite in it"}
 	case strings.HasPrefix(parts[0], "+"):
 		return Link{Kind: LinkTelegram, Invite: strings.TrimPrefix(parts[0], "+")}
 	case parts[0] == "c" && len(parts) > 2:

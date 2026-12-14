@@ -379,10 +379,10 @@ jobs:
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
           Start-Sleep -Seconds 1
-          [void][M]::SetCursorPos(150, 140)
+          [void][M]::SetCursorPos(150, 222)
           [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
           [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
-          $want = @("asked-avatar.txt", "asked-photo.txt")
+          $want = @("asked-avatar.txt", "asked-messages.txt", "asked-photo.txt")
           for ($i = 0; $i -lt 45; $i++) {
             Start-Sleep -Seconds 1
             if (($want | Where-Object { -not (Test-Path (Join-Path $dir $_)) }).Count -eq 0) { break }

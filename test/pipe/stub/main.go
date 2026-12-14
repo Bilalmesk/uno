@@ -51,6 +51,7 @@ func main() {
 		case "/api/dialogs":
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":
+			mark(dir, "messages")
 			send(r.ID, map[string]any{"messages": messages(now), "peers": peers(), "read_outbox": 0, "read_inbox": 0})
 		case "/api/avatar-b64":
 			mark(dir, "avatar")

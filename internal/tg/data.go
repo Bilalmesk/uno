@@ -381,12 +381,22 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	if media == nil {
 		return "", MediaInfo{}
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("uno: media classification recovered: %v", r)
+		}
+	}()
 	switch v := media.(type) {
 	case nil:
 		return "", MediaInfo{}
 	case *tg.MessageMediaPhoto:
+		// A photo that is missing, or present as a typed nil, is a real shape
+		// in Telegram's replies and used to take the core down.
+		if v == nil || v.Photo == nil {
+			return "", MediaInfo{}
+		}
 		ph, ok := v.Photo.AsNotEmpty()
-		if !ok {
+		if !ok || ph == nil {
 			return "", MediaInfo{}
 		}
 		info := MediaInfo{
@@ -414,8 +424,11 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		return "photo", info
 
 	case *tg.MessageMediaDocument:
+		if v == nil || v.Document == nil {
+			return "", MediaInfo{}
+		}
 		doc, ok := v.Document.AsNotEmpty()
-		if !ok {
+		if !ok || doc == nil {
 			return "", MediaInfo{}
 		}
 		info := MediaInfo{
@@ -495,10 +508,14 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		return kind, info
 
 	case *tg.MessageMediaWebPage:
+		if v == nil {
+			return "", MediaInfo{}
+		}
 		if wp, ok := v.Webpage.(*tg.WebPage); ok && wp != nil {
 			return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
 		}
-		return "page", MediaInfo{Kind: "page"}
+		// A webpage that is not there is not a preview of anything.
+		return "", MediaInfo{}
 	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
 		return "geo", MediaInfo{Kind: "geo"}
 	case *tg.MessageMediaContact:

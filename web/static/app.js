@@ -1492,7 +1492,9 @@ function openViewer(m) {
   if (!box || !img) return;
   img.src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
   img.alt = m.text || 'photo';
-  $('#viewer-name').textContent = m.text || timeOf(m.ts);
+  // A caption if there is one; nothing otherwise. A clock in the corner of a
+  // photo viewer is noise, not information.
+  $('#viewer-name').textContent = m.text || '';
   box.hidden = false;
 }
 

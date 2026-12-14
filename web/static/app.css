@@ -289,6 +289,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .meta { color: var(--bubble-out-meta, rgba(255, 255, 255, .75)); }
 .bubble.media { padding: 5px; }
 .bubble.media img { max-width: 100%; border-radius: 11px; display: block; }
+/* A photo in the list is a thumbnail, whatever size the file is: the viewer is
+   where it opens at full size. */
+.bubble img { max-width: 320px; max-height: 320px; width: auto; height: auto; object-fit: cover; }
 .bubble .file { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 190px; }
 .bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, .1); display: grid; place-items: center; flex: none; }
 .bubble .file-name { font-size: 13px; font-weight: 600; }
@@ -571,10 +574,15 @@ body { padding-top: 34px; }
 .pane .secondary { width: 100%; min-height: 44px; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .pane .secondary:hover { border-color: var(--accent); color: var(--accent); }
 
-/* The photo viewer: the picture at full size over a dimmed chat. */
-.viewer { position: fixed; inset: 34px 0 0 0; background: rgba(0, 0, 0, .82); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 28px 28px 56px; }
-.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
-.viewer-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; color: #fff; font-size: 13px; background: linear-gradient(to top, rgba(0,0,0,.55), transparent); }
-.viewer-bar button { background: rgba(255,255,255,.14); border: 0; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 13px; cursor: pointer; }
-.viewer-bar button:hover { background: rgba(255,255,255,.24); }
+/* The photo viewer: the picture at full size, the chat behind it all but gone.
+   One control, at the top right, the way every photo viewer does it. */
+.viewer { position: fixed; inset: 34px 0 0 0; background: rgba(0, 0, 0, .94); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 40px; }
+.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.viewer #viewer-close {
+  position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%;
+  background: rgba(255, 255, 255, .12); border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer;
+  display: grid; place-items: center;
+}
+.viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
+.viewer #viewer-name { position: absolute; left: 20px; bottom: 18px; right: 72px; color: rgba(255, 255, 255, .85); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble img { cursor: zoom-in; }

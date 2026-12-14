@@ -14,12 +14,12 @@
       <bal:WixManagedBootstrapperApplicationHost />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe" bal:BAFactoryAssembly="yes" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.BootstrapperApplicationApi.dll" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.Mba.Core.dll" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe.config" Name="WixToolset.Mba.Host.config" />
     </BootstrapperApplication>
 
     <Chain>
-      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.42-x64.msi" Vital="yes" Compressed="yes" />
+      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.42-x64.msi" Vital="yes" Compressed="yes" bal:PrereqPackage="yes" />
     </Chain>
   </Bundle>
 </Wix>

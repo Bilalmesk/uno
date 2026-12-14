@@ -1,5 +1,5 @@
 using System;
-using WixToolset.BootstrapperApplicationApi;
+using WixToolset.Mba.Core;
 
 namespace UnoSetup
 {

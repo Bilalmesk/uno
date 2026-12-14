@@ -1,4 +1,4 @@
-using WixToolset.BootstrapperApplicationApi;
+using WixToolset.Mba.Core;
 
 [assembly: BootstrapperApplicationFactory(typeof(UnoSetup.UnoFactory))]
 

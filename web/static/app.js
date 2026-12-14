@@ -438,8 +438,8 @@ function bindLogin() {
 
 function matchesFolder(d) {
   if (state.folder === 'unread') return d.dialog.unread > 0;
-  if (state.folder === 'groups') return d.peer.kind === 'chat' || (d.peer.kind === 'channel' && !d.peer.username && false);
-  if (state.folder === 'channels') return d.peer.kind === 'channel';
+  if (state.folder === 'groups') return d.peer.kind === 'chat' || !!d.peer.group;
+  if (state.folder === 'channels') return d.peer.kind === 'channel' && !d.peer.group;
   return true;
 }
 

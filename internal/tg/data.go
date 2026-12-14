@@ -102,6 +102,7 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Title:      c.Title,
 		Username:   c.Username,
 		Verified:   c.Verified,
+		Group:      c.Megagroup,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -616,7 +617,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	return store.Message{}, fmt.Errorf("sent, but the server did not echo the message back")
+	return store.Message{}, fmt.Errorf("Telegram accepted the message but did not send it back. Open the chat again to see it.")
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
@@ -672,7 +673,7 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	return store.Message{}, fmt.Errorf("uploaded, but the server did not echo the message back")
+	return store.Message{}, fmt.Errorf("The upload finished but Telegram did not send the message back. Try again.")
 }
 
 // ForwardMessages copies messages from one chat to another.
@@ -741,7 +742,7 @@ func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text 
 	if msg := messageFromUpdates(res); msg != nil {
 		return m.cacheMessage(peerKey, msg), nil
 	}
-	return store.Message{}, fmt.Errorf("edited, but the server did not echo the message back")
+	return store.Message{}, fmt.Errorf("Telegram took the edit but did not send it back. Reopen the chat to see it.")
 }
 
 // DeleteMessages removes messages for both sides and drops them from the cache.

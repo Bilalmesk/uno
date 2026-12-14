@@ -34,6 +34,9 @@ type Peer struct {
 	Bot        bool   `json:"bot"`
 	Self       bool   `json:"self"`
 	Verified   bool   `json:"verified"`
+	// Group marks a megagroup, which Telegram models as a channel but the
+	// interface must list with groups, not with broadcast channels.
+	Group      bool   `json:"group"`
 	Status     string `json:"status"`
 	StatusAt   int64  `json:"status_at"`
 	UpdatedAt  int64  `json:"updated_at"`
@@ -144,6 +147,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate store: %w", err)
 	}
+	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "peers", "status", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
@@ -180,8 +187,8 @@ func (s *Store) UpsertPeer(p Peer) error {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	_, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -192,29 +199,30 @@ ON CONFLICT(key) DO UPDATE SET
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,
+  is_group    = excluded.is_group,
   updated_at  = excluded.updated_at`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt)
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group))
 	return err
 }
 
 // GetPeer looks up one peer by key.
 func (s *Store) GetPeer(key string) (Peer, error) {
 	var p Peer
-	var bot, self, verified int
-	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at
+	var bot, self, verified, group int
+	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group
 FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt)
+		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group)
 	if err != nil {
 		return Peer{}, err
 	}
-	p.Bot, p.Self, p.Verified = bot == 1, self == 1, verified == 1
+	p.Bot, p.Self, p.Verified, p.Group = bot == 1, self == 1, verified == 1, group == 1
 	return p, nil
 }
 
 // Peers returns every cached peer.
 func (s *Store) Peers() ([]Peer, error) {
-	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at FROM peers`)
+	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group FROM peers`)
 	if err != nil {
 		return nil, err
 	}
@@ -222,12 +230,12 @@ func (s *Store) Peers() ([]Peer, error) {
 	var out []Peer
 	for rows.Next() {
 		var p Peer
-		var bot, self, verified int
+		var bot, self, verified, group int
 		if err := rows.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt); err != nil {
+			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group); err != nil {
 			return nil, err
 		}
-		p.Bot, p.Self, p.Verified = bot == 1, self == 1, verified == 1
+		p.Bot, p.Self, p.Verified, p.Group = bot == 1, self == 1, verified == 1, group == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()

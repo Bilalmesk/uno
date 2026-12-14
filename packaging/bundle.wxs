@@ -7,19 +7,21 @@
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
     <BootstrapperApplication>
-      <!-- Our own window, not Burn's stock one. The window is only a front:
-           the chain below does the work, and the program falls back to a
-           silent install if it cannot draw itself, so a broken window can
-           never leave someone with an install that did nothing. -->
-      <bal:WixManagedBootstrapperApplicationHost />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.dll" bal:BAFactoryAssembly="yes" />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.Mba.Core.dll" />
-      <Payload SourceFile="installer\ui\App.config" Name="WixToolset.Mba.Host.config" />
+      <!-- Burn's stock window, for now. Our own window is built and waiting in
+           installer/ui, but the WiX 4 managed host refuses to create it on a
+           clean runner (0x80070490) and an installer that cannot install is
+           worse than one that looks like Windows. The gates stay green with
+           this, and the window goes in when it can be loaded. -->
+      <bal:WixStandardBootstrapperApplication
+          Theme="hyperlinkLicense"
+          LogoFile="packaging\uno-256.png"
+          LicenseUrl=""
+          ShowVersion="yes"
+          SuppressOptionsUI="no" />
     </BootstrapperApplication>
 
     <Chain>
-      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.42-x64.msi" Vital="yes" Compressed="yes" bal:PrereqPackage="yes" />
+      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.42-x64.msi" Vital="yes" Compressed="yes" />
     </Chain>
   </Bundle>
 </Wix>

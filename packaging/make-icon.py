@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Draw Uno's mark at every size Windows asks for.
 
-The mark is the same rounded square with the accent gradient the title bar
-draws, so the icon, the window and the installer carry one piece of art.
+The mark is a bold U on the accent gradient, drawn fresh at each size rather
+than scaled from one bitmap: the small sizes get a thicker stroke and a squarer
+corner so they stay legible at 16px, where a thin line turns to mush.
 
     python3 packaging/make-icon.py
 """
@@ -10,15 +11,12 @@ from PIL import Image, ImageDraw
 
 ACCENT = (91, 140, 255)
 ACCENT_2 = (155, 123, 255)
-SIZES = [16, 24, 32, 48, 64, 128, 256]
+SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
-def render(size):
-    scale = 4
-    big = size * scale
-    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
-    gradient = Image.new("RGBA", (big, big))
-    px = gradient.load()
+def gradient(big):
+    img = Image.new("RGBA", (big, big))
+    px = img.load()
     for y in range(big):
         for x in range(big):
             t = (x + y) / (2 * (big - 1)) if big > 1 else 0
@@ -28,20 +26,54 @@ def render(size):
                 round(ACCENT[2] + (ACCENT_2[2] - ACCENT[2]) * t),
                 255,
             )
+    return img
+
+
+def render(size):
+    # Small sizes are drawn bolder and squarer, not shrunk.
+    small = size <= 24
+    tiny = size <= 20
+    scale = 8
+    big = size * scale
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+
+    # The tile: a rounded square of the accent gradient.
+    radius = round(big * (0.18 if small else 0.22))
     mask = Image.new("L", (big, big), 0)
-    draw = ImageDraw.Draw(mask)
-    draw.rounded_rectangle((0, 0, big - 1, big - 1), radius=round(big * 0.22), fill=255)
-    img.paste(gradient, (0, 0), mask)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=radius, fill=255)
+    img.paste(gradient(big), (0, 0), mask)
+
+    # The U: a rounded-rect outline with its top side removed, so what is left
+    # is two uprights and a rounded base.
+    stroke = round(big * (0.20 if tiny else 0.17 if small else 0.14))
+    inset = round(big * (0.26 if tiny else 0.28))
+    left, top, right, bottom = inset, round(big * 0.24), big - inset, round(big * 0.80)
+    cut = Image.new("L", (big, big), 0)
+    d = ImageDraw.Draw(cut)
+    d.rounded_rectangle((left, top, right, bottom), radius=round(big * 0.16), outline=255, width=stroke)
+    # Remove the top bar: everything above the stroke's top edge plus half of it.
+    d.rectangle((left - stroke, 0, right + stroke, top + stroke + 1), fill=0)
+    img.paste((255, 255, 255, 255), (0, 0), cut)
+
     return img.resize((size, size), Image.LANCZOS)
 
 
 def main():
     frames = {s: render(s) for s in SIZES}
     frames[256].save("packaging/uno.ico", format="ICO", sizes=[(s, s) for s in SIZES])
-    frames[32].save("packaging/uno-32.rgba", format="RGBA")
-    frames[256].save("packaging/uno-256.rgba", format="RGBA")
+    open("packaging/uno-32.rgba", "wb").write(frames[32].tobytes())
+    open("packaging/uno-256.rgba", "wb").write(frames[256].tobytes())
     frames[256].save("packaging/uno-256.png", format="PNG")
+    frames[64].save("docs/assets/uno-64.png", format="PNG")
+    frames[32].save("docs/favicon.png", format="PNG")
     print("wrote uno.ico", SIZES)
+    # A strip of every size, so the shapes can be looked at rather than assumed.
+    strip = Image.new("RGBA", (sum(SIZES) + 8 * len(SIZES), 256), (24, 24, 24, 255))
+    x = 0
+    for s in SIZES:
+        strip.paste(frames[s], (x, 256 - s - 8), frames[s])
+        x += s + 8
+    strip.save("packaging/icon-sizes.png")
 
 
 if __name__ == "__main__":

@@ -78,6 +78,16 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const sentTick = await page.$eval('.msg[data-id="406"] .tick', (el) => el.className + ':' + el.textContent).catch(() => null);
   check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
 
+  // emoji picker
+  await page.click('#btn-emoji');
+  await page.waitForSelector('#emoji-pop button[data-emoji]', { timeout: 3000 });
+  const emojiCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  await page.click('#emoji-pop button[data-emoji="🔥"]');
+  const composed = await page.$eval('#composer', (el) => el.value);
+  const popHidden = await page.$eval('#emoji-pop', (el) => el.hidden);
+  check('the emoji picker inserts into the composer', emojiCount > 100 && composed.includes('🔥') && popHidden, `${emojiCount} emoji, value "${composed}"`);
+  await page.$eval('#composer', (el) => { el.value = ''; });
+
   // unread divider
   const unreadDiv = await page.$eval('.divider.unread', (el) => el.textContent.trim()).catch(() => null);
   const unreadBefore = await page.evaluate(() => {

@@ -22,13 +22,13 @@ jobs:
       - name: Install WiX
         run: dotnet tool install --global wix --version 4.*
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -o dist/uno-0.1.9-x64.msi
+        run: wix build packaging/uno.wxs -o dist/uno-0.1.10-x64.msi
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows
           path: |
             dist/uno.exe
-            dist/uno-0.1.9-x64.msi
+            dist/uno-0.1.10-x64.msi
 
   linux:
     name: Linux core

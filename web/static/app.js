@@ -333,6 +333,36 @@ function restoreDraft() {
   } catch (e) { /* ignore */ }
 }
 
+// A local emoji set: no API call, no picker state to sync, works offline.
+const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤗 🤭 🤔 🤐 😐 😑 😶 ' +
+  '😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 ' +
+  '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
+  '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
+  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀 ').split(' ');
+
+function renderEmoji() {
+  const pop = $('#emoji-pop');
+  if (pop.dataset.ready) return;
+  pop.innerHTML = EMOJI.map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join('');
+  pop.dataset.ready = '1';
+  pop.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-emoji]');
+    if (!b) return;
+    insertAtCursor($('#composer'), b.dataset.emoji);
+    saveDraft();
+    pop.hidden = true;
+  });
+}
+
+function insertAtCursor(box, text) {
+  const start = box.selectionStart ?? box.value.length;
+  const end = box.selectionEnd ?? box.value.length;
+  box.value = box.value.slice(0, start) + text + box.value.slice(end);
+  const pos = start + text.length;
+  box.setSelectionRange(pos, pos);
+  box.focus();
+}
+
 function peerOf(key) {
   return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
 }
@@ -946,6 +976,16 @@ function bindApp() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
   $('#btn-send').addEventListener('click', sendMessage);
+  $('#btn-emoji').addEventListener('click', (e) => {
+    e.stopPropagation();
+    renderEmoji();
+    const pop = $('#emoji-pop');
+    pop.hidden = !pop.hidden;
+  });
+  document.addEventListener('click', (e) => {
+    const pop = $('#emoji-pop');
+    if (!pop.hidden && !pop.contains(e.target) && e.target.id !== 'btn-emoji') pop.hidden = true;
+  });
   $('#btn-attach').addEventListener('click', () => $('#file').click());
   $('#file').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
@@ -1038,6 +1078,7 @@ function bindApp() {
       $('#palette-input').select();
     }
     if (e.key === 'Escape') {
+      $('#emoji-pop').hidden = true;
       if (state.editing) cancelEdit();
       closeOverlays();
     }

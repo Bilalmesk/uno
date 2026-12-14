@@ -491,6 +491,16 @@ fn main() {
         ).ok());
     }
     let window = builder.build(&event_loop).expect("window");
+    // The window ends up with a caption icon and no taskbar icon, and Windows
+    // draws the generic button when the large slot is empty. Both slots are
+    // filled on the window itself, after it exists.
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        if let Some(icon) = icon_at(32) {
+            window.set_taskbar_icon(Some(icon));
+        }
+    }
     // Set again through the window rather than the builder: the builder path
     // left the taskbar slot empty and the button fell back to the generic
     // glyph. The methods write straight to the window's two icon slots.

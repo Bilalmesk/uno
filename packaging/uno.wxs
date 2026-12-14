@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- WiX v4 source for the Uno installer. Built by CI on a Windows runner:
-     dotnet tool install --global wix
-     wix build packaging/uno.wxs -o dist/uno-0.1.0-x64.msi
-     This file has not been built or run yet. -->
+<!-- WiX v4 source for the Uno installer. CI builds it on a Windows runner
+     with the wix dotnet tool; see .github/workflows/build.yml. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Uno" Manufacturer="Bilal" Version="0.1.0" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />

@@ -544,3 +544,16 @@ body { padding-top: 34px; }
 
 /* A message opened from a link, held for a moment so the eye finds it. */
 .msg.linked .bubble { box-shadow: 0 0 0 2px var(--accent); }
+
+/* Peer colours. Telegram picks one of seven gradients from the peer's id; the
+   initials avatar uses the same seven, so a person keeps the same colour as in
+   the app they came from. */
+:root {
+  --peer-0: linear-gradient(135deg, #ff885e, #ff516a);
+  --peer-1: linear-gradient(135deg, #ffcd6a, #ffa85c);
+  --peer-2: linear-gradient(135deg, #82b1ff, #665fff);
+  --peer-3: linear-gradient(135deg, #a0de7e, #54cb68);
+  --peer-4: linear-gradient(135deg, #53edd6, #28c9b7);
+  --peer-5: linear-gradient(135deg, #72d5fd, #2a9ef1);
+  --peer-6: linear-gradient(135deg, #e0a2f3, #d669ed);
+}

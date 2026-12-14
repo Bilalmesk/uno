@@ -30,7 +30,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.32"
+	Version = "0.1.33"
 	Commit  = "dev"
 )
 
@@ -751,7 +751,8 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	path, err := s.mgr.AvatarFile(ctx, peer)
+	big := r.URL.Query().Get("big") == "1"
+	path, err := s.mgr.AvatarFile(ctx, peer, big)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return

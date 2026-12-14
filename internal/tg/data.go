@@ -967,7 +967,7 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 }
 
 // AvatarFile makes sure a peer's profile photo is on disk.
-func (m *Manager) AvatarFile(ctx context.Context, peerKey string) (string, error) {
+func (m *Manager) AvatarFile(ctx context.Context, peerKey string, big bool) (string, error) {
 	p, err := m.st.GetPeer(peerKey)
 	if err != nil || p.PhotoID == 0 {
 		return "", fmt.Errorf("no profile photo")
@@ -980,13 +980,22 @@ func (m *Manager) AvatarFile(ctx context.Context, peerKey string) (string, error
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, strings.ReplaceAll(peerKey, ":", "-")+".jpg")
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+	// The key is the photo, not the person: a changed photo is a different
+	// file, so a new avatar can never be served from an old cache entry, and
+	// two peers who share a photo share the file. The size is in the key so the
+	// small list avatar and the big profile one do not collide.
+	size := "small"
+	if big {
+		size = "big"
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%d_%d_%s.jpg", p.PhotoDC, p.PhotoID, size))
+	if st, serr := os.Stat(path); serr == nil && st.Size() > 0 {
 		return path, nil
 	}
-	loc := &tg.InputPeerPhotoFileLocation{Peer: ip, PhotoID: p.PhotoID}
-	if _, err := m.client.Download(loc).ToPath(ctx, path); err != nil {
-		return "", err
+	// No file_reference here, so this location never goes stale.
+	loc := &tg.InputPeerPhotoFileLocation{Peer: ip, PhotoID: p.PhotoID, Big: big}
+	if _, derr := m.client.Download(loc).ToPath(ctx, path); derr != nil {
+		return "", derr
 	}
 	return path, nil
 }

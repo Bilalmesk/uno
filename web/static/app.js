@@ -124,8 +124,11 @@ function hue(key) {
 }
 
 function avatarStyle(key) {
-  const h = hue(key);
-  return `background: linear-gradient(135deg, hsl(${h} 62% 52%), hsl(${(h + 42) % 360} 66% 44%))`;
+  // Telegram picks one of seven gradients from the peer's id. Using the same
+  // seven keeps a person the colour they already are in the app they came from.
+  const id = Number(String(key).split(':')[1]) || 0;
+  const index = Math.abs(id) % 7;
+  return `background: var(--peer-${index})`;
 }
 
 function timeOf(ts) {

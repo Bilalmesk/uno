@@ -58,6 +58,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
+	s.mux.HandleFunc("POST /api/sync", s.handleSync)
+	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
@@ -266,10 +268,14 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]DialogView, 0, len(dialogs))
+	unresolved := 0
 	for _, d := range dialogs {
 		peer, err := s.st.GetPeer(d.PeerKey)
 		if err != nil {
-			continue
+			// A dialog whose peer row is missing still belongs on screen: an
+			// empty list that hides its own cause is worse than a bare row.
+			unresolved++
+			peer = store.Peer{Key: d.PeerKey, Title: d.PeerKey, Kind: store.KindUser}
 		}
 		view := DialogView{Peer: peer, Dialog: d}
 		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
@@ -277,7 +283,50 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dialogs": out})
+	writeJSON(w, http.StatusOK, map[string]any{"dialogs": out, "unresolved_peers": unresolved})
+}
+
+// handleSync pulls the chat list now and returns it, so a caller can show the
+// result or the error instead of an empty screen.
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	syncErr := s.mgr.SyncDialogs(ctx)
+	dialogs, err := s.st.Dialogs()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	payload := map[string]any{"dialogs": len(dialogs), "status": s.mgr.Status()}
+	if syncErr != nil {
+		payload["error"] = syncErr.Error()
+		writeJSON(w, http.StatusBadGateway, payload)
+		return
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+// handleDiagnostics reports what the core actually holds, so an empty screen
+// can be told apart from an empty store.
+func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
+	dialogs, dialogErr := s.st.Dialogs()
+	peers, peerErr := s.st.Peers()
+	out := map[string]any{
+		"version":   Version,
+		"commit":    Commit,
+		"transport": "ipc",
+		"data_dir":  s.dir,
+		"dialogs":   len(dialogs),
+		"peers":     len(peers),
+		"status":    s.mgr.Status(),
+	}
+	if dialogErr != nil {
+		out["dialogs_error"] = dialogErr.Error()
+	}
+	if peerErr != nil {
+		out["peers_error"] = peerErr.Error()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {

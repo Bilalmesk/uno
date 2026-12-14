@@ -322,3 +322,37 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .pw-toggle:hover { color: var(--text); }
 /* the error is a sentence under the form, never a button */
 .error { display: block; }
+
+/* Chat-list banner: says why the list is empty instead of showing nothing. */
+.list-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-dim, #9aa3b2);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.list-banner.error {
+  color: #ffb4a8;
+  background: rgba(255, 96, 72, 0.10);
+  border-color: rgba(255, 96, 72, 0.28);
+}
+.list-banner .link-btn {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#diagnostics {
+  margin-top: 8px;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11.5px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  white-space: pre-wrap;
+}

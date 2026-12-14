@@ -362,6 +362,8 @@ function bindLogin() {
     input.focus();
   });
 
+  $('#list-retry').addEventListener('click', () => { loadChats(1); });
+
   $('#resend-code').addEventListener('click', async () => {
     $('#login-error').hidden = true;
     try {
@@ -1022,7 +1024,22 @@ function renderSettings() {
       Made by ${esc(about.author)}. Licensed ${esc(about.license)}.<br/>
       ${esc(about.telegram)}<br/>
       Uno is not affiliated with Telegram. It uses the Telegram API and is part of the
-      Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.`;
+      Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.
+      <button type="button" class="link-btn" id="copy-diagnostics">Copy diagnostics</button>
+      <pre id="diagnostics" hidden></pre>`;
+    $('#copy-diagnostics').addEventListener('click', async () => {
+      const box = $('#diagnostics');
+      try {
+        const info = await api('/api/diagnostics');
+        const text = JSON.stringify(info, null, 2);
+        box.hidden = false;
+        box.textContent = text;
+        try { await navigator.clipboard.writeText(text); } catch (e) { /* shown above */ }
+      } catch (err) {
+        box.hidden = false;
+        box.textContent = 'Could not read diagnostics: ' + err.message;
+      }
+    });
   }
 }
 
@@ -1125,14 +1142,59 @@ function connectEvents() {
   src.onerror = () => { $('#sync-dot').classList.add('off'); };
 }
 
+// A failure to load chats is shown, never swallowed: an empty list that hides
+// its own cause looks like an account with no messages.
+function showListBanner(text, retryable) {
+  const banner = $('#list-banner');
+  banner.hidden = false;
+  banner.classList.toggle('error', !!retryable);
+  $('#list-banner-text').textContent = text;
+  $('#list-retry').hidden = !retryable;
+}
+
+function hideListBanner() {
+  $('#list-banner').hidden = true;
+}
+
+function applyDialogs(data) {
+  state.dialogs = data.dialogs || [];
+  state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
+  renderDialogs();
+}
+
 async function refreshDialogs() {
   try {
     const data = await api('/api/dialogs');
-    state.dialogs = data.dialogs || [];
-    state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
-    renderDialogs();
+    applyDialogs(data);
+    if (!state.dialogs.length) {
+      await loadChats();
+    } else {
+      hideListBanner();
+    }
   } catch (err) {
-    /* offline is fine, keep the cache on screen */
+    showListBanner('Your chats did not load: ' + err.message, true);
+  }
+}
+
+// loadChats asks the core to pull the chat list now, retries a couple of times,
+// and says what happened when it cannot.
+async function loadChats(attempt = 1) {
+  showListBanner(attempt === 1 ? 'Loading your chats…' : 'Still loading your chats…', false);
+  try {
+    await api('/api/sync', { method: 'POST', body: '{}' });
+    const data = await api('/api/dialogs');
+    applyDialogs(data);
+    if (!state.dialogs.length) {
+      showListBanner('Telegram says this account has no chats yet.', false);
+      return;
+    }
+    hideListBanner();
+  } catch (err) {
+    if (attempt < 3) {
+      setTimeout(() => loadChats(attempt + 1), 2000);
+      return;
+    }
+    showListBanner('Your chats did not load: ' + err.message, true);
   }
 }
 

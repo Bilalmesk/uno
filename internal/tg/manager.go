@@ -69,6 +69,10 @@ type Status struct {
 	// PasswordHint is the hint the account owner set for the two-step password.
 	PasswordHint string `json:"password_hint,omitempty"`
 	Phone        string `json:"phone,omitempty"`
+	// LastSyncAt and LastSyncError say when the chat list was last pulled and
+	// what went wrong if it was not.
+	LastSyncAt    int64  `json:"last_sync_at,omitempty"`
+	LastSyncError string `json:"last_sync_error,omitempty"`
 }
 
 // Event is one push to connected UIs.
@@ -171,6 +175,8 @@ func (m *Manager) Status() Status {
 		CanCall:         m.canCall,
 		PasswordHint:    m.passwordHint,
 		Phone:           m.phone,
+		LastSyncAt:      m.lastSyncAt,
+		LastSyncError:   m.lastSyncErr,
 	}
 }
 

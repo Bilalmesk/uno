@@ -149,8 +149,27 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 	return nil, fmt.Errorf("unsupported peer kind %q", p.Kind)
 }
 
-// SyncDialogs pulls the chat list and caches it.
+// SyncDialogs pulls the chat list and caches it. Failures are recorded, not
+// swallowed: an empty chat list that hides its own cause is the worst outcome.
 func (m *Manager) SyncDialogs(ctx context.Context) error {
+	err := m.syncDialogs(ctx)
+	m.mu.Lock()
+	m.lastSyncAt = time.Now().Unix()
+	if err != nil {
+		m.lastSyncErr = err.Error()
+	} else {
+		m.lastSyncErr = ""
+	}
+	m.mu.Unlock()
+	if err != nil {
+		m.hub.Publish(Event{Type: "notice", Data: map[string]string{
+			"text": "Could not load your chats: " + err.Error(),
+		}})
+	}
+	return err
+}
+
+func (m *Manager) syncDialogs(ctx context.Context) error {
 	res, err := m.client.API().MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
 		OffsetPeer: &tg.InputPeerEmpty{},
 		Limit:      100,

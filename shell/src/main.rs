@@ -408,6 +408,7 @@ fn main() {
         .with_decorations(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0))
+        .with_window_icon(window_icon)
         .build(&event_loop)
         .expect("window");
 
@@ -445,7 +446,6 @@ fn main() {
             }
             false
         })
-        .with_window_icon(window_icon)
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let body = request.body().clone();

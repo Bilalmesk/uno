@@ -154,7 +154,9 @@ jobs:
         run: |
           $dir = Join-Path $env:LOCALAPPDATA "Uno"
           $exe = Join-Path $dir "uno-shell.exe"
-          $log = Join-Path $dir "uno.log"
+          # The shell writes its own log under %APPDATA%\uno, not beside the
+          # installed files, so the check reads the file the shell actually uses.
+          $log = Join-Path $env:APPDATA "uno\uno.log"
           if (Test-Path $log) { Remove-Item $log -Force }
           $proc = Start-Process -FilePath $exe -PassThru
           $title = ""
@@ -165,7 +167,14 @@ jobs:
             if ($title) { break }
           }
           Write-Host "window title: '$title'"
-          $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          # The window can appear before the core has answered, so the log is
+          # given time to carry the lines rather than read once and judged.
+          $text = ""
+          for ($i = 0; $i -lt 30; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "bridge: core replied") { break }
+            Start-Sleep -Seconds 1
+          }
           Write-Host "--- app log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 }
           $ok = $true

@@ -30,6 +30,7 @@ const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 const ICON_16: &[u8] = include_bytes!("../../packaging/uno-16.rgba");
+const WINDOW_ICON: &[u8] = include_bytes!("../../packaging/uno-256.rgba");
 
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
@@ -471,11 +472,15 @@ fn main() {
     #[cfg(windows)]
     {
         use tao::platform::windows::WindowBuilderExtWindows;
-        // Only the caption slot is set. Setting the taskbar slot through tao
-        // put the generic window glyph on the button in every combination
-        // tried, while the exe's own icon group is readable, so the taskbar is
-        // left to take the group the way Explorer does.
-        builder = builder.with_window_icon(icon_at(16));
+        // The 256px bitmap in the caption slot is the one combination that put
+        // the mark on the taskbar button: every attempt to set the taskbar slot
+        // itself, from the resource or from a bitmap, drew the generic glyph.
+        // The exe still carries the icon group for Explorer and the shortcut.
+        builder = builder.with_window_icon(tao::window::Icon::from_rgba(
+            WINDOW_ICON.to_vec(),
+            256,
+            256,
+        ).ok());
     }
     #[cfg(not(windows))]
     {
@@ -489,8 +494,6 @@ fn main() {
     // Set again through the window rather than the builder: the builder path
     // left the taskbar slot empty and the button fell back to the generic
     // glyph. The methods write straight to the window's two icon slots.
-    #[cfg(windows)]
-    set_window_icons(&window, 1.0);
 
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();

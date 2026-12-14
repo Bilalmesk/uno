@@ -1009,7 +1009,11 @@ async function openPeer(key) {
 
   try {
     const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
-    state.messages = data.messages || [];
+    // The chat reads oldest at the top. The core returns newest first, so the
+    // list is put in message-id order here, once. Everything downstream
+    // depends on it: the paging cursor, the read marker and the order on
+    // screen.
+    state.messages = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
     state.readOutbox = data.read_outbox || 0;
     state.readInbox = data.read_inbox || 0;
     Object.assign(state.peers, data.peers || {});
@@ -1033,7 +1037,7 @@ async function loadOlder() {
   if (marker) marker.hidden = false;
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(state.active)}&before=${before}&limit=50`);
-    const older = data.messages || [];
+    const older = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
     Object.assign(state.peers, data.peers || {});
     if (!older.length) {
       state.hasMore = false;
@@ -1485,7 +1489,9 @@ async function jumpToMessage(id) {
 }
 
 function openExternal(url) {
-  if (!/^https?:\/\//i.test(url)) {
+  // Web links go to the browser, mail and phone links go to the mail and phone
+  // apps. Anything else is not a thing this app opens.
+  if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) {
     toast('That link cannot be opened.', true);
     return;
   }

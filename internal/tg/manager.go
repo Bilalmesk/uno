@@ -631,6 +631,11 @@ func humanError(err error) error {
 	if err == nil {
 		return nil
 	}
+	// A flood wait carries its own delay in the type name; take it before the
+	// named cases so the countdown is used whenever Telegram sends one.
+	if d, ok := tgerr.AsFloodWait(err); ok && d > 0 {
+		return &WaitError{D: d}
+	}
 	switch {
 	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
 		return errors.New("that password is not correct")
@@ -644,7 +649,15 @@ func humanError(err error) error {
 		return errors.New("that phone number does not look right, use the international format")
 	case tgerr.Is(err, "PHONE_NUMBER_BANNED"):
 		return errors.New("Telegram has banned this phone number")
-	case tgerr.Is(err, "FLOOD"):
+	case tgerr.Is(err, "PHONE_NUMBER_FLOOD"):
+		return errors.New("too many codes were asked for this number, wait before asking for another")
+	case tgerr.Is(err, "PHONE_NUMBER_OCCUPIED"):
+		return errors.New("that number is already on another account")
+	case tgerr.Is(err, "PHONE_CODE_HASH_EMPTY"):
+		return errors.New("ask for a new code, that one is out of date")
+	// gotd names the type FLOOD_WAIT_<seconds>, never plain FLOOD, so the old
+	// exact match never ran and a flood wait reached the screen as a raw error.
+	case tgerr.Is(err, "FLOOD") || tgerr.Is(err, "FLOOD_WAIT"):
 		if d, ok := tgerr.AsFloodWait(err); ok {
 			return &WaitError{D: d}
 		}

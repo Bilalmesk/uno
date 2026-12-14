@@ -168,7 +168,12 @@ fn is_internal(url: &str) -> bool {
 
 fn is_external_web(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+    // Web links open in the browser; mail and phone links open their own app.
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:"))
+    {
         return false;
     }
     !(lower.contains("uno.localhost") || lower.starts_with("uno:"))

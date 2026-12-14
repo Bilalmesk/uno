@@ -376,7 +376,14 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
+	// A typed-nil media is a real case in Telegram's own replies and used to
+	// take the core down.
+	if media == nil {
+		return "", MediaInfo{}
+	}
 	switch v := media.(type) {
+	case nil:
+		return "", MediaInfo{}
 	case *tg.MessageMediaPhoto:
 		ph, ok := v.Photo.AsNotEmpty()
 		if !ok {
@@ -468,7 +475,13 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 				kind = "gif"
 			}
 		}
-		if info.Mime == "image/gif" {
+		// A sticker that happens to be animated carries both attributes, and
+		// the order they arrive in used to decide the kind. Sticker wins: an
+		// animated sticker is a sticker, not a gif.
+		if kind == "gif" && contains(strings.Join(attrs, ","), "Sticker") {
+			kind = "sticker"
+		}
+		if info.Mime == "image/gif" && kind == "file" {
 			kind = "gif"
 		}
 		// A photo sent "as a file" arrives as a document with no photo

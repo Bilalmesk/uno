@@ -43,6 +43,13 @@ func ParseLinkEx(raw string) Link {
 	if err != nil || u.Host == "" {
 		return Link{Kind: LinkExternal}
 	}
+	// The host is not enough: ftp://t.me/x and javascript://t.me/x have the
+	// same host and are not Telegram links. Only these schemes are ours.
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "tg":
+	default:
+		return Link{Kind: LinkExternal}
+	}
 	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
 	switch host {
 	case "t.me", "telegram.me", "telegram.dog":

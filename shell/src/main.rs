@@ -340,6 +340,14 @@ fn main() {
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
+    // A token the page must echo on every message. It travels in the query
+    // string, which no content policy can strip. A message without it is
+    // logged loudly and still forwarded: a gate that fails closed would look
+    // exactly like a dead core, which is the worse failure.
+    let mut token_bytes = [0u8; 16];
+    getrandom::getrandom(&mut token_bytes).expect("random");
+    let ipc_token: String = token_bytes.iter().map(|b| format!("{:02x}", b)).collect();
+    let ipc_token_for_handler = ipc_token.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
@@ -361,12 +369,16 @@ fn main() {
             }
             false
         })
-        .with_url("uno://localhost/index.html")
+        .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let body = request.body().clone();
+            let expected = ipc_token_for_handler.clone();
             // Anything the shell can answer itself is answered here, so the
             // interface still works when the core is not running.
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                if value.get("token").and_then(|v| v.as_str()) != Some(expected.as_str()) {
+                    log_line("bridge: a message arrived without the page token; forwarding it anyway");
+                }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);

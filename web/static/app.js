@@ -26,6 +26,10 @@ const state = {
 // The packaged app has no server: the shell owns a webview and a pipe to the
 // core. When that bridge exists, requests go through it; otherwise the same
 // code runs against the standalone HTTP mode used in development and tests.
+// The shell puts its bridge token in the query string; every message echoes it
+// back so the shell can tell the page apart from anything else in the webview.
+const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
+
 const bridge = {
   seq: 0,
   pending: new Map(),
@@ -34,7 +38,7 @@ const bridge = {
       const id = ++this.seq;
       this.pending.set(id, { resolve, reject });
       try {
-        window.ipc.postMessage(JSON.stringify({ id, path, method, body }));
+        window.ipc.postMessage(JSON.stringify({ id, path, method, body, token: BRIDGE_TOKEN }));
       } catch (err) {
         this.pending.delete(id);
         reject(new Error('the app shell is not reachable'));

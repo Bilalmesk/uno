@@ -3,7 +3,7 @@
      with the wix dotnet tool; see .github/workflows/build.yml. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.39" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.40" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -28,6 +28,10 @@
     </StandardDirectory>
 
     <Icon Id="UnoIcon" SourceFile="packaging\uno.ico" />
+    <!-- The wizard's own banner and back panel, so the installer carries
+         the same mark as the app instead of the stock WiX artwork. -->
+    <WixVariable Id="WixUIBannerBmp" Value="packaging\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="packaging\dialog.bmp" />
     <Property Id="ARPPRODUCTICON" Value="UnoIcon" />
 
     <!-- Offer to start Uno when the wizard finishes. -->

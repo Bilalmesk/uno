@@ -166,7 +166,7 @@ a { color: var(--accent); }
 
 /* boot */
 .boot { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); z-index: 50; }
-.boot-mark { width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); animation: pulse 1.4s ease-in-out infinite; }
+.boot-mark { width: 44px; height: 44px; border-radius: 14px; background: url(mark.png) center / cover no-repeat; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: .45; transform: scale(.94); } 50% { opacity: 1; transform: scale(1); } }
 
 /* login */
@@ -176,7 +176,7 @@ a { color: var(--accent); }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
 .brand { display: flex; gap: 14px; align-items: center; margin-bottom: 22px; }
-.brand-mark { width: 42px; height: 42px; border-radius: 13px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 8px 24px rgba(91, 140, 255, .35); }
+.brand-mark { width: 42px; height: 42px; border-radius: 13px; background: url(mark.png) center / cover no-repeat; box-shadow: 0 8px 24px rgba(91, 140, 255, .28); }
 .brand h1 { margin: 0; font-size: 21px; letter-spacing: -.02em; }
 .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 
@@ -207,7 +207,7 @@ a { color: var(--accent); }
 .app { display: grid; grid-template-columns: 68px 336px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-right: 1px solid var(--line-soft); }
-.rail-logo { width: 34px; height: 34px; border-radius: 11px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .3); }
+.rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
 .rail-btn { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); transition: background .16s, color .16s; }
 .rail-btn:hover { background: var(--panel); color: var(--text); }
 .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
@@ -567,7 +567,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .body { white-space: pre-wrap; }
 .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid rgba(255,255,255,.06); -webkit-app-region: drag; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
-.tb-mark { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(135deg, var(--accent, #7aa2ff), var(--accent-2, #9b7bff)); }
+.tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }
 .tb-name { font-size: 12px; font-weight: 600; color: var(--text-dim, var(--text-2)); }
 .tb-controls { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tb-controls button { width: 38px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--text-dim, var(--text-2)); font-size: 12px; cursor: pointer; display: grid; place-items: center; }

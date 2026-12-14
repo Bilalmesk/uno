@@ -9,6 +9,7 @@ const state = {
   peers: {},
   active: null,
   messages: [],
+  readOutbox: 0,
   folder: 'all',
   replyTo: null,
   about: null,
@@ -344,7 +345,8 @@ function bubbleContent(m) {
       <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
   }
   if (m.text) html += `<span class="body">${renderText(m)}</span>`;
-  html += `<span class="meta">${timeOf(m.ts)}</span>`;
+  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
+  html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
   return html;
 }
 
@@ -583,6 +585,7 @@ async function openPeer(key) {
   try {
     const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
     state.messages = data.messages || [];
+    state.readOutbox = data.read_outbox || 0;
     Object.assign(state.peers, data.peers || {});
     state.hasMore = state.messages.length >= 50;
     renderMessages();
@@ -791,6 +794,12 @@ function connectEvents() {
   src.addEventListener('notice', (e) => {
     const payload = JSON.parse(e.data);
     if (payload.text) toast(payload.text, true);
+  });
+  src.addEventListener('read', (e) => {
+    const payload = JSON.parse(e.data);
+    if (payload.peer_key !== state.active) return;
+    state.readOutbox = Math.max(state.readOutbox || 0, payload.max_id || 0);
+    renderMessages();
   });
   src.addEventListener('delete', (e) => {
     const ids = JSON.parse(e.data).ids || [];

@@ -14,6 +14,12 @@ ON CONFLICT(peer_key) DO UPDATE SET
 	return err
 }
 
+// SetReadOutbox records how far the other side has read your messages.
+func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
+	_, err := s.db.Exec(`UPDATE dialogs SET read_outbox = MAX(read_outbox, ?) WHERE peer_key = ?`, maxID, peerKey)
+	return err
+}
+
 // ClearUnread marks a chat as read in the local cache.
 func (s *Store) ClearUnread(peerKey string) error {
 	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0 WHERE peer_key = ?`, peerKey)

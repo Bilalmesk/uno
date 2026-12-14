@@ -73,6 +73,11 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const codeText = await page.$eval('.msg[data-id="408"] code.inline', (el) => el.textContent).catch(() => null);
   check('entities render as bold, link and code', boldText === 'green' && linkHref === 'https://example.com/run' && codeText === 'make ship', `${boldText} / ${linkHref} / ${codeText}`);
 
+  // read ticks
+  const readTick = await page.$eval('.msg[data-id="402"] .tick', (el) => el.className + ':' + el.textContent).catch(() => null);
+  const sentTick = await page.$eval('.msg[data-id="406"] .tick', (el) => el.className + ':' + el.textContent).catch(() => null);
+  check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
+
   // drafts survive switching chats
   await page.click('#composer');
   await page.type('#composer', 'half written thought');

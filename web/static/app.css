@@ -297,3 +297,8 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
 .bubble .spoiler.revealed { background: none; color: inherit; }
+
+/* read ticks */
+.tick { margin-right: 5px; letter-spacing: -1px; opacity: .75; }
+.tick.read { color: #fff; opacity: 1; }
+.msg:not(.out) .tick { display: none; }

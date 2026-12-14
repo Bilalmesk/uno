@@ -71,7 +71,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Jump to message / message links | missing | `t.me` deep links |
 | Unread divider and "new messages" jump | missing | |
 | Typing indicator | missing | `updateUserTyping` |
-| Read receipts and ticks | missing | `messages.readHistory` is sent; ticks are not drawn |
+| Read receipts and ticks | done | Outgoing messages carry a tick: one for sent, two for read, updated live by `updateReadHistoryOutbox` |
 
 ## 4. Media
 

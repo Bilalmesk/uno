@@ -43,6 +43,7 @@ type Dialog struct {
 	Pinned     bool   `json:"pinned"`
 	Unread     int    `json:"unread"`
 	TopMessage int    `json:"top_message"`
+	ReadOutbox int    `json:"read_outbox"`
 	Folder     int    `json:"folder"`
 	OrderTS    int64  `json:"order_ts"`
 }
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS dialogs (
   pinned      INTEGER NOT NULL DEFAULT 0,
   unread      INTEGER NOT NULL DEFAULT 0,
   top_message INTEGER NOT NULL DEFAULT 0,
+  read_outbox INTEGER NOT NULL DEFAULT 0,
   folder      INTEGER NOT NULL DEFAULT 0,
   order_ts    INTEGER NOT NULL DEFAULT 0
 );
@@ -133,6 +135,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate store: %w", err)
+	}
+	if err := ensureColumn(db, "dialogs", "read_outbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if err := ensureColumn(db, "messages", "entities", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
@@ -207,21 +213,22 @@ func (s *Store) Peers() ([]Peer, error) {
 // UpsertDialog stores a chat-list row.
 func (s *Store) UpsertDialog(d Dialog) error {
 	_, err := s.db.Exec(`
-INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
   unread = excluded.unread,
   top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,
-  order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END`,
-		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS)
+  order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
+  read_outbox = MAX(dialogs.read_outbox, excluded.read_outbox)`,
+		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox)
 	return err
 }
 
 // Dialogs returns chat-list rows newest first.
 func (s *Store) Dialogs() ([]Dialog, error) {
-	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
+	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +237,7 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 	for rows.Next() {
 		var d Dialog
 		var pinned int
-		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS); err != nil {
+		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox); err != nil {
 			return nil, err
 		}
 		d.Pinned = pinned == 1

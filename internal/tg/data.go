@@ -204,6 +204,7 @@ func (m *Manager) SyncDialogs(ctx context.Context) error {
 			Pinned:     d.Pinned,
 			Unread:     d.UnreadCount,
 			TopMessage: d.TopMessage,
+			ReadOutbox: d.ReadOutboxMaxID,
 			Folder:     d.FolderID,
 			OrderTS:    order,
 		}); err != nil {
@@ -856,6 +857,19 @@ func (m *Manager) onEditMessage(ctx context.Context, e tg.Entities, u *tg.Update
 	}
 	sm := m.cacheMessage(key, msg)
 	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	return nil
+}
+
+// onReadOutbox fires when the other side reads your messages.
+func (m *Manager) onReadOutbox(ctx context.Context, e tg.Entities, u *tg.UpdateReadHistoryOutbox) error {
+	key, ok := PeerKey(u.Peer)
+	if !ok {
+		return nil
+	}
+	if err := m.st.SetReadOutbox(key, u.MaxID); err != nil {
+		return nil
+	}
+	m.hub.Publish(Event{Type: "read", Data: map[string]any{"peer_key": key, "max_id": u.MaxID}})
 	return nil
 }
 

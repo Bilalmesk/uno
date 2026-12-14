@@ -18,10 +18,16 @@ namespace UnoSetup
         protected override void Run()
         {
             // A silent run (/quiet, and anything Windows starts for us) must
-            // not put a window on screen.
-            if (this.Command.Display == Display.None || this.Command.Display == Display.Embedded)
+            // not put a window on screen. The bootstrapper hands its own
+            // arguments through to this process, so they are read directly:
+            // the managed API here has no command object of its own.
+            foreach (var arg in Environment.GetCommandLineArgs())
             {
-                this.headless = true;
+                var a = arg.ToLowerInvariant().TrimStart('-', '/');
+                if (a == "quiet" || a == "silent" || a == "passive" || a == "qn")
+                {
+                    this.headless = true;
+                }
             }
 
             if (!this.headless)
@@ -133,7 +139,7 @@ namespace UnoSetup
         private void Start(LaunchAction what)
         {
             this.action = what;
-            this.engine.Plan(what, BundleScope.PerUser);
+            this.engine.Plan(what);
         }
 
         private void Fail(string text, int status)

@@ -114,11 +114,11 @@ type Manager struct {
 	phone    string
 	codeHash string
 
-	client    *telegram.Client
-	dispatcher *tg.UpdateDispatcher
-	cancel    context.CancelFunc
-	runDone   chan struct{}
-	connected chan struct{}
+	client      *telegram.Client
+	dispatcher  *tg.UpdateDispatcher
+	cancel      context.CancelFunc
+	runDone     chan struct{}
+	connected   chan struct{}
 	connectOnce sync.Once
 }
 
@@ -203,10 +203,10 @@ func (m *Manager) Start() {
 		SessionStorage: &session.FileStorage{Path: filepath.Join(m.dir, "session.json")},
 		UpdateHandler:  m.dispatcher,
 		Device: telegram.DeviceConfig{
-			DeviceModel:   m.cfg.DeviceName,
-			SystemVersion: "desktop",
-			AppVersion:    "0.1.0",
-			LangCode:      "en",
+			DeviceModel:    m.cfg.DeviceName,
+			SystemVersion:  "desktop",
+			AppVersion:     "0.1.0",
+			LangCode:       "en",
 			SystemLangCode: "en",
 		},
 		OnSelfError: func(ctx context.Context, err error) error { return nil },

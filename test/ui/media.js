@@ -20,9 +20,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForSelector('.msg');
   await sleep(700);
 
-  const imgs = await page.$$eval('.bubble img', (els) => els.map((e) => ({ src: e.getAttribute('src'), w: e.naturalWidth })));
+  // Pictures arrive encoded over the window's pipe, so the page turns them
+  // into data URLs: what the image asked for is in data-media, and src is the
+  // decoded picture. Both are checked, because a page that only sets src
+  // would pass a check that never looked at what it asked for.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.bubble img');
+    return el && el.naturalWidth > 0;
+  }, { timeout: 5000 }).catch(() => {});
+  const imgs = await page.$$eval('.bubble img', (els) => els.map((e) => ({ src: e.getAttribute('src'), media: e.dataset.media || '', w: e.naturalWidth })));
   check('a photo renders as an image, not a file card', imgs.length === 1 && imgs[0].w > 0, JSON.stringify(imgs));
-  check('the list loads the thumbnail', imgs.length === 1 && /thumb=1/.test(imgs[0].src || ''), imgs[0] && imgs[0].src);
+  check('the list loads the thumbnail', imgs.length === 1 && /thumb=1/.test(imgs[0].media || ''), imgs[0] && imgs[0].media);
+  check('the picture arrives as bytes the page can draw', imgs.length === 1 && /^data:image\//.test(imgs[0].src || ''), imgs[0] && (imgs[0].src || '').slice(0, 30));
 
   await page.click('.bubble img');
   await sleep(500);

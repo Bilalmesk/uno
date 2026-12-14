@@ -618,3 +618,11 @@ body { padding-top: 34px; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { position: absolute; left: 20px; bottom: 18px; right: 72px; color: rgba(255, 255, 255, .85); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble img { cursor: zoom-in; }
+/* A picture that did not arrive says so, instead of showing a broken icon
+   with no explanation. */
+.bubble img.missing {
+  width: 200px; height: 120px; border-radius: 12px;
+  background: var(--fill-2, rgba(255, 255, 255, .06));
+  object-fit: none;
+}
+.bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }

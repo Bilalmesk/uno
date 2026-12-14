@@ -179,16 +179,46 @@ function avatarHTML(key, title, cls = '') {
   return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
 }
 
+// Pictures come back from the core encoded, because the window's pipe carries
+// JSON and not bytes. Each one is fetched once and kept as a data URL, so a
+// re-render does not ask Telegram for the same photo again.
+const mediaCache = new Map();
+function mediaSrc(path) {
+  if (!mediaCache.has(path)) {
+    mediaCache.set(path, api(path)
+      .then((r) => (r && r.data ? `data:${r.mime || 'image/jpeg'};base64,${r.data}` : ''))
+      .catch((err) => { console.warn('uno: picture failed', path, err); return ''; }));
+  }
+  return mediaCache.get(path);
+}
+
+// Fill in every picture in a freshly rendered list.
+function hydrateImages(root) {
+  $$('[data-media]', root).forEach(async (el) => {
+    if (el.dataset.loaded) return;
+    el.dataset.loaded = '1';
+    const src = await mediaSrc(el.dataset.media);
+    if (src) {
+      el.src = src;
+      el.classList.remove('missing');
+    } else {
+      el.classList.add('missing');
+      el.alt = el.dataset.alt || 'Picture unavailable';
+    }
+  });
+}
+
 // Replace initials with the real photo once it loads.
 function hydrateAvatars(root) {
-  $$('[data-avatar]', root).forEach((el) => {
+  $$('[data-avatar]', root).forEach(async (el) => {
     const key = el.dataset.avatar;
     if (!key || el.dataset.loaded) return;
     el.dataset.loaded = '1';
+    const src = await mediaSrc('/api/avatar-b64?peer=' + encodeURIComponent(key));
+    if (!src) return;
     const img = new Image();
     img.onload = () => { el.innerHTML = ''; el.appendChild(img); };
-    img.onerror = () => {};
-    img.src = '/api/avatar?peer=' + encodeURIComponent(key);
+    img.src = src;
   });
 }
 
@@ -734,12 +764,12 @@ function renderChatHead(peer) {
 function bubbleContent(m) {
   let html = '';
   if (m.media_kind === 'photo') {
-    const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
+    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
     // No link wrapper: clicking a photo must not navigate anywhere.
-    html += `<img src="${src}" alt="photo" loading="lazy" />`;
+    html += `<img data-media="${src}" data-alt="photo" alt="photo" loading="lazy" />`;
   } else if (m.media_kind === 'sticker') {
-    const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
-    html += `<img src="${src}" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
+    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
+    html += `<img data-media="${src}" data-alt="sticker" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
   } else if (m.media_kind) {
     let info = {};
     try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
@@ -748,7 +778,13 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
   }
-  if (m.text) html += `<span class="body">${renderText(m)}</span>`;
+  if (m.text) {
+    html += `<span class="body">${renderText(m)}</span>`;
+  } else if (!m.media_kind) {
+    // Nothing arrived for this message: an empty bubble reads as a glitch, so
+    // it says what it is instead.
+    html += '<span class="body missing-text">This message could not be shown.</span>';
+  }
   const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
   html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
   return html;
@@ -995,8 +1031,23 @@ function renderMessages() {
   if (!msgs.length) {
     html = `<div class="hit-empty">No messages cached yet. Scroll or press reload to fetch history.</div>`;
   }
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const wasScroll = box.scrollTop;
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
+  hydrateImages(box);
+  if (atBottom || state.pinBottom) {
+    box.scrollTop = box.scrollHeight;
+    state.pinBottom = false;
+  } else {
+    box.scrollTop = wasScroll;
+  }
+}
+
+function scrollToLatest() {
+  const box = $('#messages');
+  if (!box) return;
+  state.pinBottom = true;
   box.scrollTop = box.scrollHeight;
 }
 
@@ -1108,6 +1159,7 @@ async function sendMessage() {
   };
   pending.pending = true;
   state.messages.push(pending);
+  state.pinBottom = true;
   renderMessages();
   const replyTo = state.replyTo || 0;
   try {
@@ -1490,7 +1542,10 @@ function openViewer(m) {
   const box = $('#viewer');
   const img = $('#viewer-img');
   if (!box || !img) return;
-  img.src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
+  img.removeAttribute('src');
+  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
+    if (src) img.src = src;
+  });
   img.alt = m.text || 'photo';
   // A caption if there is one; nothing otherwise. A clock in the corner of a
   // photo viewer is noise, not information.

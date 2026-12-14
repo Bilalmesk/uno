@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -30,7 +31,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.42"
+	Version = "0.1.43"
 	Commit  = "dev"
 )
 
@@ -74,6 +75,11 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/avatar", s.handleAvatar)
+	// The window talks to the core over a pipe that carries JSON, not bytes,
+	// so the same two files are also served encoded. Without these the page
+	// asked for a picture and got nothing it could decode.
+	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
+	s.mux.HandleFunc("GET /api/avatar-b64", s.handleAvatarBase64)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/about", s.handleAbout)
@@ -760,6 +766,53 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, path)
+}
+
+// handleMediaBase64 serves a photo or file for the shell's pipe, which cannot
+// carry raw bytes: the page turns the encoded string back into a picture.
+func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+	thumb := r.URL.Query().Get("thumb") == "1"
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	if err != nil {
+		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	writeFileBase64(w, path, mime)
+}
+
+// handleAvatarBase64 is the same for a profile photo.
+func (s *Server) handleAvatarBase64(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	big := r.URL.Query().Get("big") == "1"
+	path, err := s.mgr.AvatarFile(ctx, peer, big)
+	if err != nil {
+		// Loud on purpose: the page falls back to initials, which looks
+		// deliberate, so a failure here is otherwise invisible.
+		log.Printf("uno: avatar for %s failed: %v", peer, err)
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	writeFileBase64(w, path, "image/jpeg")
+}
+
+func writeFileBase64(w http.ResponseWriter, path, mime string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mime": mime,
+		"size": len(raw),
+		"data": base64.StdEncoding.EncodeToString(raw),
+	})
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {

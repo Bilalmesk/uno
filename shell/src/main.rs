@@ -48,13 +48,17 @@ enum UserEvent {
     CoreGone,
 }
 
-fn asset(path: &str) -> (&'static str, &'static [u8]) {
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
-        "/app.css" => ("text/css", APP_CSS),
-        "/app.js" => ("text/javascript", APP_JS),
-        "/mark.png" => ("image/png", MARK_PNG),
-        "/mark-32.png" => ("image/png", MARK_32_PNG),
-        _ => ("text/html", INDEX_HTML),
+        "/" | "/index.html" => Some(("text/html", INDEX_HTML)),
+        "/app.css" => Some(("text/css", APP_CSS)),
+        "/app.js" => Some(("text/javascript", APP_JS)),
+        "/mark.png" => Some(("image/png", MARK_PNG)),
+        "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
+        // Anything else is a real miss. Answering a missing file with the page
+        // is what turned a wrong URL into a broken picture with no error
+        // anywhere: the window asked for an image and got a document.
+        _ => None,
     }
 }
 
@@ -412,12 +416,22 @@ fn main() {
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
-            let (mime, body) = asset(&path);
-            wry::http::Response::builder()
-                .header("Content-Type", mime)
-                .header("Access-Control-Allow-Origin", "*")
-                .body(body.to_vec().into())
-                .unwrap()
+            match asset(&path) {
+                Some((mime, body)) => wry::http::Response::builder()
+                    .header("Content-Type", mime)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(body.to_vec().into())
+                    .unwrap(),
+                None => {
+                    log_line(&format!("asset: nothing is served at {path}"));
+                    wry::http::Response::builder()
+                        .status(404)
+                        .header("Content-Type", "text/plain")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(b"not found".to_vec().into())
+                        .unwrap()
+                }
+            }
         })
         .with_navigation_handler(|url: String| -> bool {
             if is_internal(&url) {

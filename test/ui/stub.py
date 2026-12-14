@@ -62,6 +62,8 @@ MESSAGES = [
   msg(411, now-10, "", kind="photo", mj='{"w": 320, "h": 200}'),
 ]
 
+_PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
 STATS = {"typing": 0}
 
 
@@ -131,8 +133,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(png)
             return
+        if p == '/api/media-b64':
+            # The window's pipe carries JSON, so the real core serves pictures
+            # encoded too. The stub has to answer the same route or the harness
+            # tests a page the app never loads.
+            self._json({"mime": "image/png", "size": 3, "data": _PNG_1PX})
+            return
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return
+        if p == '/api/avatar-b64':
+            self._json({"error": "no profile photo"})
+            return
         return super().do_GET()
     def do_POST(self):
         length = int(self.headers.get('Content-Length', 0))

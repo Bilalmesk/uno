@@ -307,7 +307,7 @@ fn set_app_id() {
     extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(appid: *const u16) -> i32;
     }
-    let id: Vec<u16> = "Bilal.Uno.Desktop\0".encode_utf16().collect();
+    let id: Vec<u16> = "Bilal.Uno.Client\0".encode_utf16().collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
     }
@@ -485,10 +485,10 @@ fn main() {
     // 24. Both come from the icon group inside this exe, so Windows picks the
     // frame drawn for that size instead of shrinking one bitmap, which is what
     // made the taskbar button look soft.
-    // No explicit AppUserModelID yet: setting one without the matching
-    // shortcut property makes the taskbar draw a generic button instead of
-    // this window's icon, which is worse than the guess it replaces. It goes
-    // in together with the shortcut identity or not at all.
+    // The identity the shortcuts carry too (packaging/uno.wxs). With both
+    // halves in place the taskbar takes the shortcut's icon instead of the
+    // file's, which is the only source a path-keyed icon cache cannot spoil.
+    set_app_id();
     let mut builder = WindowBuilder::new()
         .with_title("Uno")
         .with_decorations(false)

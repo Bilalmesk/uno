@@ -479,6 +479,26 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	return store.Message{}, fmt.Errorf("uploaded, but the server did not echo the message back")
 }
 
+// EditMessage rewrites the text of one of your messages.
+func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text string) (store.Message, error) {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return store.Message{}, err
+	}
+	res, err := m.client.API().MessagesEditMessage(ctx, &tg.MessagesEditMessageRequest{
+		Peer:    ip,
+		ID:      id,
+		Message: text,
+	})
+	if err != nil {
+		return store.Message{}, err
+	}
+	if msg := messageFromUpdates(res); msg != nil {
+		return m.cacheMessage(peerKey, msg), nil
+	}
+	return store.Message{}, fmt.Errorf("edited, but the server did not echo the message back")
+}
+
 // DeleteMessages removes messages for both sides and drops them from the cache.
 func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int) error {
 	if len(ids) == 0 {

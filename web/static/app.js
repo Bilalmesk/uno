@@ -340,6 +340,49 @@ function startReply(msgID) {
   $('#composer').focus();
 }
 
+function startEdit(msgID) {
+  const target = state.messages.find((x) => x.msg_id === msgID);
+  if (!target || !target.text) return;
+  state.editing = msgID;
+  state.replyTo = null;
+  $('#reply-bar').hidden = true;
+  const box = $('#composer');
+  box.value = target.text;
+  box.focus();
+  box.style.height = 'auto';
+  box.style.height = Math.min(box.scrollHeight, 160) + 'px';
+  $('#edit-bar').hidden = false;
+  $('#edit-text').textContent = 'Editing message · Enter to save, Esc to cancel';
+}
+
+function cancelEdit() {
+  state.editing = null;
+  $('#edit-bar').hidden = true;
+  $('#composer').value = '';
+  $('#composer').style.height = 'auto';
+}
+
+async function saveEdit() {
+  const box = $('#composer');
+  const text = box.value.trim();
+  const id = state.editing;
+  if (!text || !id) return;
+  try {
+    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer: state.active, id, text }) });
+    if (data.message) {
+      state.messages = state.messages.map((m) => (m.msg_id === id ? data.message : m));
+    } else {
+      const t = state.messages.find((m) => m.msg_id === id);
+      if (t) t.text = text;
+    }
+    cancelEdit();
+    renderMessages();
+    toast('Edited');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 async function deleteMessage(msgID) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !state.active) return;
@@ -382,6 +425,7 @@ function renderMessages() {
         <div class="msg-actions">
           <button data-act="reply" title="Reply">↩</button>
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
+          ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : ''}
         </div>
       </div>
@@ -401,6 +445,8 @@ async function openPeer(key) {
   state.active = key;
   state.messages = [];
   state.replyTo = null;
+  state.editing = null;
+  const eb = $('#edit-bar'); if (eb) eb.hidden = true;
   state.hasMore = true;
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
@@ -474,6 +520,7 @@ async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
   if (!text || !state.active) return;
+  if (state.editing) { await saveEdit(); return; }
   box.value = '';
   box.style.height = 'auto';
   const pending = {
@@ -684,6 +731,7 @@ function bindApp() {
     e.target.value = '';
   });
   $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#edit-cancel').addEventListener('click', cancelEdit);
   $('#reply-cancel').addEventListener('click', () => {
     state.replyTo = null;
     $('#reply-bar').hidden = true;
@@ -695,6 +743,7 @@ function bindApp() {
     const id = parseInt(row.dataset.id, 10);
     if (btn.dataset.act === 'reply') startReply(id);
     if (btn.dataset.act === 'delete') deleteMessage(id);
+    if (btn.dataset.act === 'edit') startEdit(id);
     if (btn.dataset.act === 'copy') {
       const m = state.messages.find((x) => x.msg_id === id);
       if (m && m.text) {
@@ -765,7 +814,10 @@ function bindApp() {
       $('#palette-input').focus();
       $('#palette-input').select();
     }
-    if (e.key === 'Escape') closeOverlays();
+    if (e.key === 'Escape') {
+      if (state.editing) cancelEdit();
+      closeOverlays();
+    }
   });
 }
 

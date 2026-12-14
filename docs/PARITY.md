@@ -47,7 +47,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Send text | done | Optimistic bubble, replaced by the server copy |
 | Receive in real time | done | `updateNewMessage` over SSE |
 | History paging | done | Scroll to the top loads 50 at a time |
-| Edit a message | part | Incoming edits update the cache; editing from Uno is missing |
+| Edit a message | done | Pencil on your own text messages loads the text into the composer; Enter saves, Esc cancels. Incoming edits update in place |
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | missing | `messages.forwardMessages` |

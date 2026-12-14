@@ -67,6 +67,12 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const after = (await page.$$('.msg')).length;
   check('delete removes the message', after === before - 1, `${before} -> ${after}`);
 
+  // formatting
+  const boldText = await page.$eval('.msg[data-id="408"] b', (el) => el.textContent).catch(() => null);
+  const linkHref = await page.$eval('.msg[data-id="408"] a', (el) => el.getAttribute('href')).catch(() => null);
+  const codeText = await page.$eval('.msg[data-id="408"] code.inline', (el) => el.textContent).catch(() => null);
+  check('entities render as bold, link and code', boldText === 'green' && linkHref === 'https://example.com/run' && codeText === 'make ship', `${boldText} / ${linkHref} / ${codeText}`);
+
   // drafts survive switching chats
   await page.click('#composer');
   await page.type('#composer', 'half written thought');

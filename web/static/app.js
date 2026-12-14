@@ -343,9 +343,70 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
   }
-  if (m.text) html += `<span class="body">${esc(m.text)}</span>`;
+  if (m.text) html += `<span class="body">${renderText(m)}</span>`;
   html += `<span class="meta">${timeOf(m.ts)}</span>`;
   return html;
+}
+
+// Entity tags, keyed by the type the core sends.
+const ENTITY_TAGS = {
+  bold: ['<b>', '</b>'],
+  italic: ['<i>', '</i>'],
+  underline: ['<u>', '</u>'],
+  strike: ['<s>', '</s>'],
+  code: ['<code class="inline">', '</code>'],
+  pre: ['<pre class="block">', '</pre>'],
+  quote: ['<span class="qblock">', '</span>'],
+  spoiler: ['<span class="spoiler">', '</span>'],
+  mention: ['<span class="mention">', '</span>'],
+  hashtag: ['<span class="mention">', '</span>'],
+  command: ['<span class="mention">', '</span>'],
+};
+
+function tagFor(e) {
+  if (e.t === 'texturl') return [`<a href="${esc(e.u || '')}" target="_blank" rel="noreferrer">`, '</a>'];
+  if (e.t === 'url') return ['<a href="', '</a>']; // filled in by the caller
+  if (e.t === 'email') return ['<a href="mailto:', '</a>'];
+  return ENTITY_TAGS[e.t] || null;
+}
+
+// renderText applies Telegram's entity spans to a message body. Offsets are
+// UTF-16 code units, which is exactly how JavaScript indexes strings, so the
+// spans can be applied directly. Everything is escaped as it is emitted.
+function renderText(m) {
+  const text = m.text || '';
+  let ents = [];
+  try { ents = JSON.parse(m.entities || '[]') || []; } catch (e) { ents = []; }
+  ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
+  if (!ents.length) return esc(text);
+
+  const marks = new Map();
+  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
+  for (const e of ents) {
+    if (e.t === 'url' || e.t === 'email') {
+      const raw = text.slice(e.o, e.o + e.l);
+      const href = e.t === 'email' ? 'mailto:' + raw : raw;
+      at(e.o).open.push(`<a href="${esc(href)}" target="_blank" rel="noreferrer">`);
+      at(e.o + e.l).close.push('</a>');
+      continue;
+    }
+    const tag = tagFor(e);
+    if (!tag) continue;
+    at(e.o).open.push(tag[0]);
+    at(e.o + e.l).close.push(tag[1]);
+  }
+  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  let out = '';
+  let cursor = 0;
+  for (const p of points) {
+    if (p > cursor) out += esc(text.slice(cursor, p));
+    const mk = marks.get(p);
+    out += mk.open.join('');
+    out += mk.close.reverse().join('');
+    cursor = p;
+  }
+  if (cursor < text.length) out += esc(text.slice(cursor));
+  return out;
 }
 
 function quoteHTML(m) {

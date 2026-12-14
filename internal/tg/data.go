@@ -234,6 +234,7 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
 	}
+	sm.Entities = entitiesToJSON(msg.Entities)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind
 	if kind != "" {
@@ -349,6 +350,85 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		return "", MediaInfo{}
 	}
 	return "", MediaInfo{}
+}
+
+// entityInfo is the flattened form of a Telegram message entity: the UI needs
+// the style and the span, nothing else.
+type entityInfo struct {
+	Type string `json:"t"`
+	Off  int    `json:"o"`
+	Len  int    `json:"l"`
+	URL  string `json:"u,omitempty"`
+	Lang string `json:"lang,omitempty"`
+}
+
+// entitiesToJSON keeps the styling spans of a message so the UI can render
+// bold, links and code instead of flat text. Offsets are UTF-16 code units,
+// the same unit JavaScript strings use.
+func entitiesToJSON(list []tg.MessageEntityClass) string {
+	if len(list) == 0 {
+		return ""
+	}
+	out := make([]entityInfo, 0, len(list))
+	span := func(e tg.MessageEntityClass) (int, int) {
+		switch v := e.(type) {
+		case *tg.MessageEntityMention:
+			return v.Offset, v.Length
+		case *tg.MessageEntityMentionName:
+			return v.Offset, v.Length
+		case *tg.MessageEntityHashtag:
+			return v.Offset, v.Length
+		case *tg.MessageEntityBotCommand:
+			return v.Offset, v.Length
+		case *tg.MessageEntityEmail:
+			return v.Offset, v.Length
+		}
+		return 0, 0
+	}
+	for _, e := range list {
+		switch v := e.(type) {
+		case *tg.MessageEntityBold:
+			out = append(out, entityInfo{Type: "bold", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityItalic:
+			out = append(out, entityInfo{Type: "italic", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityUnderline:
+			out = append(out, entityInfo{Type: "underline", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityStrike:
+			out = append(out, entityInfo{Type: "strike", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityCode:
+			out = append(out, entityInfo{Type: "code", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityPre:
+			out = append(out, entityInfo{Type: "pre", Off: v.Offset, Len: v.Length, Lang: v.Language})
+		case *tg.MessageEntityBlockquote:
+			out = append(out, entityInfo{Type: "quote", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntitySpoiler:
+			out = append(out, entityInfo{Type: "spoiler", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityTextURL:
+			out = append(out, entityInfo{Type: "texturl", Off: v.Offset, Len: v.Length, URL: v.URL})
+		case *tg.MessageEntityURL:
+			out = append(out, entityInfo{Type: "url", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityMention, *tg.MessageEntityMentionName:
+			o, l := span(e)
+			out = append(out, entityInfo{Type: "mention", Off: o, Len: l})
+		case *tg.MessageEntityHashtag:
+			o, l := span(e)
+			out = append(out, entityInfo{Type: "hashtag", Off: o, Len: l})
+		case *tg.MessageEntityBotCommand:
+			o, l := span(e)
+			out = append(out, entityInfo{Type: "command", Off: o, Len: l})
+		case *tg.MessageEntityEmail:
+			o, l := span(e)
+			out = append(out, entityInfo{Type: "email", Off: o, Len: l})
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass, []tg.ChatClass) {

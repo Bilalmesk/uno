@@ -44,6 +44,7 @@ MESSAGES = [
   msg(405, now-7020, "what about media", out=False),
   msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
   msg(407, now-120, "send me the build when it finishes, I'll test it tonight", reply=404),
+  {**msg(408, now-60, 'Deploy is green and the build link is https://example.com/run, run make ship when ready', sender="user:1"), "entities": '[{"t": "bold", "o": 10, "l": 5}, {"t": "url", "o": 38, "l": 23}, {"t": "code", "o": 67, "l": 9}]'},
 ]
 
 class H(http.server.SimpleHTTPRequestHandler):

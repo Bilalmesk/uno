@@ -53,7 +53,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
 | Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | missing | Selection mode |
-| Message formatting (bold, italic, code, links) | missing | Entities are parsed from the server but not rendered |
+| Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
 | Link previews | part | Detected as a `page` attachment, not rendered |
 | Emoji and sticker picker | missing | Stickers received are shown, sending needs the picker |
 | GIFs | part | Received and downloadable; no picker, no autoplay |

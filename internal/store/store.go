@@ -56,6 +56,7 @@ type Message struct {
 	Text      string `json:"text"`
 	MediaKind string `json:"media_kind"`
 	MediaJSON string `json:"media_json"`
+	Entities  string `json:"entities"`
 	Out       bool   `json:"out"`
 	ReplyTo   int    `json:"reply_to"`
 	EditTS    int64  `json:"edit_ts"`
@@ -98,6 +99,7 @@ CREATE TABLE IF NOT EXISTS messages (
   text       TEXT NOT NULL DEFAULT '',
   media_kind TEXT NOT NULL DEFAULT '',
   media_json TEXT NOT NULL DEFAULT '',
+  entities   TEXT NOT NULL DEFAULT '',
   out        INTEGER NOT NULL DEFAULT 0,
   reply_to   INTEGER NOT NULL DEFAULT 0,
   edit_ts    INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +133,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate store: %w", err)
+	}
+	if err := ensureColumn(db, "messages", "entities", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return &Store{db: db}, nil
 }
@@ -236,14 +242,15 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // UpsertMessage stores one message and refreshes the full-text index.
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   text = excluded.text,
   media_kind = excluded.media_kind,
   media_json = excluded.media_json,
+  entities = excluded.entities,
   edit_ts = excluded.edit_ts`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, boolInt(m.Out), m.ReplyTo, m.EditTS)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS)
 	if err != nil {
 		return err
 	}
@@ -263,7 +270,7 @@ func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, erro
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts
+	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts
 FROM messages WHERE peer_key = ?`
 	args := []any{peerKey}
 	if before > 0 {
@@ -281,7 +288,7 @@ FROM messages WHERE peer_key = ?`
 	for rows.Next() {
 		var m Message
 		var isOut int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &isOut, &m.ReplyTo, &m.EditTS); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -294,9 +301,9 @@ FROM messages WHERE peer_key = ?`
 func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var m Message
 	var isOut int
-	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts
+	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
-		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &isOut, &m.ReplyTo, &m.EditTS)
+		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS)
 	m.Out = isOut == 1
 	return m, err
 }
@@ -313,7 +320,7 @@ func (s *Store) Search(query string, limit int) ([]SearchHit, error) {
 		limit = 40
 	}
 	rows, err := s.db.Query(`
-SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.out, m.reply_to, m.edit_ts,
+SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts,
        COALESCE(p.title, '')
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
@@ -328,7 +335,7 @@ ORDER BY m.ts DESC LIMIT ?`, ftsQuery(query), limit)
 	for rows.Next() {
 		var h SearchHit
 		var isOut int
-		if err := rows.Scan(&h.PeerKey, &h.MsgID, &h.SenderKey, &h.TS, &h.Text, &h.MediaKind, &h.MediaJSON,
+		if err := rows.Scan(&h.PeerKey, &h.MsgID, &h.SenderKey, &h.TS, &h.Text, &h.MediaKind, &h.MediaJSON, &h.Entities,
 			&isOut, &h.ReplyTo, &h.EditTS, &h.Title); err != nil {
 			return nil, err
 		}
@@ -398,4 +405,34 @@ func ftsQuery(q string) string {
 		return "\"\""
 	}
 	return strings.Join(out, " ")
+}
+
+// ensureColumn adds a column to an existing table when it is missing, so an
+// older database keeps working after a schema change.
+func ensureColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
+	}
+	return nil
 }

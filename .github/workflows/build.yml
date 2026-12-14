@@ -572,6 +572,24 @@ jobs:
           if ($text -notmatch "bridge: page token accepted") { Write-Error "the page never reached the shell with its token"; $ok = $false }
           if ($text -match "without the page token") { Write-Error "the page talked to the shell without its token"; $ok = $false }
           if ($text -notmatch "bridge: core replied") { Write-Error "the core never answered the page"; $ok = $false }
+          # What the window actually has, asked of Windows rather than guessed
+          # from a screenshot: the two icon slots and the class icon.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class I {
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr h, int i);
+            [DllImport("user32.dll")] public static extern IntPtr LoadIconW(IntPtr h, IntPtr name);
+          }
+          "@
+          $h = $proc.MainWindowHandle
+          $big = [I]::SendMessageW($h, 0x007F, [IntPtr]1, [IntPtr]::Zero)
+          $small = [I]::SendMessageW($h, 0x007F, [IntPtr]0, [IntPtr]::Zero)
+          $classBig = [I]::GetClassLongPtr($h, -14)
+          $classSmall = [I]::GetClassLongPtr($h, -34)
+          Write-Host "WM_GETICON big=$big small=$small class-big=$classBig class-small=$classSmall"
+
           # A picture of the packaged app itself, not a render of the web files:
           # this is the only view that cannot lie about what a person sees. The
           # whole screen is captured, which needs no window handle and no

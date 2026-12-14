@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
+	"uno/internal/secret"
 	"uno/internal/store"
 )
 
@@ -53,6 +53,9 @@ type Status struct {
 	HasAPIID   bool   `json:"has_api_id"`
 	Configured bool   `json:"configured"`
 	DeviceName string `json:"device_name"`
+	// ProtectedAtRest reports whether the API hash and the session are
+	// encrypted with the platform's user-bound key store.
+	ProtectedAtRest bool `json:"protected_at_rest"`
 }
 
 // Event is one push to connected UIs.
@@ -143,12 +146,13 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:      m.state,
-		Error:      m.err,
-		Self:       m.self,
-		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName: m.cfg.DeviceName,
+		State:           m.state,
+		Error:           m.err,
+		Self:            m.self,
+		HasAPIID:        m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:      m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:      m.cfg.DeviceName,
+		ProtectedAtRest: secret.Protected(),
 	}
 }
 
@@ -204,7 +208,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
-		SessionStorage: &session.FileStorage{Path: filepath.Join(m.dir, "session.json")},
+		SessionStorage: secret.NewSessionStorage(filepath.Join(m.dir, "session.bin"), filepath.Join(m.dir, "session.json")),
 		UpdateHandler:  m.dispatcher,
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,

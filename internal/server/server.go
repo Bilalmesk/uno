@@ -97,6 +97,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
+	// A rate limit carries its own wait, so the interface can count down and
+	// re-enable the button instead of leaving a sentence and a dead end.
+	var wait *tg.WaitError
+	if errors.As(err, &wait) {
+		writeJSON(w, status, map[string]any{
+			"error":       err.Error(),
+			"retry_after": int(wait.D.Seconds()),
+		})
+		return
+	}
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 

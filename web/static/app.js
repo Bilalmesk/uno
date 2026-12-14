@@ -48,7 +48,7 @@ window.__unoReply = (id, status, body) => {
   const pending = bridge.pending.get(id);
   if (!pending) return;
   bridge.pending.delete(id);
-  if (status >= 400) pending.reject(new Error((body && body.error) || 'request failed'));
+  if (status >= 400) pending.reject(requestError((body && body.error) || 'request failed', body));
   else pending.resolve(body);
 };
 
@@ -92,7 +92,7 @@ async function api(path, options = {}) {
   try { data = await res.json(); } catch (e) { data = null; }
   if (!res.ok) {
     const msg = (data && data.error) || res.statusText || 'request failed';
-    throw new Error(msg);
+    throw requestError(msg, data);
   }
   return data;
 }
@@ -220,10 +220,47 @@ function renderLogin(status) {
   });
 }
 
+// A rate limit comes back with a wait attached, so the screen counts down and
+// the button comes back on its own instead of leaving a dead end.
+function requestError(message, body) {
+  const err = new Error(message);
+  if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
+    err.retryAfter = body.retry_after;
+  }
+  return err;
+}
+
+function startWait(seconds) {
+  clearInterval(state.waitTimer);
+  const field = $('#login-error');
+  let left = seconds;
+  field.hidden = false;
+  const tick = () => {
+    if (left <= 0) {
+      clearInterval(state.waitTimer);
+      state.waitTimer = null;
+      field.textContent = 'You can try again now.';
+      $$('#login button.primary').forEach((b) => { b.disabled = false; });
+      return;
+    }
+    const m = Math.floor(left / 60);
+    const sec = String(left % 60).padStart(2, '0');
+    field.textContent = `Too many attempts. Telegram asks you to wait ${m}:${sec}.`;
+    left -= 1;
+  };
+  tick();
+  state.waitTimer = setInterval(tick, 1000);
+}
+
 function loginFail(err) {
+  $$('#login button.primary').forEach((b) => { b.disabled = false; });
+  if (err && err.retryAfter) {
+    startWait(err.retryAfter);
+    $$('#login button.primary').forEach((b) => { b.disabled = true; });
+    return;
+  }
   $('#login-error').hidden = false;
   $('#login-error').textContent = err.message || String(err);
-  $$('#login button.primary').forEach((b) => { b.disabled = false; });
 }
 
 function loginBusy(form, on) {

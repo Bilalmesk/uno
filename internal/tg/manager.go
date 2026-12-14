@@ -409,6 +409,36 @@ func (m *Manager) Logout(ctx context.Context) error {
 	return nil
 }
 
+// WaitError is a refusal from Telegram that carries how long to wait, so the
+// interface can count down instead of showing a dead end.
+type WaitError struct {
+	D time.Duration
+}
+
+func (e *WaitError) Error() string {
+	secs := int(e.D.Seconds())
+	if secs <= 0 {
+		return "Telegram is rate limiting this account, try again shortly"
+	}
+	return fmt.Sprintf("too many attempts, Telegram asks you to wait %s", humanWait(e.D))
+}
+
+func humanWait(d time.Duration) string {
+	total := int(d.Seconds())
+	if total < 60 {
+		return fmt.Sprintf("%d seconds", total)
+	}
+	mins := total / 60
+	secs := total % 60
+	if secs == 0 {
+		if mins == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", mins)
+	}
+	return fmt.Sprintf("%d:%02d", mins, secs)
+}
+
 // humanError turns the errors a person can actually hit during login into
 // sentences. Anything else is passed through untouched rather than guessed at.
 func humanError(err error) error {
@@ -429,6 +459,9 @@ func humanError(err error) error {
 	case tgerr.Is(err, "PHONE_NUMBER_BANNED"):
 		return errors.New("Telegram has banned this phone number")
 	case tgerr.Is(err, "FLOOD"):
+		if d, ok := tgerr.AsFloodWait(err); ok {
+			return &WaitError{D: d}
+		}
 		return errors.New("too many attempts, wait a few minutes and try again")
 	case tgerr.Is(err, "AUTH_RESTART"):
 		return errors.New("the login expired, start again with your phone number")

@@ -230,7 +230,15 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .empty-chat h3 { margin: 6px 0 0; font-size: 16px; }
 .empty-chat p { margin: 0; max-width: 340px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 
-.chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; position: relative; }
+/* The list scrolls to the newest message, so the top edge cuts whatever was
+   above it. A short fade makes that edge deliberate instead of a sliced bubble
+   and a half-drawn avatar. */
+.chat-pane::before {
+  content: ""; position: absolute; left: 0; right: 8px; top: 56px; height: 18px;
+  background: linear-gradient(to bottom, var(--chat-bg, var(--bg)), transparent);
+  pointer-events: none; z-index: 2;
+}
 .chat-head { display: flex; align-items: center; gap: 13px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); background: var(--bg-2); }
 .chat-head .avatar { width: 40px; height: 40px; font-size: 14px; }
 .chat-head-text { flex: 1; min-width: 0; }

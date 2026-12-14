@@ -58,14 +58,65 @@ def render(size):
     return img.resize((size, size), Image.LANCZOS)
 
 
+def write_ico(path, frames, sizes):
+    """A 32-bit icon whose frames are complete: header, BGRA rows bottom-up,
+    and the AND mask the header promises. Pillow omits that mask, and Windows
+    rejects the group because of it."""
+    import struct
+
+    entries = []
+    blobs = []
+    offset = 6 + 16 * len(sizes)
+    for size in sizes:
+        img = frames[size].convert("RGBA")
+        if size >= 256:
+            import io
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            blob = buf.getvalue()
+        else:
+            rows = bytearray()
+            px = img.load()
+            for y in range(size - 1, -1, -1):
+                for x in range(size):
+                    r, g, b, a = px[x, y]
+                    rows += bytes((b, g, r, a))
+            header = struct.pack(
+                "<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(rows), 0, 0, 0, 0
+            )
+            mask_row = ((size + 31) // 32) * 4
+            blob = header + bytes(rows) + bytes(mask_row * size)
+        entries.append((size, len(blob), offset))
+        blobs.append(blob)
+        offset += len(blob)
+
+    out = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
+    for size, length, at in entries:
+        out += struct.pack(
+            "<BBBBHHII",
+            0 if size >= 256 else size,
+            0 if size >= 256 else size,
+            0,
+            0,
+            1,
+            32,
+            length,
+            at,
+        )
+    for blob in blobs:
+        out += blob
+    with open(path, "wb") as f:
+        f.write(out)
+
+
 def main():
     frames = {s: render(s) for s in SIZES}
-    # PNG frames, which is what the exe carried when the taskbar button showed
-    # the mark. Uncompressed frames are what Microsoft documents, but the BMP
-    # frames Pillow writes are the change that turned the taskbar button into
-    # the generic glyph, so the known-good encoding stays until a hand-written
-    # writer can be checked against Windows rather than against a spec.
-    frames[256].save("packaging/uno.ico", format="ICO", sizes=[(s, s) for s in SIZES])
+    # Written by hand rather than through Pillow. Pillow's BMP frames leave out
+    # the AND mask that the header promises, and Windows refuses the whole
+    # group: the exe then shows the generic application icon and so does the
+    # taskbar. Microsoft's guidance is uncompressed frames below 256 and PNG
+    # for the 256 image, which is what this writes.
+    write_ico("packaging/uno.ico", frames, SIZES)
     open("packaging/uno-16.rgba", "wb").write(frames[16].tobytes())
     open("packaging/uno-32.rgba", "wb").write(frames[32].tobytes())
     open("packaging/uno-256.rgba", "wb").write(frames[256].tobytes())

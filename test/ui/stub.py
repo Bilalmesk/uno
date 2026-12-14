@@ -49,7 +49,7 @@ MESSAGES = [
   msg(402, now-7180, "yes. code came through the app, then it asked for the password, then straight in", out=True),
   msg(403, now-7100, "nice. and the history?"),
   msg(404, now-7080, "loads 50 at a time when I scroll up, cached after that", out=True),
-  msg(405, now-7020, "what about media", out=False),
+  {**msg(405, now-7020, "what about media", out=False), "reactions": '[{"emoji": "\ud83d\udc4d", "count": 2, "chosen": false}]'},
   msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
   msg(407, now-120, "send me the build when it finishes, I'll test it tonight", reply=404),
   {**msg(408, now-60, 'Deploy is green and the build link is https://example.com/run, run make ship when ready', sender="user:1"), "entities": '[{"t": "bold", "o": 10, "l": 5}, {"t": "url", "o": 38, "l": 23}, {"t": "code", "o": 67, "l": 9}]'},

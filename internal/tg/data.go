@@ -150,6 +150,63 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 	return nil, fmt.Errorf("unsupported peer kind %q", p.Kind)
 }
 
+// reactionsToJSON turns Telegram's reaction counts into the shape the interface
+// renders: one entry per emoji with its count and whether this account chose it.
+func reactionsToJSON(class tg.MessageReactionsClass) string {
+	rs, ok := class.(*tg.MessageReactions)
+	if !ok || len(rs.Results) == 0 {
+		return ""
+	}
+	type row struct {
+		Emoji  string `json:"emoji"`
+		Count  int    `json:"count"`
+		Chosen bool   `json:"chosen"`
+	}
+	out := make([]row, 0, len(rs.Results))
+	for _, r := range rs.Results {
+		emoji := ""
+		switch v := r.Reaction.(type) {
+		case *tg.ReactionEmoji:
+			emoji = v.Emoticon
+		case *tg.ReactionCustomEmoji:
+			emoji = "star"
+		}
+		if emoji == "" || r.Count == 0 {
+			continue
+		}
+		out = append(out, row{Emoji: emoji, Count: r.Count, Chosen: r.ChosenOrder != 0})
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// SendReaction adds this account's reaction to a message, or removes it when
+// emoji is empty.
+func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string) error {
+	peer, err := m.inputPeer(peerKey)
+	if err != nil {
+		return err
+	}
+	reaction := []tg.ReactionClass{}
+	if emoji != "" {
+		reaction = append(reaction, &tg.ReactionEmoji{Emoticon: emoji})
+	}
+	if _, err := m.client.API().MessagesSendReaction(ctx, &tg.MessagesSendReactionRequest{
+		Peer:     peer,
+		MsgID:    msgID,
+		Reaction: reaction,
+	}); err != nil {
+		return humanError(err)
+	}
+	return nil
+}
+
 // SyncDialogs pulls the chat list and caches it. Failures are recorded, not
 // swallowed: an empty chat list that hides its own cause is the worst outcome.
 func (m *Manager) SyncDialogs(ctx context.Context) error {
@@ -259,6 +316,7 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 		sm.ReplyTo = rh.ReplyToMsgID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
+	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind
 	if kind != "" {
@@ -653,15 +711,17 @@ func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text 
 }
 
 // DeleteMessages removes messages for both sides and drops them from the cache.
-func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int) error {
+// DeleteMessages removes messages. Revoke deletes them for everyone, otherwise
+// only from this account's side.
+func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int, revoke bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	if _, err := m.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
-		Revoke: true,
+		Revoke: revoke,
 		ID:     ids,
 	}); err != nil {
-		return err
+		return humanError(err)
 	}
 	for _, id := range ids {
 		_ = m.st.DeleteMessage(id)

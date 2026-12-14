@@ -14,6 +14,9 @@ const state = {
   folder: 'all',
   replyTo: null,
   about: null,
+  selectMode: false,
+  selection: new Set(),
+  forwardIDs: [],
   loadingOlder: false,
   hasMore: true,
 };
@@ -440,6 +443,99 @@ function matchesFolder(d) {
   return true;
 }
 
+// Reaction chips under a bubble, and the eight the picker offers.
+const QUICK_REACTIONS = ['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F389}', '\u{1F525}', '\u{1F44F}', '\u{1F62E}', '\u{1F622}'];
+
+function reactionsHTML(m) {
+  if (!m.reactions) return '';
+  let list = [];
+  try { list = JSON.parse(m.reactions); } catch (e) { return ''; }
+  if (!Array.isArray(list) || !list.length) return '';
+  const chips = list.map((r) => `<button type="button" class="reaction${r.chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${r.chosen ? 'Remove your reaction' : 'React'}">${esc(r.emoji)} <span>${r.count}</span></button>`).join('');
+  return `<div class="reactions">${chips}</div>`;
+}
+
+async function toggleReaction(msgID, emoji, chosen) {
+  try {
+    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji }) });
+    const m = state.messages.find((x) => x.msg_id === msgID);
+    if (m) {
+      let list = [];
+      try { list = JSON.parse(m.reactions || '[]'); } catch (e) { list = []; }
+      if (!Array.isArray(list)) list = [];
+      const row = list.find((r) => r.emoji === emoji);
+      if (row && row.chosen) {
+        row.count -= 1;
+        row.chosen = false;
+        if (row.count <= 0) list = list.filter((r) => r.emoji !== emoji);
+      } else if (row) {
+        row.count += 1;
+        row.chosen = true;
+      } else {
+        list.push({ emoji, count: 1, chosen: true });
+      }
+      m.reactions = list.length ? JSON.stringify(list) : '';
+      renderMessages();
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function openReactionPicker(msgID) {
+  const existing = $('#react-picker');
+  if (existing) existing.remove();
+  const row = $(`.msg[data-id="${msgID}"]`);
+  if (!row) return;
+  const picker = document.createElement('div');
+  picker.id = 'react-picker';
+  picker.className = 'react-picker';
+  picker.innerHTML = QUICK_REACTIONS.map((e) => `<button type="button" data-pick="${e}">${e}</button>`).join('');
+  row.querySelector('.bubble').appendChild(picker);
+  picker.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const m = state.messages.find((x) => x.msg_id === msgID);
+    let chosen = false;
+    try {
+      const list = JSON.parse((m && m.reactions) || '[]');
+      chosen = Array.isArray(list) && list.some((r) => r.emoji === b.dataset.pick && r.chosen);
+    } catch (err) { chosen = false; }
+    picker.remove();
+    toggleReaction(msgID, b.dataset.pick, chosen);
+  });
+}
+
+// Selecting several messages at once.
+function startSelect(msgID) {
+  state.selectMode = true;
+  state.selection = new Set(msgID ? [msgID] : []);
+  renderSelection();
+}
+
+function stopSelect() {
+  state.selectMode = false;
+  state.selection = new Set();
+  renderSelection();
+}
+
+function renderSelection() {
+  const bar = $('#sel-bar');
+  if (!bar) return;
+  bar.hidden = !state.selectMode;
+  $('#sel-count').textContent = `${state.selection.size} selected`;
+  $$('#messages .msg').forEach((row) => {
+    const id = parseInt(row.dataset.id, 10);
+    row.classList.toggle('selected', state.selectMode && state.selection.has(id));
+  });
+}
+
+function toggleSelected(msgID) {
+  if (state.selection.has(msgID)) state.selection.delete(msgID);
+  else state.selection.add(msgID);
+  renderSelection();
+}
+
 function previewOf(d) {
   const m = d.last;
   if (!m) return 'No messages yet';
@@ -718,7 +814,8 @@ function startReply(msgID) {
 }
 
 function startForward(msgID) {
-  state.forwardID = msgID;
+  state.forwardIDs = Array.isArray(msgID) ? msgID : [msgID];
+  state.forwardID = state.forwardIDs[0];
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = 'Forward to which chat?';
@@ -792,12 +889,13 @@ async function saveEdit() {
   }
 }
 
-async function deleteMessage(msgID) {
+async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !state.active) return;
-  if (!confirm('Delete this message for everyone?')) return;
+  const question = forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?';
+  if (!confirm(question)) return;
   try {
-    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID] }) });
+    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
     toast('Deleted');
@@ -836,12 +934,15 @@ function renderMessages() {
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
+        ${reactionsHTML(m)}
         <div class="msg-actions">
+          <button data-act="react" title="Add a reaction">☺</button>
+          <button data-act="select" title="Select">☐</button>
           <button data-act="reply" title="Reply">↩</button>
           <button data-act="forward" title="Forward">➦</button>
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
           ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
-          ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : ''}
+          ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
         </div>
       </div>
     </div>`;
@@ -1285,18 +1386,57 @@ function bindApp() {
     e.target.value = '';
   });
   $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#sel-bar').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sel]');
+    if (!b) return;
+    const ids = Array.from(state.selection);
+    const act = b.dataset.sel;
+    if (act === 'cancel') { stopSelect(); return; }
+    if (!ids.length) { toast('Select a message first', true); return; }
+    if (act === 'forward') { startForward(ids); return; }
+    if (act === 'copy') {
+      const text = state.messages.filter((m) => ids.includes(m.msg_id) && m.text).map((m) => m.text).join('\n');
+      if (!text) { toast('Nothing to copy', true); return; }
+      try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (err) { toast('Could not copy', true); }
+      stopSelect();
+      return;
+    }
+    const everyone = act === 'delete-all';
+    if (!confirm('Delete ' + ids.length + ' message(s) ' + (everyone ? 'for everyone' : 'for you') + '?')) return;
+    try {
+      await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: ids, revoke: everyone }) });
+      state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
+      renderMessages();
+      stopSelect();
+      toast('Deleted');
+    } catch (err) { toast(err.message, true); }
+  });
+
   $('#edit-cancel').addEventListener('click', cancelEdit);
   $('#reply-cancel').addEventListener('click', () => {
     state.replyTo = null;
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('click', (e) => {
+    const chip = e.target.closest('.reaction');
+    if (chip) {
+      const row = chip.closest('.msg');
+      toggleReaction(parseInt(row.dataset.id, 10), chip.dataset.react, chip.classList.contains('mine'));
+      return;
+    }
+    if (state.selectMode && !e.target.closest('.msg-actions')) {
+      const row = e.target.closest('.msg');
+      if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
+    }
     const btn = e.target.closest('.msg-actions button');
     if (!btn) return;
     const row = btn.closest('.msg');
     const id = parseInt(row.dataset.id, 10);
     if (btn.dataset.act === 'reply') startReply(id);
-    if (btn.dataset.act === 'delete') deleteMessage(id);
+    if (btn.dataset.act === 'react') openReactionPicker(id);
+    if (btn.dataset.act === 'select') startSelect(id);
+    if (btn.dataset.act === 'delete') deleteMessage(id, true);
+    if (btn.dataset.act === 'delete-me') deleteMessage(id, false);
     if (btn.dataset.act === 'edit') startEdit(id);
     if (btn.dataset.act === 'forward') startForward(id);
     if (btn.dataset.act === 'copy') {

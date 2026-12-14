@@ -65,6 +65,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
+	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
@@ -449,6 +450,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer string `json:"peer"`
 		IDs  []int  `json:"ids"`
+		// Revoke deletes for everyone. Without it the message is only removed
+		// from this account's side, which Telegram allows for its own messages.
+		Revoke *bool `json:"revoke"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -460,7 +464,35 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.DeleteMessages(ctx, req.Peer, req.IDs); err != nil {
+	revoke := true
+	if req.Revoke != nil {
+		revoke = *req.Revoke
+	}
+	if err := s.mgr.DeleteMessages(ctx, req.Peer, req.IDs, revoke); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleReact adds or removes this account's reaction to one message.
+func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		Emoji string `json:"emoji"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.MsgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.SendReaction(ctx, req.Peer, req.MsgID, req.Emoji); err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}

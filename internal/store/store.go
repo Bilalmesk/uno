@@ -64,6 +64,8 @@ type Message struct {
 	Out       bool   `json:"out"`
 	ReplyTo   int    `json:"reply_to"`
 	EditTS    int64  `json:"edit_ts"`
+	// Reactions is the JSON form of the reaction counts on this message.
+	Reactions string `json:"reactions,omitempty"`
 }
 
 // Store wraps the SQLite database.
@@ -152,6 +154,9 @@ func Open(path string) (*Store, error) {
 	}
 	if err := ensureColumn(db, "dialogs", "read_outbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "reactions", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, err
 	}
 	if err := ensureColumn(db, "dialogs", "read_inbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -268,15 +273,16 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // UpsertMessage stores one message and refreshes the full-text index.
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   text = excluded.text,
   media_kind = excluded.media_kind,
   media_json = excluded.media_json,
   entities = excluded.entities,
-  edit_ts = excluded.edit_ts`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS)
+  edit_ts = excluded.edit_ts,
+  reactions = excluded.reactions`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions)
 	if err != nil {
 		return err
 	}
@@ -296,7 +302,7 @@ func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, erro
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts
+	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions
 FROM messages WHERE peer_key = ?`
 	args := []any{peerKey}
 	if before > 0 {
@@ -314,7 +320,7 @@ FROM messages WHERE peer_key = ?`
 	for rows.Next() {
 		var m Message
 		var isOut int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1

@@ -406,3 +406,29 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 @media (prefers-reduced-motion: reduce) {
   .skel { animation: none; }
 }
+
+/* Reactions and multi-select. */
+.reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.reaction {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 12px; cursor: pointer;
+  font-size: 12.5px; color: var(--text-dim, #9aa3b2);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.reaction.mine { color: #cfe3ff; background: rgba(90, 160, 255, 0.20); border-color: rgba(90, 160, 255, 0.45); }
+.react-picker {
+  position: absolute; right: 8px; top: -42px; z-index: 20;
+  display: flex; gap: 2px; padding: 6px; border-radius: 12px;
+  background: rgba(18, 22, 30, 0.96); border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.react-picker button { font-size: 17px; line-height: 1; padding: 4px 6px; border-radius: 8px; background: none; border: 0; cursor: pointer; }
+.react-picker button:hover { background: rgba(255, 255, 255, 0.10); }
+.msg.selected .bubble { outline: 2px solid rgba(90, 160, 255, 0.65); outline-offset: 2px; }
+.sel-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 14px; font-size: 12.5px;
+  background: rgba(90, 160, 255, 0.10); border-top: 1px solid rgba(90, 160, 255, 0.25);
+}
+.sel-bar .link-btn { padding: 2px 4px; }

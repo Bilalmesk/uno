@@ -29,14 +29,14 @@ jobs:
       - name: Install WiX
         run: dotnet tool install --global wix --version 4.*
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -o dist/uno-0.1.11-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.12-x64.msi
       # Both files stay artifacts. Only the MSI is ever attached to a release.
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.11-x64.msi
+            dist/uno-0.1.12-x64.msi
 
   linux:
     name: Linux core

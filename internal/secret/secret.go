@@ -7,6 +7,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+
+	"github.com/gotd/td/session"
 )
 
 // entropyValue mixes Uno into the key derivation so another program running as
@@ -68,7 +70,8 @@ func NewSessionStorage(path, legacyPath string) *SessionStorage {
 	return &SessionStorage{Path: path, legacy: legacyPath}
 }
 
-func (s *SessionStorage) Load(ctx context.Context) ([]byte, error) {
+// LoadSession implements the storage interface the MTProto client expects.
+func (s *SessionStorage) LoadSession(ctx context.Context) ([]byte, error) {
 	raw, err := os.ReadFile(s.Path)
 	if err == nil {
 		return unprotect(raw)
@@ -78,16 +81,17 @@ func (s *SessionStorage) Load(ctx context.Context) ([]byte, error) {
 	}
 	if s.legacy != "" {
 		if old, legacyErr := os.ReadFile(s.legacy); legacyErr == nil {
-			if storeErr := s.Store(ctx, old); storeErr == nil {
+			if storeErr := s.StoreSession(ctx, old); storeErr == nil {
 				_ = os.Remove(s.legacy)
 			}
 			return old, nil
 		}
 	}
-	return nil, nil
+	return nil, session.ErrNotFound
 }
 
-func (s *SessionStorage) Store(ctx context.Context, data []byte) error {
+// StoreSession implements the storage interface the MTProto client expects.
+func (s *SessionStorage) StoreSession(ctx context.Context, data []byte) error {
 	enc, err := protect(data)
 	if err != nil {
 		return err

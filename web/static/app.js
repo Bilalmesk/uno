@@ -1202,6 +1202,8 @@ async function enterApp() {
   $('#boot').hidden = true;
   $('#login').hidden = true;
   $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = 'Choose a chat on the left to start reading.';
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
     const el = $('#btn-me');

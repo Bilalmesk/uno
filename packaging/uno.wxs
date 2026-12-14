@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- WiX v4 source for the Uno installer. CI builds it on a Windows runner
      with the wix dotnet tool; see .github/workflows/build.yml. -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.11" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.12" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
     <MediaTemplate EmbedCab="yes" />
+
+    <!-- A real wizard: welcome, licence, setup type, the folder to install
+         into, then a summary before anything is written. Someone who just
+         presses Next gets a normal install. -->
+    <ui:WixUI Id="WixUI_Mondo" />
+    <WixVariable Id="WixUILicenseRtf" Value="packaging\license.rtf" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Uno" />
@@ -12,19 +19,40 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppMenuFolder" Name="Uno" />
     </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut">
+        <Shortcut Id="UnoDesktopShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
 
     <Icon Id="UnoIcon" SourceFile="packaging\uno.ico" />
     <Property Id="ARPPRODUCTICON" Value="UnoIcon" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
-    <Feature Id="Main">
+    <!-- Offer to start Uno when the wizard finishes. -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Uno" />
+    <Property Id="WixShellExecTarget" Value="[#UnoShellExeFile]" />
+    <CustomAction Id="LaunchUno" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchUno">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed
+      </Publish>
+    </UI>
+
+    <Feature Id="Main" Title="Uno" Level="1">
       <ComponentGroupRef Id="AppFiles" />
-      <ComponentRef Id="StartMenuShortcut" />
+      <Feature Id="StartMenu" Title="Start Menu shortcut" Level="1">
+        <ComponentRef Id="StartMenuShortcut" />
+      </Feature>
+      <Feature Id="Desktop" Title="Desktop shortcut" Level="1">
+        <ComponentRef Id="DesktopShortcut" />
+      </Feature>
     </Feature>
 
     <!-- The shell is the program a user runs: it opens the window and starts
-         the core beside it. Both files must be installed, and the shortcut must
-         point at the shell, or "Uno" opens a console and a browser tab. -->
+         the core beside it. Both files must be installed, and every shortcut
+         must point at the shell. -->
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="UnoShellExe">
         <File Id="UnoShellExeFile" Source="dist\uno-shell.exe" KeyPath="yes" />

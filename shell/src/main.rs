@@ -167,8 +167,12 @@ fn main() {
         }
     });
 
+    // The same artwork the installer and the Start Menu entry use.
+    let window_icon = tao::window::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32).ok();
+
     let window = WindowBuilder::new()
         .with_title("Uno")
+        .with_window_icon(window_icon)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0))
         .build(&event_loop)

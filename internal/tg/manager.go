@@ -132,8 +132,14 @@ type Manager struct {
 	err   string
 	self  *Self
 
-	phone    string
-	codeHash string
+	phone        string
+	codeHash     string
+	codeChannel  string
+	codeLength   int
+	canCall      bool
+	passwordHint string
+	lastSyncAt   int64
+	lastSyncErr  string
 
 	client      *telegram.Client
 	dispatcher  *tg.UpdateDispatcher
@@ -237,7 +243,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.11",
+			AppVersion:     "0.1.12",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -416,7 +422,7 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 	default:
 		channel = "unknown"
 	}
-	if next, ok := sent.NextType.AsNotEmpty(); ok {
+	if next, ok := sent.GetNextType(); ok && next != nil {
 		if _, isCall := next.(*tg.AuthCodeTypeCall); isCall {
 			canCall = true
 		}

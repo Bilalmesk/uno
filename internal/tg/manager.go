@@ -263,7 +263,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.29",
+			AppVersion:     "0.1.30",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -333,6 +333,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		if err := m.SyncDialogs(sctx); err != nil {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
+		m.catchUp(sctx)
 	}()
 }
 
@@ -784,4 +785,35 @@ func contains(s, sub string) bool {
 		}
 		return false
 	})()
+}
+
+// catchUp pulls the newest page of the most recent chats after a connect. It is
+// what makes messages that arrived while Uno was closed show up at all: nothing
+// else asks for them, because the app only ever loads history for a chat that
+// is open. It is a bounded catch-up over the top chats, not Telegram's own
+// update difference - that needs the pts counter, which this build does not
+// keep yet.
+func (m *Manager) catchUp(ctx context.Context) {
+	dialogs, err := m.st.Dialogs()
+	if err != nil || len(dialogs) == 0 {
+		return
+	}
+	limit := 20
+	if len(dialogs) < limit {
+		limit = len(dialogs)
+	}
+	refreshed := 0
+	for _, d := range dialogs[:limit] {
+		if ctx.Err() != nil {
+			break
+		}
+		if _, err := m.History(ctx, d.PeerKey, 0, 20); err != nil {
+			continue
+		}
+		refreshed++
+	}
+	if refreshed > 0 {
+		log.Printf("uno: catch-up refreshed %d chats", refreshed)
+		m.hub.Publish(Event{Type: "dialogs", Data: nil})
+	}
 }

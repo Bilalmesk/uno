@@ -17,7 +17,7 @@ use std::thread;
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use tao::window::{UserAttentionType, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 use wry::WebViewBuilder;
@@ -518,6 +518,8 @@ fn main() {
         &PredefinedMenuItem::separator(),
         &quit_now,
     ]);
+    // A fresh window is in front, so nothing is nudged until it loses focus.
+    let mut focused = true;
     let mut tray: Option<TrayIcon> = None;
     if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
         tray = TrayIconBuilder::new()
@@ -556,7 +558,29 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::Eval(script)) => {
+                // A message that arrives while the window is not in front is
+                // worth a nudge: the taskbar button asks for attention and the
+                // tray tooltip says why. A desktop client that stays silent is
+                // not one anybody keeps open all day.
+                if !focused && script.starts_with("window.__unoEvent(\"message\"") {
+                    window.request_user_attention(Some(UserAttentionType::Informational));
+                    if let Some(t) = tray.as_ref() {
+                        let _ = t.set_tooltip(Some("Uno: new message"));
+                    }
+                }
                 let _ = webview.evaluate_script(&script);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(is_focused),
+                ..
+            } => {
+                focused = is_focused;
+                if focused {
+                    if let Some(t) = tray.as_ref() {
+                        let _ = t.set_tooltip(Some("Uno"));
+                    }
+                    window.request_user_attention(None);
+                }
             }
             Event::UserEvent(UserEvent::Window(cmd)) => match cmd {
                 WindowCommand::Minimize => window.set_minimized(true),

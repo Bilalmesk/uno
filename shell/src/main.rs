@@ -321,9 +321,7 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
     if let Some(icon) = icon_at(small) {
         window.set_window_icon(Some(icon));
     }
-    if let Some(icon) = icon_at(big) {
-        window.set_taskbar_icon(Some(icon));
-    }
+    let _ = big;
 }
 
 fn main() {
@@ -471,9 +469,11 @@ fn main() {
     #[cfg(windows)]
     {
         use tao::platform::windows::WindowBuilderExtWindows;
-        builder = builder
-            .with_window_icon(icon_at(16))
-            .with_taskbar_icon(icon_at(32));
+        // Only the caption slot is set. Setting the taskbar slot through tao
+        // put the generic window glyph on the button in every combination
+        // tried, while the exe's own icon group is readable, so the taskbar is
+        // left to take the group the way Explorer does.
+        builder = builder.with_window_icon(icon_at(16));
     }
     #[cfg(not(windows))]
     {

@@ -459,7 +459,10 @@ fn main() {
     // 24. Both come from the icon group inside this exe, so Windows picks the
     // frame drawn for that size instead of shrinking one bitmap, which is what
     // made the taskbar button look soft.
-    set_app_id();
+    // No explicit AppUserModelID yet: setting one without the matching
+    // shortcut property makes the taskbar draw a generic button instead of
+    // this window's icon, which is worse than the guess it replaces. It goes
+    // in together with the shortcut identity or not at all.
     let mut builder = WindowBuilder::new()
         .with_title("Uno")
         .with_decorations(false)

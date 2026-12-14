@@ -236,7 +236,7 @@ fn main() {
             }
         }
         // The pipe closed: the core exited.
-        let _ = proxy.send_event(UserEvent::CoreGone);
+        let _ = reader_proxy.send_event(UserEvent::CoreGone);
     });
 
     // The same artwork the installer and the Start Menu entry use.

@@ -152,9 +152,8 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 
 // reactionsToJSON turns Telegram's reaction counts into the shape the interface
 // renders: one entry per emoji with its count and whether this account chose it.
-func reactionsToJSON(class tg.MessageReactionsClass) string {
-	rs, ok := class.(*tg.MessageReactions)
-	if !ok || len(rs.Results) == 0 {
+func reactionsToJSON(rs tg.MessageReactions) string {
+	if len(rs.Results) == 0 {
 		return ""
 	}
 	type row struct {

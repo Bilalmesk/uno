@@ -220,6 +220,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	msgs, err := s.st.Messages(peer, before, limit)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 	if s.mgr.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()

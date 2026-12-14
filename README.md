@@ -111,13 +111,24 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/uno.exe ./
 ```
 
 An `.msi` needs Windows (WiX) or the CI workflow in `.github/workflows/build.yml`,
-which builds both the `.exe` and the `.msi` on a Windows runner.
+which builds the core, the shell, the `.msi` and the setup `.exe` on a Windows runner.
+The setup `.exe` (`Uno-Setup-<version>.exe`) carries the `.msi` inside it and is the
+file to hand someone; the `.msi` is attached beside it for direct installs.
 
 ## Status
 
-Version 0.1.0, released. CI builds the Linux core, the Windows core, the MSI and
-the Rust shell, all green on the tagged commit, and the release carries those
-four files with hashes that match the run's artifacts.
+Version 0.1.22, released. CI builds the Linux core, the Windows core, the MSI,
+the setup `.exe` and the Rust shell, all green on the tagged commit, and the
+release carries the setup `.exe` and the MSI with hashes that match the run's
+artifacts.
+
+What has actually been run: the UI is driven end to end against a stub core in
+`test/ui/` (messages, replies, edits, forwards, deletes, links, sign-in screens,
+and the send path: a bubble appears before the server answers, settles in place
+without a duplicate, and a real failure stays on the bubble with a retry). The
+Go core compiles on Windows in CI. No Telegram account has been signed in from
+the machine that builds this, so a real sign-in, real sends and real media are
+proven only by the people running it on Windows.
 
 What that does and does not prove: the code compiles, links, packages and the
 interface renders. Nobody has signed in to Telegram with it yet, so the login

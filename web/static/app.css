@@ -470,3 +470,13 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .tb-controls .tb-close:hover { background: #d64545; color: #fff; }
 body { padding-top: 34px; }
 #app, #login, #boot { height: calc(100vh - 34px); }
+
+/* A message that has not settled yet, and one that did not go. */
+.msg.pending .bubble { opacity: .72; }
+.msg.failed .bubble { border-color: rgba(255, 107, 107, .45); }
+.msg.failed .retry {
+  display: block; margin: 6px 0 0 auto; padding: 5px 10px; border-radius: 8px;
+  background: rgba(255, 107, 107, .12); border: 1px solid rgba(255, 107, 107, .35);
+  color: #ffb3b3; font-size: 12px; cursor: pointer;
+}
+.msg.failed .retry:hover { background: rgba(255, 107, 107, .2); }

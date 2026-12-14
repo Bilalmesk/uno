@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Theme xmlns="http://wixtoolset.org/schemas/v4/wxs/theme">
-  <Window Width="600" Height="420" HexBgColor="12151C" CaptionColor="E8ECF4" Title="Uno" />
-  <Font Id="0" Height="15" Face="Segoe UI" Foreground="E8ECF4" Background="12151C" />
-  <Font Id="1" Height="22" Face="Segoe UI" Bold="yes" Foreground="E8ECF4" Background="12151C" />
-  <Font Id="2" Height="13" Face="Segoe UI" Foreground="9AA3B2" Background="12151C" />
+  <Window Width="600" Height="420" HexBgColor="0A0C11" CaptionColor="E9EDF5" Title="Uno" />
+  <Font Id="0" Height="15" Face="Segoe UI" Foreground="E9EDF5" Background="0A0C11" />
+  <Font Id="1" Height="22" Face="Segoe UI" Bold="yes" Foreground="E9EDF5" Background="0A0C11" />
+  <Font Id="2" Height="13" Face="Segoe UI" Foreground="9AA3B2" Background="0A0C11" />
 </Theme>

@@ -133,6 +133,10 @@ type Manager struct {
 	state State
 	err   string
 	self  *Self
+	// synthMu guards synth, which maps a random id to the local message id
+	// standing in for it until Telegram's copy arrives.
+	synthMu sync.Mutex
+	synth   map[int64]int
 
 	phone           string
 	codeHash        string
@@ -247,7 +251,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.21",
+			AppVersion:     "0.1.22",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

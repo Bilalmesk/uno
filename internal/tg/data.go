@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -610,10 +611,11 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if err != nil {
 		return store.Message{}, err
 	}
+	randomID := rand.Int63()
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     ip,
 		Message:  text,
-		RandomID: rand.Int63(),
+		RandomID: randomID,
 	}
 	if replyTo > 0 {
 		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
@@ -627,7 +629,9 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	return store.Message{}, fmt.Errorf("Telegram accepted the message but did not send it back. Open the chat again to see it.")
+	// Telegram took the message; the update just did not ride along with the
+	// reply. Keep it on screen as sent instead of asking the user to reopen.
+	return m.standIn(peerKey, randomID, text, "", "", replyTo), nil
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
@@ -669,11 +673,12 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
 		}
 	}
+	randomID := rand.Int63()
 	res, err := m.client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
 		Peer:     ip,
 		Media:    media,
 		Message:  caption,
-		RandomID: rand.Int63(),
+		RandomID: randomID,
 	})
 	if err != nil {
 		return store.Message{}, err
@@ -683,7 +688,11 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	return store.Message{}, fmt.Errorf("The upload finished but Telegram did not send the message back. Try again.")
+	kind := "document"
+	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+		kind = "photo"
+	}
+	return m.standIn(peerKey, randomID, caption, kind, `{"name":`+strconv.Quote(name)+`,"mime":`+strconv.Quote(mime)+`}`, 0), nil
 }
 
 // ForwardMessages copies messages from one chat to another.
@@ -752,7 +761,15 @@ func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text 
 	if msg := messageFromUpdates(res); msg != nil {
 		return m.cacheMessage(peerKey, msg), nil
 	}
-	return store.Message{}, fmt.Errorf("Telegram took the edit but did not send it back. Reopen the chat to see it.")
+	// The edit was accepted; write it into the cache so the chat shows it
+	// without asking the user to reopen anything.
+	if sm, gerr := m.st.GetMessage(peerKey, id); gerr == nil {
+		sm.Text = text
+		sm.EditTS = time.Now().Unix()
+		_ = m.st.UpsertMessage(sm)
+		return sm, nil
+	}
+	return m.standIn(peerKey, rand.Int63(), text, "", "", 0), nil
 }
 
 // DeleteMessages removes messages for both sides and drops them from the cache.
@@ -1022,6 +1039,11 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 	}
 	users, chats := entitiesToSlices(e)
 	m.absorbEntities(users, chats)
+	// If this is the real copy of a message we already put on screen, drop the
+	// local stand-in first so the chat does not show both.
+	if gone := m.replaceStandIn(msg.RandomID); gone != 0 {
+		m.hub.Publish(Event{Type: "message_gone", Data: map[string]any{"peer_key": key, "msg_id": gone}})
+	}
 	sm := m.cacheMessage(key, msg)
 	inc := 0
 	if !msg.Out {

@@ -149,7 +149,16 @@ function bytes(n) {
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
+const toastSeen = new Map();
+
+// One sentence per thing that went wrong. The same failure on the same action
+// fires once, not once per attempt.
 function toast(text, bad) {
+  const key = (bad ? 'bad:' : 'ok:') + text;
+  const now = Date.now();
+  const last = toastSeen.get(key);
+  if (last && now - last < 8000) return;
+  toastSeen.set(key, now);
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
   el.textContent = text;
@@ -929,12 +938,13 @@ function renderMessages() {
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup && sender ? sender.title : '';
-    html += `<div class="msg${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
+        ${m.failed ? '<button class="retry" data-act="retry">Not sent. Retry</button>' : ''}
         ${reactionsHTML(m)}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
@@ -1026,7 +1036,13 @@ function appendMessage(msg) {
   if (state.messages.some((m) => m.msg_id === msg.msg_id)) {
     state.messages = state.messages.map((m) => (m.msg_id === msg.msg_id ? msg : m));
   } else {
-    state.messages.push(msg);
+    // A copy of a message this machine already showed locally takes that
+    // bubble's place instead of appearing a second time under it.
+    const local = msg.out
+      ? state.messages.findIndex((m) => m.local && m.out && m.text === msg.text && Math.abs((m.ts || 0) - (msg.ts || 0)) <= 300)
+      : -1;
+    if (local >= 0) state.messages[local] = msg;
+    else state.messages.push(msg);
   }
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
@@ -1054,24 +1070,60 @@ async function sendMessage() {
     media_kind: '',
     media_json: '',
   };
+  pending.pending = true;
   state.messages.push(pending);
   renderMessages();
+  const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: state.active, text, reply_to: state.replyTo || 0 }),
+      body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
     });
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
-    if (data.message) state.messages.push(data.message);
+    if (data.message) {
+      state.messages.push(data.message);
+    } else {
+      // The core says the message went but had no copy to hand back. Keep the
+      // bubble where it is and stop calling it pending; the copy that arrives
+      // later takes its place.
+      pending.pending = false;
+      pending.local = true;
+      state.messages.push(pending);
+    }
     renderMessages();
     state.replyTo = null;
     $('#reply-bar').hidden = true;
     touchDialog(state.active, data.message);
   } catch (err) {
-    state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
+    // The bubble stays where the user put it and says it did not go. Nothing
+    // else is asked to explain it, and nothing tells them to reopen a chat.
+    pending.pending = false;
+    pending.failed = true;
+    pending.error = err.message;
     renderMessages();
-    box.value = text;
-    toast(err.message, true);
+  }
+}
+
+// retrySend puts a failed message on the wire again, in place.
+async function retrySend(id) {
+  const row = state.messages.find((m) => m.msg_id === id);
+  if (!row || !row.failed) return;
+  row.failed = false;
+  row.pending = true;
+  renderMessages();
+  try {
+    const data = await api('/api/send', {
+      method: 'POST',
+      body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
+    });
+    state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
+    if (data.message) state.messages.push(data.message);
+    renderMessages();
+    touchDialog(row.peer_key, data.message);
+  } catch (err) {
+    row.pending = false;
+    row.failed = true;
+    renderMessages();
   }
 }
 
@@ -1203,6 +1255,14 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'message_gone': {
+      // Telegram's own copy replaced the one we put on screen locally.
+      if (payload && payload.peer_key === state.active) {
+        state.messages = state.messages.filter((m) => m.msg_id !== payload.msg_id);
+        renderMessages();
+      }
+      break;
+    }
     case 'core_exit': {
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
@@ -1273,7 +1333,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'message', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'message', 'message_gone', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -1509,6 +1569,7 @@ function bindApp() {
     if (btn.dataset.act === 'delete-me') deleteMessage(id, false);
     if (btn.dataset.act === 'edit') startEdit(id);
     if (btn.dataset.act === 'forward') startForward(id);
+    if (btn.dataset.act === 'retry') retrySend(id);
     if (btn.dataset.act === 'copy') {
       const m = state.messages.find((x) => x.msg_id === id);
       if (m && m.text) {

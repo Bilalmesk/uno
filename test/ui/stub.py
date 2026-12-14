@@ -1,4 +1,5 @@
-import json, os, sys, http.server, socketserver
+import json
+import os, sys, time as _t, http.server, socketserver
 ROOT = os.path.expanduser('~/work/uno/web/static')
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 
@@ -105,6 +106,33 @@ class H(http.server.SimpleHTTPRequestHandler):
         route = self.path.split('?')[0]
         if route == '/api/typing':
             STATS["typing"] += 1
+        if route == '/api/send':
+            # SEND_MODE: "settle" answers after a pause with the message the
+            # server stored; "silent" answers with no message at all, the case
+            # that used to tell the user to reopen the chat; "fail" is a real
+            # failure the bubble has to own.
+            body = {}
+            try:
+                body = json.loads(raw or b'{}')
+            except Exception:
+                pass
+            mode = os.environ.get("SEND_MODE", "settle")
+            if mode == "fail":
+                self.send_response(500); self.end_headers()
+                self.wfile.write(b'{"error":"Telegram refused the message."}')
+                return
+            _t.sleep(1.2)
+            if mode == "silent":
+                self._json({"ok": True})
+                return
+            n = STATS.setdefault("sent", 0) + 1
+            STATS["sent"] = n
+            self._json({"ok": True, "message": {
+                "peer_key": body.get("peer", "user:1"), "msg_id": 9000 + n,
+                "sender_key": "user:1", "ts": int(_t.time()), "text": body.get("text", ""),
+                "media_kind": "", "media_json": "", "entities": "", "out": True,
+                "reply_to": body.get("reply_to", 0), "edit_ts": 0, "reactions": ""}})
+            return
         if route == '/api/open-link':
             try:
                 STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))

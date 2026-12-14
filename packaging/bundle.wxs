@@ -12,10 +12,10 @@
            silent install if it cannot draw itself, so a broken window can
            never leave someone with an install that did nothing. -->
       <bal:WixManagedBootstrapperApplicationHost />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe" bal:BAFactoryAssembly="yes" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.dll" bal:BAFactoryAssembly="yes" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.Mba.Core.dll" />
-      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe.config" Name="WixToolset.Mba.Host.config" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.dll.config" Name="WixToolset.Mba.Host.config" />
     </BootstrapperApplication>
 
     <Chain>

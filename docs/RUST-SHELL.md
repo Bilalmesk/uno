@@ -35,5 +35,10 @@ usable headless later.
 5. `self_update` against GitHub releases, with the MSI as the update payload.
 6. Single instance: second launch focuses the existing window.
 
-Not started. Nothing here has been compiled or run: this environment has no
-Rust toolchain, no GTK or WebKit for `wry`, and no display.
+Started, not compiled. `shell/` holds the first crate: it starts the core,
+reads the port the core prints, opens a window on it, and kills the core when
+the window closes. Tray, autostart, native menus and the updater are not in it
+yet. Nothing here has been compiled or run: this environment has no Rust
+toolchain, no GTK or WebKit for `wry`, and no display, so CI is the first place
+it will ever be built. The dependency versions are pinned by guess, not by
+resolution; after the first green build, commit `shell/Cargo.lock`.

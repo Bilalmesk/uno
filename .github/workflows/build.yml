@@ -328,6 +328,89 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The browser tests load the page over HTTP, which is the one path the
+  # packaged app never takes. This drives the real shell over its real pipe
+  # with a stand-in core and real picture bytes, so the app's own picture route
+  # is exercised on every build instead of being assumed.
+  pipe:
+    name: The shell's own picture path is exercised
+    runs-on: windows-latest
+    needs: shell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: pipe
+      - name: Run the shell against a stand-in core
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $PWD "pipe"
+          Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Host
+          go build -o "$dir\uno.exe" ./test/pipe/stub
+          if (-not (Test-Path "$dir\uno.exe")) { Write-Error "the stand-in core was not built"; exit 1 }
+          $env:UNO_STUB_DIR = $dir
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $proc = Start-Process -FilePath "$dir\uno-shell.exe" -PassThru
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the shell never showed a window"; exit 1 }
+          Start-Sleep -Seconds 6
+          # Open the first chat the way a person does, so the photo in it is
+          # asked for. A click that misses fails the gate rather than passing
+          # it: the markers are the assertion.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class M {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          }
+          "@
+          [void][M]::SetForegroundWindow($proc.MainWindowHandle)
+          Start-Sleep -Seconds 1
+          [void][M]::SetCursorPos(150, 140)
+          [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+          [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+          $want = @("asked-avatar.txt", "asked-photo.txt")
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            if (($want | Where-Object { -not (Test-Path (Join-Path $dir $_)) }).Count -eq 0) { break }
+          }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\shots\pipe.png")
+          Write-Host "--- app log ---"
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 }
+          $ok = $true
+          foreach ($f in $want) {
+            if (-not (Test-Path (Join-Path $dir $f))) { Write-Error "the page never asked the core for $f"; $ok = $false }
+          }
+          if (-not $ok) { exit 1 }
+          Write-Host "the page asked the core for a profile picture and for a photo, over the shell's own pipe"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pipe-screenshot
+          path: shots/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
   harness:
     name: The interface is exercised, not just compiled
     runs-on: ubuntu-latest

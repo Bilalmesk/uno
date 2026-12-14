@@ -1,0 +1,17 @@
+# build output
+/dist/
+*.exe
+*.msi
+
+# local state, never commit
+*.db
+*.db-wal
+*.db-shm
+session.json
+config.json
+
+# editor noise
+.DS_Store
+.idea/
+.vscode/
+.github/workflows/

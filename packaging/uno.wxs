@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WiX v4 source for the Uno installer. Built by CI on a Windows runner:
+     dotnet tool install --global wix
+     wix build packaging/uno.wxs -o dist/uno-0.1.0-x64.msi
+     This file has not been built or run yet. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.0" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Uno" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="Uno" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="UnoExe">
+        <File Id="UnoExeFile" Source="dist\uno.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="AppMenuFolder">
+      <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

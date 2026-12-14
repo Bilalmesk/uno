@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Uno</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235b8cff'/%3E%3Cpath d='M18 22h28v16a6 6 0 0 1-6 6H30l-8 8v-8h-4z' fill='%230b0d12'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div id="boot" class="boot">
+    <div class="boot-mark"></div>
+  </div>
+
+  <!-- Login -->
+  <section id="login" class="login" hidden>
+    <div class="login-glow"></div>
+    <div class="login-card">
+      <div class="brand">
+        <span class="brand-mark"></span>
+        <div>
+          <h1>Uno</h1>
+          <p>an unofficial Telegram client</p>
+        </div>
+      </div>
+
+      <div class="steps" id="steps">
+        <span class="step" data-step="api">1</span>
+        <span class="step" data-step="phone">2</span>
+        <span class="step" data-step="code">3</span>
+        <span class="step" data-step="ready">4</span>
+      </div>
+
+      <form id="form-api" class="pane" hidden>
+        <h2>Connect your developer key</h2>
+        <p class="hint">Telegram gives every third-party client its own API credentials. Create them once at
+          <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">my.telegram.org/apps</a>
+          and paste them here. They stay on this machine.</p>
+        <label>API ID<input name="api_id" inputmode="numeric" autocomplete="off" placeholder="1234567" /></label>
+        <label>API hash<input name="api_hash" autocomplete="off" placeholder="32 characters" /></label>
+        <button class="primary" type="submit">Save and connect</button>
+      </form>
+
+      <form id="form-phone" class="pane" hidden>
+        <h2>Your phone number</h2>
+        <p class="hint">Use the number your Telegram account is registered to, in international format.</p>
+        <label>Phone<input name="phone" inputmode="tel" autocomplete="tel" placeholder="+212 6 00 00 00 00" /></label>
+        <button class="primary" type="submit">Send login code</button>
+      </form>
+
+      <form id="form-code" class="pane" hidden>
+        <h2>Enter the code</h2>
+        <p class="hint">Telegram sent a code to your other devices. It can arrive in the app instead of by SMS.</p>
+        <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" /></label>
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+
+      <form id="form-password" class="pane" hidden>
+        <h2>Two-step password</h2>
+        <p class="hint">This account has two-step verification turned on.</p>
+        <label>Password<input name="password" type="password" autocomplete="current-password" /></label>
+        <button class="primary" type="submit">Unlock</button>
+      </form>
+
+      <div id="login-busy" class="pane busy" hidden>
+        <div class="spinner"></div>
+        <p id="busy-text">Connecting to Telegram…</p>
+      </div>
+
+      <p id="login-error" class="error" hidden></p>
+      <p class="fineprint">Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.</p>
+    </div>
+  </section>
+
+  <!-- App -->
+  <main id="app" class="app" hidden>
+    <nav class="rail">
+      <div class="rail-logo" title="Uno"></div>
+      <button class="rail-btn active" data-nav="chats" title="Chats">
+        <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.7A8 8 0 1 1 21 12z"/></svg>
+      </button>
+      <button class="rail-btn" data-nav="search" title="Search (Ctrl+K)">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-btn" id="btn-settings" title="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
+      </button>
+      <button class="rail-avatar" id="btn-me" title="Account"></button>
+    </nav>
+
+    <aside class="list">
+      <header class="list-head">
+        <div class="list-title">
+          <h2>Chats</h2>
+          <span class="sync" id="sync-dot" title="Connected"></span>
+        </div>
+        <div class="search-field">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search" placeholder="Search chats and messages" autocomplete="off" />
+          <kbd>Ctrl K</kbd>
+        </div>
+        <div class="folders" id="folders">
+          <button class="chip active" data-folder="all">All</button>
+          <button class="chip" data-folder="unread">Unread</button>
+          <button class="chip" data-folder="groups">Groups</button>
+          <button class="chip" data-folder="channels">Channels</button>
+        </div>
+      </header>
+      <div class="chatlist" id="chatlist"></div>
+    </aside>
+
+    <section class="chat" id="chat">
+      <div class="empty-chat" id="empty-chat">
+        <div class="empty-mark"></div>
+        <h3>Pick a conversation</h3>
+        <p>Your chats load here once you sign in. Nothing leaves this machine except what you send.</p>
+      </div>
+
+      <div class="chat-pane" id="chat-pane" hidden>
+        <header class="chat-head">
+          <div class="avatar" id="chat-avatar"></div>
+          <div class="chat-head-text">
+            <h3 id="chat-title">—</h3>
+            <p id="chat-sub">—</p>
+          </div>
+          <div class="chat-head-actions">
+            <button class="icon-btn" id="btn-refresh" title="Reload history">
+              <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="messages" id="messages">
+          <div class="load-more" id="load-more" hidden>Loading older messages…</div>
+        </div>
+        <button class="jump" id="jump" hidden title="Jump to latest">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+        </button>
+
+        <footer class="composer">
+          <button class="icon-btn" id="btn-attach" title="Attach a file">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <input type="file" id="file" hidden />
+          <div class="reply-bar" id="reply-bar" hidden>
+            <span id="reply-text"></span>
+            <button class="icon-btn small" id="reply-cancel" title="Cancel reply">×</button>
+          </div>
+          <textarea id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
+          <button class="send" id="btn-send" title="Send (Enter)">
+            <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
+          </button>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- Search overlay -->
+  <div id="overlay" class="overlay" hidden>
+    <div class="palette">
+      <div class="palette-field">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
+        <kbd>Esc</kbd>
+      </div>
+      <div class="palette-results" id="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div id="settings" class="overlay" hidden>
+    <div class="modal">
+      <header>
+        <h3>Settings</h3>
+        <button class="icon-btn" id="settings-close">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="account" id="account"></div>
+        <div class="setting-row">
+          <div><strong>Theme</strong><p>Colour scheme for the whole window.</p></div>
+          <select id="theme">
+            <option value="midnight">Midnight</option>
+            <option value="graphite">Graphite</option>
+            <option value="daylight">Daylight</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
+          <span class="soon">soon</span>
+        </div>
+        <div class="setting-row">
+          <div><strong>Sign out</strong><p>Ends the session on this device. Your chats stay cached locally.</p></div>
+          <button class="ghost" id="btn-logout">Sign out</button>
+        </div>
+        <div class="about" id="about"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

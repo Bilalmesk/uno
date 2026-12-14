@@ -1,0 +1,401 @@
+// Package store is Uno's local cache: peers, dialogs, messages and downloaded
+// media, in one SQLite file. It is a cache, not the source of truth - Telegram
+// is - so anything here can be thrown away and refetched.
+package store
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+
+	_ "modernc.org/sqlite"
+)
+
+// Peer kinds.
+const (
+	KindUser    = "user"
+	KindChat    = "chat"
+	KindChannel = "channel"
+)
+
+// Peer is a user, group or channel Uno knows about.
+type Peer struct {
+	Key        string `json:"key"`
+	Kind       string `json:"kind"`
+	ID         int64  `json:"id"`
+	AccessHash int64  `json:"access_hash"`
+	Title      string `json:"title"`
+	Username   string `json:"username"`
+	Phone      string `json:"phone,omitempty"`
+	PhotoID    int64  `json:"photo_id"`
+	PhotoDC    int    `json:"photo_dc"`
+	Bot        bool   `json:"bot"`
+	Self       bool   `json:"self"`
+	Verified   bool   `json:"verified"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+// Dialog is one row in the chat list.
+type Dialog struct {
+	PeerKey    string `json:"peer_key"`
+	Pinned     bool   `json:"pinned"`
+	Unread     int    `json:"unread"`
+	TopMessage int    `json:"top_message"`
+	Folder     int    `json:"folder"`
+	OrderTS    int64  `json:"order_ts"`
+}
+
+// Message is one cached message.
+type Message struct {
+	PeerKey   string `json:"peer_key"`
+	MsgID     int    `json:"msg_id"`
+	SenderKey string `json:"sender_key"`
+	TS        int64  `json:"ts"`
+	Text      string `json:"text"`
+	MediaKind string `json:"media_kind"`
+	MediaJSON string `json:"media_json"`
+	Out       bool   `json:"out"`
+	ReplyTo   int    `json:"reply_to"`
+	EditTS    int64  `json:"edit_ts"`
+}
+
+// Store wraps the SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS peers (
+  key         TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL,
+  id          INTEGER NOT NULL,
+  access_hash INTEGER NOT NULL DEFAULT 0,
+  title       TEXT NOT NULL DEFAULT '',
+  username    TEXT NOT NULL DEFAULT '',
+  phone       TEXT NOT NULL DEFAULT '',
+  photo_id    INTEGER NOT NULL DEFAULT 0,
+  photo_dc    INTEGER NOT NULL DEFAULT 0,
+  bot         INTEGER NOT NULL DEFAULT 0,
+  self        INTEGER NOT NULL DEFAULT 0,
+  verified    INTEGER NOT NULL DEFAULT 0,
+  updated_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS dialogs (
+  peer_key    TEXT PRIMARY KEY,
+  pinned      INTEGER NOT NULL DEFAULT 0,
+  unread      INTEGER NOT NULL DEFAULT 0,
+  top_message INTEGER NOT NULL DEFAULT 0,
+  folder      INTEGER NOT NULL DEFAULT 0,
+  order_ts    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+  peer_key   TEXT NOT NULL,
+  msg_id     INTEGER NOT NULL,
+  sender_key TEXT NOT NULL DEFAULT '',
+  ts         INTEGER NOT NULL DEFAULT 0,
+  text       TEXT NOT NULL DEFAULT '',
+  media_kind TEXT NOT NULL DEFAULT '',
+  media_json TEXT NOT NULL DEFAULT '',
+  out        INTEGER NOT NULL DEFAULT 0,
+  reply_to   INTEGER NOT NULL DEFAULT 0,
+  edit_ts    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (peer_key, msg_id)
+);
+CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
+CREATE TABLE IF NOT EXISTS media (
+  id         TEXT PRIMARY KEY,
+  path       TEXT NOT NULL,
+  size       INTEGER NOT NULL DEFAULT 0,
+  mime       TEXT NOT NULL DEFAULT '',
+  fetched_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS kv (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL DEFAULT ''
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  text, peer_key UNINDEXED, msg_id UNINDEXED, tokenize='unicode61'
+);
+`
+
+// Open creates or opens the database at path.
+func Open(path string) (*Store, error) {
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	db.SetMaxOpenConns(4)
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate store: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close releases the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// UpsertPeer inserts or updates a peer, keeping the freshest title.
+func (s *Store) UpsertPeer(p Peer) error {
+	if p.Key == "" {
+		return fmt.Errorf("upsert peer: empty key")
+	}
+	p.UpdatedAt = time.Now().Unix()
+	_, err := s.db.Exec(`
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+  access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
+  title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
+  username    = CASE WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
+  phone       = CASE WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
+  photo_id    = excluded.photo_id,
+  photo_dc    = excluded.photo_dc,
+  bot         = excluded.bot,
+  self        = excluded.self,
+  verified    = excluded.verified,
+  updated_at  = excluded.updated_at`,
+		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt)
+	return err
+}
+
+// GetPeer looks up one peer by key.
+func (s *Store) GetPeer(key string) (Peer, error) {
+	var p Peer
+	var bot, self, verified int
+	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at
+FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
+		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt)
+	if err != nil {
+		return Peer{}, err
+	}
+	p.Bot, p.Self, p.Verified = bot == 1, self == 1, verified == 1
+	return p, nil
+}
+
+// Peers returns every cached peer.
+func (s *Store) Peers() ([]Peer, error) {
+	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at FROM peers`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Peer
+	for rows.Next() {
+		var p Peer
+		var bot, self, verified int
+		if err := rows.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
+			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		p.Bot, p.Self, p.Verified = bot == 1, self == 1, verified == 1
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// UpsertDialog stores a chat-list row.
+func (s *Store) UpsertDialog(d Dialog) error {
+	_, err := s.db.Exec(`
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(peer_key) DO UPDATE SET
+  pinned = excluded.pinned,
+  unread = excluded.unread,
+  top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
+  folder = excluded.folder,
+  order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END`,
+		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS)
+	return err
+}
+
+// Dialogs returns chat-list rows newest first.
+func (s *Store) Dialogs() ([]Dialog, error) {
+	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Dialog
+	for rows.Next() {
+		var d Dialog
+		var pinned int
+		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS); err != nil {
+			return nil, err
+		}
+		d.Pinned = pinned == 1
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// UpsertMessage stores one message and refreshes the full-text index.
+func (s *Store) UpsertMessage(m Message) error {
+	_, err := s.db.Exec(`
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(peer_key, msg_id) DO UPDATE SET
+  text = excluded.text,
+  media_kind = excluded.media_kind,
+  media_json = excluded.media_json,
+  edit_ts = excluded.edit_ts`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, boolInt(m.Out), m.ReplyTo, m.EditTS)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(m.Text) == "" {
+		return nil
+	}
+	_, err = s.db.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, m.Text, m.PeerKey, m.MsgID)
+	return err
+}
+
+// Messages returns up to limit cached messages for a peer, oldest-last, using
+// before as an exclusive upper bound on message id for paging backwards.
+func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts
+FROM messages WHERE peer_key = ?`
+	args := []any{peerKey}
+	if before > 0 {
+		q += ` AND msg_id < ?`
+		args = append(args, before)
+	}
+	q += ` ORDER BY msg_id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var isOut int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &isOut, &m.ReplyTo, &m.EditTS); err != nil {
+			return nil, err
+		}
+		m.Out = isOut == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// GetMessage returns a single cached message.
+func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
+	var m Message
+	var isOut int
+	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, out, reply_to, edit_ts
+FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
+		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &isOut, &m.ReplyTo, &m.EditTS)
+	m.Out = isOut == 1
+	return m, err
+}
+
+// SearchHit is a message matched by full-text search.
+type SearchHit struct {
+	Message
+	Title string `json:"title"`
+}
+
+// Search runs a full-text query over cached messages.
+func (s *Store) Search(query string, limit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	rows, err := s.db.Query(`
+SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.out, m.reply_to, m.edit_ts,
+       COALESCE(p.title, '')
+FROM messages_fts f
+JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
+LEFT JOIN peers p ON p.key = m.peer_key
+WHERE messages_fts MATCH ?
+ORDER BY m.ts DESC LIMIT ?`, ftsQuery(query), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SearchHit
+	for rows.Next() {
+		var h SearchHit
+		var isOut int
+		if err := rows.Scan(&h.PeerKey, &h.MsgID, &h.SenderKey, &h.TS, &h.Text, &h.MediaKind, &h.MediaJSON,
+			&isOut, &h.ReplyTo, &h.EditTS, &h.Title); err != nil {
+			return nil, err
+		}
+		h.Out = isOut == 1
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// MediaPath returns the cached file path for a media id, if downloaded.
+func (s *Store) MediaPath(id string) (string, bool) {
+	var path string
+	err := s.db.QueryRow(`SELECT path FROM media WHERE id = ?`, id).Scan(&path)
+	if err != nil || path == "" {
+		return "", false
+	}
+	return path, true
+}
+
+// SetMediaPath records where a downloaded file lives.
+func (s *Store) SetMediaPath(id, path, mime string, size int64) error {
+	_, err := s.db.Exec(`INSERT INTO media (id, path, size, mime, fetched_at) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET path = excluded.path, size = excluded.size, mime = excluded.mime, fetched_at = excluded.fetched_at`,
+		id, path, size, mime, time.Now().Unix())
+	return err
+}
+
+// PutKV stores a small string value.
+func (s *Store) PutKV(k, v string) error {
+	_, err := s.db.Exec(`INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, k, v)
+	return err
+}
+
+// GetKV reads a small string value.
+func (s *Store) GetKV(k string) (string, bool) {
+	var v string
+	if err := s.db.QueryRow(`SELECT v FROM kv WHERE k = ?`, k).Scan(&v); err != nil {
+		return "", false
+	}
+	return v, true
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ftsQuery turns arbitrary user input into a safe prefix query: only letters
+// and digits survive, each term becomes a prefix, and everything is ANDed.
+func ftsQuery(q string) string {
+	fields := strings.Fields(q)
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		clean := strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return -1
+		}, f)
+		if clean != "" {
+			out = append(out, clean+"*")
+		}
+	}
+	if len(out) == 0 {
+		return "\"\""
+	}
+	return strings.Join(out, " ")
+}

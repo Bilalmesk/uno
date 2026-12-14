@@ -1,0 +1,426 @@
+// Package server exposes Uno's local HTTP API and the embedded UI. It listens
+// on loopback only: the client talks to Telegram directly, so nothing here is
+// meant to be reachable from the network.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"uno/internal/config"
+	"uno/internal/store"
+	"uno/internal/tg"
+	"uno/web"
+)
+
+// Server wires the HTTP API to the manager and the store.
+type Server struct {
+	cfg config.Config
+	dir string
+	st  *store.Store
+	mgr *tg.Manager
+	hub *tg.Hub
+	mux *http.ServeMux
+}
+
+// New builds the server and registers every route.
+func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub) *Server {
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, mux: http.NewServeMux()}
+
+	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
+	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
+	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
+	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("POST /api/send", s.handleSend)
+	s.mux.HandleFunc("POST /api/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
+	s.mux.HandleFunc("GET /api/media", s.handleMedia)
+	s.mux.HandleFunc("GET /api/avatar", s.handleAvatar)
+	s.mux.HandleFunc("GET /api/search", s.handleSearch)
+	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+	s.mux.HandleFunc("GET /api/about", s.handleAbout)
+
+	if sub, err := fs.Sub(web.FS, "static"); err == nil {
+		s.mux.Handle("GET /", http.FileServer(http.FS(sub)))
+	}
+	return s
+}
+
+// Serve runs the HTTP server on ln.
+func (s *Server) Serve(ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return srv.Serve(ln)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, err error) {
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func decode(r *http.Request, v any) error {
+	defer io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
+	return json.NewDecoder(r.Body).Decode(v)
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":        "Uno",
+		"version":     "0.1.0",
+		"author":      "Bilal",
+		"description": "An unofficial Telegram client for the desktop.",
+		"license":     "GPL-3.0",
+		"telegram":    "This app uses the Telegram API and is part of the Telegram ecosystem.",
+	})
+}
+
+func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		APIID   int    `json:"api_id"`
+		APIHash string `json:"api_hash"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.mgr.SetCredentials(req.APIID, strings.TrimSpace(req.APIHash)); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := s.mgr.SendCode(ctx, strings.TrimSpace(req.Phone)); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := s.mgr.SignIn(ctx, strings.TrimSpace(req.Code)); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := s.mgr.SubmitPassword(ctx, req.Password); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if err := s.mgr.Logout(ctx); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+// DialogView is one row of the chat list.
+type DialogView struct {
+	Peer   store.Peer     `json:"peer"`
+	Dialog store.Dialog   `json:"dialog"`
+	Last   *store.Message `json:"last,omitempty"`
+}
+
+func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
+	dialogs, err := s.st.Dialogs()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := make([]DialogView, 0, len(dialogs))
+	for _, d := range dialogs {
+		peer, err := s.st.GetPeer(d.PeerKey)
+		if err != nil {
+			continue
+		}
+		view := DialogView{Peer: peer, Dialog: d}
+		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
+			view.Last = &last[0]
+		}
+		out = append(out, view)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dialogs": out})
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	if peer == "" {
+		fail(w, http.StatusBadRequest, errors.New("peer is required"))
+		return
+	}
+	before, _ := strconv.Atoi(r.URL.Query().Get("before"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit == 0 {
+		limit = 50
+	}
+
+	msgs, err := s.st.Messages(peer, before, limit)
+	if s.mgr.Status().State == tg.StateReady {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if fetched, ferr := s.mgr.History(ctx, peer, before, limit); ferr == nil {
+			msgs = fetched
+		} else if len(msgs) == 0 {
+			fail(w, http.StatusBadGateway, ferr)
+			return
+		}
+	}
+
+	peers := map[string]store.Peer{}
+	if p, err := s.st.GetPeer(peer); err == nil {
+		peers[peer] = p
+	}
+	for _, m := range msgs {
+		if m.SenderKey == "" {
+			continue
+		}
+		if _, ok := peers[m.SenderKey]; ok {
+			continue
+		}
+		if p, err := s.st.GetPeer(m.SenderKey); err == nil {
+			peers[m.SenderKey] = p
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "peers": peers})
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer    string `json:"peer"`
+		Text    string `json:"text"`
+		ReplyTo int    `json:"reply_to"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		fail(w, http.StatusBadRequest, errors.New("message is empty"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MaxID int    `json:"max_id"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	peer := r.FormValue("peer")
+	caption := r.FormValue("caption")
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	defer file.Close()
+
+	tmpDir := filepath.Join(s.dir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	tmp, err := os.CreateTemp(tmpDir, "upload-*")
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, file); err != nil {
+		tmp.Close()
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	tmp.Close()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
+	defer cancel()
+	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+func mimeOf(h *multipart.FileHeader) string {
+	if h.Header != nil {
+		if ct := h.Header.Get("Content-Type"); ct != "" {
+			return ct
+		}
+	}
+	return "application/octet-stream"
+}
+
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+	thumb := r.URL.Query().Get("thumb") == "1"
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, path)
+}
+
+func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	path, err := s.mgr.AvatarFile(ctx, peer)
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, path)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"hits": []store.SearchHit{}})
+		return
+	}
+	hits, err := s.st.Search(q, 40)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, http.StatusInternalServerError, errors.New("streaming unsupported"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, cancel := s.hub.Subscribe()
+	defer cancel()
+
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+	flusher.Flush()
+
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw)
+			flusher.Flush()
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}

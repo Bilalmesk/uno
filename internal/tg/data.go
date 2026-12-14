@@ -1,0 +1,686 @@
+package tg
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gotd/td/telegram/uploader"
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+// MediaInfo is everything needed to fetch one attachment later.
+type MediaInfo struct {
+	Kind       string `json:"kind"`
+	PhotoID    int64  `json:"photo_id,omitempty"`
+	DocID      int64  `json:"doc_id,omitempty"`
+	AccessHash int64  `json:"access_hash,omitempty"`
+	FileRef    string `json:"file_ref,omitempty"`
+	DC         int    `json:"dc,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Name       string `json:"name,omitempty"`
+	W          int    `json:"w,omitempty"`
+	H          int    `json:"h,omitempty"`
+	Duration   int    `json:"duration,omitempty"`
+	ThumbType  string `json:"thumb_type,omitempty"`
+}
+
+// PeerKey turns a Telegram peer into the stable cache key used everywhere.
+func PeerKey(p tg.PeerClass) (string, bool) {
+	switch v := p.(type) {
+	case *tg.PeerUser:
+		return fmt.Sprintf("user:%d", v.UserID), true
+	case *tg.PeerChat:
+		return fmt.Sprintf("chat:%d", v.ChatID), true
+	case *tg.PeerChannel:
+		return fmt.Sprintf("channel:%d", v.ChannelID), true
+	}
+	return "", false
+}
+
+func peerFromUser(u *tg.User) store.Peer {
+	p := store.Peer{
+		Key:        fmt.Sprintf("user:%d", u.ID),
+		Kind:       store.KindUser,
+		ID:         u.ID,
+		AccessHash: u.AccessHash,
+		Title:      strings.TrimSpace(u.FirstName + " " + u.LastName),
+		Username:   u.Username,
+		Phone:      u.Phone,
+		Bot:        u.Bot,
+		Self:       u.Self,
+		Verified:   u.Verified,
+	}
+	if p.Title == "" {
+		p.Title = u.Username
+	}
+	if p.Title == "" {
+		p.Title = fmt.Sprintf("User %d", u.ID)
+	}
+	if ph, ok := u.Photo.AsNotEmpty(); ok {
+		p.PhotoID = ph.PhotoID
+		p.PhotoDC = ph.DCID
+	}
+	return p
+}
+
+func peerFromChat(c *tg.Chat) store.Peer {
+	p := store.Peer{
+		Key:   fmt.Sprintf("chat:%d", c.ID),
+		Kind:  store.KindChat,
+		ID:    c.ID,
+		Title: c.Title,
+	}
+	if ph, ok := c.Photo.AsNotEmpty(); ok {
+		p.PhotoID = ph.PhotoID
+		p.PhotoDC = ph.DCID
+	}
+	return p
+}
+
+func peerFromChannel(c *tg.Channel) store.Peer {
+	p := store.Peer{
+		Key:        fmt.Sprintf("channel:%d", c.ID),
+		Kind:       store.KindChannel,
+		ID:         c.ID,
+		AccessHash: c.AccessHash,
+		Title:      c.Title,
+		Username:   c.Username,
+		Verified:   c.Verified,
+	}
+	if ph, ok := c.Photo.AsNotEmpty(); ok {
+		p.PhotoID = ph.PhotoID
+		p.PhotoDC = ph.DCID
+	}
+	return p
+}
+
+func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
+	return store.Peer{
+		Key:        fmt.Sprintf("channel:%d", c.ID),
+		Kind:       store.KindChannel,
+		ID:         c.ID,
+		AccessHash: c.AccessHash,
+		Title:      c.Title,
+	}
+}
+
+func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
+	for _, u := range users {
+		switch v := u.(type) {
+		case *tg.User:
+			_ = m.st.UpsertPeer(peerFromUser(v))
+		}
+	}
+	for _, c := range chats {
+		switch v := c.(type) {
+		case *tg.Chat:
+			_ = m.st.UpsertPeer(peerFromChat(v))
+		case *tg.Channel:
+			_ = m.st.UpsertPeer(peerFromChannel(v))
+		case *tg.ChannelForbidden:
+			_ = m.st.UpsertPeer(peerFromForbidden(v))
+		}
+	}
+}
+
+func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
+	p, err := m.st.GetPeer(key)
+	if err != nil {
+		return nil, fmt.Errorf("unknown chat %s", key)
+	}
+	switch p.Kind {
+	case store.KindUser:
+		return &tg.InputPeerUser{UserID: p.ID, AccessHash: p.AccessHash}, nil
+	case store.KindChat:
+		return &tg.InputPeerChat{ChatID: p.ID}, nil
+	case store.KindChannel:
+		return &tg.InputPeerChannel{ChannelID: p.ID, AccessHash: p.AccessHash}, nil
+	}
+	return nil, fmt.Errorf("unsupported peer kind %q", p.Kind)
+}
+
+// SyncDialogs pulls the chat list and caches it.
+func (m *Manager) SyncDialogs(ctx context.Context) error {
+	res, err := m.client.API().MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+		OffsetPeer: &tg.InputPeerEmpty{},
+		Limit:      100,
+	})
+	if err != nil {
+		return err
+	}
+	var dialogs []tg.DialogClass
+	var messages []tg.MessageClass
+	var chats []tg.ChatClass
+	var users []tg.UserClass
+	switch v := res.(type) {
+	case *tg.MessagesDialogs:
+		dialogs, messages, chats, users = v.Dialogs, v.Messages, v.Chats, v.Users
+	case *tg.MessagesDialogsSlice:
+		dialogs, messages, chats, users = v.Dialogs, v.Messages, v.Chats, v.Users
+	case *tg.MessagesDialogsNotModified:
+		return nil
+	}
+	m.absorbEntities(users, chats)
+
+	latest := map[string]*tg.Message{}
+	for _, mc := range messages {
+		msg, ok := mc.(*tg.Message)
+		if !ok {
+			continue
+		}
+		key, ok := PeerKey(msg.PeerID)
+		if !ok {
+			continue
+		}
+		if cur, exists := latest[key]; !exists || msg.ID > cur.ID {
+			latest[key] = msg
+		}
+	}
+	for _, dc := range dialogs {
+		d, ok := dc.(*tg.Dialog)
+		if !ok {
+			continue
+		}
+		key, ok := PeerKey(d.Peer)
+		if !ok {
+			continue
+		}
+		var order int64
+		if lm, ok := latest[key]; ok {
+			order = int64(lm.Date)
+		}
+		if err := m.st.UpsertDialog(store.Dialog{
+			PeerKey:    key,
+			Pinned:     d.Pinned,
+			Unread:     d.UnreadCount,
+			TopMessage: d.TopMessage,
+			Folder:     d.FolderID,
+			OrderTS:    order,
+		}); err != nil {
+			return err
+		}
+	}
+	for key, msg := range latest {
+		m.cacheMessage(key, msg)
+	}
+	m.hub.Publish(Event{Type: "dialogs", Data: nil})
+	return nil
+}
+
+func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
+	sm := store.Message{
+		PeerKey: peerKey,
+		MsgID:   msg.ID,
+		TS:      int64(msg.Date),
+		Text:    msg.Message,
+		Out:     msg.Out,
+	}
+	if sk, ok := PeerKey(msg.FromID); ok {
+		sm.SenderKey = sk
+	}
+	if msg.EditDate != 0 {
+		sm.EditTS = int64(msg.EditDate)
+	}
+	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
+		sm.ReplyTo = rh.ReplyToMsgID
+	}
+	kind, info := mediaFromTG(msg.Media)
+	sm.MediaKind = kind
+	if kind != "" {
+		if b, err := json.Marshal(info); err == nil {
+			sm.MediaJSON = string(b)
+		}
+	}
+	_ = m.st.UpsertMessage(sm)
+	return sm
+}
+
+// mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
+func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
+	switch v := media.(type) {
+	case *tg.MessageMediaPhoto:
+		ph, ok := v.Photo.AsNotEmpty()
+		if !ok {
+			return "", MediaInfo{}
+		}
+		info := MediaInfo{
+			Kind:       "photo",
+			PhotoID:    ph.ID,
+			AccessHash: ph.AccessHash,
+			FileRef:    base64.StdEncoding.EncodeToString(ph.FileReference),
+			DC:         ph.DCID,
+		}
+		for _, s := range ph.Sizes {
+			switch sz := s.(type) {
+			case *tg.PhotoSize:
+				if sz.W*sz.H > info.W*info.H {
+					info.W, info.H = sz.W, sz.H
+					info.ThumbType = sz.Type
+					info.Size = int64(sz.Size)
+				}
+			case *tg.PhotoSizeProgressive:
+				if sz.W*sz.H > info.W*info.H {
+					info.W, info.H = sz.W, sz.H
+					info.ThumbType = sz.Type
+				}
+			}
+		}
+		return "photo", info
+
+	case *tg.MessageMediaDocument:
+		doc, ok := v.Document.AsNotEmpty()
+		if !ok {
+			return "", MediaInfo{}
+		}
+		info := MediaInfo{
+			Kind:       "file",
+			DocID:      doc.ID,
+			AccessHash: doc.AccessHash,
+			FileRef:    base64.StdEncoding.EncodeToString(doc.FileReference),
+			DC:         doc.DCID,
+			Size:       doc.Size,
+			Mime:       doc.MimeType,
+		}
+		for _, t := range doc.Thumbs {
+			if sz, ok := t.(*tg.PhotoSize); ok {
+				info.ThumbType = sz.Type
+				break
+			}
+		}
+		kind := "file"
+		for _, a := range doc.Attributes {
+			switch at := a.(type) {
+			case *tg.DocumentAttributeFilename:
+				info.Name = at.FileName
+			case *tg.DocumentAttributeVideo:
+				info.W, info.H = at.W, at.H
+				info.Duration = int(at.Duration)
+				if at.RoundMessage {
+					kind = "round"
+				} else {
+					kind = "video"
+				}
+			case *tg.DocumentAttributeAudio:
+				info.Duration = at.Duration
+				if at.Voice {
+					kind = "voice"
+				} else {
+					kind = "audio"
+					if info.Name == "" {
+						info.Name = at.Title
+					}
+				}
+			case *tg.DocumentAttributeSticker:
+				kind = "sticker"
+			case *tg.DocumentAttributeAnimated:
+				kind = "gif"
+			}
+		}
+		if info.Mime == "image/gif" {
+			kind = "gif"
+		}
+		info.Kind = kind
+		return kind, info
+
+	case *tg.MessageMediaWebPage:
+		if wp, ok := v.WebPage.(*tg.WebPage); ok && wp != nil {
+			return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+		}
+		return "page", MediaInfo{Kind: "page"}
+	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
+		return "geo", MediaInfo{Kind: "geo"}
+	case *tg.MessageMediaContact:
+		return "contact", MediaInfo{Kind: "contact"}
+	case *tg.MessageMediaPoll:
+		return "poll", MediaInfo{Kind: "poll"}
+	case *tg.MessageMediaDice:
+		return "dice", MediaInfo{Kind: "dice"}
+	case *tg.MessageMediaEmpty:
+		return "", MediaInfo{}
+	}
+	return "", MediaInfo{}
+}
+
+func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass, []tg.ChatClass) {
+	var raw []tg.MessageClass
+	var users []tg.UserClass
+	var chats []tg.ChatClass
+	switch v := res.(type) {
+	case *tg.MessagesMessages:
+		raw, users, chats = v.Messages, v.Users, v.Chats
+	case *tg.MessagesMessagesSlice:
+		raw, users, chats = v.Messages, v.Users, v.Chats
+	case *tg.MessagesChannelMessages:
+		raw, users, chats = v.Messages, v.Users, v.Chats
+	}
+	out := make([]*tg.Message, 0, len(raw))
+	for _, mc := range raw {
+		if msg, ok := mc.(*tg.Message); ok {
+			out = append(out, msg)
+		}
+	}
+	return out, users, chats
+}
+
+// History loads a page of messages, caches it, and returns it from the cache.
+func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	res, err := m.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+		Peer:     ip,
+		OffsetID: before,
+		Limit:    limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	msgs, users, chats := unpackMessages(res)
+	m.absorbEntities(users, chats)
+	for _, msg := range msgs {
+		m.cacheMessage(peerKey, msg)
+	}
+	return m.st.Messages(peerKey, before, limit)
+}
+
+// SendText sends a message and returns the cached copy.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return store.Message{}, err
+	}
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     ip,
+		Message:  text,
+		RandomID: rand.Int63(),
+	}
+	if replyTo > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
+	}
+	res, err := m.client.API().MessagesSendMessage(ctx, req)
+	if err != nil {
+		return store.Message{}, err
+	}
+	if msg := messageFromUpdates(res); msg != nil {
+		sm := m.cacheMessage(peerKey, msg)
+		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
+		return sm, nil
+	}
+	return store.Message{}, fmt.Errorf("sent, but the server did not echo the message back")
+}
+
+func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
+	var ups []tg.UpdateClass
+	switch v := res.(type) {
+	case *tg.Updates:
+		ups = v.Updates
+	case *tg.UpdatesCombined:
+		ups = v.Updates
+	}
+	for _, u := range ups {
+		if nu, ok := u.(*tg.UpdateNewMessage); ok {
+			if msg, ok := nu.Message.(*tg.Message); ok {
+				return msg
+			}
+		}
+	}
+	return nil
+}
+
+// SendFile uploads a local file and sends it to a chat.
+func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return store.Message{}, err
+	}
+	up := uploader.NewUploader(m.client.API())
+	file, err := up.FromPath(ctx, path)
+	if err != nil {
+		return store.Message{}, fmt.Errorf("upload: %w", err)
+	}
+	var media tg.InputMediaClass
+	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+		media = &tg.InputMediaUploadedPhoto{File: file}
+	} else {
+		media = &tg.InputMediaUploadedDocument{
+			File:       file,
+			MimeType:   mime,
+			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
+		}
+	}
+	res, err := m.client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
+		Peer:     ip,
+		Media:    media,
+		Message:  caption,
+		RandomID: rand.Int63(),
+	})
+	if err != nil {
+		return store.Message{}, err
+	}
+	if msg := messageFromUpdates(res); msg != nil {
+		sm := m.cacheMessage(peerKey, msg)
+		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
+		return sm, nil
+	}
+	return store.Message{}, fmt.Errorf("uploaded, but the server did not echo the message back")
+}
+
+// MarkRead reports the chat as read up to maxID.
+func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return err
+	}
+	if _, err := m.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: ip, MaxID: maxID}); err != nil {
+		return err
+	}
+	return m.st.ClearUnread(peerKey)
+}
+
+// MediaFile makes sure one attachment is on disk and returns its path and mime.
+func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thumb bool) (string, string, error) {
+	msg, err := m.st.GetMessage(peerKey, msgID)
+	if err != nil {
+		return "", "", fmt.Errorf("message not cached")
+	}
+	if msg.MediaJSON == "" {
+		return "", "", fmt.Errorf("message has no media")
+	}
+	var info MediaInfo
+	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil {
+		return "", "", err
+	}
+	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
+	if thumb {
+		cacheID = fmt.Sprintf("%s:%d:thumb", peerKey, msgID)
+	}
+	if path, ok := m.st.MediaPath(cacheID); ok {
+		if _, err := os.Stat(path); err == nil {
+			return path, mimeFor(info, path), nil
+		}
+	}
+
+	loc, err := fileLocation(info, thumb)
+	if err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(m.dir, "media")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
+	if _, err := m.client.Download(loc).ToPath(ctx, path); err != nil {
+		return "", "", err
+	}
+	st, err := os.Stat(path)
+	var size int64
+	if err == nil {
+		size = st.Size()
+	}
+	_ = m.st.SetMediaPath(cacheID, path, mimeFor(info, path), size)
+	return path, mimeFor(info, path), nil
+}
+
+// AvatarFile makes sure a peer's profile photo is on disk.
+func (m *Manager) AvatarFile(ctx context.Context, peerKey string) (string, error) {
+	p, err := m.st.GetPeer(peerKey)
+	if err != nil || p.PhotoID == 0 {
+		return "", fmt.Errorf("no profile photo")
+	}
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(m.dir, "avatars")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, strings.ReplaceAll(peerKey, ":", "-")+".jpg")
+	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+		return path, nil
+	}
+	loc := &tg.InputPeerPhotoFileLocation{Peer: ip, PhotoID: p.PhotoID}
+	if _, err := m.client.Download(loc).ToPath(ctx, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func fileLocation(info MediaInfo, thumb bool) (tg.InputFileLocationClass, error) {
+	ref, err := base64.StdEncoding.DecodeString(info.FileRef)
+	if err != nil {
+		return nil, err
+	}
+	switch info.Kind {
+	case "photo":
+		size := info.ThumbType
+		if size == "" {
+			size = "y"
+		}
+		if thumb {
+			size = "m"
+		}
+		return &tg.InputPhotoFileLocation{ID: info.PhotoID, AccessHash: info.AccessHash, FileReference: ref, ThumbSize: size}, nil
+	}
+	if info.DocID == 0 {
+		return nil, fmt.Errorf("media cannot be downloaded")
+	}
+	size := ""
+	if thumb {
+		size = info.ThumbType
+		if size == "" {
+			size = "m"
+		}
+	}
+	return &tg.InputDocumentFileLocation{ID: info.DocID, AccessHash: info.AccessHash, FileReference: ref, ThumbSize: size}, nil
+}
+
+func cacheTag(thumb bool) string {
+	if thumb {
+		return "t"
+	}
+	return "f"
+}
+
+func extFor(info MediaInfo) string {
+	if info.Name != "" {
+		if i := strings.LastIndex(info.Name, "."); i >= 0 && len(info.Name)-i <= 6 {
+			return info.Name[i:]
+		}
+	}
+	switch info.Mime {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "video/mp4":
+		return ".mp4"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/mpeg":
+		return ".mp3"
+	case "application/pdf":
+		return ".pdf"
+	}
+	return ".bin"
+}
+
+func mimeFor(info MediaInfo, path string) string {
+	if info.Mime != "" {
+		return info.Mime
+	}
+	switch filepath.Ext(path) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	case ".mp4":
+		return "video/mp4"
+	case ".ogg":
+		return "audio/ogg"
+	}
+	return "application/octet-stream"
+}
+
+func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage) error {
+	msg, ok := u.Message.(*tg.Message)
+	if !ok {
+		return nil
+	}
+	key, ok := PeerKey(msg.PeerID)
+	if !ok {
+		return nil
+	}
+	m.absorbEntities(e.Users.ToSlice(), e.Chats.ToSlice())
+	sm := m.cacheMessage(key, msg)
+	inc := 0
+	if !msg.Out {
+		inc = 1
+	}
+	_ = m.st.TouchDialog(key, msg.ID, int64(msg.Date), inc)
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	return nil
+}
+
+func (m *Manager) onEditMessage(ctx context.Context, e tg.Entities, u *tg.UpdateEditMessage) error {
+	msg, ok := u.Message.(*tg.Message)
+	if !ok {
+		return nil
+	}
+	key, ok := PeerKey(msg.PeerID)
+	if !ok {
+		return nil
+	}
+	sm := m.cacheMessage(key, msg)
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	return nil
+}
+
+func (m *Manager) onDeleteMessages(ctx context.Context, e tg.Entities, u *tg.UpdateDeleteMessages) error {
+	for _, id := range u.Messages {
+		_ = m.st.DeleteMessage(id)
+	}
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"ids": u.Messages}})
+	return nil
+}
+
+// Now is used by the UI for relative timestamps.
+func Now() time.Time { return time.Now() }

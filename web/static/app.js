@@ -1,0 +1,724 @@
+/* Uno UI. Vanilla JS on purpose: no build step, no framework, one file. */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const state = {
+  status: null,
+  dialogs: [],
+  peers: {},
+  active: null,
+  messages: [],
+  folder: 'all',
+  replyTo: null,
+  about: null,
+  loadingOlder: false,
+  hasMore: true,
+};
+
+/* ---------- helpers ---------- */
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const msg = (data && data.error) || res.statusText || 'request failed';
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function initials(name) {
+  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function hue(key) {
+  let h = 0;
+  for (let i = 0; i < String(key).length; i++) h = (h * 31 + key.charCodeAt(i)) % 360;
+  return h;
+}
+
+function avatarStyle(key) {
+  const h = hue(key);
+  return `background: linear-gradient(135deg, hsl(${h} 62% 52%), hsl(${(h + 42) % 360} 66% 44%))`;
+}
+
+function timeOf(ts) {
+  if (!ts) return '';
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function dayOf(ts) {
+  const d = new Date(ts * 1000);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  if (same(d, today)) return 'Today';
+  if (same(d, y)) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+}
+
+function bytes(n) {
+  if (!n) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+}
+
+function toast(text, bad) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (bad ? ' bad' : '');
+  el.textContent = text;
+  $('#toasts').append(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
+  setTimeout(() => el.remove(), 4700);
+}
+
+function avatarHTML(key, title, cls = '') {
+  const name = esc(title || '?');
+  return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
+}
+
+// Replace initials with the real photo once it loads.
+function hydrateAvatars(root) {
+  $$('[data-avatar]', root).forEach((el) => {
+    const key = el.dataset.avatar;
+    if (!key || el.dataset.loaded) return;
+    el.dataset.loaded = '1';
+    const img = new Image();
+    img.onload = () => { el.innerHTML = ''; el.appendChild(img); };
+    img.onerror = () => {};
+    img.src = '/api/avatar?peer=' + encodeURIComponent(key);
+  });
+}
+
+/* ---------- login ---------- */
+
+const PANES = {
+  unconfigured: 'form-api',
+  connecting: 'login-busy',
+  need_phone: 'form-phone',
+  need_code: 'form-code',
+  need_password: 'form-password',
+};
+
+const STEP_OF = {
+  unconfigured: 'api',
+  connecting: 'api',
+  need_phone: 'phone',
+  need_code: 'code',
+  need_password: 'code',
+  ready: 'ready',
+};
+
+function renderLogin(status) {
+  const login = $('#login');
+  const app = $('#app');
+  const ready = status.state === 'ready';
+  login.hidden = ready;
+  app.hidden = !ready;
+
+  if (ready) return;
+
+  $('#boot').hidden = true;
+  const pane = PANES[status.state] || 'form-api';
+  $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
+  $('#login-error').hidden = !status.error;
+  $('#login-error').textContent = status.error || '';
+
+  const step = STEP_OF[status.state] || 'api';
+  const order = ['api', 'phone', 'code', 'ready'];
+  const idx = order.indexOf(step);
+  $$('#steps .step').forEach((s, i) => {
+    s.classList.toggle('done', i <= idx);
+  });
+}
+
+function loginFail(err) {
+  $('#login-error').hidden = false;
+  $('#login-error').textContent = err.message || String(err);
+  $$('#login button.primary').forEach((b) => { b.disabled = false; });
+}
+
+function loginBusy(form, on) {
+  const btn = form.querySelector('button.primary');
+  if (btn) btn.disabled = on;
+}
+
+function bindLogin() {
+  $('#form-api').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#login-error').hidden = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          api_id: parseInt(f.api_id.value.trim(), 10) || 0,
+          api_hash: f.api_hash.value.trim(),
+        }),
+      });
+      state.status = status;
+      renderLogin(status);
+    } catch (err) { loginFail(err); }
+    finally { loginBusy(f, false); }
+  });
+
+  $('#form-phone').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#login-error').hidden = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/phone', {
+        method: 'POST',
+        body: JSON.stringify({ phone: f.phone.value.trim() }),
+      });
+      state.status = status;
+      renderLogin(status);
+    } catch (err) { loginFail(err); }
+    finally { loginBusy(f, false); }
+  });
+
+  $('#form-code').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#login-error').hidden = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/code', {
+        method: 'POST',
+        body: JSON.stringify({ code: f.code.value.trim() }),
+      });
+      state.status = status;
+      renderLogin(status);
+      if (status.state === 'ready') enterApp();
+    } catch (err) { loginFail(err); }
+    finally { loginBusy(f, false); }
+  });
+
+  $('#form-password').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#login-error').hidden = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({ password: f.password.value }),
+      });
+      state.status = status;
+      renderLogin(status);
+      if (status.state === 'ready') enterApp();
+    } catch (err) { loginFail(err); }
+    finally { loginBusy(f, false); }
+  });
+}
+
+/* ---------- chat list ---------- */
+
+function matchesFolder(d) {
+  if (state.folder === 'unread') return d.dialog.unread > 0;
+  if (state.folder === 'groups') return d.peer.kind === 'chat' || (d.peer.kind === 'channel' && !d.peer.username && false);
+  if (state.folder === 'channels') return d.peer.kind === 'channel';
+  return true;
+}
+
+function previewOf(d) {
+  const m = d.last;
+  if (!m) return 'No messages yet';
+  const prefix = m.out ? 'You: ' : '';
+  if (m.media_kind) {
+    const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
+    const label = map[m.media_kind] || 'Attachment';
+    return prefix + (m.text ? `${label} · ${m.text}` : label);
+  }
+  return prefix + m.text;
+}
+
+function renderDialogs() {
+  const list = $('#chatlist');
+  const rows = state.dialogs.filter(matchesFolder);
+  if (!rows.length) {
+    list.innerHTML = `<div class="hit-empty">No chats here yet.</div>`;
+    return;
+  }
+  list.innerHTML = rows.map((d) => {
+    const active = state.active === d.peer.key ? ' active' : '';
+    const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
+    const pin = d.dialog.pinned ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
+    const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
+    return `<div class="row${active}" data-peer="${esc(d.peer.key)}">
+      ${avatarHTML(d.peer.key, d.peer.title)}
+      <div class="row-main">
+        <div class="row-top"><span class="row-name">${esc(d.peer.title || 'Unnamed')}</span>${verified}${pin}</div>
+        <div class="row-preview">${esc(previewOf(d))}</div>
+      </div>
+      <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
+    </div>`;
+  }).join('');
+  hydrateAvatars(list);
+  $$('.row', list).forEach((row) => {
+    row.addEventListener('click', () => openPeer(row.dataset.peer));
+  });
+}
+
+/* ---------- conversation ---------- */
+
+function peerOf(key) {
+  return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
+}
+
+function peerSubtitle(peer) {
+  if (!peer) return '';
+  if (peer.kind === 'user') return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : 'channel';
+  return 'group';
+}
+
+function renderChatHead(peer) {
+  $('#chat-avatar').outerHTML = avatarHTML(peer.key, peer.title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
+  $('#chat-title').textContent = peer.title || 'Unnamed';
+  $('#chat-sub').textContent = peerSubtitle(peer);
+  hydrateAvatars($('#chat'));
+}
+
+function bubbleContent(m) {
+  let html = '';
+  if (m.media_kind === 'photo') {
+    const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
+    html += `<a href="/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}" target="_blank" rel="noreferrer"><img src="${src}" alt="photo" loading="lazy" /></a>`;
+  } else if (m.media_kind === 'sticker') {
+    const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
+    html += `<img src="${src}" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
+  } else if (m.media_kind) {
+    let info = {};
+    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
+    const name = info.name || (m.media_kind === 'video' ? 'Video' : m.media_kind === 'voice' ? 'Voice message' : 'File');
+    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+    html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+      <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
+  }
+  if (m.text) html += `<span class="body">${esc(m.text)}</span>`;
+  html += `<span class="meta">${timeOf(m.ts)}</span>`;
+  return html;
+}
+
+function renderMessages() {
+  const box = $('#messages');
+  const msgs = state.messages;
+  let html = '';
+  let lastDay = '';
+  let lastSender = '';
+  let lastTs = 0;
+  msgs.forEach((m) => {
+    const day = dayOf(m.ts);
+    if (day !== lastDay) {
+      html += `<div class="divider"><span>${esc(day)}</span></div>`;
+      lastDay = day;
+      lastSender = '';
+    }
+    const grouped = m.sender_key === lastSender && (m.ts - lastTs) < 300;
+    const peer = peerOf(m.peer_key);
+    const isGroup = peer && peer.kind !== 'user';
+    const sender = m.out ? null : peerOf(m.sender_key);
+    const senderName = isGroup && sender ? sender.title : '';
+    html += `<div class="msg${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}" data-id="${m.msg_id}">
+      ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
+      <div class="bubble${m.media_kind ? ' media' : ''}">
+        ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${bubbleContent(m)}
+      </div>
+    </div>`;
+    lastSender = m.sender_key;
+    lastTs = m.ts;
+  });
+  if (!msgs.length) {
+    html = `<div class="hit-empty">No messages cached yet. Scroll or press reload to fetch history.</div>`;
+  }
+  box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
+  hydrateAvatars(box);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function openPeer(key) {
+  state.active = key;
+  state.messages = [];
+  state.replyTo = null;
+  state.hasMore = true;
+  $('#reply-bar').hidden = true;
+  const peer = peerOf(key);
+  if (peer) renderChatHead(peer);
+  $('#empty-chat').hidden = true;
+  $('#chat-pane').hidden = false;
+  $('#app').classList.add('reading');
+  renderDialogs();
+  const box = $('#messages');
+  box.innerHTML = `<div class="hit-empty">Loading…</div>`;
+
+  try {
+    const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
+    state.messages = data.messages || [];
+    Object.assign(state.peers, data.peers || {});
+    state.hasMore = state.messages.length >= 50;
+    renderMessages();
+    const maxID = state.messages.length ? state.messages[state.messages.length - 1].msg_id : 0;
+    if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
+    const row = state.dialogs.find((d) => d.peer.key === key);
+    if (row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
+  } catch (err) {
+    box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+  }
+}
+
+async function loadOlder() {
+  if (state.loadingOlder || !state.hasMore || !state.active || !state.messages.length) return;
+  state.loadingOlder = true;
+  const box = $('#messages');
+  const before = state.messages[0].msg_id;
+  const marker = $('#load-more');
+  if (marker) marker.hidden = false;
+  try {
+    const data = await api(`/api/messages?peer=${encodeURIComponent(state.active)}&before=${before}&limit=50`);
+    const older = data.messages || [];
+    Object.assign(state.peers, data.peers || {});
+    if (!older.length) {
+      state.hasMore = false;
+    } else {
+      const prevHeight = box.scrollHeight;
+      state.messages = older.concat(state.messages);
+      renderMessages();
+      box.scrollTop = box.scrollHeight - prevHeight;
+    }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.loadingOlder = false;
+    const m2 = $('#load-more');
+    if (m2) m2.hidden = true;
+  }
+}
+
+function appendMessage(msg) {
+  if (!state.active || msg.peer_key !== state.active) return;
+  if (state.messages.some((m) => m.msg_id === msg.msg_id)) {
+    state.messages = state.messages.map((m) => (m.msg_id === msg.msg_id ? msg : m));
+  } else {
+    state.messages.push(msg);
+  }
+  const box = $('#messages');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  renderMessages();
+  if (!atBottom) $('#jump').hidden = false;
+}
+
+/* ---------- composer ---------- */
+
+async function sendMessage() {
+  const box = $('#composer');
+  const text = box.value.trim();
+  if (!text || !state.active) return;
+  box.value = '';
+  box.style.height = 'auto';
+  const pending = {
+    peer_key: state.active,
+    msg_id: -Date.now(),
+    sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
+    ts: Math.floor(Date.now() / 1000),
+    text,
+    out: true,
+    media_kind: '',
+    media_json: '',
+  };
+  state.messages.push(pending);
+  renderMessages();
+  try {
+    const data = await api('/api/send', {
+      method: 'POST',
+      body: JSON.stringify({ peer: state.active, text, reply_to: state.replyTo || 0 }),
+    });
+    state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
+    if (data.message) state.messages.push(data.message);
+    renderMessages();
+    state.replyTo = null;
+    $('#reply-bar').hidden = true;
+    touchDialog(state.active, data.message);
+  } catch (err) {
+    state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
+    renderMessages();
+    box.value = text;
+    toast(err.message, true);
+  }
+}
+
+function touchDialog(key, msg) {
+  const row = state.dialogs.find((d) => d.peer.key === key);
+  if (row && msg) {
+    row.last = msg;
+    row.dialog.top_message = msg.msg_id;
+    row.dialog.order_ts = msg.ts;
+    state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
+    renderDialogs();
+  }
+}
+
+async function uploadFile(file) {
+  if (!state.active || !file) return;
+  const form = new FormData();
+  form.append('peer', state.active);
+  form.append('caption', $('#composer').value.trim());
+  form.append('file', file);
+  $('#composer').value = '';
+  toast('Uploading ' + file.name + '…');
+  try {
+    const data = await api('/api/upload', { method: 'POST', body: form });
+    if (data.message) appendMessage(data.message);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/* ---------- search ---------- */
+
+async function runSearch(q) {
+  const box = $('#palette-results');
+  if (!q.trim()) { box.innerHTML = ''; return; }
+  try {
+    const data = await api('/api/search?q=' + encodeURIComponent(q));
+    const hits = data.hits || [];
+    if (!hits.length) { box.innerHTML = `<div class="hit-empty">Nothing cached matches that.</div>`; return; }
+    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}">
+      <div class="hit-title">${esc(h.title || h.peer_key)}</div>
+      <div class="hit-text">${esc(h.text)}</div>
+    </button>`).join('');
+    $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
+      closeOverlays();
+      openPeer(b.dataset.peer);
+    }));
+  } catch (err) {
+    box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+  }
+}
+
+function closeOverlays() {
+  $('#overlay').hidden = true;
+  $('#settings').hidden = true;
+}
+
+/* ---------- settings ---------- */
+
+function renderSettings() {
+  const self = state.status?.self;
+  $('#account').innerHTML = self
+    ? `${avatarHTML('user:' + self.id, [self.first_name, self.last_name].filter(Boolean).join(' '))}
+       <div><h4>${esc([self.first_name, self.last_name].filter(Boolean).join(' ') || 'You')}</h4>
+       <p>${esc(self.username ? '@' + self.username : '')}${self.phone ? ' · ' + esc(self.phone) : ''}</p></div>`
+    : '<div><h4>Not signed in</h4></div>';
+  hydrateAvatars($('#account'));
+  const about = state.about;
+  if (about) {
+    $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong><br/>
+      Made by ${esc(about.author)}. Licensed ${esc(about.license)}.<br/>
+      ${esc(about.telegram)}`;
+  }
+}
+
+/* ---------- live events ---------- */
+
+function connectEvents() {
+  const src = new EventSource('/api/events');
+  src.addEventListener('state', (e) => {
+    const status = JSON.parse(e.data);
+    const wasReady = state.status?.state === 'ready';
+    state.status = status;
+    $('#sync-dot').classList.toggle('off', status.state !== 'ready');
+    renderLogin(status);
+    if (status.state === 'ready' && !wasReady) enterApp();
+    if (status.state !== 'ready') { state.dialogs = []; state.messages = []; }
+  });
+  src.addEventListener('dialogs', async () => {
+    await refreshDialogs();
+  });
+  src.addEventListener('message', (e) => {
+    const payload = JSON.parse(e.data);
+    const msg = payload.message;
+    if (!msg) return;
+    if (payload.peer_key === state.active) {
+      appendMessage(msg);
+    }
+    const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
+    if (row) {
+      row.last = msg;
+      row.dialog.order_ts = msg.ts;
+      if (!msg.out && payload.peer_key !== state.active) row.dialog.unread = (row.dialog.unread || 0) + 1;
+      state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
+      renderDialogs();
+    }
+  });
+  src.addEventListener('notice', (e) => {
+    const payload = JSON.parse(e.data);
+    if (payload.text) toast(payload.text, true);
+  });
+  src.addEventListener('reset', () => {
+    state.dialogs = [];
+    state.messages = [];
+    state.active = null;
+    renderDialogs();
+  });
+  src.onerror = () => { $('#sync-dot').classList.add('off'); };
+}
+
+async function refreshDialogs() {
+  try {
+    const data = await api('/api/dialogs');
+    state.dialogs = data.dialogs || [];
+    state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
+    renderDialogs();
+  } catch (err) {
+    /* offline is fine, keep the cache on screen */
+  }
+}
+
+async function enterApp() {
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  if (state.status?.self) {
+    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const el = $('#btn-me');
+    el.textContent = initials(name);
+    el.style.background = avatarStyle('user:' + state.status.self.id);
+  }
+  await refreshDialogs();
+  try { state.about = await api('/api/about'); } catch (e) {}
+}
+
+/* ---------- wiring ---------- */
+
+function bindApp() {
+  $$('#folders .chip').forEach((chip) => chip.addEventListener('click', () => {
+    $$('#folders .chip').forEach((c) => c.classList.remove('active'));
+    chip.classList.add('active');
+    state.folder = chip.dataset.folder;
+    renderDialogs();
+  }));
+
+  const composer = $('#composer');
+  composer.addEventListener('input', () => {
+    composer.style.height = 'auto';
+    composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+  });
+  composer.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+  $('#btn-send').addEventListener('click', sendMessage);
+  $('#btn-attach').addEventListener('click', () => $('#file').click());
+  $('#file').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) uploadFile(f);
+    e.target.value = '';
+  });
+  $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+
+  $('#messages').addEventListener('scroll', () => {
+    const box = $('#messages');
+    if (box.scrollTop < 120) loadOlder();
+    $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  });
+  $('#jump').addEventListener('click', () => {
+    const box = $('#messages');
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  });
+
+  $('#search').addEventListener('focus', () => {
+    $('#overlay').hidden = false;
+    $('#palette-input').focus();
+    $('#search').blur();
+  });
+  $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
+  $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
+  $('#settings-close').addEventListener('click', closeOverlays);
+
+  let searchTimer = null;
+  $('#palette-input').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const q = e.target.value;
+    searchTimer = setTimeout(() => runSearch(q), 180);
+  });
+
+  $('#btn-settings').addEventListener('click', async () => {
+    renderSettings();
+    $('#settings').hidden = false;
+  });
+  $('#btn-me').addEventListener('click', async () => {
+    renderSettings();
+    $('#settings').hidden = false;
+  });
+  $('#btn-logout').addEventListener('click', async () => {
+    if (!confirm('Sign out of this account on this device?')) return;
+    try {
+      const status = await api('/api/auth/logout', { method: 'POST' });
+      state.status = status;
+      closeOverlays();
+      state.dialogs = [];
+      state.messages = [];
+      state.active = null;
+      renderLogin(status);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  const savedTheme = localStorage.getItem('uno-theme') || 'midnight';
+  document.documentElement.dataset.theme = savedTheme;
+  $('#theme').value = savedTheme;
+  $('#theme').addEventListener('change', (e) => {
+    document.documentElement.dataset.theme = e.target.value;
+    localStorage.setItem('uno-theme', e.target.value);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#overlay').hidden = false;
+      $('#palette-input').focus();
+      $('#palette-input').select();
+    }
+    if (e.key === 'Escape') closeOverlays();
+  });
+}
+
+async function boot() {
+  bindLogin();
+  bindApp();
+  try {
+    state.status = await api('/api/state');
+  } catch (err) {
+    $('#boot').hidden = true;
+    renderLogin({ state: 'unconfigured', error: 'Cannot reach the local Uno server: ' + err.message });
+    return;
+  }
+  if (state.status.state === 'ready') {
+    await enterApp();
+  } else {
+    renderLogin(state.status);
+  }
+  connectEvents();
+}
+
+boot();

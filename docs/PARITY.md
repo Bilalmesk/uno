@@ -1,0 +1,223 @@
+# Uno against Telegram Desktop
+
+The goal is parity: everything Telegram Desktop does, Uno should do, and then
+the extras on top. This file is the scoreboard, kept honest. `done` means it
+works in v0.1.0 and has been exercised; `part` means it exists but is
+incomplete; `missing` means it is not there yet.
+
+Last updated: 14 December 2026, v0.1.0.
+
+## 1. Account and sign-in
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Phone number login | done | `auth.sendCode` → `auth.signIn`, driven step by step from the UI |
+| Login code delivered in-app or by SMS | done | Whatever Telegram chooses; no fallback to a call yet |
+| Two-step password (SRP) | done | `auth.checkPassword` through gotd's SRP helper |
+| Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
+| QR-code login | missing | `auth.exportLoginToken`; faster than typing a code |
+| Multiple accounts side by side | missing | The manager is single-account today |
+| Active sessions list / terminate others | missing | `account.getAuthorizations` |
+| Profile editing (name, bio, username) | missing | `account.updateProfile` |
+| Change phone number | missing | `account.changePhone` |
+| Delete account | missing | `account.deleteAccount` |
+| Log out | done | `auth.logOut`, then the local cache is kept |
+
+## 2. Chat list
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Chat list with last message and time | done | Sorted by activity, pinned first |
+| Unread counters | done | Server counts on sync, incremented by live updates |
+| Folders (All / Unread / Groups / Channels) | part | Local filters; Telegram's custom folders not read yet |
+| Pinned chats | part | Displayed and ordered; pin/unpin from the UI is missing |
+| Avatars | done | Downloaded once, cached, initials as fallback |
+| Mute / unmute | missing | `account.updateNotifySettings` |
+| Archive | missing | Folder id 1 and the archived view |
+| Drafts | missing | `messages.saveDraft`, per-chat draft restore |
+| Right-click context menu | missing | Mark read, pin, mute, archive, clear history |
+| Swipe / keyboard navigation | part | Ctrl+K search and Esc; arrow-key list navigation missing |
+| Chat preview on hover | missing | Desktop-only nicety |
+| Online / last-seen status | missing | `updateUserStatus` is not handled yet |
+
+## 3. Messages
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Send text | done | Optimistic bubble, replaced by the server copy |
+| Receive in real time | done | `updateNewMessage` over SSE |
+| History paging | done | Scroll to the top loads 50 at a time |
+| Edit a message | part | Incoming edits update the cache; editing from Uno is missing |
+| Delete a message | part | Incoming deletes drop from the cache; deleting from Uno is missing |
+| Reply | part | Reply-to is sent and stored; the quoted bar in the UI is missing |
+| Forward | missing | `messages.forwardMessages` |
+| Copy text | missing | Clipboard button on selection |
+| Select multiple | missing | Selection mode |
+| Message formatting (bold, italic, code, links) | missing | Entities are parsed from the server but not rendered |
+| Link previews | part | Detected as a `page` attachment, not rendered |
+| Emoji and sticker picker | missing | Stickers received are shown, sending needs the picker |
+| GIFs | part | Received and downloadable; no picker, no autoplay |
+| Voice messages | part | Received, downloadable; no recorder, no waveform player |
+| Round video messages | part | Received; no recorder |
+| Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
+| Albums | missing | `grouped_id` is stored, not rendered as a grid |
+| Polls, quizzes | missing | Received as a placeholder |
+| Location and contact sharing | missing | Received as a placeholder |
+| Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
+| Silent messages | missing | Flag exists on the request |
+| Message effects | missing | `setEffect` |
+| Reactions | missing | `messages.sendReaction`, reaction display |
+| Pinned message banner | missing | |
+| Jump to message / message links | missing | `t.me` deep links |
+| Unread divider and "new messages" jump | missing | |
+| Typing indicator | missing | `updateUserTyping` |
+| Read receipts and ticks | missing | `messages.readHistory` is sent; ticks are not drawn |
+
+## 4. Media
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Photo viewer with zoom | missing | Photos open in a browser tab today |
+| Inline video playback | missing | Download only |
+| Audio playback | missing | Download only |
+| Streaming while downloading | missing | Files download whole, then play |
+| Save as / open with | part | Browser download from the media endpoint |
+| Media cache with dedupe | done | One row per message, path reuse on repeat views |
+| Thumbnail-first loading | done | Small size fetched for bubbles |
+| Auto-download rules | missing | Data-and-storage settings |
+
+## 5. Groups and channels
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Group chat with sender names | done | Sender resolved from the entity cache |
+| Channel posts | done | Same path as groups, `post` flag respected |
+| Member list | missing | `channels.getParticipants` |
+| Admin actions (ban, promote, pin) | missing | |
+| Invite links | missing | `messages.exportChatInvite` |
+| Topics / forums | missing | `forum` flag is stored |
+| Comments on posts | missing | `messages.getDiscussionMessage` |
+| Join / leave | missing | |
+
+## 6. Calls and stories
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| One-to-one voice and video calls | missing | gotd exposes `tgcalls`; a big separate milestone |
+| Group calls | missing | |
+| Stories | missing | Feed, viewer, posting |
+
+## 7. Settings
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Themes | done | Midnight, Graphite, Daylight; stored locally |
+| Language selection | missing | Telegram langpacks |
+| Notification settings | missing | |
+| Keyboard shortcut editor | missing | |
+| Proxy / MTProxy | missing | gotd supports it; no UI |
+| Data and storage | missing | |
+| About screen with author and licence | done | Settings → About |
+
+## 8. Search
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
+| Search inside one chat | part | Global search opens the chat; no in-chat filter yet |
+| Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
+| Search filters (from, media type, date) | missing | |
+| Jump to the matched message | missing | Opens the chat at the newest page |
+
+## 9. AyuGram's feature set
+
+The forks add a lot, and the names do not all mean what they sound like. Each
+row says what the feature actually does, whether other people can tell you are
+using it (server-visible) or it only changes your own screen (local), whether
+Uno has it, and whether it is legal under Telegram's API terms.
+
+Scope matters more than the name. A local feature that only redraws your window
+is safe to build and cannot surprise you. A server-visible one changes what the
+other person sees, and that is exactly what API ToS 1.4 forbids: "preventing
+last seen and online statuses from being displayed correctly", "tampering with
+the 'read' statuses (e.g. implementing a 'ghost mode')", "preventing typing
+statuses from being sent/displayed", "preventing self-destructing content from
+disappearing". Enforcement lands on the api_id, which is yours.
+
+### 9.1 Server-visible behaviour
+
+| Feature | What it actually does | Scope | Status | Legal |
+| --- | --- | --- | --- | --- |
+| Ghost mode: don't read | Suppresses `messages.readHistory`, so the sender never sees their ticks | server-visible | not built | Forbidden, ToS 1.4 |
+| Ghost mode: don't send online | Suppresses `account.updateStatus(offline)`, so you never appear online | server-visible | not built | Forbidden, ToS 1.4 |
+| Ghost mode: don't send typing | Suppresses `messages.setTyping` | server-visible | not built | Forbidden, ToS 1.4 |
+| Ghost mode: don't read stories | Suppresses `stories.readStories` | server-visible | not built | Forbidden, ToS 1.4 |
+| Read on interact | Reads a chat a second after you act, to look natural | server-visible | not built | Forbidden in effect: still hides reads |
+| Anti-recall / message history | Keeps messages the other side deleted, and edits the server overwrote | server-visible in effect | not built | Forbidden, ToS 1.4 |
+| Deleted-mark styling | Marks a message as deleted instead of dropping it | local | not built | Fine, once history exists |
+| Expire button for self-destructing media | Re-opens TTL media before it burns | server-visible in effect | not built | Forbidden, ToS 1.4 |
+| Screenshots in secret chats | Allows screen capture in E2E chats | server-visible in effect | not built | Forbidden: breaks the secret-chat guarantee |
+| Local Telegram Premium | Draws premium UI without paying | local, but limits still apply server-side | not built | Forbidden: misrepresents a paid state |
+| No copy/download restriction bypass | Ignores `noforwards` on protected content | server-visible in effect | not built | Forbidden: defeats content protection |
+| Forward from restricted channels | Forwards posts whose channel disabled forwarding | server-visible in effect | not built | Forbidden |
+| Message filters (hide ads, hide blocked users) | Filters what you see | local | not built | Fine: it changes your view only |
+| Removed sponsored messages | Suppresses Telegram's ads | local | not applicable | Uno shows no ads at all. ToS 3.3 only requires ad support if you ship to app stores |
+
+### 9.2 Local only, safe to build
+
+| Feature | What it actually does | Status |
+| --- | --- | --- |
+| Streamer mode | Blurs names, numbers and avatars for screenshots | planned |
+| Message shot | Renders one message as a shareable image | planned |
+| Wide messages | Lets bubbles use the full window width | planned |
+| Show peer ID in profile | Prints the numeric id and access hash | planned |
+| Mono font / font customisation | Font family, size and spacing | part (themes done) |
+| Application icon picker | Swaps the window icon | planned |
+| Context menu customisation | Choose which actions appear | planned |
+| Colourful replies removal | Drops the coloured quote background | planned |
+| Similar channels removal | Hides that block in profiles | planned |
+| Folder counter removal | Hides per-folder unread counts | planned |
+| "All Chats" folder removal | Hides the default folder tab | planned |
+| Message details: sticker/emoji pack author | Shows who made a sticker | planned |
+| Stickerpack author retrieval | Opens the pack owner's profile | planned |
+| GIF media controls | Play, pause, seek, speed | planned |
+| Service message time | Timestamps on "X joined" rows | planned |
+| Voice and round-video seeking | Scrubbing inside a voice note | planned |
+| Top-centre notifications | Native-feeling toast placement | planned |
+| Read all chats button | One click to mark everything read | planned |
+| Inline button callback view | Shows the raw callback data | planned |
+| Reactions: show seconds | Timer on reaction display | planned |
+| Jump to beginning | Loads the very first message | planned |
+| Material-style switches | Animated toggles | part (CSS in place) |
+| Fixed message tails | Bubble tails that stay put when grouped | done |
+| Channel badge on senders | Marks messages sent as a channel | planned |
+| Rounded stickers | Rounds sticker corners | planned |
+| Message field configuration | Composer size and behaviour | planned |
+| Taptic feedback (macOS) | Haptic tick on actions | planned, platform-gated |
+| Force-click media preview (macOS) | Peek at a photo without opening | planned, platform-gated |
+| AyuSync | Syncs your local history across your own devices | planned, needs a server of our own |
+| Custom edited/deleted marks | Your own labels for edits and deletions | planned |
+
+### 9.3 What this means for switching from AyuGram
+
+If you use AyuGram today, the things you would notice losing are the ghost
+mode toggles, the saved history of deleted messages, and local premium. Those
+are precisely the ones Telegram's terms forbid, and they are the ones that can
+get your account restricted. Everything else on AyuGram's list, which is most
+of what makes it pleasant to use, is local and Uno can have all of it.
+
+## Milestones
+
+- **M1 (this release)** - sign in, chat list, history, send text and files,
+  media cache, search, live updates, themes.
+- **M2** - message actions (reply bar, edit, delete, forward, copy, select),
+  formatting and entities, albums, stickers and emoji picker, typing and online
+  status, read ticks, drafts.
+- **M3** - media: in-app photo viewer, video and audio playback, streaming,
+  auto-download rules; folders from the server, mute, archive, pinning.
+- **M4** - groups and channels: members, admin actions, invite links, topics,
+  comments; profile editing and session management.
+- **M5** - QR login, multiple accounts, calls, stories, proxy, notifications,
+  language packs.
+- **Throughout** - the legal extras from section 9, and the installer work
+  (signed .exe and .msi, auto-update).

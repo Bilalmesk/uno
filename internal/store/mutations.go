@@ -1,0 +1,37 @@
+package store
+
+// TouchDialog updates only the fields a new message changes, leaving pin state
+// and folder alone. incUnread adds to the unread counter when positive.
+func (s *Store) TouchDialog(peerKey string, topMessage int, orderTS int64, incUnread int) error {
+	_, err := s.db.Exec(`
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
+VALUES (?, 0, ?, ?, 0, ?)
+ON CONFLICT(peer_key) DO UPDATE SET
+  top_message = MAX(dialogs.top_message, excluded.top_message),
+  order_ts    = CASE WHEN excluded.order_ts > 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
+  unread      = CASE WHEN ? > 0 THEN dialogs.unread + ? ELSE dialogs.unread END`,
+		peerKey, maxInt(incUnread, 0), topMessage, orderTS, incUnread, incUnread)
+	return err
+}
+
+// ClearUnread marks a chat as read in the local cache.
+func (s *Store) ClearUnread(peerKey string) error {
+	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0 WHERE peer_key = ?`, peerKey)
+	return err
+}
+
+// DeleteMessage removes a message from the cache and the search index.
+func (s *Store) DeleteMessage(msgID int) error {
+	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE msg_id = ?`, msgID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM messages WHERE msg_id = ?`, msgID)
+	return err
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,419 @@
+// Package tg wraps gotd/td: one long-lived MTProto client per process, a login
+// state machine the HTTP layer can drive step by step, and a cache in front of
+// every read so the UI never waits on the network for something it already has.
+package tg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/tg"
+
+	"uno/internal/config"
+	"uno/internal/store"
+)
+
+// State is where the login flow currently stands.
+type State string
+
+// Login states.
+const (
+	StateUnconfigured State = "unconfigured"
+	StateConnecting   State = "connecting"
+	StateNeedPhone    State = "need_phone"
+	StateNeedCode     State = "need_code"
+	StateNeedPassword State = "need_password"
+	StateReady        State = "ready"
+	StateError        State = "error"
+)
+
+// Self is the signed-in account as the UI shows it.
+type Self struct {
+	ID        int64  `json:"id"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+	Phone     string `json:"phone"`
+	PhotoID   int64  `json:"photo_id"`
+}
+
+// Status is the whole login state, served at /api/state.
+type Status struct {
+	State      State  `json:"state"`
+	Error      string `json:"error,omitempty"`
+	Self       *Self  `json:"self,omitempty"`
+	HasAPIID   bool   `json:"has_api_id"`
+	Configured bool   `json:"configured"`
+	DeviceName string `json:"device_name"`
+}
+
+// Event is one push to connected UIs.
+type Event struct {
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
+// Hub fan-outs events to every connected UI.
+type Hub struct {
+	mu   sync.Mutex
+	subs map[int]chan Event
+	next int
+}
+
+// NewHub creates an empty hub.
+func NewHub() *Hub { return &Hub{subs: map[int]chan Event{}} }
+
+// Subscribe registers a listener and returns a cancel function.
+func (h *Hub) Subscribe() (<-chan Event, func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := h.next
+	h.next++
+	ch := make(chan Event, 64)
+	h.subs[id] = ch
+	return ch, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if c, ok := h.subs[id]; ok {
+			delete(h.subs, id)
+			close(c)
+		}
+	}
+}
+
+// Publish sends an event to every listener, dropping it for slow ones.
+func (h *Hub) Publish(ev Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, ch := range h.subs {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+// Manager owns the MTProto client and the login state machine.
+type Manager struct {
+	mu    sync.Mutex
+	cfg   config.Config
+	dir   string
+	st    *store.Store
+	hub   *Hub
+	state State
+	err   string
+	self  *Self
+
+	phone    string
+	codeHash string
+
+	client    *telegram.Client
+	dispatcher *tg.UpdateDispatcher
+	cancel    context.CancelFunc
+	runDone   chan struct{}
+	connected chan struct{}
+	connectOnce sync.Once
+}
+
+// New builds a manager. Call Start to connect.
+func New(dir string, cfg config.Config, st *store.Store, hub *Hub) *Manager {
+	d := tg.NewUpdateDispatcher()
+	return &Manager{
+		cfg:        cfg,
+		dir:        dir,
+		st:         st,
+		hub:        hub,
+		state:      StateUnconfigured,
+		dispatcher: &d,
+		connected:  make(chan struct{}),
+		runDone:    make(chan struct{}),
+	}
+}
+
+// Status returns the current login state.
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Status{
+		State:      m.state,
+		Error:      m.err,
+		Self:       m.self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
+	}
+}
+
+// SetCredentials stores the developer API id and hash, then reconnects.
+func (m *Manager) SetCredentials(id int, hash string) error {
+	if id == 0 || hash == "" {
+		return errors.New("api_id and api_hash are both required")
+	}
+	m.cfg.APIID = id
+	m.cfg.APIHash = hash
+	if err := m.cfg.Save(m.dir); err != nil {
+		return fmt.Errorf("save config: %w", err)
+	}
+	m.Stop()
+	m.Start()
+	return nil
+}
+
+func (m *Manager) setState(s State, errMsg string) {
+	m.mu.Lock()
+	m.state = s
+	m.err = errMsg
+	self := m.self
+	m.mu.Unlock()
+	m.hub.Publish(Event{Type: "state", Data: Status{
+		State: s, Error: errMsg, Self: self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
+	}})
+}
+
+// Start connects, or reports that credentials are still missing.
+func (m *Manager) Start() {
+	if m.cfg.APIID == 0 || m.cfg.APIHash == "" {
+		m.setState(StateUnconfigured, "")
+		return
+	}
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.mu.Unlock()
+
+	m.dispatcher.OnNewMessage(m.onNewMessage)
+	m.dispatcher.OnEditMessage(m.onEditMessage)
+	m.dispatcher.OnDeleteMessages(m.onDeleteMessages)
+
+	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
+		SessionStorage: &session.FileStorage{Path: filepath.Join(m.dir, "session.json")},
+		UpdateHandler:  m.dispatcher,
+		Device: telegram.DeviceConfig{
+			DeviceModel:   m.cfg.DeviceName,
+			SystemVersion: "desktop",
+			AppVersion:    "0.1.0",
+			LangCode:      "en",
+			SystemLangCode: "en",
+		},
+		OnSelfError: func(ctx context.Context, err error) error { return nil },
+		OnAuthLost: func(ctx context.Context, err error) error {
+			m.setState(StateNeedPhone, "session ended from another device")
+			return nil
+		},
+	})
+	m.mu.Lock()
+	m.client = client
+	m.mu.Unlock()
+
+	m.setState(StateConnecting, "")
+	go func() {
+		err := client.Run(ctx, func(ctx context.Context) error {
+			m.connectOnce.Do(func() { close(m.connected) })
+			m.afterConnect(ctx)
+			<-ctx.Done()
+			return nil
+		})
+		close(m.runDone)
+		if err != nil && ctx.Err() == nil {
+			m.setState(StateError, err.Error())
+		}
+	}()
+}
+
+// afterConnect runs on every (re)connect.
+func (m *Manager) afterConnect(ctx context.Context) {
+	st, err := m.client.Auth().Status(ctx)
+	if err != nil {
+		m.setState(StateError, err.Error())
+		return
+	}
+	if !st.Authorized || st.User == nil {
+		m.mu.Lock()
+		prev := m.state
+		m.mu.Unlock()
+		if prev != StateNeedCode && prev != StateNeedPassword {
+			m.setState(StateNeedPhone, "")
+		}
+		return
+	}
+	m.setSelf(st.User)
+	m.setState(StateReady, "")
+	go func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := m.SyncDialogs(sctx); err != nil {
+			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
+		}
+	}()
+}
+
+func (m *Manager) setSelf(u *tg.User) {
+	self := &Self{
+		ID:        u.ID,
+		FirstName: u.FirstName,
+		LastName:  u.LastName,
+		Username:  u.Username,
+		Phone:     u.Phone,
+	}
+	if p, ok := u.Photo.AsNotEmpty(); ok {
+		self.PhotoID = p.PhotoID
+	}
+	m.mu.Lock()
+	m.self = self
+	m.mu.Unlock()
+	_ = m.st.UpsertPeer(peerFromUser(u))
+}
+
+// Stop closes the client connection.
+func (m *Manager) Stop() {
+	m.mu.Lock()
+	cancel := m.cancel
+	m.cancel = nil
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		select {
+		case <-m.runDone:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// waitConnected blocks until the first connection is up.
+func (m *Manager) waitConnected(ctx context.Context) error {
+	select {
+	case <-m.connected:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// SendCode asks Telegram to send a login code to phone.
+func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if phone == "" {
+		return errors.New("phone number is required")
+	}
+	if err := m.waitConnected(ctx); err != nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	sent, err := m.client.Auth().SendCode(ctx, phone, auth.SendCodeOptions{})
+	if err != nil {
+		return err
+	}
+	switch v := sent.(type) {
+	case *tg.AuthSentCode:
+		m.mu.Lock()
+		m.phone = phone
+		m.codeHash = v.PhoneCodeHash
+		m.mu.Unlock()
+		m.setState(StateNeedCode, "")
+		return nil
+	case *tg.AuthSentCodeSuccess:
+		if u, ok := v.Authorization.User.(*tg.User); ok {
+			m.setSelf(u)
+		}
+		m.setState(StateReady, "")
+		return nil
+	default:
+		return fmt.Errorf("unexpected code response: %T", sent)
+	}
+}
+
+// SignIn submits the login code.
+func (m *Manager) SignIn(ctx context.Context, code string) error {
+	m.mu.Lock()
+	phone, hash := m.phone, m.codeHash
+	m.mu.Unlock()
+	if phone == "" || hash == "" {
+		return errors.New("request a login code first")
+	}
+	if err := m.waitConnected(ctx); err != nil {
+		return err
+	}
+	authz, err := m.client.Auth().SignIn(ctx, phone, code, hash)
+	if err != nil {
+		if isPasswordNeeded(err) {
+			m.setState(StateNeedPassword, "")
+			return nil
+		}
+		return err
+	}
+	return m.finishLogin(ctx, authz)
+}
+
+// SubmitPassword completes a two-factor login.
+func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	if err := m.waitConnected(ctx); err != nil {
+		return err
+	}
+	authz, err := m.client.Auth().Password(ctx, password)
+	if err != nil {
+		return err
+	}
+	return m.finishLogin(ctx, authz)
+}
+
+func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
+	if u, ok := authz.User.(*tg.User); ok {
+		m.setSelf(u)
+	}
+	m.setState(StateReady, "")
+	go func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		_ = m.SyncDialogs(sctx)
+	}()
+	return nil
+}
+
+// Logout signs out and clears the local cache.
+func (m *Manager) Logout(ctx context.Context) error {
+	if m.client != nil {
+		if _, err := m.client.API().AuthLogOut(ctx); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	m.self = nil
+	m.phone = ""
+	m.codeHash = ""
+	m.mu.Unlock()
+	m.Stop()
+	m.setState(StateNeedPhone, "")
+	m.hub.Publish(Event{Type: "reset", Data: nil})
+	return nil
+}
+
+func isPasswordNeeded(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return contains(msg, "SESSION_PASSWORD_NEEDED") || contains(msg, "PASSWORD_NEEDED")
+}
+
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	})()
+}

@@ -427,11 +427,21 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			}
 		}
 		kind := "file"
+		// The attribute names and the mime are logged for every media message:
+		// "it showed up as a file card" has to be answerable from the log.
+		var attrs []string
+		hasImageSize := false
 		for _, a := range doc.Attributes {
 			switch at := a.(type) {
+			case *tg.DocumentAttributeImageSize:
+				attrs = append(attrs, "ImageSize")
+				info.W, info.H = at.W, at.H
+				hasImageSize = true
 			case *tg.DocumentAttributeFilename:
+				attrs = append(attrs, "Filename")
 				info.Name = at.FileName
 			case *tg.DocumentAttributeVideo:
+				attrs = append(attrs, "Video")
 				info.W, info.H = at.W, at.H
 				info.Duration = int(at.Duration)
 				if at.RoundMessage {
@@ -440,6 +450,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 					kind = "video"
 				}
 			case *tg.DocumentAttributeAudio:
+				attrs = append(attrs, "Audio")
 				info.Duration = at.Duration
 				if at.Voice {
 					kind = "voice"
@@ -450,15 +461,24 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 					}
 				}
 			case *tg.DocumentAttributeSticker:
+				attrs = append(attrs, "Sticker")
 				kind = "sticker"
 			case *tg.DocumentAttributeAnimated:
+				attrs = append(attrs, "Animated")
 				kind = "gif"
 			}
 		}
 		if info.Mime == "image/gif" {
 			kind = "gif"
 		}
+		// A photo sent "as a file" arrives as a document with no photo
+		// attributes. Classifying it by mime and ImageSize is the difference
+		// between an image and a file card carrying a filename.
+		if kind == "file" && (hasImageSize || strings.HasPrefix(info.Mime, "image/")) {
+			kind = "photo"
+		}
 		info.Kind = kind
+		log.Printf("media: doc id=%d mime=%q attrs=%v kind=%s name=%q", doc.ID, info.Mime, attrs, kind, info.Name)
 		return kind, info
 
 	case *tg.MessageMediaWebPage:

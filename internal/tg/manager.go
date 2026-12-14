@@ -238,11 +238,15 @@ func (m *Manager) Start() {
 	m.cancel = cancel
 	m.mu.Unlock()
 
-	m.dispatcher.OnNewMessage(m.onNewMessage)
-	m.dispatcher.OnEditMessage(m.onEditMessage)
-	m.dispatcher.OnDeleteMessages(m.onDeleteMessages)
-	m.dispatcher.OnReadHistoryOutbox(m.onReadOutbox)
-	m.dispatcher.OnUserTyping(m.onUserTyping)
+	// The any-chat handlers, not the private-chat ones: a channel message, an
+	// edit in a supergroup and a read receipt from either all arrive through
+	// the channel updates, and registering only the private handlers is why
+	// groups and channels never updated live.
+	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
+	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
+	m.dispatcher.OnAnyDeleteMessages(m.onAnyDeleteMessages)
+	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
+	m.dispatcher.OnAnyTyping(m.onAnyTyping)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
@@ -251,7 +255,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.27",
+			AppVersion:     "0.1.28",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

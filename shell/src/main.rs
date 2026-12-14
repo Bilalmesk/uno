@@ -236,6 +236,11 @@ fn main() {
         return;
     }
 
+    log_line(&format!(
+        "shell: started pid={} core={}",
+        std::process::id(),
+        core_path().display()
+    ));
     let path = core_path();
     let mut command = Command::new(&path);
     command
@@ -271,12 +276,30 @@ fn main() {
             None
         }
     };
+    match child.as_ref() {
+        Some(c) => log_line(&format!("shell: core spawned pid={}", c.id())),
+        None => log_line("shell: the core did not start"),
+    }
     let stdin: Arc<Mutex<Option<ChildStdin>>> =
         Arc::new(Mutex::new(child.as_mut().and_then(|c| c.stdin.take())));
     let stdout = child.as_mut().and_then(|c| c.stdout.take());
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // A token the page must echo on every message. It travels in the query
+    // string, which no content policy can strip. A message without it is
+    // logged loudly and still forwarded: a gate that fails closed would look
+    // exactly like a dead core, which is the worse failure.
+    let mut token_bytes = [0u8; 16];
+    getrandom::getrandom(&mut token_bytes).expect("random");
+    let ipc_token: String = token_bytes.iter().map(|b| format!("{:02x}", b)).collect();
+    let ipc_token_for_handler = ipc_token.clone();
+    // One line each for the two things a support log has to be able to prove:
+    // the page reached the shell with its token, and the core answered it.
+    let token_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reply_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reply_seen_reader = reply_seen.clone();
 
     // Core -> shell -> webview.
     let reader_proxy = proxy.clone();
@@ -294,6 +317,9 @@ fn main() {
             let script = match serde_json::from_str::<serde_json::Value>(&line) {
                 Ok(value) => {
                     if let Some(id) = value.get("id").and_then(|v| v.as_i64()) {
+                        if !reply_seen_reader.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            log_line("bridge: core replied");
+                        }
                         let status = value.get("status").and_then(|v| v.as_i64()).unwrap_or(500);
                         let body = value.get("body").cloned().unwrap_or(serde_json::Value::Null);
                         let error = value.get("error").and_then(|v| v.as_str()).unwrap_or("");
@@ -340,14 +366,6 @@ fn main() {
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
-    // A token the page must echo on every message. It travels in the query
-    // string, which no content policy can strip. A message without it is
-    // logged loudly and still forwarded: a gate that fails closed would look
-    // exactly like a dead core, which is the worse failure.
-    let mut token_bytes = [0u8; 16];
-    getrandom::getrandom(&mut token_bytes).expect("random");
-    let ipc_token: String = token_bytes.iter().map(|b| format!("{:02x}", b)).collect();
-    let ipc_token_for_handler = ipc_token.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
@@ -378,6 +396,8 @@ fn main() {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
                 if value.get("token").and_then(|v| v.as_str()) != Some(expected.as_str()) {
                     log_line("bridge: a message arrived without the page token; forwarding it anyway");
+                } else if !token_seen.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    log_line("bridge: page token accepted");
                 }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 if path.starts_with("/__shell/") {

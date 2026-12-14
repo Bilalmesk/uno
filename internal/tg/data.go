@@ -1078,8 +1078,10 @@ func entitiesToSlices(e tg.Entities) ([]tg.UserClass, []tg.ChatClass) {
 	return users, chats
 }
 
-func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage) error {
-	msg, ok := u.Message.(*tg.Message)
+// onAnyNewMessage takes a message from any kind of chat: private, group or
+// channel.
+func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.MessageClass) error {
+	msg, ok := mc.(*tg.Message)
 	if !ok {
 		return nil
 	}
@@ -1106,8 +1108,8 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 	return nil
 }
 
-func (m *Manager) onEditMessage(ctx context.Context, e tg.Entities, u *tg.UpdateEditMessage) error {
-	msg, ok := u.Message.(*tg.Message)
+func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.MessageClass) error {
+	msg, ok := mc.(*tg.Message)
 	if !ok {
 		return nil
 	}
@@ -1121,24 +1123,57 @@ func (m *Manager) onEditMessage(ctx context.Context, e tg.Entities, u *tg.Update
 }
 
 // onReadOutbox fires when the other side reads your messages.
-func (m *Manager) onReadOutbox(ctx context.Context, e tg.Entities, u *tg.UpdateReadHistoryOutbox) error {
-	key, ok := PeerKey(u.Peer)
+func (m *Manager) onAnyReadOutbox(ctx context.Context, e tg.Entities, r tg.AnyRead) error {
+	key, ok := PeerKey(r.Peer)
 	if !ok {
 		return nil
 	}
-	if err := m.st.SetReadOutbox(key, u.MaxID); err != nil {
+	if err := m.st.SetReadOutbox(key, r.MaxID); err != nil {
 		return nil
 	}
-	m.hub.Publish(Event{Type: "read", Data: map[string]any{"peer_key": key, "max_id": u.MaxID}})
+	m.hub.Publish(Event{Type: "read", Data: map[string]any{"peer_key": key, "max_id": r.MaxID}})
 	return nil
 }
 
-func (m *Manager) onDeleteMessages(ctx context.Context, e tg.Entities, u *tg.UpdateDeleteMessages) error {
-	// This update carries message ids and no chat, and every chat numbers its
-	// own messages, so the cache is not touched here: deleting by id alone is
-	// what wiped the same number out of every conversation. The interface
+// onAnyTyping reports typing in any kind of chat, naming the chat and who is
+// typing in it.
+func (m *Manager) onAnyTyping(ctx context.Context, e tg.Entities, t tg.AnyTyping) error {
+	action := "typing"
+	switch t.Action.(type) {
+	case *tg.SendMessageTypingAction:
+		action = "typing"
+	case *tg.SendMessageCancelAction:
+		action = "cancel"
+	case *tg.SendMessageRecordAudioAction:
+		action = "recording"
+	case *tg.SendMessageUploadPhotoAction, *tg.SendMessageUploadDocumentAction, *tg.SendMessageUploadVideoAction:
+		action = "uploading"
+	case *tg.SendMessageChooseStickerAction:
+		action = "sticker"
+	}
+	fromKey, _ := PeerKey(t.From)
+	peerKey, _ := PeerKey(t.Peer)
+	m.hub.Publish(Event{Type: "typing", Data: map[string]any{
+		"user_key": fromKey,
+		"peer_key": peerKey,
+		"action":   action,
+	}})
+	return nil
+}
+
+func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channelID int64, ids []int) error {
+	// A channel delete names its channel, so the cache can be cleared exactly.
+	// A private-chat delete names only ids, and every chat numbers its own
+	// messages, so nothing is deleted from the cache there: the interface
 	// clears the ids from the chat it is showing.
-	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"ids": u.Messages}})
+	peerKey := ""
+	if channelID != 0 {
+		peerKey = fmt.Sprintf("channel:%d", channelID)
+		for _, id := range ids {
+			_ = m.st.DeleteMessage(peerKey, id)
+		}
+	}
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
 	return nil
 }
 

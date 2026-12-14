@@ -129,7 +129,19 @@ fn save_close_action(action: CloseAction) {
 /// The last lines of the core's log, which is the only evidence left when the
 /// core itself is not running to answer questions.
 fn log_tail(limit: usize) -> Vec<String> {
-    let text = std::fs::read_to_string(state_dir().join("uno.log")).unwrap_or_default();
+    log_tail_from(0, limit)
+}
+
+/// Only what this process wrote: a stale panic from an earlier run must never
+/// appear on the failure card as if it just happened.
+fn log_tail_from(offset: u64, limit: usize) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = state_dir().join("uno.log");
+    let mut text = String::new();
+    if let Ok(mut f) = std::fs::File::open(&path) {
+        let _ = f.seek(SeekFrom::Start(offset));
+        let _ = f.read_to_string(&mut text);
+    }
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(limit);
     lines[start..].iter().map(|l| l.to_string()).collect()
@@ -168,6 +180,7 @@ fn main() {
         .map(Stdio::from)
         .unwrap_or_else(|_| Stdio::null());
     command.stderr(stderr);
+    let log_start = std::fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);
     // The core is a background worker: no console window of its own, and no
     // taskbar button. The shell is the only window the user ever sees.
     #[cfg(windows)]
@@ -272,12 +285,12 @@ fn main() {
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let payload = match path {
-                        "/__shell/log" => serde_json::json!({ "lines": log_tail(120) }),
+                        "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({
                             "core_path": core_path().display().to_string(),
                             "core_exists": core_path().exists(),
                             "log_path": state_dir().join("uno.log").display().to_string(),
-                            "lines": log_tail(120),
+                            "lines": log_tail_from(log_start, 120),
                         }),
                         _ => serde_json::json!({ "error": "unknown shell request" }),
                     };
@@ -369,7 +382,7 @@ fn main() {
                     "core_exists": core_path().exists(),
                     "exit_code": code,
                     "log_path": state_dir().join("uno.log").display().to_string(),
-                    "lines": log_tail(120),
+                    "lines": log_tail_from(log_start, 120),
                 });
                 let _ = webview.evaluate_script(&format!(
                     "window.__unoEvent && window.__unoEvent(\"core_exit\", {});",

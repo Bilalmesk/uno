@@ -124,6 +124,10 @@ func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
 func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
 	skipped := 0
 	for _, u := range users {
+		if e, ok := u.(*tg.UserEmpty); ok && e != nil {
+			_ = m.st.UpsertPeer(store.Peer{Key: fmt.Sprintf("user:%d", e.ID), Kind: store.KindUser, ID: e.ID, Title: fmt.Sprintf("User %d", e.ID)})
+			continue
+		}
 		v, ok := u.(*tg.User)
 		if !ok || v == nil {
 			skipped++
@@ -149,6 +153,12 @@ func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
 				continue
 			}
 			err = m.st.UpsertPeer(peerFromChannel(v))
+		case *tg.ChatForbidden:
+			if v == nil {
+				skipped++
+				continue
+			}
+			err = m.st.UpsertPeer(store.Peer{Key: fmt.Sprintf("chat:%d", v.ID), Kind: store.KindChat, ID: v.ID, Title: v.Title})
 		case *tg.ChannelForbidden:
 			if v == nil {
 				skipped++

@@ -5,7 +5,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"os"
@@ -36,7 +35,7 @@ func main() {
 	// Keep a log next to the data: when something looks empty or stuck, this is
 	// the only record of what the core actually did.
 	if logFile, logErr := os.OpenFile(filepath.Join(dir, "uno.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); logErr == nil {
-		log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+		log.SetOutput(logFile)
 	}
 	log.Printf("uno: starting, data in %s", dir)
 

@@ -1,6 +1,6 @@
 import json
 import os, sys, time as _t, http.server, socketserver
-ROOT = os.path.expanduser('~/work/uno/web/static')
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', 'static')
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 
 SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0}

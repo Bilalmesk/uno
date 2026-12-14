@@ -1,5 +1,9 @@
 const puppeteer = require('puppeteer-core');
 
+// Screenshots land beside the run, wherever it is: a CI runner has no
+// /downloads, and a harness that cannot save a picture is not a failing app.
+const SHOT_DIR = process.env.SHOT_DIR || '/downloads';
+
 // Drives the real UI against test/ui/stub.py, so every interaction here is
 // actually exercised: reply, edit, forward, delete.
 //   python3 test/ui/stub.py 8840 app &
@@ -10,7 +14,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
 
 (async () => {
   const browser = await puppeteer.launch({
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
     headless: 'new',
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900'],
     defaultViewport: { width: 1440, height: 900 },

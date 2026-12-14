@@ -317,6 +317,8 @@ FROM messages WHERE peer_key = ?`
 		q += ` AND msg_id < ?`
 		args = append(args, before)
 	}
+	// The window is the newest `limit` messages, but the caller renders top to
+	// bottom, so it is returned oldest first.
 	q += ` ORDER BY msg_id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.db.Query(q, args...)
@@ -334,7 +336,15 @@ FROM messages WHERE peer_key = ?`
 		m.Out = isOut == 1
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Reverse in place: the query walks backwards to get the newest page, the
+	// chat reads forwards.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
 }
 
 // GetMessage returns a single cached message.

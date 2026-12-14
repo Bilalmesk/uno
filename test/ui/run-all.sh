@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Runs every interface harness. A green build should mean the interface was
+# exercised, not just compiled.
+set -u
+cd "$(dirname "$0")/../.."
+npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
+fail=0
+run() {
+  echo "--- $*"
+  if ! "$@"; then fail=1; echo "FAILED: $*"; fi
+}
+start_stub() {
+  python3 test/ui/stub.py "$1" "${2:-app}" >/tmp/stub-$1.log 2>&1 &
+  echo $!
+}
+p1=$(start_stub 8901); sleep 1
+run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
+kill $p1 2>/dev/null
+
+p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
+run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
+kill $p2 2>/dev/null
+
+p3=$(SEND_MODE=settle python3 test/ui/stub.py 8903 app >/tmp/stub-8903.log 2>&1 & echo $!); sleep 1
+run node test/ui/send.js http://127.0.0.1:8903/#peer=user:1 settle
+kill $p3 2>/dev/null
+p4=$(SEND_MODE=silent python3 test/ui/stub.py 8904 app >/tmp/stub-8904.log 2>&1 & echo $!); sleep 1
+run node test/ui/send.js http://127.0.0.1:8904/#peer=user:1 silent
+kill $p4 2>/dev/null
+p5=$(SEND_MODE=fail python3 test/ui/stub.py 8905 app >/tmp/stub-8905.log 2>&1 & echo $!); sleep 1
+run node test/ui/send.js http://127.0.0.1:8905/#peer=user:1 fail
+kill $p5 2>/dev/null
+
+p6=$(start_stub 8906); sleep 1
+run node test/ui/links-safety.js http://127.0.0.1:8906/#peer=user:1
+kill $p6 2>/dev/null
+
+run node test/ui/contract.js
+echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
+exit $fail

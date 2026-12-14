@@ -8,7 +8,7 @@ INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
 VALUES (?, 0, ?, ?, 0, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   top_message = MAX(dialogs.top_message, excluded.top_message),
-  order_ts    = CASE WHEN excluded.order_ts > 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
+  order_ts    = CASE WHEN excluded.order_ts > dialogs.order_ts THEN excluded.order_ts ELSE dialogs.order_ts END,
   unread      = CASE WHEN ? > 0 THEN dialogs.unread + ? ELSE dialogs.unread END`,
 		peerKey, maxInt(incUnread, 0), topMessage, orderTS, incUnread, incUnread)
 	return err
@@ -34,12 +34,14 @@ func (s *Store) ClearUnread(peerKey string) error {
 	return err
 }
 
-// DeleteMessage removes a message from the cache and the search index.
-func (s *Store) DeleteMessage(msgID int) error {
-	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE msg_id = ?`, msgID); err != nil {
+// DeleteMessage removes one message from the cache and the search index. The
+// chat is part of the key: every chat numbers its own messages, so deleting by
+// id alone wipes the same number out of every conversation.
+func (s *Store) DeleteMessage(peerKey string, msgID int) error {
+	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM messages WHERE msg_id = ?`, msgID)
+	_, err := s.db.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
 	return err
 }
 

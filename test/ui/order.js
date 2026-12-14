@@ -1,12 +1,16 @@
 const puppeteer = require('puppeteer-core');
 
+// Screenshots land beside the run, wherever it is: a CI runner has no
+// /downloads, and a harness that cannot save a picture is not a failing app.
+const SHOT_DIR = process.env.SHOT_DIR || '/downloads';
+
 // The chat must read oldest at the top whatever order the core answers in. The
 // real core answers newest-first, which is what hid this bug: the stub used to
 // answer oldest-first and the interface looked right in the harness.
 const URL = process.argv[2] || 'http://127.0.0.1:8854/#peer=user:1';
 (async () => {
   const browser = await puppeteer.launch({
-    executablePath: '/usr/bin/google-chrome', headless: 'new',
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new',
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'],
     defaultViewport: { width: 1280, height: 900 },
   });

@@ -1,5 +1,9 @@
 const puppeteer = require('puppeteer-core');
 
+// Screenshots land beside the run, wherever it is: a CI runner has no
+// /downloads, and a harness that cannot save a picture is not a failing app.
+const SHOT_DIR = process.env.SHOT_DIR || '/downloads';
+
 // Proves the send path by watching it: the bubble is on screen before the
 // server answers, it settles in place without a duplicate, and a real failure
 // stays on the bubble with a retry instead of a toast.
@@ -13,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
   const browser = await puppeteer.launch({
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
     headless: 'new',
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-prefers-reduced-motion', '--window-size=1440,900'],
     defaultViewport: { width: 1440, height: 900 },
@@ -33,7 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(250);
   const onScreen = await page.$$eval('.msg', (rows) => rows.filter((r) => r.textContent.includes('checking the send path')).length);
   check('bubble is on screen before the server answers', onScreen === 1, String(onScreen));
-  await page.screenshot({ path: `/downloads/send-${MODE}-1-pending.png` });
+  await page.screenshot({ path: `${SHOT_DIR}/send-${MODE}-1-pending.png` });
 
   await sleep(2000);
   const after = await page.$$('.msg');
@@ -58,7 +62,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   } else {
     check('a settled message is not marked failed', mine.length === 1 && !mine[0].failed);
   }
-  await page.screenshot({ path: `/downloads/send-${MODE}-2-settled.png` });
+  await page.screenshot({ path: `${SHOT_DIR}/send-${MODE}-2-settled.png` });
   check('no page errors', errors.length === 0, errors.join(' | '));
 
   await browser.close();

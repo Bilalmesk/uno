@@ -1,0 +1,204 @@
+package store
+
+import (
+	"fmt"
+	"testing"
+)
+
+func openTest(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func putMessage(t *testing.T, st *Store, peerKey string, id int, text string) {
+	t.Helper()
+	err := st.UpsertMessage(Message{
+		PeerKey: peerKey, MsgID: id, TS: int64(1700000000 + id), Text: text,
+		SenderKey: "user:1",
+	})
+	if err != nil {
+		t.Fatalf("upsert message %d: %v", id, err)
+	}
+}
+
+// The chat pane reads top to bottom. A page of history therefore has to come
+// back oldest first: the interface appends what it is given, so a newest-first
+// page renders the conversation upside down.
+func TestMessagesComeBackOldestFirst(t *testing.T) {
+	st := openTest(t)
+	for _, id := range []int{401, 402, 403, 404, 405, 406, 407, 408} {
+		putMessage(t, st, "user:1", id, fmt.Sprintf("message %d", id))
+	}
+
+	msgs, err := st.Messages("user:1", 0, 50)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if len(msgs) != 8 {
+		t.Fatalf("got %d messages, want 8", len(msgs))
+	}
+	for i := 1; i < len(msgs); i++ {
+		if msgs[i].MsgID < msgs[i-1].MsgID {
+			got := make([]int, len(msgs))
+			for j, m := range msgs {
+				got[j] = m.MsgID
+			}
+			t.Fatalf("messages are newest first, want oldest first: got %v", got)
+		}
+	}
+}
+
+// The interface pages backwards with the id of the first row it was given
+// (app.js loadOlder: `before = state.messages[0].msg_id`). That rule only
+// walks backwards through history if the first row is the oldest one on
+// screen; otherwise every scroll up asks for the same window again.
+func TestPagingBackwardsWithTheFirstRowAsCursor(t *testing.T) {
+	st := openTest(t)
+	for _, id := range []int{401, 402, 403, 404, 405, 406, 407, 408} {
+		putMessage(t, st, "user:1", id, fmt.Sprintf("message %d", id))
+	}
+
+	page, err := st.Messages("user:1", 0, 3)
+	if err != nil {
+		t.Fatalf("first page: %v", err)
+	}
+	cursor := page[0].MsgID
+
+	older, err := st.Messages("user:1", cursor, 3)
+	if err != nil {
+		t.Fatalf("second page: %v", err)
+	}
+	seen := map[int]bool{}
+	for _, m := range page {
+		seen[m.MsgID] = true
+	}
+	for _, m := range older {
+		if seen[m.MsgID] {
+			t.Fatalf("paging from cursor %d returned message %d again: the chat repeats history instead of loading older messages", cursor, m.MsgID)
+		}
+		if m.MsgID >= cursor {
+			t.Fatalf("paging from cursor %d returned message %d, which is not older than the cursor", cursor, m.MsgID)
+		}
+	}
+}
+
+func TestMessagesAreScopedToTheirPeer(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 401, "mine")
+	putMessage(t, st, "user:2", 402, "theirs")
+
+	msgs, err := st.Messages("user:1", 0, 50)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].Text != "mine" {
+		t.Fatalf("got %d messages for user:1, want only its own", len(msgs))
+	}
+}
+
+func TestSearchFindsCachedMessages(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 408, "Deploy is green and the build link is ready")
+	putMessage(t, st, "user:2", 500, "unrelated chatter")
+
+	hits, err := st.Search("deploy green", 40)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("got %d hits, want 1", len(hits))
+	}
+	if hits[0].MsgID != 408 {
+		t.Fatalf("hit = %d, want 408", hits[0].MsgID)
+	}
+}
+
+// A search box takes whatever a person types, including quotes and dashes that
+// are operators in FTS5. None of them may turn into an error toast.
+func TestSearchAcceptsPunctuationOnlyInput(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 401, "hello there")
+
+	for _, q := range []string{"", "   ", `"`, `*`, `-`, `'`, `NEAR(`, `a"b`, "!!!", "🔥"} {
+		if _, err := st.Search(q, 10); err != nil {
+			t.Fatalf("search %q failed: %v", q, err)
+		}
+	}
+}
+
+// The same message is cached again on every edit and every history fetch. The
+// search index must keep one row for it, not one per write.
+func TestReupsertDoesNotDuplicateSearchHits(t *testing.T) {
+	st := openTest(t)
+	for i := 0; i < 3; i++ {
+		putMessage(t, st, "user:1", 401, "unique phrase here")
+	}
+	hits, err := st.Search("unique phrase", 40)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("got %d hits after 3 writes of one message, want 1", len(hits))
+	}
+}
+
+func TestDialogsListPinnedFirstThenNewest(t *testing.T) {
+	st := openTest(t)
+	rows := []Dialog{
+		{PeerKey: "user:1", OrderTS: 100},
+		{PeerKey: "user:2", OrderTS: 300},
+		{PeerKey: "user:3", OrderTS: 200},
+		{PeerKey: "user:4", OrderTS: 50, Pinned: true},
+	}
+	for _, d := range rows {
+		if err := st.UpsertDialog(d); err != nil {
+			t.Fatalf("upsert dialog: %v", err)
+		}
+	}
+	got, err := st.Dialogs()
+	if err != nil {
+		t.Fatalf("dialogs: %v", err)
+	}
+	want := []string{"user:4", "user:2", "user:3", "user:1"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d dialogs, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].PeerKey != want[i] {
+			t.Fatalf("dialog %d = %s, want %s (order: pinned first, then newest first)", i, got[i].PeerKey, want[i])
+		}
+	}
+}
+
+func TestStoreReopensWithItsData(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/uno.db"
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := st.UpsertPeer(Peer{Key: "user:1", Kind: KindUser, ID: 1, Title: "Amina"}); err != nil {
+		t.Fatalf("upsert peer: %v", err)
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 7, Text: "kept"}); err != nil {
+		t.Fatalf("upsert message: %v", err)
+	}
+	_ = st.Close()
+
+	again, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer again.Close()
+	if p, err := again.GetPeer("user:1"); err != nil || p.Title != "Amina" {
+		t.Fatalf("peer after reopen = %+v, %v", p, err)
+	}
+	if msgs, err := again.Messages("user:1", 0, 10); err != nil || len(msgs) != 1 {
+		t.Fatalf("messages after reopen = %d, %v", len(msgs), err)
+	}
+}

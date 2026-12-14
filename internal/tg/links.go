@@ -46,7 +46,17 @@ func ParseLinkEx(raw string) Link {
 	// The host is not enough: ftp://t.me/x and javascript://t.me/x have the
 	// same host and are not Telegram links. Only these schemes are ours.
 	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "tg":
+	case "tg":
+		// The app's own scheme carries the same things in query parameters.
+		q := u.Query()
+		switch strings.ToLower(u.Host) {
+		case "resolve":
+			return Link{Kind: LinkTelegram, Username: strings.TrimPrefix(q.Get("domain"), "@")}
+		case "joinchat":
+			return Link{Kind: LinkTelegram, Invite: q.Get("invite")}
+		}
+		return Link{Kind: LinkUnsupported, What: "that is a Telegram link this build does not handle yet"}
+	case "http", "https":
 	default:
 		return Link{Kind: LinkExternal}
 	}
@@ -90,45 +100,13 @@ func ParseLinkEx(raw string) Link {
 // ParseLink classifies a link. Telegram links carry a username or an invite
 // hash; everything else is somebody else's website.
 func ParseLink(raw string) (kind, username, invite string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return LinkExternal, "", ""
-	}
-	if strings.HasPrefix(raw, "tg:") {
-		u, err := url.Parse(raw)
-		if err != nil {
-			return LinkExternal, "", ""
-		}
-		q := u.Query()
-		switch u.Host {
-		case "resolve":
-			return LinkTelegram, strings.TrimPrefix(q.Get("domain"), "@"), ""
-		case "joinchat":
-			return LinkTelegram, "", q.Get("invite")
-		}
+	link := ParseLinkEx(raw)
+	if link.Kind == LinkUnsupported {
+		// Still a Telegram link as far as routing goes; OpenLink is what says
+		// what it is in words.
 		return LinkTelegram, "", ""
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return LinkExternal, "", ""
-	}
-	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
-	switch host {
-	case "t.me", "telegram.me", "telegram.dog":
-	default:
-		return LinkExternal, "", ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		return LinkTelegram, "", ""
-	}
-	if strings.HasPrefix(parts[0], "+") {
-		return LinkTelegram, "", strings.TrimPrefix(parts[0], "+")
-	}
-	if parts[0] == "joinchat" && len(parts) > 1 {
-		return LinkTelegram, "", parts[1]
-	}
-	return LinkTelegram, strings.TrimPrefix(parts[0], "@"), ""
+	return link.Kind, link.Username, link.Invite
 }
 
 func peerOfChat(c tg.ChatClass) tg.PeerClass {

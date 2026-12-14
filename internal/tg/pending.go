@@ -63,7 +63,7 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64) int {
 		// enough when both are empty.
 		if sameText && (ts == 0 || s.TS-ts < 300) && (ts == 0 || ts-s.TS < 300) {
 			delete(m.synth, randomID)
-			_ = m.st.DeleteMessage(s.MsgID)
+			_ = m.st.DeleteMessage(s.PeerKey, s.MsgID)
 			return s.MsgID
 		}
 	}

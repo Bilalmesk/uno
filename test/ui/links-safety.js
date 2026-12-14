@@ -1,5 +1,9 @@
 const puppeteer = require('puppeteer-core');
 
+// Screenshots land beside the run, wherever it is: a CI runner has no
+// /downloads, and a harness that cannot save a picture is not a failing app.
+const SHOT_DIR = process.env.SHOT_DIR || '/downloads';
+
 // A message must not be able to run code in the app's own origin. Both fixtures
 // carry hostile link entities; neither may reach the DOM as a link, and the CSP
 // must be in the served document.
@@ -9,7 +13,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
 
 (async () => {
   const browser = await puppeteer.launch({
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
     headless: 'new',
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'],
     defaultViewport: { width: 1280, height: 900 },
@@ -34,7 +38,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   await new Promise((r) => setTimeout(r, 300));
   check('clicking the hostile text runs no script', !dialog);
   check('the app is still alive', (await page.$$('.msg')).length > 0);
-  await page.screenshot({ path: '/downloads/links-safety.png' });
+  await page.screenshot({ path: SHOT_DIR + '/links-safety.png' });
 
   await browser.close();
   let failed = 0;

@@ -819,9 +819,9 @@ func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int,
 		return humanError(err)
 	}
 	for _, id := range ids {
-		_ = m.st.DeleteMessage(id)
+		_ = m.st.DeleteMessage(peerKey, id)
 	}
-	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"ids": ids}})
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
 	return nil
 }
 
@@ -1117,9 +1117,10 @@ func (m *Manager) onReadOutbox(ctx context.Context, e tg.Entities, u *tg.UpdateR
 }
 
 func (m *Manager) onDeleteMessages(ctx context.Context, e tg.Entities, u *tg.UpdateDeleteMessages) error {
-	for _, id := range u.Messages {
-		_ = m.st.DeleteMessage(id)
-	}
+	// This update carries message ids and no chat, and every chat numbers its
+	// own messages, so the cache is not touched here: deleting by id alone is
+	// what wiped the same number out of every conversation. The interface
+	// clears the ids from the chat it is showing.
 	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"ids": u.Messages}})
 	return nil
 }

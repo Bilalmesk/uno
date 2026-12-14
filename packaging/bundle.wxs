@@ -3,28 +3,22 @@
      The MSI stays attached to the release for anyone who wants it directly. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
-  <Bundle Name="Uno" Version="0.1.41" Manufacturer="Bilal"
+  <Bundle Name="Uno" Version="0.1.42" Manufacturer="Bilal"
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
-    <BootstrapperApplication>
-      <!-- No ThemeFile and no LocalizationFile: Burn's standard application
-           probes for its own thm.wxl inside its payload, and a partial theme
-           override makes it fail to initialize and exit 2 before drawing a
-           window. That is what made 0.1.22 and 0.1.23 dead on arrival. The
-           stock theme is used until a complete theme is a deliberate change.
-           Theme="none" still probes for thm.wxl and dies without it, so the
-           hyperlink theme with an empty LicenseUrl is used: same single page,
-           no license link. -->
-      <bal:WixStandardBootstrapperApplication
-          Theme="hyperlinkLicense"
-          LogoFile="packaging\uno-256.png"
-          LicenseUrl=""
-          ShowVersion="yes"
-          SuppressOptionsUI="no" />
+    <BootstrapperApplication SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe">
+      <!-- Our own window, not Burn's stock one. The window is only a front:
+           the chain below does the work, and the program falls back to a
+           silent install if it cannot draw itself, so a broken window can
+           never leave someone with an install that did nothing. -->
+      <bal:WixManagedBootstrapperApplicationHost />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.exe.config" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
+      <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.BootstrapperApplicationApi.dll" />
     </BootstrapperApplication>
 
     <Chain>
-      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.41-x64.msi" Vital="yes" Compressed="yes" />
+      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.42-x64.msi" Vital="yes" Compressed="yes" />
     </Chain>
   </Bundle>
 </Wix>

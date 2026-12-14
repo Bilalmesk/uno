@@ -103,6 +103,177 @@ jobs:
           if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; exit 1 }
           Write-Host "uninstalled and left the data alone"
 
+  # An installer whose own windows nobody has looked at is the same gap as an
+  # app nobody started: the banner and the side panel only exist on screen.
+  # This runs the setup exe the way a person does, photographs every screen it
+  # can reach, and fails if the window never appeared or the wizard did not
+  # finish with the app installed.
+  setup-window:
+    name: The setup window is photographed
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Run the setup exe and photograph its screens
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Win {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+          }
+          "@
+
+          function Shot($name) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save("$PWD\shots\$name.png")
+            $g.Dispose(); $bmp.Dispose()
+            Write-Host "saved shots/$name.png"
+          }
+
+          # A blank or clipped banner shows up as a window that is almost one
+          # colour, so the window itself is measured rather than trusted.
+          function WindowStats($hwnd) {
+            $r = New-Object -TypeName "Win+RECT"
+            [void][Win]::GetWindowRect($hwnd, [ref]$r)
+            $w = $r.R - $r.L; $h = $r.B - $r.T
+            Write-Host "window rect: $($r.L),$($r.T) ${w}x${h}"
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen((New-Object System.Drawing.Point $r.L, $r.T), [System.Drawing.Point]::Empty, (New-Object System.Drawing.Size $w, $h))
+            $g.Dispose()
+            $bmp.Save("$PWD\shots\setup-window.png")
+            $seen = @{}
+            for ($y = 0; $y -lt $h; $y += 3) {
+              for ($x = 0; $x -lt $w; $x += 3) { $seen[$bmp.GetPixel($x, $y).ToArgb()] = $true }
+            }
+            $colours = $seen.Count
+            $bmp.Dispose()
+            Write-Host "distinct colours in the window: $colours"
+            return @{ Width = $w; Height = $h; Colours = $colours }
+          }
+
+          function Buttons($hwnd) {
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $cond = New-Object System.Windows.Automation.PropertyCondition(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+              [System.Windows.Automation.ControlType]::Button)
+            return $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+          }
+
+          function Press($hwnd, $pattern) {
+            foreach ($b in (Buttons $hwnd)) {
+              $n = $b.Current.Name
+              if ($n -match $pattern) {
+                Write-Host "pressing '$n'"
+                $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return $true
+              }
+            }
+            return $false
+          }
+
+          function Names($hwnd) {
+            $out = @()
+            foreach ($b in (Buttons $hwnd)) { $out += "'" + $b.Current.Name + "'" }
+            return ($out -join ", ")
+          }
+
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.41.exe"
+          $proc = Start-Process -FilePath $exe -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.HasExited) { Write-Error "the setup exe exited ($($proc.ExitCode)) before showing a window"; exit 1 }
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $proc.MainWindowHandle; break }
+          }
+          if ($hwnd -eq [IntPtr]::Zero) { Write-Error "the setup exe never showed a window"; exit 1 }
+          Write-Host "setup window title: '$($proc.MainWindowTitle)'"
+
+          [void][Win]::ShowWindow($hwnd, 5)
+          [void][Win]::SetForegroundWindow($hwnd)
+          Start-Sleep -Seconds 2
+          Shot "setup-1"
+          $stats = WindowStats $hwnd
+          Write-Host "buttons on the first screen: $(Names $hwnd)"
+          if ($stats.Colours -lt 12) { Write-Error "the setup window is blank ($($stats.Colours) colours)"; exit 1 }
+
+          # Walk the wizard: accept anything it asks to accept, then Install,
+          # then Finish, photographing each screen on the way.
+          $screen = 2
+          for ($step = 0; $step -lt 6; $step++) {
+            Start-Sleep -Seconds 1
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $ccond = New-Object System.Windows.Automation.PropertyCondition(
+              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+              [System.Windows.Automation.ControlType]::CheckBox)
+            foreach ($c in $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $ccond)) {
+              $toggle = $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+              if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+                Write-Host "ticking '$($c.Current.Name)'"
+                $toggle.Toggle()
+              }
+            }
+            $moved = $false
+            foreach ($p in @("^Install", "^Next", "^Yes", "^Close", "^Finish")) {
+              if (Press $hwnd $p) { $moved = $true; break }
+            }
+            if (-not $moved) {
+              Write-Host "no button found through the accessibility tree: $(Names $hwnd); trying the keyboard"
+              [void][Win]::SetForegroundWindow($hwnd)
+              try { [System.Windows.Forms.SendKeys]::SendWait("{ENTER}") } catch { Write-Host "keyboard fallback failed: $_" }
+            }
+            Start-Sleep -Seconds 2
+            Shot "setup-$screen"
+            $screen++
+            $proc.Refresh()
+            if ($proc.HasExited) { Write-Host "setup exited with $($proc.ExitCode)"; break }
+          }
+
+          $proc.Refresh()
+          if (-not $proc.HasExited) {
+            Write-Host "setup window still open; closing it so the run can finish"
+            try { Press $hwnd "^Close" | Out-Null } catch {}
+            Start-Sleep -Seconds 5
+            $proc.Refresh()
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          } else {
+            Write-Host "setup exit code: $($proc.ExitCode)"
+          }
+
+          $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          if (-not (Test-Path (Join-Path $dir "uno-shell.exe"))) {
+            Write-Error "the wizard finished but the app is not installed"
+            exit 1
+          }
+          Write-Host "the wizard installed the app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-screenshots
+          path: |
+            shots/*.png
+          retention-days: 7
+          if-no-files-found: error
+
   harness:
     name: The interface is exercised, not just compiled
     runs-on: ubuntu-latest

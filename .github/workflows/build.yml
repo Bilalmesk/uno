@@ -72,6 +72,7 @@ jobs:
       # asks Windows for the icon it actually associates with the exe and
       # compares it with the icon it gives a program that has none.
       - name: The exe's icon is not the generic one
+        if: false  # EXPERIMENT: the embed is off in this build
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing

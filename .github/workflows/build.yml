@@ -96,8 +96,9 @@ jobs:
           Write-Host "uninstall command: $cmd"
           $marker = Join-Path $dir "keep-me.txt"
           Set-Content -Path $marker -Value "the uninstaller must not delete this"
-          $parts = $cmd -split " ", 2
-          $proc = Start-Process -FilePath $parts[0] -ArgumentList ($parts[1] + " /quiet") -Wait -PassThru
+          # The uninstall command is the bundle itself with a quoted path, so
+          # it is run through cmd rather than split by hand.
+          $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -Wait -PassThru
           Write-Host "uninstall exit code: $($proc.ExitCode)"
           if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; exit 1 }
           Write-Host "uninstalled and left the data alone"

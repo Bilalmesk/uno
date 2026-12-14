@@ -634,7 +634,7 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 // History loads a page of messages, caches it, and returns it from the cache.
 func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
 	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
@@ -662,7 +662,7 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 // SendText sends a message and returns the cached copy.
 func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
 	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {

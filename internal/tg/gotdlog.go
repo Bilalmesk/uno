@@ -17,7 +17,7 @@ type gotdLogger struct{}
 // Enabled keeps gotd's debug chatter out: the errors and warnings are what a
 // support log needs.
 func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
-	return level >= gotdlog.WarnLevel
+	return level >= gotdlog.LevelWarn
 }
 
 func (gotdLogger) Log(_ context.Context, level gotdlog.Level, msg string, attrs ...gotdlog.Attr) {

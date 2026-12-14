@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="en-us" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption">Uno</String>
+  <String Id="InstallHeader">Install Uno</String>
+  <String Id="InstallMessage">Uno is an unofficial desktop client for Telegram. Setup installs the app and a Start Menu entry.</String>
+  <String Id="InstallButton">Install</String>
+  <String Id="OptionsHeader">Options</String>
+  <String Id="OptionsMessage">Choose whether Uno starts when setup finishes.</String>
+  <String Id="CloseButton">Close</String>
+  <String Id="ModifyHeader">Change Uno</String>
+  <String Id="ModifyMessage">Repair or remove Uno.</String>
+  <String Id="RemoveHeader">Remove Uno</String>
+  <String Id="RemoveMessage">Remove Uno from this PC. Your local data is kept until you remove it in the app.</String>
+  <String Id="ProgressHeader">Installing Uno</String>
+  <String Id="ProgressMessage">Setting up the app and the Start Menu entry.</String>
+  <String Id="SuccessHeader">Uno is ready</String>
+  <String Id="SuccessMessage">Setup finished. Launch Uno from the Start Menu.</String>
+</WixLocalization>

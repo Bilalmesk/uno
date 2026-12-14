@@ -38,13 +38,19 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
         run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.21-x64.msi
-      # Both files stay artifacts. Only the MSI is ever attached to a release.
+      # The bootstrapper is the file users are meant to take: one exe that
+      # installs the MSI and draws its own setup window.
+      - name: Install the bootstrapper extension
+        run: wix extension add -g WixToolset.Bal.wixext/4.0.5
+      - name: Build the bootstrapper
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.21.exe
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows-x64
           path: |
             dist/uno.exe
             dist/uno-0.1.21-x64.msi
+            dist/Uno-Setup-0.1.21.exe
           retention-days: 7
 
   linux:

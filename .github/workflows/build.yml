@@ -27,7 +27,13 @@ jobs:
       # Maintenance Fee EULA, which is a legal agreement for the account owner
       # to make, not something CI should click through.
       - name: Install WiX
-        run: dotnet tool install --global wix --version 4.*
+        run: dotnet tool install --global wix --version 4.0.5
+      # The wizard dialogs and the launch-on-finish action live in extensions,
+      # which are not part of the wix tool itself and must match its version.
+      - name: Install WiX extensions
+        run: |
+          wix extension add -g WixToolset.UI.wixext/4.0.5
+          wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
         run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.12-x64.msi
       # Both files stay artifacts. Only the MSI is ever attached to a release.

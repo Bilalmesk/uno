@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows core and installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w" -o dist/uno.exe ./cmd/uno
+      - name: Install WiX
+        run: dotnet tool install --global wix
+      - name: Build the MSI
+        run: wix build packaging/uno.wxs -o dist/uno-0.1.0-x64.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-windows
+          path: |
+            dist/uno.exe
+            dist/uno-0.1.0-x64.msi
+
+  linux:
+    name: Linux core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w" -o dist/uno ./cmd/uno
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-linux
+          path: dist/uno
+
+  shell:
+    name: Rust shell
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the shell
+        run: cargo build --release --manifest-path shell/Cargo.toml
+      - name: Bundle the portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item shell/target/release/uno-shell.exe dist/uno-shell.exe
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-shell
+          path: dist/uno-shell.exe

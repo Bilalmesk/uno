@@ -30,7 +30,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.17"
+	Version = "0.1.18"
 	Commit  = "dev"
 )
 
@@ -362,6 +362,38 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		"dialogs":   len(dialogs),
 		"peers":     len(peers),
 		"status":    s.mgr.Status(),
+	}
+	// A sample of what messages actually look like, so a rendering problem can
+	// be diagnosed from a diagnostics paste instead of a screenshot.
+	if ds, err := s.st.Dialogs(); err == nil {
+		sample := []map[string]any{}
+		for _, d := range ds {
+			msgs, err := s.st.Messages(d.PeerKey, 0, 3)
+			if err != nil {
+				continue
+			}
+			for _, m := range msgs {
+				text := m.Text
+				if len(text) > 60 {
+					text = text[:60]
+				}
+				media := m.MediaJSON
+				if len(media) > 120 {
+					media = media[:120]
+				}
+				sample = append(sample, map[string]any{
+					"peer": m.PeerKey, "id": m.MsgID, "text": text,
+					"media_kind": m.MediaKind, "media": media,
+				})
+				if len(sample) >= 12 {
+					break
+				}
+			}
+			if len(sample) >= 12 {
+				break
+			}
+		}
+		out["sample_messages"] = sample
 	}
 	if dialogErr != nil {
 		out["dialogs_error"] = dialogErr.Error()

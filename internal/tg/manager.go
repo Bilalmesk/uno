@@ -200,6 +200,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnDeleteMessages(m.onDeleteMessages)
 	m.dispatcher.OnReadHistoryOutbox(m.onReadOutbox)
 	m.dispatcher.OnUserTyping(m.onUserTyping)
+	m.dispatcher.OnUserStatus(m.onUserStatus)
 
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
 		SessionStorage: &session.FileStorage{Path: filepath.Join(m.dir, "session.json")},
@@ -207,7 +208,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.7",
+			AppVersion:     "0.1.8",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

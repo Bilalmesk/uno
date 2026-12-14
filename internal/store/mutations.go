@@ -14,6 +14,14 @@ ON CONFLICT(peer_key) DO UPDATE SET
 	return err
 }
 
+// SetPeerStatus records someone's online state: "online", "recently",
+// "last_week", "last_month", or "" for unknown. statusAt is when they were last
+// seen, for the offline case.
+func (s *Store) SetPeerStatus(peerKey, status string, statusAt int64) error {
+	_, err := s.db.Exec(`UPDATE peers SET status = ?, status_at = ? WHERE key = ?`, status, statusAt, peerKey)
+	return err
+}
+
 // SetReadOutbox records how far the other side has read your messages.
 func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
 	_, err := s.db.Exec(`UPDATE dialogs SET read_outbox = MAX(read_outbox, ?) WHERE peer_key = ?`, maxID, peerKey)

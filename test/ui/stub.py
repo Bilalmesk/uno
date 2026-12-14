@@ -12,7 +12,7 @@ def peer(kind, i, title, username="", verified=False, bot=False):
             "verified": verified, "updated_at": 0}
 
 P = {
-  "user:1": peer("user", 1, "Amina Benali", "aminabn"),
+  "user:1": {**peer("user", 1, "Amina Benali", "aminabn"), "status": "online", "status_at": 0},
   "channel:2": peer("channel", 2, "Telegram Tips", "telegramtips", True),
   "chat:3": peer("chat", 3, "Studio · Oujda"),
   "user:4": peer("user", 4, "Youssef K.", "youssefk"),
@@ -73,6 +73,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-cache')
             self.end_headers()
             import time as _t
+            _t.sleep(0.2)
+            st = json.dumps({"peer_key": "user:1", "status": "online", "status_at": 0})
+            self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
+            self.wfile.flush()
             _t.sleep(0.4)
             payload = json.dumps({"user_key": "user:1", "action": "typing"})
             self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())

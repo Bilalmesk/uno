@@ -336,9 +336,33 @@ function peerOf(key) {
   return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
 }
 
+function statusLabel(peer) {
+  if (!peer || peer.kind !== 'user') return '';
+  switch (peer.status) {
+    case 'online': return 'online';
+    case 'recently': return 'last seen recently';
+    case 'last_week': return 'last seen within a week';
+    case 'last_month': return 'last seen within a month';
+    case 'offline': {
+      if (!peer.status_at) return 'offline';
+      const when = new Date(peer.status_at * 1000);
+      const mins = Math.round((Date.now() - when.getTime()) / 60000);
+      if (mins < 1) return 'last seen just now';
+      if (mins < 60) return `last seen ${mins} min ago`;
+      if (mins < 1440) return `last seen ${Math.round(mins / 60)} h ago`;
+      return 'last seen ' + dayOf(peer.status_at).toLowerCase();
+    }
+    default: return '';
+  }
+}
+
 function peerSubtitle(peer) {
   if (!peer) return '';
-  if (peer.kind === 'user') return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+  if (peer.kind === 'user') {
+    const st = statusLabel(peer);
+    if (st) return st;
+    return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+  }
   if (peer.kind === 'channel') return peer.username ? '@' + peer.username : 'channel';
   return 'group';
 }
@@ -816,6 +840,18 @@ function connectEvents() {
   src.addEventListener('notice', (e) => {
     const payload = JSON.parse(e.data);
     if (payload.text) toast(payload.text, true);
+  });
+  src.addEventListener('status', (e) => {
+    const payload = JSON.parse(e.data);
+    const peer = state.peers[payload.peer_key];
+    if (peer) {
+      peer.status = payload.status;
+      peer.status_at = payload.status_at;
+    }
+    if (state.active === payload.peer_key) {
+      const p = peerOf(state.active);
+      if (p) $('#chat-sub').textContent = peerSubtitle(p);
+    }
   });
   src.addEventListener('typing', (e) => {
     const payload = JSON.parse(e.data);

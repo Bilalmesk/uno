@@ -90,6 +90,11 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('typing in the composer pings the server', stats.typing_posts > 0, `${stats.typing_posts} posts`);
   await page.$eval('#composer', (el) => { el.value = ''; });
 
+  // online status shows once the typing window expires
+  await new Promise((r) => setTimeout(r, 5600));
+  const subtitle = await page.$eval('#chat-sub', (el) => el.textContent);
+  check('online status replaces the handle in the header', subtitle === 'online', subtitle);
+
   // drafts survive switching chats
   await page.click('#composer');
   await page.type('#composer', 'half written thought');

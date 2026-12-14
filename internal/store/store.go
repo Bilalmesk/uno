@@ -34,6 +34,8 @@ type Peer struct {
 	Bot        bool   `json:"bot"`
 	Self       bool   `json:"self"`
 	Verified   bool   `json:"verified"`
+	Status     string `json:"status"`
+	StatusAt   int64  `json:"status_at"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
 
@@ -82,6 +84,8 @@ CREATE TABLE IF NOT EXISTS peers (
   bot         INTEGER NOT NULL DEFAULT 0,
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
+  status      TEXT NOT NULL DEFAULT '',
+  status_at   INTEGER NOT NULL DEFAULT 0,
   updated_at  INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS dialogs (
@@ -136,6 +140,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate store: %w", err)
 	}
+	if err := ensureColumn(db, "peers", "status", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "peers", "status_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "dialogs", "read_outbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -179,9 +191,9 @@ ON CONFLICT(key) DO UPDATE SET
 func (s *Store) GetPeer(key string) (Peer, error) {
 	var p Peer
 	var bot, self, verified int
-	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at
+	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at
 FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt)
+		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt)
 	if err != nil {
 		return Peer{}, err
 	}
@@ -191,7 +203,7 @@ FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.T
 
 // Peers returns every cached peer.
 func (s *Store) Peers() ([]Peer, error) {
-	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at FROM peers`)
+	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at FROM peers`)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +213,7 @@ func (s *Store) Peers() ([]Peer, error) {
 		var p Peer
 		var bot, self, verified int
 		if err := rows.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt); err != nil {
+			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt); err != nil {
 			return nil, err
 		}
 		p.Bot, p.Self, p.Verified = bot == 1, self == 1, verified == 1

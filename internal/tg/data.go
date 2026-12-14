@@ -647,6 +647,29 @@ func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int)
 	return nil
 }
 
+// onUserStatus keeps track of whether someone is online.
+func (m *Manager) onUserStatus(ctx context.Context, e tg.Entities, u *tg.UpdateUserStatus) error {
+	key := fmt.Sprintf("user:%d", u.UserID)
+	status, at := "unknown", int64(0)
+	switch v := u.Status.(type) {
+	case *tg.UserStatusOnline:
+		status, at = "online", int64(v.Expires)
+	case *tg.UserStatusOffline:
+		status, at = "offline", int64(v.WasOnline)
+	case *tg.UserStatusRecently:
+		status = "recently"
+	case *tg.UserStatusLastWeek:
+		status = "last_week"
+	case *tg.UserStatusLastMonth:
+		status = "last_month"
+	}
+	if err := m.st.SetPeerStatus(key, status, at); err != nil {
+		return nil
+	}
+	m.hub.Publish(Event{Type: "status", Data: map[string]any{"peer_key": key, "status": status, "status_at": at}})
+	return nil
+}
+
 // SendTyping tells the chat that you are typing.
 func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
 	ip, err := m.inputPeer(peerKey)

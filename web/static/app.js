@@ -718,6 +718,12 @@ async function boot() {
   }
   if (state.status.state === 'ready') {
     await enterApp();
+    // Deep link: #peer=user:123 opens that chat directly.
+    const m = /^#peer=(.+)$/.exec(location.hash || '');
+    if (m) {
+      const key = decodeURIComponent(m[1]);
+      if (state.peers[key]) openPeer(key);
+    }
   } else {
     renderLogin(state.status);
   }

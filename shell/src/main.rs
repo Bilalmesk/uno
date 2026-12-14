@@ -29,7 +29,6 @@ const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
-const WINDOW_ICON: &[u8] = include_bytes!("../../packaging/uno-256.rgba");
 
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
@@ -398,13 +397,11 @@ fn main() {
     });
 
     // The same artwork the installer and the Start Menu entry use.
-    let window_icon = tao::window::Icon::from_rgba(WINDOW_ICON.to_vec(), 256, 256).ok();
 
     // Frameless: the app draws its own title bar.
     let window = WindowBuilder::new()
         .with_title("Uno")
         .with_decorations(false)
-        .with_window_icon(window_icon)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0))
         .build(&event_loop)

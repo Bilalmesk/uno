@@ -147,6 +147,32 @@ fn log_tail_from(offset: u64, limit: usize) -> Vec<String> {
     lines[start..].iter().map(|l| l.to_string()).collect()
 }
 
+/// Hands a URL to the user's own browser. The app window never navigates away.
+fn open_external(url: &str) {
+    if url.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let _ = cmd.spawn();
+}
+
 fn core_path() -> PathBuf {
     let mut dir = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     dir.pop();
@@ -275,6 +301,14 @@ fn main() {
                 .body(body.to_vec().into())
                 .unwrap()
         })
+        .with_navigation_handler(|url: String| -> bool {
+            // Only the app's own pages may load in the window.
+            if url.starts_with("uno://") {
+                return true;
+            }
+            open_external(&url);
+            false
+        })
         .with_url("uno://localhost/index.html")
         .with_ipc_handler(move |request| {
             let body = request.body().clone();
@@ -285,6 +319,15 @@ fn main() {
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let payload = match path {
+                        "/__shell/open" => {
+                            let url = value
+                                .get("body")
+                                .and_then(|b| b.get("url"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            open_external(url);
+                            serde_json::json!({ "ok": true })
+                        }
                         "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({
                             "core_path": core_path().display().to_string(),

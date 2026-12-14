@@ -1354,6 +1354,52 @@ async function enterApp() {
   try { state.about = await api('/api/about'); } catch (e) {}
 }
 
+/* ---------- links ---------- */
+
+// A link inside a conversation either names a Telegram chat or belongs to the
+// user's browser. Nothing is ever loaded into the app window.
+async function openLink(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return;
+  let result = null;
+  try {
+    result = await withTimeout(api('/api/open-link', { method: 'POST', body: JSON.stringify({ url }) }), 20000,
+      'Telegram did not answer about that link.');
+  } catch (err) {
+    toast(err.message || 'That link could not be opened.', true);
+    return;
+  }
+  if (result && result.kind === 'telegram') {
+    if (result.peer) {
+      await refreshDialogs();
+      openPeer(result.peer);
+    } else {
+      toast('That link does not point at a chat Uno can open.', true);
+    }
+    return;
+  }
+  openExternal(url);
+}
+
+function openExternal(url) {
+  if (useBridge()) {
+    bridge.request('/__shell/open', 'POST', { url }).catch(() => toast('Could not open that link.', true));
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
+function bindLinks() {
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]');
+    if (!a) return;
+    const href = a.getAttribute('href') || '';
+    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    e.preventDefault();
+    openLink(a.href);
+  });
+}
+
 /* ---------- wiring ---------- */
 
 function bindApp() {
@@ -1594,6 +1640,7 @@ async function copyDiagnostics(button) {
 async function boot() {
   bindLogin();
   bindApp();
+  bindLinks();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

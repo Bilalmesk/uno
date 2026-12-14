@@ -30,7 +30,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.16"
+	Version = "0.1.17"
 	Commit  = "dev"
 )
 
@@ -61,6 +61,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
+	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
@@ -306,6 +307,31 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+// handleOpenLink resolves a Telegram link inside the app and tells the caller
+// what to do with anything else.
+func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	kind, _, _ := tg.ParseLink(req.URL)
+	if kind != tg.LinkTelegram {
+		writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkExternal})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	peer, err := s.mgr.OpenLink(ctx, req.URL)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkTelegram, "peer": peer})
 }
 
 // handleLog returns the tail of the core's own log, so a screenshot is not the

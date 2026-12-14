@@ -48,7 +48,10 @@ func PeerKey(p tg.PeerClass) (string, bool) {
 	return "", false
 }
 
-func peerFromUser(u *tg.User) store.Peer {
+func peerFromUser(u *tg.User) (store.Peer, bool) {
+	if u == nil {
+		return store.Peer{}, false
+	}
 	p := store.Peer{
 		Key:        fmt.Sprintf("user:%d", u.ID),
 		Kind:       store.KindUser,
@@ -67,11 +70,13 @@ func peerFromUser(u *tg.User) store.Peer {
 	if p.Title == "" {
 		p.Title = fmt.Sprintf("User %d", u.ID)
 	}
-	if ph, ok := u.Photo.AsNotEmpty(); ok {
+	// Every one of these is optional in real data: a deleted account has no
+	// photo, no username and no phone. Type-switch instead of assuming.
+	if ph, ok := u.Photo.(*tg.UserProfilePhoto); ok && ph != nil {
 		p.PhotoID = ph.PhotoID
 		p.PhotoDC = ph.DCID
 	}
-	return p
+	return p, true
 }
 
 func peerFromChat(c *tg.Chat) store.Peer {
@@ -116,21 +121,51 @@ func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
 }
 
 func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
+	skipped := 0
 	for _, u := range users {
-		switch v := u.(type) {
-		case *tg.User:
-			_ = m.st.UpsertPeer(peerFromUser(v))
+		v, ok := u.(*tg.User)
+		if !ok || v == nil {
+			skipped++
+			continue
+		}
+		peer, ok := peerFromUser(v)
+		if !ok || m.st.UpsertPeer(peer) != nil {
+			skipped++
 		}
 	}
 	for _, c := range chats {
+		var err error
 		switch v := c.(type) {
 		case *tg.Chat:
-			_ = m.st.UpsertPeer(peerFromChat(v))
+			if v == nil {
+				skipped++
+				continue
+			}
+			err = m.st.UpsertPeer(peerFromChat(v))
 		case *tg.Channel:
-			_ = m.st.UpsertPeer(peerFromChannel(v))
+			if v == nil {
+				skipped++
+				continue
+			}
+			err = m.st.UpsertPeer(peerFromChannel(v))
 		case *tg.ChannelForbidden:
-			_ = m.st.UpsertPeer(peerFromForbidden(v))
+			if v == nil {
+				skipped++
+				continue
+			}
+			err = m.st.UpsertPeer(peerFromForbidden(v))
+		default:
+			skipped++
 		}
+		if err != nil {
+			skipped++
+		}
+	}
+	if skipped > 0 {
+		m.mu.Lock()
+		m.skippedEntities += skipped
+		m.mu.Unlock()
+		log.Printf("uno: skipped %d entities that could not be mapped", skipped)
 	}
 }
 

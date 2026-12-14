@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -91,7 +92,20 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httpReq)
+		// One bad request must not take the whole app down: a panic here used
+		// to escape and kill the core, which the user saw as a dead window.
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("uno: panic handling %s: %v", req.Path, r)
+					rec = httptest.NewRecorder()
+					rec.Code = http.StatusInternalServerError
+					body, _ := json.Marshal(map[string]string{"error": "Uno hit an internal error handling that request."})
+					rec.Body.Write(body)
+				}
+			}()
+			handler.ServeHTTP(rec, httpReq)
+		}()
 
 		resp := Response{ID: req.ID, Status: rec.Code, Body: json.RawMessage(rec.Body.Bytes())}
 		if rec.Code >= 400 {

@@ -72,8 +72,9 @@ type Status struct {
 	Phone        string `json:"phone,omitempty"`
 	// LastSyncAt and LastSyncError say when the chat list was last pulled and
 	// what went wrong if it was not.
-	LastSyncAt    int64  `json:"last_sync_at,omitempty"`
-	LastSyncError string `json:"last_sync_error,omitempty"`
+	LastSyncAt      int64  `json:"last_sync_at,omitempty"`
+	LastSyncError   string `json:"last_sync_error,omitempty"`
+	SkippedEntities int    `json:"skipped_entities,omitempty"`
 }
 
 // Event is one push to connected UIs.
@@ -133,14 +134,15 @@ type Manager struct {
 	err   string
 	self  *Self
 
-	phone        string
-	codeHash     string
-	codeChannel  string
-	codeLength   int
-	canCall      bool
-	passwordHint string
-	lastSyncAt   int64
-	lastSyncErr  string
+	phone           string
+	codeHash        string
+	codeChannel     string
+	codeLength      int
+	canCall         bool
+	passwordHint    string
+	lastSyncAt      int64
+	lastSyncErr     string
+	skippedEntities int
 
 	client      *telegram.Client
 	dispatcher  *tg.UpdateDispatcher
@@ -184,6 +186,7 @@ func (m *Manager) Status() Status {
 		Phone:           m.phone,
 		LastSyncAt:      m.lastSyncAt,
 		LastSyncError:   m.lastSyncErr,
+		SkippedEntities: m.skippedEntities,
 	}
 }
 
@@ -244,7 +247,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.13",
+			AppVersion:     "0.1.14",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -330,7 +333,9 @@ func (m *Manager) setSelf(u *tg.User) {
 	m.mu.Lock()
 	m.self = self
 	m.mu.Unlock()
-	_ = m.st.UpsertPeer(peerFromUser(u))
+	if peer, ok := peerFromUser(u); ok {
+		_ = m.st.UpsertPeer(peer)
+	}
 }
 
 // Stop closes the client connection.

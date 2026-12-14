@@ -277,7 +277,9 @@ function renderLogin(status) {
   const order = ['api', 'phone', 'code', 'ready'];
   const idx = order.indexOf(step);
   $$('#steps .step').forEach((s, i) => {
-    s.classList.toggle('done', i <= idx);
+    s.classList.toggle('done', i < idx);
+    // The step you are on is the wider pill; the ones behind it are filled.
+    s.classList.toggle('current', i === idx);
   });
 }
 
@@ -330,6 +332,8 @@ function loginBusy(form, on) {
 }
 
 function bindLogin() {
+  const apps = $('#open-apps');
+  if (apps) apps.addEventListener('click', () => openExternal('https://my.telegram.org/apps'));
   $('#form-api').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;

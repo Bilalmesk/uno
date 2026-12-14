@@ -48,7 +48,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Receive in real time | done | `updateNewMessage` over SSE |
 | History paging | done | Scroll to the top loads 50 at a time |
 | Edit a message | part | Incoming edits update the cache; editing from Uno is missing |
-| Delete a message | part | Incoming deletes drop from the cache; deleting from Uno is missing |
+| Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | missing | `messages.forwardMessages` |
 | Copy text | done | Hover action copies the message text to the clipboard |

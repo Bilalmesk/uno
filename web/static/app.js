@@ -340,6 +340,20 @@ function startReply(msgID) {
   $('#composer').focus();
 }
 
+async function deleteMessage(msgID) {
+  const target = state.messages.find((x) => x.msg_id === msgID);
+  if (!target || !state.active) return;
+  if (!confirm('Delete this message for everyone?')) return;
+  try {
+    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID] }) });
+    state.messages = state.messages.filter((x) => x.msg_id !== msgID);
+    renderMessages();
+    toast('Deleted');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 function renderMessages() {
   const box = $('#messages');
   const msgs = state.messages;
@@ -368,6 +382,7 @@ function renderMessages() {
         <div class="msg-actions">
           <button data-act="reply" title="Reply">↩</button>
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
+          ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : ''}
         </div>
       </div>
     </div>`;
@@ -603,6 +618,12 @@ function connectEvents() {
     const payload = JSON.parse(e.data);
     if (payload.text) toast(payload.text, true);
   });
+  src.addEventListener('delete', (e) => {
+    const ids = JSON.parse(e.data).ids || [];
+    if (!ids.length) return;
+    state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
+    if (state.active) renderMessages();
+  });
   src.addEventListener('reset', () => {
     state.dialogs = [];
     state.messages = [];
@@ -673,6 +694,7 @@ function bindApp() {
     const row = btn.closest('.msg');
     const id = parseInt(row.dataset.id, 10);
     if (btn.dataset.act === 'reply') startReply(id);
+    if (btn.dataset.act === 'delete') deleteMessage(id);
     if (btn.dataset.act === 'copy') {
       const m = state.messages.find((x) => x.msg_id === id);
       if (m && m.text) {

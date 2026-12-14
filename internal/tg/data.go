@@ -479,6 +479,24 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	return store.Message{}, fmt.Errorf("uploaded, but the server did not echo the message back")
 }
 
+// DeleteMessages removes messages for both sides and drops them from the cache.
+func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := m.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
+		Revoke: true,
+		ID:     ids,
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		_ = m.st.DeleteMessage(id)
+	}
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"ids": ids}})
+	return nil
+}
+
 // MarkRead reports the chat as read up to maxID.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
 	ip, err := m.inputPeer(peerKey)

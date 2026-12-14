@@ -1,8 +1,10 @@
 name: build
 
+# Builds are deliberate, not automatic: a push no longer starts three runners.
+# Dispatch one run per batch of changes, and tags still build for a release.
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 jobs:
@@ -43,6 +45,7 @@ jobs:
           path: |
             dist/uno.exe
             dist/uno-0.1.12-x64.msi
+          retention-days: 7
 
   linux:
     name: Linux core
@@ -60,6 +63,7 @@ jobs:
         with:
           name: uno-linux-x64
           path: dist/uno
+          retention-days: 7
 
   shell:
     name: Rust shell
@@ -79,4 +83,5 @@ jobs:
         with:
           name: uno-shell
           path: dist/uno-shell.exe
+          retention-days: 7
 

@@ -28,6 +28,10 @@ jobs:
       # WiX v4 rather than v7: v7 requires accepting the Open Source
       # Maintenance Fee EULA, which is a legal agreement for the account owner
       # to make, not something CI should click through.
+      # The setup window is its own .NET program. It is built here so a
+      # mistake in it is a red build now, not a surprise on release day.
+      - name: Build the setup window
+        run: dotnet build installer/ui/UnoSetup.csproj -c Release
       - name: Install WiX
         run: dotnet tool install --global wix --version 4.0.5
       # The wizard dialogs and the launch-on-finish action live in extensions,

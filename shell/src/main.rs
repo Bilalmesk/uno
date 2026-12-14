@@ -300,6 +300,7 @@ fn icon_at(px: u32) -> Option<tao::window::Icon> {
 /// different scale, because the size Windows asks for changes with the DPI.
 #[cfg(windows)]
 fn set_window_icons(window: &tao::window::Window, scale: f64) {
+    use tao::platform::windows::WindowExtWindows;
     let small = ((16.0 * scale).round() as u32).max(16);
     let big = ((32.0 * scale).round() as u32).max(32);
     if let Some(icon) = icon_at(small) {

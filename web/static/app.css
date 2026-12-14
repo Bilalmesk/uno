@@ -55,6 +55,9 @@
 
 * { box-sizing: border-box; }
 
+/* Author display rules would otherwise win over the UA rule for [hidden]. */
+[hidden] { display: none !important; }
+
 html, body {
   height: 100%;
   margin: 0;
@@ -88,7 +91,7 @@ a { color: var(--accent); }
 .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 
 .steps { display: flex; gap: 8px; margin-bottom: 22px; }
-.step { width: 26px; height: 4px; border-radius: 99px; background: var(--line); transition: background .25s ease; }
+.step { width: 26px; height: 4px; border-radius: 99px; background: var(--line); transition: background .25s ease; font-size: 0; line-height: 0; overflow: hidden; }
 .step.done { background: var(--accent); }
 
 .pane h2 { margin: 0 0 6px; font-size: 17px; letter-spacing: -.01em; }

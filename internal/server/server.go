@@ -53,6 +53,9 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
+	s.mux.HandleFunc("POST /api/auth/call", s.handleCall)
+	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
@@ -176,6 +179,47 @@ func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := s.mgr.SignIn(ctx, strings.TrimSpace(req.Code)); err != nil {
 		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+// handleResend sends the login code again.
+func (s *Server) handleResend(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if err := s.mgr.ResendCode(ctx); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+// handleCall asks for the code by phone call.
+func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if err := s.mgr.RequestCallCode(ctx); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+// handleSignup creates the account for a number Telegram said has none.
+func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := s.mgr.SignUp(ctx, req.FirstName, req.LastName); err != nil {
+		fail(w, http.StatusBadGateway, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())

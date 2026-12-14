@@ -36,6 +36,7 @@ const check = (name, ok, detail) => results.push({ name, ok, detail });
     need_phone: 'form-phone',
     need_code: 'form-code',
     need_password: 'form-password',
+    need_signup: 'form-signup',
   }[state.state];
   check(`the ${state.state} state shows ${expected}`, visible[0] === expected, visible[0]);
 
@@ -44,6 +45,18 @@ const check = (name, ok, detail) => results.push({ name, ok, detail });
     check('the password field is masked and present', hasPassword === 'password', String(hasPassword));
     const errorShown = await page.$eval('#login-error', (el) => !el.hidden).catch(() => false);
     check('no error is shown on the password screen', errorShown === false, String(errorShown));
+  }
+
+  if (state.state === 'need_code') {
+    const channel = await page.$eval('#code-channel', (el) => el.textContent.trim());
+    check('the code screen says where the code went', /SMS|app|call/i.test(channel), channel.slice(0, 60));
+    const callShown = await page.$eval('#call-code', (el) => !el.hidden);
+    check('the call option appears only when Telegram offers it', callShown === !!state.can_call, String(callShown));
+  }
+
+  if (state.state === 'need_password' && state.password_hint) {
+    const hint = await page.$eval('#password-hint', (el) => (el.hidden ? '' : el.textContent));
+    check('the two-step hint is shown when the account has one', hint.includes(state.password_hint), hint);
   }
 
   check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));

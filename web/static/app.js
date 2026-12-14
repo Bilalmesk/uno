@@ -181,6 +181,7 @@ const PANES = {
   need_phone: 'form-phone',
   need_code: 'form-code',
   need_password: 'form-password',
+  need_signup: 'form-signup',
 };
 
 const STEP_OF = {
@@ -189,8 +190,28 @@ const STEP_OF = {
   need_phone: 'phone',
   need_code: 'code',
   need_password: 'code',
+  need_signup: 'code',
   ready: 'ready',
 };
+
+// What the code screen says depends on where Telegram actually sent the code.
+function codeChannelText(status) {
+  const phone = status.phone || state.lastPhone || 'your phone';
+  switch (status.code_channel) {
+    case 'app':
+      return 'Telegram sent the code to your Telegram app on your other devices.';
+    case 'sms':
+      return `Telegram sent the code by SMS to ${phone}.`;
+    case 'call':
+      return `Telegram is calling ${phone} and will read the code out.`;
+    case 'flash':
+      return `Telegram will call ${phone}. The last digits of the calling number are your code.`;
+    case 'missed':
+      return `Telegram will call ${phone} and hang up. The calling number is your code.`;
+    default:
+      return 'Telegram sent you a login code.';
+  }
+}
 
 function renderLogin(status) {
   const login = $('#login');
@@ -211,6 +232,16 @@ function renderLogin(status) {
   state.lastPane = pane;
   $('#login-error').hidden = !status.error;
   $('#login-error').textContent = status.error || '';
+
+  if (pane === 'form-code') {
+    $('#code-channel').textContent = codeChannelText(status);
+    $('#call-code').hidden = !status.can_call;
+  }
+  if (pane === 'form-password') {
+    const hint = status.password_hint || '';
+    $('#password-hint').hidden = !hint;
+    $('#password-hint').textContent = hint ? `Hint: ${hint}` : '';
+  }
 
   const step = STEP_OF[status.state] || 'api';
   const order = ['api', 'phone', 'code', 'ready'];
@@ -332,19 +363,41 @@ function bindLogin() {
   });
 
   $('#resend-code').addEventListener('click', async () => {
-    const phone = (state.lastPhone || '').trim();
-    if (!phone) {
-      $('#login-error').hidden = false;
-      $('#login-error').textContent = 'Enter your number again to get a new code.';
-      $$('#login .pane').forEach((p) => { p.hidden = p.id !== 'form-phone'; });
-      return;
-    }
     $('#login-error').hidden = true;
     try {
-      const status = await api('/api/auth/phone', { method: 'POST', body: JSON.stringify({ phone }) });
+      const status = await api('/api/auth/resend', { method: 'POST', body: '{}' });
       state.status = status;
       renderLogin(status);
     } catch (err) { loginFail(err); }
+  });
+
+  $('#call-code').addEventListener('click', async () => {
+    $('#login-error').hidden = true;
+    try {
+      const status = await api('/api/auth/call', { method: 'POST', body: '{}' });
+      state.status = status;
+      renderLogin(status);
+    } catch (err) { loginFail(err); }
+  });
+
+  $('#form-signup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#login-error').hidden = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify({
+          first_name: f.first_name.value,
+          last_name: f.last_name.value,
+        }),
+      });
+      state.status = status;
+      renderLogin(status);
+      if (status.state === 'ready') enterApp();
+    } catch (err) { loginFail(err); }
+    finally { loginBusy(f, false); }
   });
 
   $('#form-password').addEventListener('submit', async (e) => {

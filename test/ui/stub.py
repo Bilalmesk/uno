@@ -7,6 +7,12 @@ STATE_READY = {"state": "ready", "self": SELF, "has_api_id": True, "configured":
 STATE_PHONE = {"state": "need_phone", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
 STATE_2FA = {"state": "need_password", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
 STATE_SETUP = {"state": "unconfigured", "has_api_id": False, "configured": False, "device_name": "Uno Desktop"}
+STATE_CODE = {"state": "need_code", "has_api_id": True, "configured": True, "device_name": "Uno Desktop",
+              "code_channel": "sms", "code_length": 5, "can_call": True, "phone": "+212 600 000000"}
+STATE_CODE_APP = dict(STATE_CODE, code_channel="app", can_call=False)
+STATE_SIGNUP = {"state": "need_signup", "has_api_id": True, "configured": True, "device_name": "Uno Desktop",
+                "phone": "+212 600 000000"}
+STATE_2FA_HINT = dict(STATE_2FA, password_hint="the one with the cat")
 
 def peer(kind, i, title, username="", verified=False, bot=False):
     return {"key": f"{kind}:{i}", "kind": kind, "id": i, "access_hash": 0, "title": title,
@@ -66,7 +72,9 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split('?')[0]
         if p == '/api/state':
-            return self._json({'app': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP}.get(MODE, STATE_PHONE))
+            return self._json({'app': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
+             'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
+             '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
         if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 	StateNeedPhone    State = "need_phone"
 	StateNeedCode     State = "need_code"
 	StateNeedPassword State = "need_password"
+	StateNeedSignup   State = "need_signup"
 	StateReady        State = "ready"
 	StateError        State = "error"
 )
@@ -56,6 +58,17 @@ type Status struct {
 	// ProtectedAtRest reports whether the API hash and the session are
 	// encrypted with the platform's user-bound key store.
 	ProtectedAtRest bool `json:"protected_at_rest"`
+	// CodeChannel is where Telegram said it sent the login code: "app",
+	// "sms", "call", "flash" or "missed".
+	CodeChannel string `json:"code_channel,omitempty"`
+	// CodeLength is how many digits Telegram said the code has, when it says.
+	CodeLength int `json:"code_length,omitempty"`
+	// CanCall reports whether Telegram offered a phone call as the next way to
+	// deliver the code.
+	CanCall bool `json:"can_call,omitempty"`
+	// PasswordHint is the hint the account owner set for the two-step password.
+	PasswordHint string `json:"password_hint,omitempty"`
+	Phone        string `json:"phone,omitempty"`
 }
 
 // Event is one push to connected UIs.
@@ -153,6 +166,11 @@ func (m *Manager) Status() Status {
 		Configured:      m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:      m.cfg.DeviceName,
 		ProtectedAtRest: secret.Protected(),
+		CodeChannel:     m.codeChannel,
+		CodeLength:      m.codeLength,
+		CanCall:         m.canCall,
+		PasswordHint:    m.passwordHint,
+		Phone:           m.phone,
 	}
 }
 
@@ -325,9 +343,13 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 	}
 	switch v := sent.(type) {
 	case *tg.AuthSentCode:
+		channel, length, canCall := describeSentCode(v)
 		m.mu.Lock()
 		m.phone = phone
 		m.codeHash = v.PhoneCodeHash
+		m.codeChannel = channel
+		m.codeLength = length
+		m.canCall = canCall
 		m.mu.Unlock()
 		m.setState(StateNeedCode, "")
 		return nil
@@ -359,6 +381,127 @@ func (m *Manager) SignIn(ctx context.Context, code string) error {
 	if err != nil {
 		if isPasswordNeeded(err) {
 			m.setState(StateNeedPassword, "")
+			m.loadPasswordHint(ctx)
+			return nil
+		}
+		if errors.Is(err, &auth.SignUpRequired{}) {
+			// No account exists for this number: that is a sign-up, not an error.
+			m.setState(StateNeedSignup, "")
+			return nil
+		}
+		return humanError(err)
+	}
+	return m.finishLogin(ctx, authz)
+}
+
+// describeSentCode says where the code went and whether a call is on offer.
+func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCall bool) {
+	switch v := sent.Type.(type) {
+	case *tg.AuthSentCodeTypeApp:
+		channel, length = "app", v.Length
+	case *tg.AuthSentCodeTypeSMS:
+		channel, length = "sms", v.Length
+	case *tg.AuthSentCodeTypeCall:
+		channel, length = "call", v.Length
+	case *tg.AuthSentCodeTypeFlashCall:
+		channel = "flash"
+	case *tg.AuthSentCodeTypeMissedCall:
+		channel = "missed"
+	default:
+		channel = "unknown"
+	}
+	if next, ok := sent.NextType.AsNotEmpty(); ok {
+		if _, isCall := next.(*tg.AuthCodeTypeCall); isCall {
+			canCall = true
+		}
+	}
+	return channel, length, canCall
+}
+
+// ResendCode asks Telegram to send the login code again. Which channel it uses
+// is Telegram's choice; the result updates what the screen says.
+func (m *Manager) ResendCode(ctx context.Context) error {
+	m.mu.Lock()
+	phone, hash := m.phone, m.codeHash
+	m.mu.Unlock()
+	if phone == "" || hash == "" {
+		return errors.New("request a login code first")
+	}
+	if err := m.waitConnected(ctx); err != nil {
+		return err
+	}
+	sent, err := m.client.Auth().ResendCode(ctx, phone, hash)
+	if err != nil {
+		return humanError(err)
+	}
+	if v, ok := sent.(*tg.AuthSentCode); ok {
+		channel, length, canCall := describeSentCode(v)
+		m.mu.Lock()
+		m.codeHash = v.PhoneCodeHash
+		m.codeChannel = channel
+		m.codeLength = length
+		m.canCall = canCall
+		m.mu.Unlock()
+		m.setState(StateNeedCode, "")
+	}
+	return nil
+}
+
+// RequestCallCode asks for the code by phone call. Telegram only offers that
+// when it said a call was the next option, so the screen only shows it then.
+func (m *Manager) RequestCallCode(ctx context.Context) error {
+	m.mu.Lock()
+	canCall := m.canCall
+	m.mu.Unlock()
+	if !canCall {
+		return errors.New("Telegram has not offered a phone call for this login")
+	}
+	if err := m.ResendCode(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.codeChannel = "call"
+	m.mu.Unlock()
+	m.setState(StateNeedCode, "")
+	return nil
+}
+
+// loadPasswordHint fetches the hint the account owner set for the two-step
+// password, so the screen can show it instead of an empty box.
+func (m *Manager) loadPasswordHint(ctx context.Context) {
+	if m.client == nil {
+		return
+	}
+	pwd, err := m.client.API().AccountGetPassword(ctx)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	m.passwordHint = pwd.Hint
+	m.mu.Unlock()
+}
+
+// SignUp creates the account for a number Telegram said has none.
+func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error {
+	m.mu.Lock()
+	phone, hash := m.phone, m.codeHash
+	m.mu.Unlock()
+	if phone == "" || hash == "" {
+		return errors.New("start again with your phone number")
+	}
+	if strings.TrimSpace(firstName) == "" {
+		return errors.New("enter your first name")
+	}
+	authz, err := m.client.Auth().SignUp(ctx, auth.SignUp{
+		PhoneNumber:   phone,
+		PhoneCodeHash: hash,
+		FirstName:     strings.TrimSpace(firstName),
+		LastName:      strings.TrimSpace(lastName),
+	})
+	if err != nil {
+		if isPasswordNeeded(err) {
+			m.setState(StateNeedPassword, "")
+			m.loadPasswordHint(ctx)
 			return nil
 		}
 		return humanError(err)

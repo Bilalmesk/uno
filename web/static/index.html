@@ -50,16 +50,26 @@
 
       <form id="form-code" class="pane" hidden>
         <h2>Enter the code</h2>
-        <p class="hint">Telegram sent a code to your other devices. It can arrive in the app instead of by SMS.</p>
+        <p class="hint" id="code-channel">Telegram sent you a login code.</p>
         <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" /></label>
         <button class="primary" type="submit">Sign in</button>
-        <button class="link-btn" type="button" id="resend-code">Send a new code</button>
+        <button class="link-btn" type="button" id="resend-code">Send the code again</button>
+        <button class="link-btn" type="button" id="call-code" hidden>Call me with the code instead</button>
+      </form>
+
+      <form id="form-signup" class="pane" hidden>
+        <h2>Create your account</h2>
+        <p class="hint">This number has no Telegram account yet. Enter the name to use and Telegram will create one.</p>
+        <label>First name<input name="first_name" autocomplete="given-name" placeholder="First name" /></label>
+        <label>Last name<input name="last_name" autocomplete="family-name" placeholder="Last name (optional)" /></label>
+        <button class="primary" type="submit">Create account</button>
       </form>
 
       <form id="form-password" class="pane" hidden>
         <h2>Two-step password</h2>
         <p class="hint">Your account has two-step verification on. This is the password you set in
           Telegram under Settings, Privacy and Security. It is typed here and sent straight to Telegram.</p>
+        <p class="hint" id="password-hint" hidden></p>
         <label for="two-step-password">Telegram two-step password
           <span class="pw-field">
             <input id="two-step-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" />

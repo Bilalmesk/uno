@@ -210,7 +210,18 @@ func (m *Manager) joinChatlist(ctx context.Context, slug string) error {
 		return nil
 	case *tg.ChatlistsChatlistInvite:
 		peers := make([]tg.InputPeerClass, 0, len(v.Peers))
-		peers = append(peers, v.Peers...)
+		for _, p := range v.Peers {
+			key, ok := PeerKey(p)
+			if !ok {
+				continue
+			}
+			ip, ierr := m.inputPeer(key)
+			if ierr != nil {
+				log.Printf("uno: folder link skipped a chat: %v", ierr)
+				continue
+			}
+			peers = append(peers, ip)
+		}
 		if _, err := m.client.API().ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
 			Slug:  slug,
 			Peers: peers,

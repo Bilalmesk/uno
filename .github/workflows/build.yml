@@ -30,9 +30,10 @@ jobs:
         run: dotnet tool install --global wix --version 4.*
       - name: Build the MSI
         run: wix build packaging/uno.wxs -o dist/uno-0.1.11-x64.msi
+      # Both files stay artifacts. Only the MSI is ever attached to a release.
       - uses: actions/upload-artifact@v4
         with:
-          name: uno-windows
+          name: uno-windows-x64
           path: |
             dist/uno.exe
             dist/uno-0.1.11-x64.msi
@@ -47,9 +48,11 @@ jobs:
           go-version: '1.26.x'
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
+      # Kept as a workflow artifact, not a release asset: the download users
+      # see is the Windows installer and nothing else.
       - uses: actions/upload-artifact@v4
         with:
-          name: uno-linux
+          name: uno-linux-x64
           path: dist/uno
 
   shell:

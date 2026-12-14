@@ -1,3 +1,7 @@
+// A GUI program, not a console one: without this Windows opens a black console
+// window behind the app, and the core would inherit it.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 //! Uno's native shell.
 //!
 //! The user runs this. It owns the window, the icon and the tray, serves the
@@ -48,11 +52,22 @@ fn json_escape(s: &str) -> String {
 
 fn main() {
     let path = core_path();
-    let mut child: Child = Command::new(&path)
+    let mut command = Command::new(&path);
+    command
         .arg("-ipc")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::null());
+    // The core is a background worker: no console window of its own, and no
+    // taskbar button. The shell is the only window the user ever sees.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child: Child = command
         .spawn()
         .unwrap_or_else(|err| panic!("could not start the Uno core at {}: {err}", path.display()));
 

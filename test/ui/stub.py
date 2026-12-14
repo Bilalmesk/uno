@@ -54,6 +54,10 @@ MESSAGES = [
   msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
   msg(407, now-120, "send me the build when it finishes, I'll test it tonight", reply=404),
   {**msg(408, now-60, 'Deploy is green and the build link is https://example.com/run, run make ship when ready', sender="user:1"), "entities": '[{"t": "bold", "o": 10, "l": 5}, {"t": "url", "o": 38, "l": 23}, {"t": "code", "o": 67, "l": 9}]'},
+  # A hostile message: a url entity pointing at a javascript: scheme, and a
+  # text-url entity doing the same. Neither may become a clickable link.
+  {**msg(409, now-30, 'click javascript:alert(1) now', sender="user:1"), "entities": '[{"t": "url", "o": 6, "l": 22}, {"t": "texturl", "o": 6, "l": 22, "u": "javascript:alert(1)"}]'},
+  {**msg(410, now-20, 'and file:///C:/Windows/System32/calc.exe here', sender="user:1"), "entities": '[{"t": "url", "o": 4, "l": 37}]'},
 ]
 
 STATS = {"typing": 0}

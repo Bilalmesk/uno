@@ -26,6 +26,10 @@ const state = {
 // The packaged app has no server: the shell owns a webview and a pipe to the
 // core. When that bridge exists, requests go through it; otherwise the same
 // code runs against the standalone HTTP mode used in development and tests.
+// In the packaged app the shell puts its bridge token in the query string.
+// Requests without it are dropped by the shell.
+const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
+
 const bridge = {
   seq: 0,
   pending: new Map(),
@@ -34,7 +38,7 @@ const bridge = {
       const id = ++this.seq;
       this.pending.set(id, { resolve, reject });
       try {
-        window.ipc.postMessage(JSON.stringify({ id, path, method, body }));
+        window.ipc.postMessage(JSON.stringify({ id, path, method, body, token: BRIDGE_TOKEN }));
       } catch (err) {
         this.pending.delete(id);
         reject(new Error('the app shell is not reachable'));
@@ -758,8 +762,28 @@ const ENTITY_TAGS = {
   command: ['<span class="mention">', '</span>'],
 };
 
+// safeHref decides what a message is allowed to link to. Anything else - and
+// javascript: above all - is rendered as text: a link in a chat must not be
+// able to run code in the app's own origin, where the core bridge lives.
+function safeHref(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  // Relative and protocol-relative forms have no business in a chat message.
+  if (/^\/\/|^\//.test(value)) return '';
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(value);
+  if (!m) return '';
+  const scheme = m[1].toLowerCase();
+  if (scheme === 'http' || scheme === 'https') return value;
+  if (scheme === 'mailto') return value;
+  return '';
+}
+
 function tagFor(e) {
-  if (e.t === 'texturl') return [`<a href="${esc(e.u || '')}" target="_blank" rel="noreferrer">`, '</a>'];
+  if (e.t === 'texturl') {
+    const href = safeHref(e.u);
+    if (!href) return null;
+    return [`<a href="${esc(href)}" target="_blank" rel="noreferrer">`, '</a>'];
+  }
   if (e.t === 'url') return ['<a href="', '</a>']; // filled in by the caller
   if (e.t === 'email') return ['<a href="mailto:', '</a>'];
   return ENTITY_TAGS[e.t] || null;
@@ -780,7 +804,8 @@ function renderText(m) {
   for (const e of ents) {
     if (e.t === 'url' || e.t === 'email') {
       const raw = text.slice(e.o, e.o + e.l);
-      const href = e.t === 'email' ? 'mailto:' + raw : raw;
+      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : raw);
+      if (!href) continue;
       at(e.o).open.push(`<a href="${esc(href)}" target="_blank" rel="noreferrer">`);
       at(e.o + e.l).close.push('</a>');
       continue;

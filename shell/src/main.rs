@@ -147,9 +147,41 @@ fn log_tail_from(offset: u64, limit: usize) -> Vec<String> {
     lines[start..].iter().map(|l| l.to_string()).collect()
 }
 
-/// Hands a URL to the user's own browser. The app window never navigates away.
+/// True for the app's own pages. On Windows the webview rewrites uno:// to
+/// https://uno.localhost/, so both spellings count as ours.
+fn is_internal(url: &str) -> bool {
+    if url.is_empty() || url == "about:blank" {
+        return true;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("uno:") || lower.contains("uno.localhost")
+}
+
+fn is_external_web(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return false;
+    }
+    !(lower.contains("uno.localhost") || lower.starts_with("uno:"))
+}
+
+fn log_line(message: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(state_dir().join("uno.log"))
+    {
+        let _ = writeln!(f, "shell: {message}");
+    }
+}
+
+/// Hands a URL to the user's own browser, and only a web one. Anything else is
+/// dropped and logged: an internal address must never reach the operating
+/// system as an external link.
 fn open_external(url: &str) {
-    if url.is_empty() {
+    if !is_external_web(url) {
+        log_line(&format!("blocked handoff to the OS: {url}"));
         return;
     }
     #[cfg(windows)]
@@ -302,11 +334,14 @@ fn main() {
                 .unwrap()
         })
         .with_navigation_handler(|url: String| -> bool {
-            // Only the app's own pages may load in the window.
-            if url.starts_with("uno://") {
+            if is_internal(&url) {
                 return true;
             }
-            open_external(&url);
+            if is_external_web(&url) {
+                open_external(&url);
+            } else {
+                log_line(&format!("blocked navigation: {url}"));
+            }
             false
         })
         .with_url("uno://localhost/index.html")
@@ -325,8 +360,13 @@ fn main() {
                                 .and_then(|b| b.get("url"))
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
-                            open_external(url);
-                            serde_json::json!({ "ok": true })
+                            let allowed = is_external_web(url);
+                            if allowed {
+                                open_external(url);
+                            } else {
+                                log_line(&format!("blocked handoff: {url}"));
+                            }
+                            serde_json::json!({ "ok": allowed })
                         }
                         "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({

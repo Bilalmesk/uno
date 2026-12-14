@@ -715,7 +715,8 @@ function bubbleContent(m) {
   let html = '';
   if (m.media_kind === 'photo') {
     const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
-    html += `<a href="/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}" target="_blank" rel="noreferrer"><img src="${src}" alt="photo" loading="lazy" /></a>`;
+    // No link wrapper: clicking a photo must not navigate anywhere.
+    html += `<img src="${src}" alt="photo" loading="lazy" />`;
   } else if (m.media_kind === 'sticker') {
     const src = `/api/media?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
     html += `<img src="${src}" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
@@ -1383,6 +1384,10 @@ async function openLink(raw) {
 }
 
 function openExternal(url) {
+  if (!/^https?:\/\//i.test(url)) {
+    toast('That link cannot be opened.', true);
+    return;
+  }
   if (useBridge()) {
     bridge.request('/__shell/open', 'POST', { url }).catch(() => toast('Could not open that link.', true));
     return;

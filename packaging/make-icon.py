@@ -69,6 +69,7 @@ def main():
         sizes=[(s, s) for s in SIZES],
         bitmap_format="bmp",
     )
+    open("packaging/uno-16.rgba", "wb").write(frames[16].tobytes())
     open("packaging/uno-32.rgba", "wb").write(frames[32].tobytes())
     open("packaging/uno-256.rgba", "wb").write(frames[256].tobytes())
     frames[256].save("packaging/uno-256.png", format="PNG")

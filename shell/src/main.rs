@@ -29,6 +29,7 @@ const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
+const ICON_16: &[u8] = include_bytes!("../../packaging/uno-16.rgba");
 
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
@@ -293,7 +294,15 @@ fn set_app_id() {}
 #[cfg(windows)]
 fn icon_at(px: u32) -> Option<tao::window::Icon> {
     use tao::platform::windows::IconExtWindows;
-    tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(px, px))).ok()
+    if let Ok(icon) = tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(px, px))) {
+        log_line(&format!("icon: {px}px taken from the exe's own resource"));
+        return Some(icon);
+    }
+    // A bitmap is worse than the frame drawn for this size, but a real icon is
+    // better than the generic window glyph Windows draws when there is none.
+    let (rgba, size) = if px <= 20 { (ICON_16, 16u32) } else { (TRAY_ICON, 32u32) };
+    log_line(&format!("icon: {px}px taken from the bitmap, the resource was not found"));
+    tao::window::Icon::from_rgba(rgba.to_vec(), size, size).ok()
 }
 
 /// Both icon slots, set again whenever the window moves to a monitor with a

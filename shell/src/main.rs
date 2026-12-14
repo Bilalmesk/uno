@@ -29,9 +29,18 @@ const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 
 #[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
+enum WindowCommand {
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
 enum UserEvent {
     /// A script for the webview to run: a reply or a pushed event.
     Eval(String),
+    /// A window control pressed in the app's own title bar.
+    Window(WindowCommand),
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
@@ -313,8 +322,10 @@ fn main() {
     // The same artwork the installer and the Start Menu entry use.
     let window_icon = tao::window::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32).ok();
 
+    // Frameless: the app draws its own title bar.
     let window = WindowBuilder::new()
         .with_title("Uno")
+        .with_decorations(false)
         .with_window_icon(window_icon)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0))
@@ -323,6 +334,7 @@ fn main() {
 
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
+    let window_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
@@ -354,6 +366,23 @@ fn main() {
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let payload = match path {
+                        "/__shell/window" => {
+                            let action = value
+                                .get("body")
+                                .and_then(|b| b.get("action"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let cmd = match action {
+                                "minimize" => Some(WindowCommand::Minimize),
+                                "maximize" => Some(WindowCommand::ToggleMaximize),
+                                "close" => Some(WindowCommand::Close),
+                                _ => None,
+                            };
+                            if let Some(c) = cmd {
+                                let _ = window_proxy.send_event(UserEvent::Window(c));
+                            }
+                            serde_json::json!({ "ok": cmd.is_some() })
+                        }
                         "/__shell/open" => {
                             let url = value
                                 .get("body")
@@ -453,6 +482,16 @@ fn main() {
             Event::UserEvent(UserEvent::Eval(script)) => {
                 let _ = webview.evaluate_script(&script);
             }
+            Event::UserEvent(UserEvent::Window(cmd)) => match cmd {
+                WindowCommand::Minimize => window.set_minimized(true),
+                WindowCommand::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                WindowCommand::Close => {
+                    window.set_visible(false);
+                    stop_core(&mut child);
+                    tray = None;
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
                     .as_mut()

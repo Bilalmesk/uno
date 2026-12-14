@@ -1395,6 +1395,16 @@ function openExternal(url) {
   window.open(url, '_blank', 'noopener');
 }
 
+function bindTitlebar() {
+  const send = (action) => {
+    if (useBridge()) bridge.request('/__shell/window', 'POST', { action }).catch(() => {});
+  };
+  const min = $('#tb-min'), max = $('#tb-max'), close = $('#tb-close');
+  if (min) min.addEventListener('click', () => send('minimize'));
+  if (max) max.addEventListener('click', () => send('maximize'));
+  if (close) close.addEventListener('click', () => send('close'));
+}
+
 function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
@@ -1647,6 +1657,7 @@ async function boot() {
   bindLogin();
   bindApp();
   bindLinks();
+  bindTitlebar();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

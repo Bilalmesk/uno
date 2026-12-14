@@ -8,6 +8,16 @@
 <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
+  <!-- The app's own title bar: the window is frameless, so this is the only
+       chrome there is. -->
+  <div class="titlebar" id="titlebar">
+    <div class="tb-brand"><span class="tb-mark"></span><span class="tb-name">Uno</span></div>
+    <div class="tb-controls">
+      <button type="button" id="tb-min" aria-label="Minimize">&#8211;</button>
+      <button type="button" id="tb-max" aria-label="Maximize">&#9633;</button>
+      <button type="button" id="tb-close" class="tb-close" aria-label="Close">&#10005;</button>
+    </div>
+  </div>
   <div id="boot" class="boot">
     <div class="boot-mark"></div>
     <p id="boot-step" class="boot-step">Starting Uno…</p>

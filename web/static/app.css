@@ -460,3 +460,13 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; }
+.titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid rgba(255,255,255,.06); -webkit-app-region: drag; user-select: none; }
+.tb-brand { display: flex; align-items: center; gap: 8px; }
+.tb-mark { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(135deg, var(--accent, #7aa2ff), var(--accent-2, #9b7bff)); }
+.tb-name { font-size: 12px; font-weight: 600; color: var(--text-dim, #9aa3b2); }
+.tb-controls { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+.tb-controls button { width: 38px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--text-dim, #9aa3b2); font-size: 12px; cursor: pointer; display: grid; place-items: center; }
+.tb-controls button:hover { background: rgba(255,255,255,.08); }
+.tb-controls .tb-close:hover { background: #d64545; color: #fff; }
+body { padding-top: 34px; }
+#app, #login, #boot { height: calc(100vh - 34px); }

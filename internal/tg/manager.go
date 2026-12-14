@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -259,6 +260,14 @@ func (m *Manager) Start() {
 
 	m.setState(StateConnecting, "")
 	go func() {
+		// A crash in this goroutine would take the whole core down and leave the
+		// window waiting on a process that is gone, so it is contained.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("uno: panic in the Telegram loop: %v", r)
+				m.setState(StateError, "Uno hit an internal error talking to Telegram, restart it")
+			}
+		}()
 		err := client.Run(ctx, func(ctx context.Context) error {
 			m.connectOnce.Do(func() { close(m.connected) })
 			m.afterConnect(ctx)
@@ -291,6 +300,14 @@ func (m *Manager) afterConnect(ctx context.Context) {
 	m.setSelf(st.User)
 	m.setState(StateReady, "")
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("uno: panic while loading chats: %v", r)
+				m.hub.Publish(Event{Type: "notice", Data: map[string]string{
+					"text": "Uno hit an internal error loading your chats. Press Retry.",
+				}})
+			}
+		}()
 		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if err := m.SyncDialogs(sctx); err != nil {
@@ -539,6 +556,11 @@ func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) 
 	}
 	m.setState(StateReady, "")
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("uno: panic while loading chats: %v", r)
+			}
+		}()
 		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		_ = m.SyncDialogs(sctx)

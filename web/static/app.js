@@ -223,6 +223,17 @@ function renderLogin(status) {
   if (ready) return;
 
   $('#boot').hidden = true;
+
+  // Connecting is a progress state, not a blank page: the frame is up, the list
+  // shows skeleton rows, and the pane says which step is running.
+  if (status.state === 'connecting') {
+    login.hidden = true;
+    app.hidden = false;
+    renderSkeletons();
+    $('#empty-chat-copy').textContent = 'Connecting to Telegram…';
+    return;
+  }
+
   const pane = PANES[status.state] || 'form-api';
   $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
   if (state.lastPane && state.lastPane !== pane) {
@@ -439,6 +450,19 @@ function previewOf(d) {
     return prefix + (m.text ? `${label} · ${m.text}` : label);
   }
   return prefix + m.text;
+}
+
+// Skeleton rows stand in for the chat list while it loads, so the window never
+// shows an empty page that looks broken.
+function renderSkeletons(count = 9) {
+  const list = $('#chatlist');
+  list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
+      <div class="skel skel-avatar"></div>
+      <div class="row-main">
+        <div class="skel skel-line w60"></div>
+        <div class="skel skel-line w90"></div>
+      </div>
+    </div>`).join('');
 }
 
 function renderDialogs() {
@@ -1077,6 +1101,11 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'core_exit': {
+      const reason = (payload && payload.reason) || 'the core stopped';
+      bootFailed(new Error(`The Uno core stopped running (${reason}). Try again; if it keeps happening, press Copy diagnostics and send it.`));
+      break;
+    }
     case 'notice':
       if (payload && payload.text) toast(payload.text, true);
       break;
@@ -1348,17 +1377,71 @@ function bindApp() {
   });
 }
 
+// Nothing in the boot path may wait forever. If the shell or the core does not
+// answer, the window says so and offers a retry instead of a logo that spins.
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
+function setBootStep(text) {
+  const el = $('#boot-step');
+  if (el) el.textContent = text;
+}
+
+function bootFailed(err) {
+  $('#boot').hidden = false;
+  $('#app').hidden = true;
+  $('#login').hidden = true;
+  const step = $('#boot-step');
+  if (step) step.hidden = true;
+  const box = $('#boot-error');
+  if (!box) return;
+  box.hidden = false;
+  $('#boot-error-text').textContent = err && err.message ? err.message : String(err);
+}
+
+async function copyDiagnostics(button) {
+  const box = $('#boot-diagnostics-text');
+  let text = '';
+  try {
+    const info = await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer');
+    text = JSON.stringify(info, null, 2);
+    try {
+      const tail = (await withTimeout(api('/api/log'), 4000, 'no log')).lines || [];
+      text += '\n\n--- log ---\n' + tail.join('\n');
+    } catch (e) { text += '\n\n(log unavailable)'; }
+  } catch (err) {
+    text = 'The core did not answer: ' + err.message;
+  }
+  if (box) { box.hidden = false; box.textContent = text; }
+  try { await navigator.clipboard.writeText(text); if (button) button.textContent = 'Copied'; } catch (e) { /* shown above */ }
+}
+
 async function boot() {
   bindLogin();
   bindApp();
+  const retry = $('#boot-retry');
+  if (retry) retry.addEventListener('click', () => location.reload());
+  const diag = $('#boot-diagnostics');
+  if (diag) diag.addEventListener('click', (e) => copyDiagnostics(e.target));
+
+  setBootStep('Starting the core…');
   try {
-    state.status = await api('/api/state');
+    state.status = await withTimeout(api('/api/state'), 15000,
+      'The Uno core did not answer. It may have failed to start or stopped. Nothing is lost; try again.');
   } catch (err) {
-    $('#boot').hidden = true;
-    renderLogin({ state: 'unconfigured', error: 'Cannot reach the local Uno server: ' + err.message });
+    bootFailed(err);
     return;
   }
+  setBootStep('Connecting to Telegram…');
   if (state.status.state === 'ready') {
+    setBootStep('Loading your chats…');
     await enterApp();
     // Deep link: #peer=user:123 opens that chat directly.
     const m = /^#peer=(.+)$/.exec(location.hash || '');
@@ -1369,6 +1452,7 @@ async function boot() {
   } else {
     renderLogin(state.status);
   }
+  $('#boot').hidden = true;
   connectEvents();
 }
 

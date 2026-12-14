@@ -107,8 +107,17 @@ fn main() {
     command
         .arg("-ipc")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped());
+    // The core's own errors, including a crash, go to the same log the
+    // interface can read back, so a hang is never a mystery.
+    let log_path = state_dir().join("uno.log");
+    let stderr = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+    command.stderr(stderr);
     // The core is a background worker: no console window of its own, and no
     // taskbar button. The shell is the only window the user ever sees.
     #[cfg(windows)]
@@ -118,18 +127,31 @@ fn main() {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
-    let mut child: Child = command
-        .spawn()
-        .unwrap_or_else(|err| panic!("could not start the Uno core at {}: {err}", path.display()));
-
-    let stdin: Arc<Mutex<ChildStdin>> = Arc::new(Mutex::new(child.stdin.take().expect("core stdin")));
-    let stdout = child.stdout.take().expect("core stdout");
+    // A core that cannot start is a state the window can explain, not a reason
+    // to disappear: the window still opens and the interface reports it.
+    let mut child: Option<Child> = match command.spawn() {
+        Ok(child) => Some(child),
+        Err(err) => {
+            eprintln!("uno: could not start the core at {}: {err}", path.display());
+            None
+        }
+    };
+    let stdin: Arc<Mutex<Option<ChildStdin>>> =
+        Arc::new(Mutex::new(child.as_mut().and_then(|c| c.stdin.take())));
+    let stdout = child.as_mut().and_then(|c| c.stdout.take());
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
     // Core -> shell -> webview.
+    let reader_proxy = proxy.clone();
     thread::spawn(move || {
+        let Some(stdout) = stdout else {
+            let _ = reader_proxy.send_event(UserEvent::Eval(
+                "window.__unoEvent && window.__unoEvent(\"core_exit\", {reason: \"the core did not start\"});".to_string(),
+            ));
+            return;
+        };
         let reader = BufReader::new(stdout);
         for line in reader.lines() {
             let Ok(line) = line else { break };
@@ -162,9 +184,14 @@ fn main() {
                 Err(_) => continue,
             };
             if proxy.send_event(UserEvent::Eval(script)).is_err() {
-                break;
+                return;
             }
         }
+        // The pipe closed: the core exited. Say so rather than leaving the
+        // window waiting on a process that is gone.
+        let _ = proxy.send_event(UserEvent::Eval(
+            "window.__unoEvent && window.__unoEvent(\"core_exit\", {reason: \"the core stopped\"});".to_string(),
+        ));
     });
 
     // The same artwork the installer and the Start Menu entry use.
@@ -192,10 +219,12 @@ fn main() {
         .with_url("uno://localhost/index.html")
         .with_ipc_handler(move |request| {
             let body = request.body().clone();
-            if let Ok(mut core) = ipc_stdin.lock() {
-                let _ = core.write_all(body.as_bytes());
-                let _ = core.write_all(b"\n");
-                let _ = core.flush();
+            if let Ok(mut guard) = ipc_stdin.lock() {
+                if let Some(core) = guard.as_mut() {
+                    let _ = core.write_all(body.as_bytes());
+                    let _ = core.write_all(b"\n");
+                    let _ = core.flush();
+                }
             }
         })
         .build(&window)
@@ -247,8 +276,7 @@ fn main() {
                     } else if menu_event.id == *quit_choice.id() {
                         action = CloseAction::Quit;
                     } else if menu_event.id == *quit_now.id() {
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        stop_core(&mut child);
                         tray = None;
                         *control_flow = ControlFlow::Exit;
                         return;
@@ -290,8 +318,7 @@ fn main() {
                 if keep_running {
                     window.set_visible(false);
                 } else {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    stop_core(&mut child);
                     tray = None;
                     *control_flow = ControlFlow::Exit;
                 }
@@ -299,6 +326,14 @@ fn main() {
             _ => {}
         }
     });
+}
+
+// stop_core ends the worker process, if there is one.
+fn stop_core(child: &mut Option<Child>) {
+    if let Some(mut c) = child.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 }
 
 fn close_label(action: CloseAction) -> &'static str {

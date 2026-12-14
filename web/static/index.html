@@ -10,6 +10,15 @@
 <body>
   <div id="boot" class="boot">
     <div class="boot-mark"></div>
+    <p id="boot-step" class="boot-step">Starting Uno…</p>
+    <div id="boot-error" class="boot-error" hidden>
+      <p id="boot-error-text"></p>
+      <div class="boot-actions">
+        <button type="button" class="primary" id="boot-retry">Try again</button>
+        <button type="button" class="link-btn" id="boot-diagnostics">Copy diagnostics</button>
+      </div>
+      <pre id="boot-diagnostics-text" hidden></pre>
+    </div>
   </div>
 
   <!-- Login -->

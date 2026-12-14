@@ -18,12 +18,15 @@ use std::thread;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{TrayIcon, TrayIconBuilder};
 use wry::WebViewBuilder;
 
 /// Assets compiled into the shell, so the interface has no server behind it.
 const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
+const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 
 #[derive(Debug)]
 enum UserEvent {
@@ -37,6 +40,54 @@ fn asset(path: &str) -> (&'static str, &'static [u8]) {
         "/app.js" => ("text/javascript", APP_JS),
         _ => ("text/html", INDEX_HTML),
     }
+}
+
+/// What the close button does. It is remembered, and can be changed from the
+/// tray menu, so nobody has to be asked twice.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CloseAction {
+    Ask,
+    Tray,
+    Quit,
+}
+
+impl CloseAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            CloseAction::Ask => "ask",
+            CloseAction::Tray => "tray",
+            CloseAction::Quit => "quit",
+        }
+    }
+
+    fn parse(text: &str) -> CloseAction {
+        match text.trim() {
+            "tray" => CloseAction::Tray,
+            "quit" => CloseAction::Quit,
+            _ => CloseAction::Ask,
+        }
+    }
+}
+
+fn state_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("uno");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn load_close_action() -> CloseAction {
+    std::fs::read_to_string(state_dir().join("shell.txt"))
+        .map(|text| CloseAction::parse(&text))
+        .unwrap_or(CloseAction::Ask)
+}
+
+fn save_close_action(action: CloseAction) {
+    let _ = std::fs::write(state_dir().join("shell.txt"), action.as_str());
 }
 
 fn core_path() -> PathBuf {
@@ -146,9 +197,64 @@ fn main() {
         .build(&window)
         .expect("webview");
 
+    // The tray is how Uno keeps running after the window goes away, and where
+    // the close behaviour can be changed later.
+    let mut action = load_close_action();
+    let menu = Menu::new();
+    let header = MenuItem::new(close_label(action), false, None);
+    let open_item = MenuItem::new("Open Uno", true, None);
+    let ask_item = MenuItem::new("Ask me each time", true, None);
+    let tray_choice = MenuItem::new("Keep running in the tray", true, None);
+    let quit_choice = MenuItem::new("Quit when I close the window", true, None);
+    let quit_now = MenuItem::new("Quit Uno", true, None);
+    let _ = menu.append_items(&[
+        &header,
+        &open_item,
+        &PredefinedMenuItem::separator(),
+        &ask_item,
+        &tray_choice,
+        &quit_choice,
+        &PredefinedMenuItem::separator(),
+        &quit_now,
+    ]);
+    let mut tray: Option<TrayIcon> = None;
+    if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
+        tray = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip("Uno")
+            .with_icon(icon)
+            .build()
+            .ok();
+    }
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::NewEvents(_) => {
+                while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
+                    if menu_event.id == *open_item.id() {
+                        window.set_visible(true);
+                        window.set_focus();
+                        continue;
+                    } else if menu_event.id == *ask_item.id() {
+                        action = CloseAction::Ask;
+                    } else if menu_event.id == *tray_choice.id() {
+                        action = CloseAction::Tray;
+                    } else if menu_event.id == *quit_choice.id() {
+                        action = CloseAction::Quit;
+                    } else if menu_event.id == *quit_now.id() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        tray = None;
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    } else {
+                        continue;
+                    }
+                    save_close_action(action);
+                    header.set_text(close_label(action));
+                }
+            }
             Event::UserEvent(UserEvent::Eval(script)) => {
                 let _ = webview.evaluate_script(&script);
             }
@@ -156,11 +262,45 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                let _ = child.kill();
-                let _ = child.wait();
-                *control_flow = ControlFlow::Exit;
+                let keep_running = match action {
+                    CloseAction::Quit => false,
+                    CloseAction::Tray => true,
+                    CloseAction::Ask => {
+                        let answer = rfd::MessageDialog::new()
+                            .set_title("Close Uno")
+                            .set_description(
+                                "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
+                            )
+                            .set_buttons(rfd::MessageButtons::YesNo)
+                            .show();
+                        if matches!(answer, rfd::MessageDialogResult::Yes) {
+                            action = CloseAction::Tray;
+                            save_close_action(action);
+                            header.set_text(close_label(action));
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if keep_running {
+                    window.set_visible(false);
+                } else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    tray = None;
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             _ => {}
         }
     });
+}
+
+fn close_label(action: CloseAction) -> &'static str {
+    match action {
+        CloseAction::Ask => "Closing the window: ask me",
+        CloseAction::Tray => "Closing the window: keep in tray",
+        CloseAction::Quit => "Closing the window: quit",
+    }
 }

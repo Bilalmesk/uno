@@ -88,6 +88,18 @@ impl CloseAction {
 mod single_instance {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    // The handle is kept for the life of the process: closing it would release
+    // the name and let a second Uno start.
+    static MUTEX: AtomicIsize = AtomicIsize::new(0);
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
+        fn GetLastError() -> u32;
+    }
 
     #[link(name = "user32")]
     extern "system" {
@@ -100,17 +112,40 @@ mod single_instance {
         OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    /// Brings an existing Uno window to the front and reports that it did.
-    pub fn focus_existing() -> bool {
+    /// Takes the single-instance name. A name, not a window title: matching the
+    /// title meant any window called "Uno", including one stuck on its boot
+    /// card with a dead core behind it, made a new launch restore it and exit,
+    /// so relaunching never recovered.
+    pub fn claim() -> bool {
         unsafe {
-            let hwnd = FindWindowW(std::ptr::null(), wide("Uno").as_ptr());
-            if hwnd == 0 {
+            let handle = CreateMutexW(std::ptr::null(), 1, wide("Local\\uno-single-instance").as_ptr());
+            if handle == 0 {
                 return false;
             }
-            ShowWindow(hwnd, 9); // SW_RESTORE
-            SetForegroundWindow(hwnd);
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                return false;
+            }
+            MUTEX.store(handle, Ordering::Relaxed);
             true
         }
+    }
+
+    /// Brings an existing Uno window to the front. It looks for a while: a
+    /// window that never appears means the other Uno is wedged, and the caller
+    /// starts a fresh one instead of leaving the user with nothing.
+    pub fn focus_existing() -> bool {
+        for _ in 0..20 {
+            unsafe {
+                let hwnd = FindWindowW(std::ptr::null(), wide("Uno").as_ptr());
+                if hwnd != 0 {
+                    ShowWindow(hwnd, 9); // SW_RESTORE
+                    SetForegroundWindow(hwnd);
+                    return true;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
     }
 }
 
@@ -232,8 +267,12 @@ fn json_escape(s: &str) -> String {
 
 fn main() {
     #[cfg(windows)]
-    if single_instance::focus_existing() {
-        return;
+    // One Uno at a time, by name rather than by window title.
+    if !single_instance::claim() {
+        if single_instance::focus_existing() {
+            return;
+        }
+        log_line("shell: another Uno holds the name but showed no window; starting anyway");
     }
 
     log_line(&format!(

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"time"
 
 	"uno/internal/tg"
 )
@@ -43,6 +44,14 @@ type Event struct {
 	Data  any    `json:"data"`
 }
 
+// methodOf is the request's method with GET as the default.
+func methodOf(req Request) string {
+	if req.Method == "" {
+		return http.MethodGet
+	}
+	return req.Method
+}
+
 // Serve runs the loop until in is closed.
 func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error {
 	var writeMu sync.Mutex
@@ -65,22 +74,22 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		}
 	}()
 
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		var req Request
-		if err := json.Unmarshal(line, &req); err != nil {
-			_ = write(Response{Status: 400, Error: "malformed request: " + err.Error()})
-			continue
-		}
-		method := req.Method
-		if method == "" {
-			method = http.MethodGet
-		}
+	// Requests run side by side, with a ceiling. One slow handler used to hold
+	// the single loop and take /api/state with it, which is what "the core never
+	// answers" looked like from the window. /api/state is served without waiting
+	// for the ceiling at all: the state of the app must always be answerable.
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	handle := func(req Request) {
+		defer wg.Done()
+		started := time.Now()
+		log.Printf("ipc: request id=%d %s %s", req.ID, methodOf(req), req.Path)
+		defer func() {
+			log.Printf("ipc: reply   id=%d %s %s in %s", req.ID, methodOf(req), req.Path, time.Since(started).Round(time.Millisecond))
+		}()
+		method := methodOf(req)
 		var body io.Reader
 		if len(req.Body) > 0 {
 			body = bytes.NewReader(req.Body)
@@ -88,7 +97,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		httpReq, err := http.NewRequest(method, "http://ipc"+req.Path, body)
 		if err != nil {
 			_ = write(Response{ID: req.ID, Status: 400, Error: err.Error()})
-			continue
+			return
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -100,8 +109,8 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 					log.Printf("uno: panic handling %s: %v", req.Path, r)
 					rec = httptest.NewRecorder()
 					rec.Code = http.StatusInternalServerError
-					body, _ := json.Marshal(map[string]string{"error": "Uno hit an internal error handling that request."})
-					rec.Body.Write(body)
+					payload, _ := json.Marshal(map[string]string{"error": "Uno hit an internal error handling that request."})
+					rec.Body.Write(payload)
 				}
 			}()
 			handler.ServeHTTP(rec, httpReq)
@@ -116,8 +125,36 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 				resp.Error = payload.Error
 			}
 		}
-		if err := write(resp); err != nil {
-			return fmt.Errorf("write response: %w", err)
+		_ = write(resp)
+	}
+
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var req Request
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = write(Response{Status: 400, Error: "malformed request: " + err.Error()})
+			continue
+		}
+		if req.Path == "/api/state" {
+			wg.Add(1)
+			go handle(req)
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+			wg.Add(1)
+			go func(req Request) {
+				defer func() { <-sem }()
+				handle(req)
+			}(req)
+		default:
+			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, req.Path)
+			_ = write(Response{ID: req.ID, Status: 503, Error: "Uno is busy with something else; try again in a moment."})
 		}
 	}
 	return scanner.Err()

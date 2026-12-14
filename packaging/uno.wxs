@@ -3,7 +3,7 @@
      with the wix dotnet tool; see .github/workflows/build.yml. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.28" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.29" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
     <MediaTemplate EmbedCab="yes" />
 

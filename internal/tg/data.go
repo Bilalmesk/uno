@@ -632,6 +632,9 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 
 // History loads a page of messages, caches it, and returns it from the cache.
 func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return nil, err
@@ -657,6 +660,9 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 
 // SendText sends a message and returns the cached copy.
 func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
@@ -902,6 +908,9 @@ func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateU
 
 // MarkRead reports the chat as read up to maxID.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err

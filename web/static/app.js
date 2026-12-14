@@ -1778,12 +1778,26 @@ async function boot() {
   const diag = $('#boot-diagnostics');
   if (diag) diag.addEventListener('click', (e) => copyDiagnostics(e.target));
 
+  // Subscribe before asking anything, so a core that answers a moment late is
+  // seen when it does. Boot used to fetch once and give up for good, which made
+  // a slow start look like a dead app.
+  connectEvents();
   setBootStep('Starting the core…');
-  try {
-    state.status = await withTimeout(api('/api/state'), 15000,
-      'The Uno core did not answer. It may have failed to start or stopped. Nothing is lost; try again.');
-  } catch (err) {
-    bootFailed(err);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    try {
+      state.status = await withTimeout(api('/api/state'), 8000,
+        'The Uno core did not answer. It may have failed to start or stopped. Nothing is lost; try again.');
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      setBootStep(attempt < 8 ? `Waiting for the core… (try ${attempt + 1})` : 'Starting the core…');
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  if (lastErr) {
+    bootFailed(lastErr);
     return;
   }
   setBootStep('Connecting to Telegram…');
@@ -1800,7 +1814,6 @@ async function boot() {
     renderLogin(state.status);
   }
   $('#boot').hidden = true;
-  connectEvents();
 }
 
 boot();

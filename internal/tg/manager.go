@@ -234,6 +234,13 @@ func (m *Manager) Start() {
 		m.mu.Unlock()
 		return
 	}
+	// The per-run channels belong to this run. Reusing the process-wide ones
+	// meant a second Start closed an already closed channel and panicked, and
+	// left waitConnected answering from a connection that had already ended.
+	connected := make(chan struct{})
+	runDone := make(chan struct{})
+	m.connected = connected
+	m.runDone = runDone
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.mu.Unlock()
@@ -252,10 +259,11 @@ func (m *Manager) Start() {
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
 		SessionStorage: secret.NewSessionStorage(filepath.Join(m.dir, "session.bin"), filepath.Join(m.dir, "session.json")),
 		UpdateHandler:  m.dispatcher,
+		Logger:         gotdLogger{},
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.28",
+			AppVersion:     "0.1.29",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -279,13 +287,14 @@ func (m *Manager) Start() {
 				m.setState(StateError, "Uno hit an internal error talking to Telegram, restart it")
 			}
 		}()
+		var once sync.Once
 		err := client.Run(ctx, func(ctx context.Context) error {
-			m.connectOnce.Do(func() { close(m.connected) })
+			once.Do(func() { close(connected) })
 			m.afterConnect(ctx)
 			<-ctx.Done()
 			return nil
 		})
-		close(m.runDone)
+		close(runDone)
 		if err != nil && ctx.Err() == nil {
 			m.setState(StateError, err.Error())
 		}
@@ -346,33 +355,53 @@ func (m *Manager) setSelf(u *tg.User) {
 	}
 }
 
-// Stop closes the client connection.
+// Stop closes the client connection. It is safe to call twice, and a Start
+// after it gets a fresh run rather than the remains of the last one.
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	cancel := m.cancel
+	done := m.runDone
 	m.cancel = nil
+	m.client = nil
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
 		select {
-		case <-m.runDone:
+		case <-done:
 		case <-time.After(5 * time.Second):
+			log.Printf("uno: the Telegram loop did not stop within five seconds")
 		}
 	}
 }
 
-// waitConnected blocks until the first connection is up.
+// waitConnected waits for the connection, but never forever: a handler that
+// blocks takes the whole interface with it, because there is one loop behind
+// every request. A bounded wait turns "the app is stuck" into a sentence.
 func (m *Manager) waitConnected(ctx context.Context) error {
+	m.mu.Lock()
+	ch := m.connected
+	m.mu.Unlock()
+	if ch == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+	}
 	select {
-	case <-m.connected:
+	case <-ch:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.New("Telegram is taking too long to answer; the app is still trying in the background")
 	}
 }
 
 // SendCode asks Telegram to send a login code to phone.
 func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	if phone == "" {
 		return errors.New("phone number is required")
 	}
@@ -410,6 +439,9 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 
 // SignIn submits the login code.
 func (m *Manager) SignIn(ctx context.Context, code string) error {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
 	m.mu.Unlock()
@@ -463,6 +495,9 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 // ResendCode asks Telegram to send the login code again. Which channel it uses
 // is Telegram's choice; the result updates what the screen says.
 func (m *Manager) ResendCode(ctx context.Context) error {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
 	m.mu.Unlock()
@@ -525,6 +560,9 @@ func (m *Manager) loadPasswordHint(ctx context.Context) {
 
 // SignUp creates the account for a number Telegram said has none.
 func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error {
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	m.mu.Lock()
 	phone, hash := m.phone, m.codeHash
 	m.mu.Unlock()

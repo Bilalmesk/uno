@@ -67,6 +67,34 @@ jobs:
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
         run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.44.exe
+      # An icon that Windows refuses looks like a generic window glyph, and the
+      # only way anyone noticed was a person squinting at a screenshot. This
+      # asks Windows for the icon it actually associates with the exe and
+      # compares it with the icon it gives a program that has none.
+      - name: The exe's icon is not the generic one
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function IconPixels($path) {
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $path))
+            if (-not $icon) { return $null }
+            $bmp = $icon.ToBitmap()
+            $out = @()
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) { $out += $bmp.GetPixel($x, $y).ToArgb() }
+            }
+            return @{ Pixels = $out; Size = "$($bmp.Width)x$($bmp.Height)" }
+          }
+          $generic = IconPixels "dist\uno.exe"
+          $ours = IconPixels "dist\uno-shell.exe"
+          if (-not $ours) { Write-Error "Windows would not give an icon for the shell exe"; exit 1 }
+          Write-Host "generic reference: $($generic.Size), shell exe: $($ours.Size)"
+          $same = $true
+          for ($i = 0; $i -lt $ours.Pixels.Count; $i++) {
+            if ($ours.Pixels[$i] -ne $generic.Pixels[$i]) { $same = $false; break }
+          }
+          if ($same) { Write-Error "the shell exe carries the same icon Windows shows for a program with no icon: the icon group is not usable"; exit 1 }
+          Write-Host "the shell exe carries an icon Windows can read, and it is not the generic one"
       - uses: actions/upload-artifact@v4
         with:
           name: uno-windows-x64

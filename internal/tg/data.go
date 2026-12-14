@@ -86,7 +86,7 @@ func peerFromChat(c *tg.Chat) store.Peer {
 		ID:    c.ID,
 		Title: c.Title,
 	}
-	if ph, ok := c.Photo.AsNotEmpty(); ok {
+	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
 		p.PhotoDC = ph.DCID
 	}
@@ -103,7 +103,7 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Username:   c.Username,
 		Verified:   c.Verified,
 	}
-	if ph, ok := c.Photo.AsNotEmpty(); ok {
+	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
 		p.PhotoDC = ph.DCID
 	}

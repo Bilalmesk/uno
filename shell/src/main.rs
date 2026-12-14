@@ -399,6 +399,10 @@ fn main() {
     // The same artwork the installer and the Start Menu entry use.
 
     // Frameless: the app draws its own title bar.
+    // The window icon is set from the 32px drawing, which is the size the
+    // taskbar asks for. The 256px one it used before was shrunk to 24px by
+    // Windows, and that is the blur that was on his taskbar.
+    let window_icon = tao::window::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32).ok();
     let window = WindowBuilder::new()
         .with_title("Uno")
         .with_decorations(false)
@@ -441,6 +445,7 @@ fn main() {
             }
             false
         })
+        .with_window_icon(window_icon)
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let body = request.body().clone();

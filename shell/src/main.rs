@@ -272,6 +272,44 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "")
 }
 
+/// The application's identity on the taskbar. Without it Windows guesses, and
+/// a pinned shortcut and the running window can end up as two different apps.
+#[cfg(windows)]
+fn set_app_id() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(appid: *const u16) -> i32;
+    }
+    let id: Vec<u16> = "Bilal.Uno.Desktop\0".encode_utf16().collect();
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+#[cfg(not(windows))]
+fn set_app_id() {}
+
+/// One frame out of the icon group inside this exe, at the size asked for.
+#[cfg(windows)]
+fn icon_at(px: u32) -> Option<tao::window::Icon> {
+    use tao::platform::windows::IconExtWindows;
+    tao::window::Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(px, px))).ok()
+}
+
+/// Both icon slots, set again whenever the window moves to a monitor with a
+/// different scale, because the size Windows asks for changes with the DPI.
+#[cfg(windows)]
+fn set_window_icons(window: &tao::window::Window, scale: f64) {
+    let small = ((16.0 * scale).round() as u32).max(16);
+    let big = ((32.0 * scale).round() as u32).max(32);
+    if let Some(icon) = icon_at(small) {
+        window.set_window_icon(Some(icon));
+    }
+    if let Some(icon) = icon_at(big) {
+        window.set_taskbar_icon(Some(icon));
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     // One Uno at a time, by name rather than by window title.
@@ -399,18 +437,34 @@ fn main() {
     // The same artwork the installer and the Start Menu entry use.
 
     // Frameless: the app draws its own title bar.
-    // The window icon is set from the 32px drawing, which is the size the
-    // taskbar asks for. The 256px one it used before was shrunk to 24px by
-    // Windows, and that is the blur that was on his taskbar.
-    let window_icon = tao::window::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32).ok();
-    let window = WindowBuilder::new()
+    //
+    // Windows asks for two icons and they are different sizes: the caption
+    // takes the small one, the taskbar takes the large one and paints it at
+    // 24. Both come from the icon group inside this exe, so Windows picks the
+    // frame drawn for that size instead of shrinking one bitmap, which is what
+    // made the taskbar button look soft.
+    set_app_id();
+    let mut builder = WindowBuilder::new()
         .with_title("Uno")
         .with_decorations(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0))
-        .with_window_icon(window_icon)
-        .build(&event_loop)
-        .expect("window");
+        .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0));
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder = builder
+            .with_window_icon(icon_at(16))
+            .with_taskbar_icon(icon_at(32));
+    }
+    #[cfg(not(windows))]
+    {
+        builder = builder.with_window_icon(tao::window::Icon::from_rgba(
+            TRAY_ICON.to_vec(),
+            32,
+            32,
+        ).ok());
+    }
+    let window = builder.build(&event_loop).expect("window");
 
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
@@ -589,6 +643,15 @@ fn main() {
                     }
                 }
                 let _ = webview.evaluate_script(&script);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::ScaleFactorChanged { scale_factor, .. },
+                ..
+            } => {
+                #[cfg(windows)]
+                set_window_icons(&window, scale_factor);
+                #[cfg(not(windows))]
+                let _ = scale_factor;
             }
             Event::WindowEvent {
                 event: WindowEvent::Focused(is_focused),

@@ -22,7 +22,11 @@
     <StandardDirectory Id="DesktopFolder">
       <Component Id="DesktopShortcut">
         <Shortcut Id="UnoDesktopShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe"
-                  WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon" />
+                  WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon">
+          <!-- The same identity the program sets at startup: without it the
+               shortcut and the running window can be two taskbar buttons. -->
+          <MsiShortcutProperty Id="UnoDesktopAumid" ShortcutProperty="System.AppUserModel.ID" Value="Bilal.Uno.Desktop" />
+        </Shortcut>
         <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
@@ -66,7 +70,9 @@
     </ComponentGroup>
 
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder">
-      <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe" WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon" />
+      <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe" WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon">
+        <MsiShortcutProperty Id="UnoMenuAumid" ShortcutProperty="System.AppUserModel.ID" Value="Bilal.Uno.Desktop" />
+      </Shortcut>
       <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="installed" Type="integer" Value="1" KeyPath="yes" />
     </Component>

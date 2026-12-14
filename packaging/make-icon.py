@@ -60,7 +60,15 @@ def render(size):
 
 def main():
     frames = {s: render(s) for s in SIZES}
-    frames[256].save("packaging/uno.ico", format="ICO", sizes=[(s, s) for s in SIZES])
+    # Uncompressed frames, which is what Windows documents: PNG compression is
+    # meant for the 256 image only. Pillow applies one format to the whole file,
+    # so every frame is written as BMP rather than every frame as PNG.
+    frames[256].save(
+        "packaging/uno.ico",
+        format="ICO",
+        sizes=[(s, s) for s in SIZES],
+        bitmap_format="bmp",
+    )
     open("packaging/uno-32.rgba", "wb").write(frames[32].tobytes())
     open("packaging/uno-256.rgba", "wb").write(frames[256].tobytes())
     frames[256].save("packaging/uno-256.png", format="PNG")

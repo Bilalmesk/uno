@@ -27,6 +27,7 @@ const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
+const WINDOW_ICON: &[u8] = include_bytes!("../../packaging/uno-256.rgba");
 
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
@@ -319,7 +320,7 @@ fn main() {
     });
 
     // The same artwork the installer and the Start Menu entry use.
-    let window_icon = tao::window::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32).ok();
+    let window_icon = tao::window::Icon::from_rgba(WINDOW_ICON.to_vec(), 256, 256).ok();
 
     // Frameless: the app draws its own title bar.
     let window = WindowBuilder::new()

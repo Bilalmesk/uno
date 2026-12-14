@@ -15,7 +15,7 @@
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\UnoSetup.dll" bal:BAFactoryAssembly="yes" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\mbanative.dll" />
       <Payload SourceFile="installer\ui\bin\Release\net472\win-x64\WixToolset.Mba.Core.dll" />
-      <Payload SourceFile="installer\ui\bin\Release\net472\installer\ui\App.config" Name="WixToolset.Mba.Host.config" />
+      <Payload SourceFile="installer\ui\App.config" Name="WixToolset.Mba.Host.config" />
     </BootstrapperApplication>
 
     <Chain>

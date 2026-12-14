@@ -6,7 +6,7 @@ import (
 	"log"
 	"strings"
 
-	"github.com/gotd/log"
+	gotdlog "github.com/gotd/log"
 )
 
 // gotdLogger sends gotd's own records to the same log the rest of the core
@@ -16,11 +16,11 @@ type gotdLogger struct{}
 
 // Enabled keeps gotd's debug chatter out: the errors and warnings are what a
 // support log needs.
-func (gotdLogger) Enabled(_ context.Context, level log.Level) bool {
-	return level >= log.WarnLevel
+func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
+	return level >= gotdlog.WarnLevel
 }
 
-func (gotdLogger) Log(_ context.Context, level log.Level, msg string, attrs ...log.Attr) {
+func (gotdLogger) Log(_ context.Context, level gotdlog.Level, msg string, attrs ...gotdlog.Attr) {
 	if len(attrs) == 0 {
 		log.Printf("gotd %s: %s", level, msg)
 		return

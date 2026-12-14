@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"strings"
 
@@ -70,22 +71,6 @@ func peerOfChat(c tg.ChatClass) tg.PeerClass {
 	return nil
 }
 
-func firstChatKey(u tg.UpdatesClass) (string, bool) {
-	var chats []tg.ChatClass
-	switch v := u.(type) {
-	case *tg.Updates:
-		chats = v.Chats
-	case *tg.UpdatesCombined:
-		chats = v.Chats
-	}
-	for _, c := range chats {
-		if key, ok := PeerKey(peerOfChat(c)); ok {
-			return key, true
-		}
-	}
-	return "", false
-}
-
 // OpenLink resolves a Telegram link to a peer key, joining the chat when the
 // link is an invite.
 func (m *Manager) OpenLink(ctx context.Context, raw string) (string, error) {
@@ -94,7 +79,7 @@ func (m *Manager) OpenLink(ctx context.Context, raw string) (string, error) {
 		return "", nil
 	}
 	if username != "" {
-		res, err := m.client.API().ContactsResolveUsername(ctx, username)
+		res, err := m.client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 		if err != nil {
 			return "", humanError(err)
 		}
@@ -120,14 +105,14 @@ func (m *Manager) OpenLink(ctx context.Context, raw string) (string, error) {
 				return key, nil
 			}
 		case *tg.ChatInvite:
-			updates, err := m.client.API().MessagesImportChatInvite(ctx, invite)
-			if err != nil {
+			if _, err := m.client.API().MessagesImportChatInvite(ctx, invite); err != nil {
 				return "", humanError(err)
 			}
-			if key, ok := firstChatKey(updates); ok {
-				m.hub.Publish(Event{Type: "dialogs", Data: nil})
-				return key, nil
+			if err := m.SyncDialogs(ctx); err != nil {
+				log.Printf("uno: joined an invite but could not refresh the list: %v", err)
 			}
+			m.hub.Publish(Event{Type: "dialogs", Data: nil})
+			return "", nil
 		}
 		return "", errors.New("that invite could not be opened")
 	}

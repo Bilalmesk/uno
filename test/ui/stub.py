@@ -99,9 +99,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.send_response(404); self.end_headers(); return
         return super().do_GET()
     def do_POST(self):
-        length = int(self.headers.get('Content-Length', 0)); self.rfile.read(length)
-        if self.path.split('?')[0] == '/api/typing':
+        length = int(self.headers.get('Content-Length', 0))
+        raw = self.rfile.read(length) if length else b''
+        route = self.path.split('?')[0]
+        if route == '/api/typing':
             STATS["typing"] += 1
+        if route == '/api/open-link':
+            try:
+                STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))
+            except Exception:
+                pass
+            return self._json({"kind": "telegram", "peer": "user:1"})
         self._json({"ok": True})
 
 socketserver.TCPServer.allow_reuse_address = True

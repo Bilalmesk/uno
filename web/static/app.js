@@ -1374,7 +1374,8 @@ async function openLink(raw) {
       await refreshDialogs();
       openPeer(result.peer);
     } else {
-      toast('That link does not point at a chat Uno can open.', true);
+      await refreshDialogs();
+      toast('Joined. The chat is in your list.');
     }
     return;
   }

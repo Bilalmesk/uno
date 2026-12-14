@@ -29,7 +29,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.8"
+	Version = "0.1.9"
 	Commit  = "dev"
 )
 
@@ -263,16 +263,19 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			peers[m.SenderKey] = p
 		}
 	}
-	readOutbox := 0
+	readOutbox, readInbox := 0, 0
 	if dialogs, derr := s.st.Dialogs(); derr == nil {
 		for _, d := range dialogs {
 			if d.PeerKey == peer {
-				readOutbox = d.ReadOutbox
+				readOutbox, readInbox = d.ReadOutbox, d.ReadInbox
 				break
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "peers": peers, "read_outbox": readOutbox})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"messages": msgs, "peers": peers,
+		"read_outbox": readOutbox, "read_inbox": readInbox,
+	})
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {

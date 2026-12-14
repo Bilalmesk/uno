@@ -10,6 +10,7 @@ const state = {
   active: null,
   messages: [],
   readOutbox: 0,
+  readInbox: 0,
   folder: 'all',
   replyTo: null,
   about: null,
@@ -572,7 +573,12 @@ function renderMessages() {
   let lastDay = '';
   let lastSender = '';
   let lastTs = 0;
+  let unreadMarked = false;
   msgs.forEach((m) => {
+    if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !unreadMarked) {
+      html += '<div class="divider unread"><span>Unread messages</span></div>';
+      unreadMarked = true;
+    }
     const day = dayOf(m.ts);
     if (day !== lastDay) {
       html += `<div class="divider"><span>${esc(day)}</span></div>`;
@@ -632,6 +638,7 @@ async function openPeer(key) {
     const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
     state.messages = data.messages || [];
     state.readOutbox = data.read_outbox || 0;
+    state.readInbox = data.read_inbox || 0;
     Object.assign(state.peers, data.peers || {});
     state.hasMore = state.messages.length >= 50;
     renderMessages();

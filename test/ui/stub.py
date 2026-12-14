@@ -65,7 +65,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state': return self._json(STATE_READY if MODE == 'app' else STATE_PHONE)
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
-        if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404})
+        if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)

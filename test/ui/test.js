@@ -78,6 +78,16 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const sentTick = await page.$eval('.msg[data-id="406"] .tick', (el) => el.className + ':' + el.textContent).catch(() => null);
   check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
 
+  // unread divider
+  const unreadDiv = await page.$eval('.divider.unread', (el) => el.textContent.trim()).catch(() => null);
+  const unreadBefore = await page.evaluate(() => {
+    const div = document.querySelector('.divider.unread');
+    if (!div) return null;
+    const next = div.nextElementSibling;
+    return next ? next.getAttribute('data-id') : null;
+  });
+  check('the unread divider sits before the first unread message', unreadDiv === 'Unread messages' && Number(unreadBefore) > 404, `${unreadDiv} before ${unreadBefore}`);
+
   // typing: the other side's update shows in the header, and typing sends a ping
   await page.waitForFunction(() => document.querySelector('#chat-sub').textContent.includes('typing'), { timeout: 6000 }).catch(() => {});
   const typingLabel = await page.$eval('#chat-sub', (el) => el.textContent);

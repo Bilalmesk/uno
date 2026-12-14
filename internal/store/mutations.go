@@ -30,7 +30,7 @@ func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
 
 // ClearUnread marks a chat as read in the local cache.
 func (s *Store) ClearUnread(peerKey string) error {
-	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0 WHERE peer_key = ?`, peerKey)
+	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0, read_inbox = MAX(read_inbox, top_message) WHERE peer_key = ?`, peerKey)
 	return err
 }
 

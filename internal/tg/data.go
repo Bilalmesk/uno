@@ -205,6 +205,7 @@ func (m *Manager) SyncDialogs(ctx context.Context) error {
 			Unread:     d.UnreadCount,
 			TopMessage: d.TopMessage,
 			ReadOutbox: d.ReadOutboxMaxID,
+			ReadInbox:  d.ReadInboxMaxID,
 			Folder:     d.FolderID,
 			OrderTS:    order,
 		}); err != nil {

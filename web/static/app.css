@@ -302,3 +302,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .tick { margin-right: 5px; letter-spacing: -1px; opacity: .75; }
 .tick.read { color: #fff; opacity: 1; }
 .msg:not(.out) .tick { display: none; }
+
+/* unread divider */
+.divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }

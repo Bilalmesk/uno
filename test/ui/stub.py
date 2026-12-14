@@ -47,6 +47,9 @@ MESSAGES = [
   {**msg(408, now-60, 'Deploy is green and the build link is https://example.com/run, run make ship when ready', sender="user:1"), "entities": '[{"t": "bold", "o": 10, "l": 5}, {"t": "url", "o": 38, "l": 23}, {"t": "code", "o": 67, "l": 9}]'},
 ]
 
+STATS = {"typing": 0}
+
+
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
@@ -65,12 +68,25 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/messages': return self._json({"messages": MESSAGES, "peers": P, "read_outbox": 404})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
-            self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers(); return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            import time as _t
+            _t.sleep(0.4)
+            payload = json.dumps({"user_key": "user:1", "action": "typing"})
+            self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
+            self.wfile.flush()
+            _t.sleep(30)
+            return
+        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"]})
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return
         return super().do_GET()
     def do_POST(self):
         length = int(self.headers.get('Content-Length', 0)); self.rfile.read(length)
+        if self.path.split('?')[0] == '/api/typing':
+            STATS["typing"] += 1
         self._json({"ok": True})
 
 socketserver.TCPServer.allow_reuse_address = True

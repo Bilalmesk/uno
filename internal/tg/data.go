@@ -647,6 +647,41 @@ func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int)
 	return nil
 }
 
+// SendTyping tells the chat that you are typing.
+func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return err
+	}
+	_, err = m.client.API().MessagesSetTyping(ctx, &tg.MessagesSetTypingRequest{
+		Peer:   ip,
+		Action: &tg.SendMessageTypingAction{},
+	})
+	return err
+}
+
+// onUserTyping reports that someone is typing in a private chat.
+func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateUserTyping) error {
+	action := "typing"
+	switch u.Action.(type) {
+	case *tg.SendMessageTypingAction:
+		action = "typing"
+	case *tg.SendMessageCancelAction:
+		action = "cancel"
+	case *tg.SendMessageRecordAudioAction:
+		action = "recording"
+	case *tg.SendMessageUploadPhotoAction, *tg.SendMessageUploadDocumentAction, *tg.SendMessageUploadVideoAction:
+		action = "uploading"
+	case *tg.SendMessageChooseStickerAction:
+		action = "sticker"
+	}
+	m.hub.Publish(Event{Type: "typing", Data: map[string]any{
+		"user_key": fmt.Sprintf("user:%d", u.UserID),
+		"action":   action,
+	}})
+	return nil
+}
+
 // MarkRead reports the chat as read up to maxID.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
 	ip, err := m.inputPeer(peerKey)

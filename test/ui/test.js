@@ -78,6 +78,18 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const sentTick = await page.$eval('.msg[data-id="406"] .tick', (el) => el.className + ':' + el.textContent).catch(() => null);
   check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
 
+  // typing: the other side's update shows in the header, and typing sends a ping
+  await page.waitForFunction(() => document.querySelector('#chat-sub').textContent.includes('typing'), { timeout: 6000 }).catch(() => {});
+  const typingLabel = await page.$eval('#chat-sub', (el) => el.textContent);
+  check('an incoming typing update shows in the chat header', /typing/.test(typingLabel), typingLabel);
+
+  await page.click('#composer');
+  await page.type('#composer', 'x');
+  await new Promise((r) => setTimeout(r, 600));
+  const stats = await page.evaluate(async () => (await fetch('/api/_stats')).json());
+  check('typing in the composer pings the server', stats.typing_posts > 0, `${stats.typing_posts} posts`);
+  await page.$eval('#composer', (el) => { el.value = ''; });
+
   // drafts survive switching chats
   await page.click('#composer');
   await page.type('#composer', 'half written thought');

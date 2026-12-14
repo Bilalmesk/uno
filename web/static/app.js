@@ -283,6 +283,28 @@ function renderDialogs() {
 
 /* ---------- conversation ---------- */
 
+// maybeSendTyping tells Telegram you are typing, at most once every few
+// seconds, so a long message does not spam the API.
+let lastTypingAt = 0;
+function maybeSendTyping() {
+  if (!state.active || state.editing) return;
+  const now = Date.now();
+  if (now - lastTypingAt < 4000) return;
+  lastTypingAt = now;
+  api('/api/typing', { method: 'POST', body: JSON.stringify({ peer: state.active }) }).catch(() => {});
+}
+
+// typingLabel turns a typing update into the subtitle shown in the chat header.
+function typingLabel(action) {
+  switch (action) {
+    case 'recording': return 'recording a voice message…';
+    case 'uploading': return 'sending a file…';
+    case 'sticker': return 'choosing a sticker…';
+    case 'cancel': return '';
+    default: return 'typing…';
+  }
+}
+
 function draftKey() {
   return 'uno-draft:' + (state.active || '');
 }
@@ -795,6 +817,23 @@ function connectEvents() {
     const payload = JSON.parse(e.data);
     if (payload.text) toast(payload.text, true);
   });
+  src.addEventListener('typing', (e) => {
+    const payload = JSON.parse(e.data);
+    if (!state.active || payload.user_key !== state.active) return;
+    const label = typingLabel(payload.action);
+    const sub = $('#chat-sub');
+    if (!label) {
+      const peer = peerOf(state.active);
+      sub.textContent = peer ? peerSubtitle(peer) : '';
+      return;
+    }
+    sub.textContent = label;
+    clearTimeout(state.typingTimer);
+    state.typingTimer = setTimeout(() => {
+      const peer = peerOf(state.active);
+      sub.textContent = peer ? peerSubtitle(peer) : '';
+    }, 5000);
+  });
   src.addEventListener('read', (e) => {
     const payload = JSON.parse(e.data);
     if (payload.peer_key !== state.active) return;
@@ -858,6 +897,7 @@ function bindApp() {
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     clearTimeout(draftTimer);
     draftTimer = setTimeout(saveDraft, 250);
+    maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }

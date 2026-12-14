@@ -34,7 +34,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Avatars | done | Downloaded once, cached, initials as fallback |
 | Mute / unmute | missing | `account.updateNotifySettings` |
 | Archive | missing | Folder id 1 and the archived view |
-| Drafts | missing | `messages.saveDraft`, per-chat draft restore |
+| Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
 | Right-click context menu | missing | Mark read, pin, mute, archive, clear history |
 | Swipe / keyboard navigation | part | Ctrl+K search and Esc; arrow-key list navigation missing |
 | Chat preview on hover | missing | Desktop-only nicety |

@@ -282,6 +282,33 @@ function renderDialogs() {
 
 /* ---------- conversation ---------- */
 
+function draftKey() {
+  return 'uno-draft:' + (state.active || '');
+}
+
+function saveDraft() {
+  if (!state.active || state.editing) return;
+  const text = $('#composer').value;
+  try {
+    if (text.trim()) localStorage.setItem(draftKey(), text);
+    else localStorage.removeItem(draftKey());
+  } catch (e) { /* storage can be full or blocked; drafts are best effort */ }
+}
+
+function restoreDraft() {
+  const box = $('#composer');
+  box.value = '';
+  if (!state.active) return;
+  try {
+    const text = localStorage.getItem(draftKey());
+    if (text) {
+      box.value = text;
+      box.style.height = 'auto';
+      box.style.height = Math.min(box.scrollHeight, 160) + 'px';
+    }
+  } catch (e) { /* ignore */ }
+}
+
 function peerOf(key) {
   return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
 }
@@ -481,6 +508,7 @@ async function openPeer(key) {
   state.editing = null;
   const eb = $('#edit-bar'); if (eb) eb.hidden = true;
   state.hasMore = true;
+  restoreDraft();
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
@@ -555,6 +583,7 @@ async function sendMessage() {
   if (!text || !state.active) return;
   if (state.editing) { await saveEdit(); return; }
   box.value = '';
+  try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   box.style.height = 'auto';
   const pending = {
     peer_key: state.active,
@@ -753,9 +782,12 @@ function bindApp() {
   }));
 
   const composer = $('#composer');
+  let draftTimer = null;
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 250);
   });
   composer.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }

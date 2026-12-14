@@ -67,6 +67,19 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const after = (await page.$$('.msg')).length;
   check('delete removes the message', after === before - 1, `${before} -> ${after}`);
 
+  // drafts survive switching chats
+  await page.click('#composer');
+  await page.type('#composer', 'half written thought');
+  await new Promise((r) => setTimeout(r, 400));
+  await page.click('.row[data-peer="channel:2"]');
+  await new Promise((r) => setTimeout(r, 600));
+  const otherEmpty = await page.$eval('#composer', (el) => el.value);
+  await page.click('.row[data-peer="user:1"]');
+  await new Promise((r) => setTimeout(r, 600));
+  const restored = await page.$eval('#composer', (el) => el.value);
+  check('a draft is kept per chat and restored', otherEmpty === '' && restored === 'half written thought', `${JSON.stringify(otherEmpty)} / ${JSON.stringify(restored)}`);
+  await page.$eval('#composer', (el) => { el.value = ''; });
+
   check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
 
   await browser.close();

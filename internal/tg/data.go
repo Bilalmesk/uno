@@ -631,7 +631,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	}
 	// Telegram took the message; the update just did not ride along with the
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
-	return m.standIn(peerKey, randomID, text, "", "", replyTo), nil
+	return m.standInMessage(peerKey, randomID, text, "", "", replyTo), nil
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
@@ -692,7 +692,7 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
 		kind = "photo"
 	}
-	return m.standIn(peerKey, randomID, caption, kind, `{"name":`+strconv.Quote(name)+`,"mime":`+strconv.Quote(mime)+`}`, 0), nil
+	return m.standInMessage(peerKey, randomID, caption, kind, `{"name":`+strconv.Quote(name)+`,"mime":`+strconv.Quote(mime)+`}`, 0), nil
 }
 
 // ForwardMessages copies messages from one chat to another.
@@ -769,7 +769,7 @@ func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text 
 		_ = m.st.UpsertMessage(sm)
 		return sm, nil
 	}
-	return m.standIn(peerKey, rand.Int63(), text, "", "", 0), nil
+	return m.standInMessage(peerKey, rand.Int63(), text, "", "", 0), nil
 }
 
 // DeleteMessages removes messages for both sides and drops them from the cache.
@@ -1041,8 +1041,10 @@ func (m *Manager) onNewMessage(ctx context.Context, e tg.Entities, u *tg.UpdateN
 	m.absorbEntities(users, chats)
 	// If this is the real copy of a message we already put on screen, drop the
 	// local stand-in first so the chat does not show both.
-	if gone := m.replaceStandIn(msg.RandomID); gone != 0 {
-		m.hub.Publish(Event{Type: "message_gone", Data: map[string]any{"peer_key": key, "msg_id": gone}})
+	if msg.Out {
+		if gone := m.matchStandIn(key, msg.Message, int64(msg.Date)); gone != 0 {
+			m.hub.Publish(Event{Type: "message_gone", Data: map[string]any{"peer_key": key, "msg_id": gone}})
+		}
 	}
 	sm := m.cacheMessage(key, msg)
 	inc := 0

@@ -15,18 +15,43 @@ not look like a form.
 
 ## What it is
 
-Uno is a single Go binary that:
+Uno is a desktop application, not a web page in a window. Two programs ship
+together:
 
-- speaks MTProto 2.0 to Telegram through [gotd/td](https://github.com/gotd/td),
-  the same protocol the official apps speak;
-- caches chats, messages and media in a local SQLite database, so the window
-  opens instantly and history is there before the network answers;
-- serves its interface over loopback and shows it in your browser, which keeps
-  the binary one file on every platform and keeps the UI out of the way of the
-  protocol code.
+- **`uno-shell.exe`** is what you launch. A Rust program (tao + wry) that owns
+  the window, the icon, the Start Menu entry and the tray, and serves the
+  interface from inside its own binary over a private `uno://` protocol.
+- **`uno.exe`** is the core. It speaks MTProto 2.0 through
+  [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a
+  local SQLite database, and talks to the shell over a pipe, one JSON message
+  per line.
 
-The UI is hand-written CSS and vanilla JavaScript: no build step, no framework,
-no bundler.
+There is no local web server, no listening port and no browser. Closing the
+window ends the core; the tray can keep it running if you ask it to. The
+interface is hand-written CSS and vanilla JavaScript: no build step, no
+framework, no bundler. Your API credentials and session are stored encrypted
+with Windows DPAPI, tied to your Windows user account.
+
+## What works today
+
+- Signing in: phone, the code and where it went, resend, call-me when offered,
+  the two-step password with its hint, and sign-up for a new number.
+- Chat list, message history with paging, unread counts, drafts per chat.
+- Sending text, photos and files.
+- Reply, edit, delete for me and for everyone, forward, copy, select several.
+- Reactions with a picker.
+- Formatting, read ticks, typing, online status, unread divider, emoji picker.
+- Telegram links open inside the app, web links open in the browser.
+- Frameless window with its own title bar, close-to-tray, themes, diagnostics.
+
+Not built yet: media rendering, avatars, profile editing, creating groups and
+channels, voice notes, notifications, account folders, QR login, auto-update,
+and a themed installer.
+
+## Status
+
+Early. It signs in and shows real chats against the live Telegram API. Treat it
+as unfinished software and expect missing features rather than wrong ones.
 
 ## Running it
 
@@ -74,7 +99,7 @@ whoever has it can talk to Telegram as you.
 cmd/uno            entry point: flags, lifecycle, opens the window
 internal/tg        MTProto client, login state machine, cache-on-read, updates
 internal/store     SQLite cache: peers, dialogs, messages, media, full-text index
-internal/server    loopback HTTP API and server-sent events
+internal/server    the router both transports drive: IPC in the app, HTTP in dev
 web/static         the interface: index.html, app.css, app.js
 docs/PARITY.md     every Telegram Desktop feature, marked done or not
 ```

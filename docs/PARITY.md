@@ -189,7 +189,7 @@ something.
 | --- | --- | --- |
 | Streamer mode | Blurs names, numbers and avatars for screenshots | planned |
 | Message shot | Renders one message as a shareable image | planned |
-| Wide messages | Lets bubbles use the full window width | planned |
+| Wide messages | Optional wider bubbles saved on this device | done |
 | Show peer ID in profile | Prints the numeric id and access hash | planned |
 | Mono font / font customisation | Font family, size and spacing | part (themes done) |
 | Application icon picker | Swaps the window icon | planned |

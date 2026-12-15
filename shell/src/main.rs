@@ -326,6 +326,20 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "")
 }
 
+// IPC supplies a top-level fallback error and optionally a structured body.
+// Preserve the latter so the page can distinguish a refused upload from an
+// operation whose result is unknown, and keep metadata like retry_after.
+fn core_reply_payload(value: &serde_json::Value) -> serde_json::Value {
+    let body = value.get("body");
+    let error = value.get("error").and_then(|v| v.as_str()).unwrap_or("");
+    if error.is_empty() {
+        return body.cloned().unwrap_or(serde_json::Value::Null);
+    }
+    let mut payload = body.and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    payload.insert("error".into(), serde_json::Value::String(error.into()));
+    serde_json::Value::Object(payload)
+}
+
 /// Whether this process can load its own icon group, asked from inside the
 /// process the taskbar is looking at.
 #[cfg(windows)]
@@ -519,13 +533,7 @@ fn main() {
                             log_line("bridge: core replied");
                         }
                         let status = value.get("status").and_then(|v| v.as_i64()).unwrap_or(500);
-                        let body = value.get("body").cloned().unwrap_or(serde_json::Value::Null);
-                        let error = value.get("error").and_then(|v| v.as_str()).unwrap_or("");
-                        let payload = if error.is_empty() {
-                            body.to_string()
-                        } else {
-                            format!("{{\"error\":\"{}\"}}", json_escape(error))
-                        };
+                        let payload = core_reply_payload(&value);
                         let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
                         format!("window.__unoReply({id}, {status}, {payload}, \"{}\");", json_escape(scope))
                     } else if let Some(name) = value.get("event").and_then(|v| v.as_str()) {
@@ -900,6 +908,19 @@ fn close_label(action: CloseAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_reply_keeps_structured_error_fields() {
+        let reply = serde_json::json!({
+            "status": 503, "error": "This file was not sent.",
+            "body": { "error": "This file was not sent.", "code": "upload_busy", "not_sent": true }
+        });
+        assert_eq!(core_reply_payload(&reply), reply["body"]);
+        let fallback = serde_json::json!({"error": "Broken pipe", "body": "not an object"});
+        assert_eq!(core_reply_payload(&fallback), serde_json::json!({"error": "Broken pipe"}));
+        let success = serde_json::json!({"body": {"message": {"msg_id": 1}}});
+        assert_eq!(core_reply_payload(&success), success["body"]);
+    }
 
     // The guard exists to answer one question: is this URL ours? A substring is
     // not an answer, because any attacker can put our name in their hostname.

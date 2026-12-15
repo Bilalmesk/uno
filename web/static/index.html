@@ -206,14 +206,6 @@
             <span id="edit-text">Editing message</span>
             <button class="icon-btn small" id="edit-cancel" title="Cancel edit">×</button>
           </div>
-          <div class="sel-bar" id="sel-bar" hidden>
-            <span id="sel-count">0 selected</span>
-            <button type="button" class="link-btn" data-sel="forward">Forward</button>
-            <button type="button" class="link-btn" data-sel="copy">Copy</button>
-            <button type="button" class="link-btn" data-sel="delete-me">Delete for me</button>
-            <button type="button" class="link-btn" data-sel="delete-all">Delete for everyone</button>
-            <button type="button" class="link-btn" data-sel="cancel">Cancel</button>
-          </div>
           <div class="reply-bar" id="reply-bar" hidden>
             <span id="reply-text"></span>
             <button class="icon-btn small" id="reply-cancel" title="Cancel reply">×</button>
@@ -223,6 +215,27 @@
           <button class="send" id="btn-send" title="Send (Enter)">
             <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
+        </footer>
+        <footer class="sel-bar" id="sel-bar" aria-label="Selected message actions" hidden>
+          <span id="sel-count" role="status" aria-atomic="true"></span>
+          <div class="sel-actions">
+            <button type="button" data-sel="forward" aria-label="Forward" title="Forward" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6v-4c-4.5 0-7 1.5-10 5 1-5.5 4.5-9 10-9z"/></svg><span>Forward</span>
+            </button>
+            <button type="button" data-sel="copy" aria-label="Copy" title="Copy" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span>
+            </button>
+            <details id="sel-delete">
+              <summary aria-label="Delete" title="Delete">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/></svg><span>Delete</span>
+              </summary>
+              <div class="sel-delete-choices">
+                <button type="button" data-sel="delete-me" disabled>Delete for me</button>
+                <button type="button" data-sel="delete-all" disabled>Delete for everyone</button>
+              </div>
+            </details>
+            <button type="button" data-sel="cancel">Cancel</button>
+          </div>
         </footer>
       </div>
     </section>

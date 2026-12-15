@@ -38,7 +38,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.58"
+	Version = "0.1.59"
 	Commit  = "dev"
 )
 
@@ -743,13 +743,21 @@ func tooLargeError() error {
 }
 
 func failUpload(w http.ResponseWriter, err error) {
-	if errors.Is(err, tg.ErrUploadOffline) {
+	switch {
+	case errors.Is(err, tg.ErrUploadOffline):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": err.Error(), "code": "upload_offline", "not_sent": true,
 		})
-		return
+	case errors.Is(err, tg.ErrUploadNotSubmitted):
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error": "Uno couldn’t finish uploading this file. It wasn’t sent to the chat.",
+			"code":  "upload_not_submitted", "not_sent": true,
+		})
+	default:
+		// A failed final RPC may still have reached Telegram. Do not imply
+		// non-delivery or make it look safe to retry automatically.
+		fail(w, http.StatusBadGateway, err)
 	}
-	fail(w, http.StatusBadGateway, err)
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {

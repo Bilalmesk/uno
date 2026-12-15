@@ -3,6 +3,7 @@ package tg
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -118,6 +119,88 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 			}
 			if !bytes.Equal(raw.Bytes(), uploaded.Bytes()) {
 				t.Fatalf("uploaded %d bytes; want exact %d bytes", uploaded.Len(), raw.Len())
+			}
+		})
+	}
+}
+
+func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// Synthetic document bytes only, not a real app. More than one part lets
+	// the error occur after a successful staging call but before chat send.
+	raw := bytes.Repeat([]byte("fixture"), 64<<10)
+	path := filepath.Join(dir, "upload-staging-file")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const name, mime = "fixture.apk", "application/vnd.android.package-archive"
+
+	for _, phase := range []string{"upload_part", "final_rpc", "accepted"} {
+		t.Run(phase, func(t *testing.T) {
+			uploadErr := errors.New("synthetic file part refusal")
+			replyErr := errors.New("synthetic lost reply after final send")
+			var mu sync.Mutex
+			parts := make(map[int][]byte)
+			var sent int
+			middleware := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+				return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+					mu.Lock()
+					defer mu.Unlock()
+					switch req := in.(type) {
+					case *tg.UploadSaveFilePartRequest:
+						if phase == "upload_part" && req.FilePart > 0 {
+							return uploadErr
+						}
+						parts[req.FilePart] = bytes.Clone(req.Bytes)
+						out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+						return nil
+					case *tg.MessagesSendMediaRequest:
+						sent++
+						doc, ok := req.Media.(*tg.InputMediaUploadedDocument)
+						if !ok || doc.MimeType != mime || len(doc.Attributes) != 1 {
+							return fmt.Errorf("unexpected document type: %T", req.Media)
+						}
+						filename, ok := doc.Attributes[0].(*tg.DocumentAttributeFilename)
+						if !ok || filename.FileName != name || req.Message != "caption" {
+							return errors.New("original document name or caption was not kept")
+						}
+						if phase == "final_rpc" {
+							return replyErr
+						}
+						out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+						return nil
+					default:
+						return fmt.Errorf("unexpected synthetic RPC %T", in)
+					}
+				}
+			})
+			// The middleware answers every RPC without a connection.
+			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{middleware}})
+			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
+			msg, err := m.SendFile(t.Context(), "user:30", path, name, mime, "caption")
+
+			switch phase {
+			case "upload_part":
+				if !errors.Is(err, uploadErr) || !errors.Is(err, ErrUploadNotSubmitted) || sent != 0 || len(parts) != 1 {
+					t.Fatalf("staging failed after one part; chat send must not start: err=%v parts=%d sends=%d", err, len(parts), sent)
+				}
+			case "final_rpc":
+				if !errors.Is(err, replyErr) || errors.Is(err, ErrUploadNotSubmitted) || sent != 1 {
+					t.Fatalf("uncertain final send must not be retried or reported as unsubmitted: err=%v sends=%d", err, sent)
+				}
+			case "accepted":
+				var got bytes.Buffer
+				for i := 0; i < len(parts); i++ {
+					got.Write(parts[i])
+				}
+				if err != nil || sent != 1 || msg.MediaKind != "document" || !bytes.Equal(got.Bytes(), raw) {
+					t.Fatalf("synthetic document not accepted with exact bytes: err=%v sends=%d got=%d", err, sent, got.Len())
+				}
 			}
 		})
 	}

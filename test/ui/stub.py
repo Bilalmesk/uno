@@ -1,7 +1,24 @@
 import base64
 import json
-import os, sys, time as _t, http.server, socketserver
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'web', 'static')
+import os, re, sys, time as _t, http.server, socketserver
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, '..', '..', 'web', 'static')
+
+
+def core_version():
+    # The fixture reports the version the core actually carries, read from the
+    # core itself. A release that bumps the version cannot leave the fixture a
+    # version behind, and a fixture that invents one is caught by
+    # test/version_test.go instead of by a person reading a report.
+    path = os.path.join(HERE, '..', '..', 'internal', 'server', 'server.go')
+    with open(path, encoding='utf-8') as f:
+        found = re.search(r'Version = "([0-9]+\.[0-9]+\.[0-9]+)"', f.read())
+    if not found:
+        raise SystemExit('the core version was not found in internal/server/server.go')
+    return found.group(1)
+
+
+VERSION = core_version()
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 
 SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0}
@@ -34,7 +51,7 @@ DIAGNOSTICS = {
          "msg": "message 411: FILE_REFERENCE_EXPIRED"},
     ],
     "log_level": "warn",
-    "version": "0.1.57", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
+    "version": VERSION, "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
     "dialogs": 2, "peers": 2, "status": STATE_READY,
 }
 
@@ -184,6 +201,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
+        if p == '/test/version': return self._json({"version": VERSION})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)

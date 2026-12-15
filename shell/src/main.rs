@@ -50,6 +50,9 @@ enum UserEvent {
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
+    /// Another process asked this one to quit: the installer, before it
+    /// replaces the files.
+    Quit,
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -95,6 +98,54 @@ impl CloseAction {
     }
 }
 
+/// What a close request does once the preference and the answer are known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ClosePlan {
+    /// Keep the process alive with the window hidden.
+    Hide,
+    /// End the process.
+    Exit,
+}
+
+/// The decision, separate from the window and the dialog so it can be tested.
+/// The prompt exists to ask, not to veto a close: anything but a clear yes ends
+/// the process. A dialog that was dismissed, an answer that never arrived and a
+/// preference of "quit" all land in the same place.
+fn close_plan(action: CloseAction, answer: Option<bool>) -> ClosePlan {
+    match action {
+        CloseAction::Quit => ClosePlan::Exit,
+        CloseAction::Tray => ClosePlan::Hide,
+        CloseAction::Ask => match answer {
+            Some(true) => ClosePlan::Hide,
+            _ => ClosePlan::Exit,
+        },
+    }
+}
+
+/// The answer to "keep Uno running in the tray?". A person answers it. A build
+/// that has to check the close path without a person sets UNO_CLOSE_ANSWER to
+/// "yes" or "no", which is how the process lifecycle is tested end to end.
+fn ask_keep_running() -> bool {
+    // The hook is inert unless the developer flag is also set: nothing that
+    // another process on the machine can set changes how the close button
+    // behaves in a build a person is using.
+    if std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1") {
+        match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
+            Some("yes") => return true,
+            Some("no") => return false,
+            _ => {}
+        }
+    }
+    let answer = rfd::MessageDialog::new()
+        .set_title("Close Uno")
+        .set_description(
+            "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
+        )
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    matches!(answer, rfd::MessageDialogResult::Yes)
+}
+
 // One Uno at a time. A second copy would start a second core against the same
 // database, and the loser sits on a lock until it gives up, which looks like a
 // window that never loads.
@@ -113,7 +164,20 @@ mod single_instance {
     extern "system" {
         fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
         fn GetLastError() -> u32;
+        fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn SetEvent(handle: isize) -> i32;
+        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
     }
+
+    const EVENT_MODIFY_STATE: u32 = 0x0002;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_ABANDONED: u32 = 0x80;
+    const INFINITE: u32 = 0xffff_ffff;
+    const QUIT_EVENT: &str = "Local\\uno-quit-request";
 
     #[link(name = "user32")]
     extern "system" {
@@ -147,6 +211,60 @@ mod single_instance {
     /// Brings an existing Uno window to the front. It looks for a while: a
     /// window that never appears means the other Uno is wedged, and the caller
     /// starts a fresh one instead of leaving the user with nothing.
+    /// The event the installer signals before it replaces the files. The
+    /// running Uno waits on it and leaves through the close path, so an
+    /// upgrade never kills a process that is part way through a write.
+    pub fn quit_event() -> isize {
+        unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(QUIT_EVENT).as_ptr()) }
+    }
+
+    /// Asks a running Uno to quit. False means none was running, which is not
+    /// a failure: there is nothing to close before an install.
+    pub fn request_quit() -> bool {
+        unsafe {
+            let handle = OpenEventW(EVENT_MODIFY_STATE, 0, wide(QUIT_EVENT).as_ptr());
+            if handle == 0 {
+                return false;
+            }
+            let asked = SetEvent(handle) != 0;
+            CloseHandle(handle);
+            asked
+        }
+    }
+
+    /// Blocks until a quit is requested.
+    pub fn wait_for_quit(handle: isize) {
+        unsafe {
+            WaitForSingleObject(handle, INFINITE);
+        }
+    }
+
+    /// Waits for the running Uno to be gone. It holds the single-instance
+    /// mutex for its whole life, so this handle becoming signalled is the
+    /// process having ended: a helper that returns means the app has exited,
+    /// not that it was asked to.
+    fn wait_for_exit(timeout_ms: u32) -> bool {
+        unsafe {
+            let handle = OpenMutexW(SYNCHRONIZE, 0, wide("Local\\uno-single-instance").as_ptr());
+            if handle == 0 {
+                return true; // Nothing is running.
+            }
+            let state = WaitForSingleObject(handle, timeout_ms);
+            CloseHandle(handle);
+            state == WAIT_OBJECT_0 || state == WAIT_ABANDONED
+        }
+    }
+
+    /// Asks a running Uno to quit and waits for it to be gone. True means the
+    /// app has exited; false means it did not answer in time, which is the
+    /// installer's cue to fall back to terminating it.
+    pub fn quit_running(timeout_ms: u32) -> bool {
+        if !request_quit() {
+            return true; // Nothing was running.
+        }
+        wait_for_exit(timeout_ms)
+    }
+
     pub fn focus_existing() -> bool {
         for _ in 0..20 {
             unsafe {
@@ -441,6 +559,23 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
 
 fn main() {
     #[cfg(windows)]
+    // The installer runs `uno-shell.exe --quit` before it replaces the files.
+    // This path opens no window and asks nothing: it signals the running Uno
+    // and returns, so the upgrade closes the app the way the close button
+    // does instead of terminating it.
+    if std::env::args().any(|arg| arg == "--quit") {
+        // The installer runs this and then replaces the files, so returning
+        // before the app has exited would be a handshake made of timing. This
+        // waits for the process to be gone and reports failure if it is not.
+        let closed = single_instance::quit_running(20_000);
+        log_line(&format!("close: quit asked from outside, app gone: {closed}"));
+        if !closed {
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    #[cfg(windows)]
     // One Uno at a time, by name rather than by window title.
     if !single_instance::claim() {
         if single_instance::focus_existing() {
@@ -499,6 +634,21 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // An upgrade asks a running Uno to leave before it touches the files. The
+    // request arrives as an event so the exit happens on the event loop, in the
+    // same place and in the same order as the close button.
+    #[cfg(windows)]
+    {
+        let quit_proxy = proxy.clone();
+        let quit_handle = single_instance::quit_event();
+        if quit_handle != 0 {
+            std::thread::spawn(move || {
+                single_instance::wait_for_quit(quit_handle);
+                let _ = quit_proxy.send_event(UserEvent::Quit);
+            });
+        }
+    }
 
     // A token the page must echo on every message. It travels in the query
     // string, which no content policy can strip. A message without it is
@@ -909,13 +1059,43 @@ fn main() {
             Event::UserEvent(UserEvent::Window(cmd)) => match cmd {
                 WindowCommand::Minimize => window.set_minimized(true),
                 WindowCommand::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                // The app's own title bar closes the window too, and it used to
+                // do it without asking and without ending the process: the
+                // window went away and a windowless Uno kept running. Same
+                // decision as the title bar's X, so there is one close path.
                 WindowCommand::Close => {
-                    window.set_visible(false);
-                    stop_core(&mut child);
-                    tray = None;
-                    *control_flow = ControlFlow::Exit;
+                    let answer = if action == CloseAction::Ask {
+                        Some(ask_keep_running())
+                    } else {
+                        None
+                    };
+                    match close_plan(action, answer) {
+                        ClosePlan::Hide => {
+                            if action == CloseAction::Ask {
+                                action = CloseAction::Tray;
+                                save_close_action(action);
+                                header.set_text(close_label(action));
+                            }
+                            log_line("close: hiding to the tray");
+                            window.set_visible(false);
+                        }
+                        ClosePlan::Exit => {
+                            log_line("close: quitting");
+                            stop_core(&mut child);
+                            tray = None;
+                            *control_flow = ControlFlow::Exit;
+                            std::process::exit(0);
+                        }
+                    }
                 }
             },
+            Event::UserEvent(UserEvent::Quit) => {
+                log_line("close: quitting, asked from outside");
+                stop_core(&mut child);
+                tray = None;
+                *control_flow = ControlFlow::Exit;
+                std::process::exit(0);
+            }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
                     .as_mut()
@@ -939,33 +1119,33 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                let keep_running = match action {
-                    CloseAction::Quit => false,
-                    CloseAction::Tray => true,
-                    CloseAction::Ask => {
-                        let answer = rfd::MessageDialog::new()
-                            .set_title("Close Uno")
-                            .set_description(
-                                "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
-                            )
-                            .set_buttons(rfd::MessageButtons::YesNo)
-                            .show();
-                        if matches!(answer, rfd::MessageDialogResult::Yes) {
+                let answer = if action == CloseAction::Ask {
+                    Some(ask_keep_running())
+                } else {
+                    None
+                };
+                match close_plan(action, answer) {
+                    ClosePlan::Hide => {
+                        if action == CloseAction::Ask {
                             action = CloseAction::Tray;
                             save_close_action(action);
                             header.set_text(close_label(action));
-                            true
-                        } else {
-                            false
                         }
+                        log_line("close: hiding to the tray");
+                        window.set_visible(false);
                     }
-                };
-                if keep_running {
-                    window.set_visible(false);
-                } else {
-                    stop_core(&mut child);
-                    tray = None;
-                    *control_flow = ControlFlow::Exit;
+                    ClosePlan::Exit => {
+                        log_line("close: quitting");
+                        stop_core(&mut child);
+                        tray = None;
+                        *control_flow = ControlFlow::Exit;
+                        // Setting ControlFlow::Exit ends the loop, and the
+                        // tray's thread and the webview can still hold the
+                        // process open after that. A close that leaves a
+                        // windowless process running is the bug this exists to
+                        // prevent, so the exit is not left to chance.
+                        std::process::exit(0);
+                    }
                 }
             }
             _ => {}
@@ -992,6 +1172,20 @@ fn close_label(action: CloseAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The close button is the only way most people leave. Choosing "no" to the
+    // tray prompt has to end the process; hiding it instead leaves an app that
+    // looks closed and is not.
+    #[test]
+    fn closing_quits_unless_the_answer_is_a_clear_yes() {
+        assert_eq!(close_plan(CloseAction::Ask, Some(false)), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Ask, Some(true)), ClosePlan::Hide);
+        assert_eq!(close_plan(CloseAction::Ask, None), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Quit, Some(true)), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Quit, None), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Tray, Some(false)), ClosePlan::Hide);
+        assert_eq!(close_plan(CloseAction::Tray, None), ClosePlan::Hide);
+    }
 
     #[test]
     fn core_reply_keeps_structured_error_fields() {

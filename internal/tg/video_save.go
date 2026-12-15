@@ -19,6 +19,7 @@ var (
 )
 
 type videoSaveRPC interface {
+	UsersGetFullUser(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error)
 	ChannelsGetMessages(context.Context, *tg.ChannelsGetMessagesRequest) (tg.MessagesMessagesClass, error)
 	MessagesGetMessages(context.Context, []tg.InputMessageClass) (tg.MessagesMessagesClass, error)
 	MessagesGetChats(context.Context, []int64) (tg.MessagesChatsClass, error)
@@ -42,7 +43,7 @@ func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path st
 	if client == nil || !ready {
 		return ErrVideoSaveOffline
 	}
-	info, err := exactSavableVideo(ctx, client.API(), peer, peerKey, id, prior.DocID)
+	info, err := exactSavableVideo(ctx, client.API(), peer, peerKey, id, prior.DocID, self.ID)
 	if err != nil {
 		return err
 	}
@@ -71,7 +72,7 @@ func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path st
 	})
 }
 
-func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, key string, id int, documentID int64) (MediaInfo, error) {
+func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, key string, id int, documentID, selfID int64) (MediaInfo, error) {
 	ids := []tg.InputMessageClass{&tg.InputMessageID{ID: id}}
 	var reply tg.MessagesMessagesClass
 	var err error
@@ -106,7 +107,7 @@ func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 		if kind != "video" || info.Size <= 0 || documentID != info.DocID {
 			return MediaInfo{}, ErrVideoSaveUnavailable
 		}
-		if err := verifyVideoChat(ctx, api, peer, chats); err != nil {
+		if err := verifyVideoChat(ctx, api, peer, chats, selfID); err != nil {
 			return MediaInfo{}, err
 		}
 		return info, nil
@@ -114,13 +115,33 @@ func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 	return MediaInfo{}, ErrVideoSaveUnavailable
 }
 
-func verifyVideoChat(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, recent []tg.ChatClass) error {
+func verifyVideoChat(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, recent []tg.ChatClass, selfID int64) error {
 	var chatID int64
 	var group bool
 	var channel tg.InputChannelClass
 	switch p := peer.(type) {
 	case *tg.InputPeerUser:
-		return nil // Individual message flags capture a user's protection.
+		if p == nil || p.UserID <= 0 {
+			return ErrVideoSaveUnavailable
+		}
+		// Saved Messages belongs to the verified account rather than a
+		// private dialog with another user. Message-level checks still apply.
+		if p.UserID == selfID {
+			return nil
+		}
+		// Telegram puts private-dialog protection on userFull, not on its
+		// individual messages: https://core.telegram.org/api/content-protection#for-users
+		full, err := api.UsersGetFullUser(ctx, &tg.InputUser{UserID: p.UserID, AccessHash: p.AccessHash})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err != nil || full == nil || full.FullUser.ID != p.UserID {
+			return ErrVideoSaveUnavailable
+		}
+		if full.FullUser.NoforwardsMyEnabled || full.FullUser.NoforwardsPeerEnabled {
+			return ErrVideoSaveProtected
+		}
+		return nil
 	case *tg.InputPeerChat:
 		chatID, group = p.ChatID, true
 	case *tg.InputPeerChannel:

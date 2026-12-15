@@ -43,6 +43,24 @@ func TestRedactMasksTheThingsThatMustNotTravel(t *testing.T) {
 			kept: []string{"FILE_PART_INVALID", "part 2 of 4", "4194304 bytes", "image/png"},
 		},
 		{
+			name: "a local path loses the file name and keeps the reason",
+			in:   "open /fixture/Private Name/user-123_7.jpg: permission denied",
+			want: []string{"Private Name", "/fixture", "user-123_7.jpg"},
+			kept: []string{"open", "permission denied", "<redacted path>"},
+		},
+		{
+			name: "a windows path goes too",
+			in:   "C:\\Users\\Bilal\\AppData\\uno\\cache.db: access is denied",
+			want: []string{"Users", "AppData", "cache.db"},
+			kept: []string{"access is denied", "<redacted path>"},
+		},
+		{
+			name: "a slash in prose is not a path",
+			in:   "and / or the folder keeps 3 / 4 of the messages",
+			want: nil,
+			kept: []string{"and / or", "3 / 4"},
+		},
+		{
 			name: "a long word is a word",
 			in:   "the message text was Zusammenarbeitsgemeinschaft and it rendered",
 			want: nil,
@@ -79,5 +97,17 @@ func TestRecordedTextIsRedacted(t *testing.T) {
 func TestRedactLeavesEmptyTextAlone(t *testing.T) {
 	if Redact("") != "" {
 		t.Fatal("empty text changed")
+	}
+}
+
+func TestSupportRPCAcceptsOnlyAllowlistedPairs(t *testing.T) {
+	if code, name := supportRPC(400, "FILE_PART_INVALID"); code != 400 || name != "FILE_PART_INVALID" {
+		t.Fatalf("a known refusal was dropped: %d %q", code, name)
+	}
+	if code, name := supportRPC(400, "PRIVATE_SYNTHETIC_RPC_NAME"); code != 400 || name != "" {
+		t.Fatalf("an unknown name was kept or its code lost: %d %q", code, name)
+	}
+	if code, name := supportRPC(999, "FILE_PART_INVALID"); code != 0 || name != "" {
+		t.Fatalf("an unknown code was kept: %d %q", code, name)
 	}
 }

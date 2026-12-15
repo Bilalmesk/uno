@@ -1134,3 +1134,136 @@ jobs:
           fi
           gh release create "$tag" "${args[@]}" \
             dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
+
+  icon-mask-probe:
+    name: Icon mask probe
+    runs-on: windows-latest
+    steps:
+      - name: Render the published setup icons with and without the AND mask
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path probe | Out-Null
+          foreach ($v in @("0.1.57","0.1.58")) {
+            Invoke-WebRequest -Uri "https://github.com/Bilalmesk/uno/releases/download/v$v/Uno-Setup-$v.exe" -OutFile "probe\Uno-Setup-$v.exe"
+          }
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          public class Mask {
+            static uint U32(byte[] d, int o) { return BitConverter.ToUInt32(d, o); }
+            static ushort U16(byte[] d, int o) { return BitConverter.ToUInt16(d, o); }
+            static List<int[]> Sects(byte[] d, out int dd, out int root) {
+              int pe = (int)U32(d, 0x3c);
+              int nsec = U16(d, pe + 6);
+              int optsz = U16(d, pe + 20);
+              int magic = U16(d, pe + 24);
+              dd = pe + 24 + (magic == 0x10b ? 96 : 112);
+              int baseOff = pe + 24 + optsz;
+              List<int[]> s = new List<int[]>();
+              for (int i = 0; i < nsec; i++) {
+                int o = baseOff + 40 * i;
+                s.Add(new int[] { (int)U32(d, o + 12), (int)U32(d, o + 8), (int)U32(d, o + 20) });
+              }
+              root = 0;
+              return s;
+            }
+            static int Off(List<int[]> sects, uint r) {
+              foreach (int[] s in sects) { if (r >= (uint)s[0] && r < (uint)(s[0] + s[1])) return s[2] + (int)(r - (uint)s[0]); }
+              throw new Exception("rva outside sections");
+            }
+            // Zeroes the AND mask of every 32-bit RT_ICON image, in place.
+            public static int ZeroMasks(string path) {
+              byte[] d = System.IO.File.ReadAllBytes(path);
+              int dd, rootRva;
+              List<int[]> sects = Sects(d, out dd, out rootRva);
+              int root = Off(sects, U32(d, dd + 16));
+              int touched = 0;
+              int named = U16(d, root + 12), ids = U16(d, root + 14);
+              for (int i = 0; i < named + ids; i++) {
+                int e = root + 16 + 8 * i;
+                if ((U32(d, e) & 0x7fffffff) != 3) continue;
+                int tdir = root + (int)(U32(d, e + 4) & 0x7fffffff);
+                int n2 = U16(d, tdir + 12), i2 = U16(d, tdir + 14);
+                for (int k = 0; k < n2 + i2; k++) {
+                  int e2 = tdir + 16 + 8 * k;
+                  int ndir = root + (int)(U32(d, e2 + 4) & 0x7fffffff);
+                  int n3 = U16(d, ndir + 12), i3 = U16(d, ndir + 14);
+                  for (int m = 0; m < n3 + i3; m++) {
+                    int e3 = ndir + 16 + 8 * m;
+                    int leaf = root + (int)U32(d, e3 + 4);
+                    int data = Off(sects, U32(d, leaf));
+                    int size = (int)U32(d, leaf + 4);
+                    if (size < 44 || U32(d, data) != 40) continue;
+                    int w = Math.Abs(BitConverter.ToInt32(d, data + 4));
+                    int h = Math.Abs(BitConverter.ToInt32(d, data + 8)) / 2;
+                    int bpp = U16(d, data + 14);
+                    if (bpp != 32) continue;
+                    int maskStart = data + 40 + w * h * 4;
+                    int maskLen = ((w + 31) / 32) * 4 * h;
+                    for (int b = maskStart; b < maskStart + maskLen && b < data + size; b++) d[b] = 0;
+                    touched++;
+                  }
+                }
+              }
+              System.IO.File.WriteAllBytes(path, d);
+              return touched;
+            }
+            // Empties the icon group, so the file has no usable icon at all.
+            // This is the baseline for what a file with no icon renders as.
+            public static int EmptyGroup(string path) {
+              byte[] d = System.IO.File.ReadAllBytes(path);
+              int dd, rootRva;
+              List<int[]> sects = Sects(d, out dd, out rootRva);
+              int root = Off(sects, U32(d, dd + 16));
+              int touched = 0;
+              int named = U16(d, root + 12), ids = U16(d, root + 14);
+              for (int i = 0; i < named + ids; i++) {
+                int e = root + 16 + 8 * i;
+                if ((U32(d, e) & 0x7fffffff) != 14) continue;
+                int tdir = root + (int)(U32(d, e + 4) & 0x7fffffff);
+                int n2 = U16(d, tdir + 12), i2 = U16(d, tdir + 14);
+                for (int k = 0; k < n2 + i2; k++) {
+                  int e2 = tdir + 16 + 8 * k;
+                  int ndir = root + (int)(U32(d, e2 + 4) & 0x7fffffff);
+                  int n3 = U16(d, ndir + 12), i3 = U16(d, ndir + 14);
+                  for (int m = 0; m < n3 + i3; m++) {
+                    int e3 = ndir + 16 + 8 * m;
+                    int leaf = root + (int)U32(d, e3 + 4);
+                    int data = Off(sects, U32(d, leaf));
+                    d[data + 4] = 0; d[data + 5] = 0;
+                    touched++;
+                  }
+                }
+              }
+              System.IO.File.WriteAllBytes(path, d);
+              return touched;
+            }
+            public static string Render(string path) {
+              using (System.Drawing.Icon ic = System.Drawing.Icon.ExtractAssociatedIcon(path)) {
+                if (ic == null) return "no icon";
+                using (System.Drawing.Bitmap b = ic.ToBitmap()) {
+                  int opaque = 0;
+                  for (int y = 0; y < b.Height; y++)
+                    for (int x = 0; x < b.Width; x++)
+                      if (b.GetPixel(x, y).A > 8) opaque++;
+                  return b.Width + "x" + b.Height + " opaque=" + opaque + " of " + (b.Width * b.Height);
+                }
+              }
+            }
+          }
+          "@
+          foreach ($v in @("0.1.57","0.1.58")) {
+            $p = (Resolve-Path "probe\Uno-Setup-$v.exe").Path
+            Write-Host "$v original: $([Mask]::Render($p))"
+          }
+          $copy = (Resolve-Path "probe\Uno-Setup-0.1.58.exe").Path
+          Copy-Item $copy "probe\patched-0.1.58.exe" -Force
+          $n = [Mask]::ZeroMasks((Resolve-Path "probe\patched-0.1.58.exe").Path)
+          Write-Host "zeroed $n icon masks"
+          Write-Host "0.1.58 with the masks zeroed: $([Mask]::Render((Resolve-Path 'probe\patched-0.1.58.exe').Path))"
+          $empty = (Resolve-Path "probe\Uno-Setup-0.1.58.exe").Path
+          Copy-Item $empty "probe\no-icon-0.1.58.exe" -Force
+          $g = [Mask]::EmptyGroup((Resolve-Path "probe\no-icon-0.1.58.exe").Path)
+          Write-Host "emptied $g icon groups"
+          Write-Host "0.1.58 with no icon group (the baseline): $([Mask]::Render((Resolve-Path 'probe\no-icon-0.1.58.exe').Path))"

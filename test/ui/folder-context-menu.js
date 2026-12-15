@@ -42,6 +42,9 @@ const puppeteer = require('puppeteer-core');
         dialogs, chat_folders: { filters },
       }) });
     });
+    await page.evaluateOnNewDocument(() => {
+      if (!localStorage.getItem('uno-theme')) localStorage.setItem('uno-theme', 'telegram-light');
+    });
     await page.goto(url, { waitUntil: 'networkidle2' });
     await page.waitForSelector(chip('groups'), { visible: true });
     await page.evaluate(() => {
@@ -89,9 +92,44 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await page.evaluate(() => window.lastContext), { trusted: true, prevented: false });
     assert.equal(await page.$eval(menu, el => el.hidden), true);
 
+    // A folder refresh can rebuild every button while the settings dialog
+    // is open. Closing must return to the replacement of the invoking chip.
+    filters = [{ id: 0 }, { id: 9, title: 'Projects', groups: true }, { id: 10, title: 'Team', groups: true }];
+    const refreshFolders = () => page.evaluate(() => handleEvent('folders', null));
+    await refreshFolders();
+    await page.waitForSelector(chip('telegram:9'), { visible: true });
+    await page.focus(chip('telegram:9'));
+    await contextKey();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    assert.equal(await focused(), 'folder-position');
+    filters[1].title = 'Renamed projects';
+    filters.splice(1, 0, ...Array.from({ length: 16 }, (_, i) => ({
+      id: 50 + i, title: 'Extra folder ' + i, groups: true,
+    })));
+    await refreshFolders();
+    await page.waitForFunction(sel => document.querySelector(sel)?.title === 'Renamed projects', {}, chip('telegram:9'));
+    assert.equal(await focused(), 'folder-position', 'refreshing folders leaves the open modal in control of focus');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings[open]', { hidden: true });
+    assert.equal(await focused(), 'telegram:9', 'Escape restores the replacement button for the renamed folder');
+    assert.equal(await active(), 'all', 'restoring focus does not apply the folder');
+    // Allow the modal's close and rail resize observers to settle. A resize
+    // must not scroll us back to the separately selected All filter.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.waitForFunction(sel => {
+      const el = document.querySelector(sel);
+      const strip = el.parentElement.getBoundingClientRect();
+      const button = el.getBoundingClientRect();
+      return button.top >= strip.top - 1 && button.bottom <= strip.bottom + 1;
+    }, { timeout: 3000 }, chip('telegram:9'));
+
     const title = 'البيت <img>';
     filters = [{ id: 0 }, { id: 9, title, groups: true }, { id: 10, title: 'Team', groups: true }];
-    await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
+    await page.evaluate(() => {
+      localStorage.setItem('uno-lang', 'ar');
+      localStorage.setItem('uno-theme', 'telegram-dark');
+    });
     await page.setViewport({ width: 340, height: 490 });
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector(chip('telegram:9'), { visible: true });
@@ -110,6 +148,29 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(sel => document.querySelector(sel).hidden, {}, menu);
     assert.equal(await active(), 'all');
     assert.equal(await focused(), 'all', 'removing the invoking chip restores focus to the active folder');
+    await page.click(chip('telegram:10'));
+    filters.push({ id: 9, title, groups: true });
+    await refreshFolders();
+    await page.waitForSelector(chip('telegram:9'), { visible: true });
+    await page.click(chip('telegram:9'), { button: 'right' });
+    await page.click(layout);
+    filters = filters.filter(f => f.id !== 9);
+    await refreshFolders();
+    await page.waitForSelector(chip('telegram:9'), { hidden: true });
+    await page.click('#settings-close');
+    assert.equal(await focused(), 'telegram:10', 'Close returns to the active folder if the opener no longer exists');
+    assert.equal(await active(), 'telegram:10', 'returning to the active folder does not change the filter');
+
+    await page.click(chip('telegram:10'), { button: 'right' });
+    await page.click(layout);
+    // Simulate a different account reusing the same folder ID before the
+    // document reload and replacing the previous account's folder buttons.
+    filters = [{ id: 0 }, { id: 10, title: 'Other account', groups: true }];
+    await page.evaluate(() => { state.status.self.id += 1; });
+    await refreshFolders();
+    await page.waitForFunction(sel => document.querySelector(sel)?.title === 'Other account', {}, chip('telegram:10'));
+    await page.click('#settings-close');
+    assert.notEqual(await focused(), 'telegram:10', 'never restore a stale folder target into another account');
     assert.deepEqual(writes, [], 'folder actions must not send read receipts or mutate chat state');
     assert.deepEqual(errors, []);
     console.log('Scoped folder context actions, trusted activation, focus recovery and compact Arabic layout passed.');

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 
@@ -279,6 +280,9 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 	return m.syncDialogPages(ctx, dialogquery.NewQueryBuilder(m.client.API()).GetDialogs())
 }
 
+// dialogPace is the gap between chat-list pages, the same idea as scanPace.
+const dialogPace = 150 * time.Millisecond
+
 func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) error {
 	pages := 0
 	publish := func() { m.hub.Publish(Event{Type: "dialogs", Data: nil}) }
@@ -293,8 +297,32 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		res, err := query.Query(ctx, req)
-		if err != nil {
+		// Pages go out one at a time, after the shared flood gate and with a gap
+		// between them. A throttle is a pause on that gate and the same page is
+		// asked for again, so a big account costs a wait, not a partial list.
+		var res tg.MessagesDialogsClass
+		for {
+			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+				return nil, ctx.Err()
+			}
+			if pages > 0 {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(dialogPace):
+				}
+			}
+			var err error
+			res, err = query.Query(ctx, req)
+			if err == nil {
+				break
+			}
+			if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
+				m.gate.Note(wait, "dialogs flood wait")
+				until, _ := m.gate.Until()
+				_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
+				continue
+			}
 			log.Printf("uno: getDialogs page %d failed: %v", pages+1, err)
 			return nil, err
 		}

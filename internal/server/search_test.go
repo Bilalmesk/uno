@@ -41,6 +41,27 @@ func TestCachedSearchAndHistoryWindowHandlers(t *testing.T) {
 		len(page.Messages) != 2 || page.Messages[0].MsgID != 10 || page.Messages[1].MsgID != 11 {
 		t.Fatalf("history: status %d, body %q, error %v", history.Code, history.Body, err)
 	}
+	// The manager is nil: both warm and empty local snapshots must skip Telegram.
+	for _, tc := range []struct {
+		peer string
+		want int
+	}{{"user:1", 2}, {"user:3", 0}} {
+		preview := httptest.NewRecorder()
+		s.handleMessages(preview, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+tc.peer+"&cached=1", nil))
+		var data struct {
+			Messages      []store.Message
+			RefreshFailed bool `json:"refresh_failed"`
+		}
+		if err := json.Unmarshal(preview.Body.Bytes(), &data); err != nil || preview.Code != http.StatusOK ||
+			len(data.Messages) != tc.want || data.RefreshFailed {
+			t.Fatalf("preview %s: status %d, body %q, error %v", tc.peer, preview.Code, preview.Body, err)
+		}
+		for _, message := range data.Messages {
+			if message.PeerKey != tc.peer {
+				t.Fatalf("preview %s contains another chat: %q", tc.peer, message.PeerKey)
+			}
+		}
+	}
 	for _, want := range []struct {
 		value string
 		code  int

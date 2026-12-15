@@ -9,6 +9,7 @@ const state = {
   peers: {},
   active: null,
   chatLoad: 0,
+  pendingHistory: null,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -95,6 +96,7 @@ const AR = {
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
@@ -1536,6 +1538,7 @@ function resetConversation() {
   $('#palette-results').replaceChildren();
   setSearchContext(0);
   state.chatLoad++;
+  state.pendingHistory = null;
   state.active = null;
   state.messages = [];
   state.loadingOlder = false;
@@ -1550,20 +1553,59 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+// Apply a history snapshot with the events that arrived while it was in flight.
+function applyHistory(key, data, changes) {
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key).map((m) => [m.msg_id, m]));
+  for (const change of changes) {
+    if (change.message) {
+      byID.set(change.message.msg_id, change.message);
+    } else {
+      for (const id of change.ids) {
+        if (!change.kept) byID.delete(id);
+        else if (byID.has(id)) byID.set(id, { ...byID.get(id), deleted: true });
+      }
+    }
+  }
+  // A send initiated while the refresh was pending may not be in its snapshot.
+  const messages = [...byID.values()].sort((a, b) => a.msg_id - b.msg_id);
+  messages.push(...state.messages.filter((m) => m.msg_id < 0 && !byID.has(m.msg_id)));
+  const inbox = data.read_inbox || 0;
+  const outbox = state.readOutbox;
+  updateReadOutbox(key, data.read_outbox);
+  const peers = data.peers || {};
+  const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
+    state.readInbox !== inbox || state.readOutbox !== outbox ||
+    Object.keys(peers).some((id) => JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
+  const wasEmpty = state.messages.length === 0;
+  state.messages = messages;
+  state.readInbox = inbox;
+  Object.assign(state.peers, peers);
+  // An identical refresh should not replace bubbles, cancel selections, or
+  // reload an image the reader is already looking at.
+  if (changed || wasEmpty) renderMessages();
+}
+
 async function openPeer(key, around = 0) {
   discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
+  const current = () => load === state.chatLoad;
+  const changes = [];
+  state.pendingHistory = around ? null : changes;
   state.active = key;
   state.loadingOlder = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
   state.messages = [];
+  state.memFrom = state.memTo = 0;
+  state.msgCtx = null;
+  state.pinBottom = true;
   state.replyTo = null;
   state.editing = null;
   const eb = $('#edit-bar'); if (eb) eb.hidden = true;
-  state.hasMore = true;
+  // Don't let back-scrolling compete with the first page while it is in flight.
+  state.hasMore = false;
   restoreDraft();
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
@@ -1573,23 +1615,30 @@ async function openPeer(key, around = 0) {
   $('#app').classList.add('reading');
   renderDialogs();
   const box = $('#messages');
-  box.innerHTML = `<div class="hit-empty">${esc(t('Loading…'))}</div>`;
+  box.replaceChildren();
+  const loading = setTimeout(() => {
+    if (current() && !box.childElementCount) {
+      box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Loading…'))}</div>`;
+    }
+  }, 150);
+
+  let allowPreview = true;
+  let previewLength = 0;
+  const params = new URLSearchParams({ peer: key, limit: '50' });
+  if (around) params.set('around', String(around));
+  const preview = around ? Promise.resolve() :
+    api('/api/messages?' + params + '&cached=1').then((data) => {
+      if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
+      previewLength = data.messages.length;
+      applyHistory(key, data, changes);
+    }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
-    const params = new URLSearchParams({ peer: key, limit: '50' });
-    if (around) params.set('around', String(around));
     const data = await api('/api/messages?' + params);
-    if (load !== state.chatLoad) return false;
-    // The chat reads oldest at the top. The core returns newest first, so the
-    // list is put in message-id order here, once. Everything downstream
-    // depends on it: the paging cursor, the read marker and the order on
-    // screen.
-    state.messages = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
-    updateReadOutbox(key, data.read_outbox);
-    state.readInbox = data.read_inbox || 0;
-    Object.assign(state.peers, data.peers || {});
-    state.hasMore = !around && state.messages.length >= 50;
-    renderMessages();
+    if (!current()) return false;
+    allowPreview = false;
+    applyHistory(key, data, changes);
+    state.hasMore = !around && data.messages?.length >= 50;
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
       if (hit) {
@@ -1599,14 +1648,28 @@ async function openPeer(key, around = 0) {
       }
       return !!hit;
     }
-    const maxID = state.messages.length ? state.messages[state.messages.length - 1].msg_id : 0;
+    if (data.refresh_failed) {
+      toast(t('Showing cached messages. Use Reload history to try again.'), true);
+      return true;
+    }
+    const maxID = state.messages.reduce((top, m) => Math.max(top, m.msg_id), 0);
     if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
-    if (row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
+    if (maxID && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
     return true;
   } catch (err) {
-    if (load === state.chatLoad) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    await preview;
+    if (!current()) return false;
+    if (state.messages.length) {
+      state.hasMore = previewLength >= 50;
+      toast(t('Showing cached messages. Use Reload history to try again.'), true);
+    } else {
+      box.innerHTML = `<div class="hit-empty" role="status">${esc(err.message)}</div>`;
+    }
     return false;
+  } finally {
+    clearTimeout(loading);
+    if (current()) state.pendingHistory = null;
   }
 }
 
@@ -2156,7 +2219,12 @@ function handleEvent(name, payload) {
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
-      if (payload.state !== 'ready') { discardAttachment(); state.dialogs = []; state.messages = []; }
+      if (payload.state !== 'ready') {
+        if (wasReady) resetConversation();
+        else discardAttachment();
+        state.dialogs = [];
+        state.messages = [];
+      }
       break;
     }
     case 'dialogs':
@@ -2165,7 +2233,10 @@ function handleEvent(name, payload) {
     case 'message': {
       const msg = payload && payload.message;
       if (!msg) break;
-      if (payload.peer_key === state.active) appendMessage(msg);
+      if (payload.peer_key === state.active) {
+        if (msg.peer_key === state.active) state.pendingHistory?.push({ message: msg });
+        appendMessage(msg);
+      }
       const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
       if (row) {
         row.last = msg;
@@ -2179,6 +2250,7 @@ function handleEvent(name, payload) {
     case 'message_gone': {
       // Telegram's own copy replaced the one we put on screen locally.
       if (payload && payload.peer_key === state.active) {
+        state.pendingHistory?.push({ ids: [payload.msg_id] });
         state.messages = state.messages.filter((m) => m.msg_id !== payload.msg_id);
         renderMessages();
       }
@@ -2211,6 +2283,7 @@ function handleEvent(name, payload) {
       // A delete without a peer only applies to the common ID sequence.
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
+      state.pendingHistory?.push({ ids, kept: payload.kept });
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.
@@ -2226,7 +2299,7 @@ function handleEvent(name, payload) {
     case 'read': {
       if (!payload?.peer_key) break;
       updateReadOutbox(payload.peer_key, payload.max_id);
-      if (payload.peer_key === state.active) renderMessages();
+      if (payload.peer_key === state.active && state.messages.length) renderMessages();
       break;
     }
     case 'typing': {

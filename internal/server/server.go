@@ -507,7 +507,8 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	if rawAround == "" && s.mgr.Status().State == tg.StateReady {
+	refreshFailed := false
+	if rawAround == "" && r.URL.Query().Get("cached") != "1" && s.mgr.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := s.mgr.History(ctx, peer, before, limit); ferr == nil {
@@ -515,6 +516,8 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		} else if len(msgs) == 0 {
 			fail(w, http.StatusBadGateway, ferr)
 			return
+		} else {
+			refreshFailed = true
 		}
 	}
 
@@ -544,7 +547,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"messages": msgs, "peers": peers,
-		"read_outbox": readOutbox, "read_inbox": readInbox,
+		"read_outbox": readOutbox, "read_inbox": readInbox, "refresh_failed": refreshFailed,
 	})
 }
 

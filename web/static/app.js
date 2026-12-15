@@ -1083,8 +1083,7 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 }
 
 // Moving or showing the strip must not hide the currently applied filter.
-function revealSelectedFolder(bar) {
-  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
   const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
   revealStripItem(bar, chip, { axis });
 }
@@ -1101,7 +1100,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealSelectedFolder(folders);
+  revealFolderChip(folders);
 }
 
 function renderFolderChips() {
@@ -1184,6 +1183,7 @@ function renderFolderChips() {
 }
 
 let folderMenuTarget = null;
+let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
@@ -1261,7 +1261,10 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
-    } else if (button.dataset.folderAction === 'settings') {
+    } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
+      // Folder sync can replace the invoking button while Settings is open.
+      // Use its identity, not its DOM node, to return to the same folder.
+      folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
       $('#folder-position').focus();
     }
@@ -4225,11 +4228,30 @@ async function runSearch(q) {
   }
 }
 
+function restoreFolderSettingsFocus(target) {
+  if (!target || accountView.changing || !target.account || signedInAccount() !== target.account ||
+      chatMenuScope() !== target.scope || $('#app').hidden) return;
+  const bar = $('#folders');
+  const chips = $$('.chip', bar).filter(chip => chip.getClientRects().length);
+  const chip = chips.find(chip => chip.dataset.folder === target.id) ||
+    chips.find(chip => chip.dataset.folder === state.folder);
+  if (chip) {
+    chip.focus({ preventScroll: true });
+    revealFolderChip(bar, chip);
+  } else {
+    $('#btn-settings').focus({ preventScroll: true });
+  }
+}
+
 function closeOverlays() {
   closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
-  $('#settings').close();
+  const settings = $('#settings');
+  const folderReturn = settings.open ? folderSettingsReturn : null;
+  folderSettingsReturn = null;
+  settings.close();
+  restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
@@ -5642,14 +5664,18 @@ function bindApp() {
   }
   const folders = $('#folders');
   // A narrow open chat can temporarily hide the folder strip. Reveal the
-  // selected folder when the chat list returns, without moving focus.
-  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  // focused chip if there is one; otherwise reveal the selected folder when
+  // the chat list returns. Never scroll keyboard focus back out of view.
+  new ResizeObserver(() => {
+    const focused = document.activeElement;
+    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+  }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    revealSelectedFolder(folders);
+    revealFolderChip(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {

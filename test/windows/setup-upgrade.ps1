@@ -1,6 +1,11 @@
 param([Parameter(Mandatory)][string]$Candidate)
 
 $ErrorActionPreference = 'Stop'
+# This integration fixture must not upgrade or clean up an existing runner
+# session. In particular, don't mistake one for a process launched by Setup.
+if (Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue) {
+    throw 'An Uno process was already running before the upgrade fixture started'
+}
 $logs = (New-Item -ItemType Directory -Force 'upgrade-logs').FullName
 $old = Join-Path $env:RUNNER_TEMP 'Uno-Setup-0.1.49.exe'
 $uri = 'https://github.com/Bilalmesk/uno/releases/download/v0.1.49/Uno-Setup-0.1.49.exe'
@@ -42,7 +47,41 @@ $profileFiles = @(
 foreach ($file in $profileFiles) { Set-Content -LiteralPath $file -Value 'synthetic' -NoNewline }
 $before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
 
-Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
+# An upgrade has to cope with a running app that cannot be asked to leave.
+# 0.1.49 predates the quit request, so this is the fallback path: the installer
+# terminates it. What has to hold is that the setup still finishes and nothing
+# of ours is left running afterwards.
+$oldShell = Join-Path $program 'uno-shell.exe'
+$running = Start-Process -FilePath $oldShell -PassThru
+try {
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 1
+        $running.Refresh()
+        if ($running.MainWindowHandle -ne [IntPtr]::Zero) { break }
+    }
+    if ($running.MainWindowHandle -eq [IntPtr]::Zero) { throw 'The previous version never showed a window' }
+    Write-Host 'the previous version is running while the upgrade starts'
+
+    Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
+    # Assert before test cleanup can hide a failed shutdown or an unexpected launch.
+    $running.Refresh()
+    if (-not $running.HasExited) {
+        throw "Quiet setup left the previous Uno shell running (PID $($running.Id))"
+    }
+    $unexpected = @(Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue)
+    if ($unexpected.Count -ne 0) {
+        $details = ($unexpected | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
+        throw "Quiet setup left or launched an Uno process: $details"
+    }
+} finally {
+    # Only clean up the exact old shell this fixture launched.
+    try {
+        $running.Refresh()
+        if (-not $running.HasExited) { $running.Kill() }
+    } catch {
+        Write-Warning "Could not clean up the upgrade fixture's old shell (PID $($running.Id)): $_"
+    }
+}
 foreach ($name in $files.Keys) {
     if ((Get-Content -LiteralPath (Join-Path $state $name) -Raw) -ne $files[$name]) {
         throw "Upgrade changed or removed $name"
@@ -64,9 +103,6 @@ foreach ($exe in @('uno.exe','uno-shell.exe')) {
 }
 if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
     throw 'Previous and upgraded core unexpectedly have the same hash'
-}
-if (Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue) {
-    throw 'Quiet setup opened Uno'
 }
 $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
     ForEach-Object { Get-ItemProperty $_.PSPath } |

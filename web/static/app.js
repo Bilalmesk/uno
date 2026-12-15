@@ -3975,8 +3975,13 @@ function reviewPastedImage(event) {
 // conversation to open the same review as the file picker.
 function bindAttachmentDrop() {
   const pane = $('#chat-pane');
+  let dragTarget = null;
   const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
-  const reset = () => pane.removeAttribute('data-file-drop');
+  const clearCue = () => pane.removeAttribute('data-file-drop');
+  const endDrag = () => {
+    dragTarget = null;
+    clearCue();
+  };
   const targetFor = event => {
     if (!(event.target instanceof Element) || !pane.contains(event.target) ||
         !event.target.closest('#messages, .composer') || pendingAttachment ||
@@ -3986,28 +3991,44 @@ function bindAttachmentDrop() {
   window.addEventListener('dragover', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    const target = targetFor(event);
-    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
-    if (target) {
+    const candidate = targetFor(event);
+    // Pin the chat that shows the first drop cue. A new chat can redraw
+    // beneath a pointer that is still holding the original file.
+    if (candidate && !dragTarget) dragTarget = candidate;
+    const accepted = candidate && isAttachmentTarget(dragTarget);
+    event.dataTransfer.dropEffect = accepted ? 'copy' : 'none';
+    if (accepted) {
       if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
-    } else reset();
+    } else clearCue();
   });
   window.addEventListener('drop', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    reset();
-    const target = targetFor(event);
-    if (!target) return;
+    const candidate = targetFor(event);
+    const intended = dragTarget;
+    endDrag();
+    if (!candidate || !intended) return;
+    if (!isAttachmentTarget(intended)) {
+      toast(t('The conversation changed. Select the file again.'), true);
+      return;
+    }
     const files = event.dataTransfer.files;
     if (files.length !== 1) {
       if (files.length) toast(t('Drop one file at a time.'), true);
       return;
     }
-    reviewAttachment(files[0], target);
+    reviewAttachment(files[0], intended);
   });
-  window.addEventListener('dragend', reset);
-  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
-  window.addEventListener('blur', reset);
+  window.addEventListener('dragend', endDrag);
+  window.addEventListener('dragleave', event => {
+    if (event.relatedTarget) return;
+    clearCue();
+    // A removed row can generate dragleave with no related target while
+    // the pointer is still inside. Only leaving the viewport ends this drag.
+    if (event.clientX <= 0 || event.clientY <= 0 ||
+        event.clientX >= innerWidth || event.clientY >= innerHeight) endDrag();
+  });
+  window.addEventListener('blur', clearCue);
 }
 
 function bindAttachmentPreview() {

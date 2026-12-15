@@ -24,9 +24,20 @@
     <Binary Id="UnoSessionCleanupBinary" SourceFile="dist\uno-session-cleanup.exe" />
     <CustomAction Id="RemoveUnoAccountSessions" BinaryRef="UnoSessionCleanupBinary"
                   ExeCommand="" Execute="commit" Impersonate="yes" Return="check" />
+    <!-- The app is asked to leave before its files are replaced. The shell
+         opens no window for this and asks the user nothing; the CloseApplication
+         rules below stay as the fallback for a build that does not answer. -->
+    <CustomAction Id="AskUnoToQuit" FileRef="UnoShellExeFile" ExeCommand="--quit"
+                  Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <!-- On a major upgrade the new package sees Installed as false, so the
+           condition cannot be Installed: it runs for an install or an upgrade
+           and is skipped for a plain uninstall, where the close rules below
+           are enough. A fresh install finds no exe to run, which is ignored. -->
+      <Custom Action="AskUnoToQuit" Before="InstallValidate"
+              Condition='NOT (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)' />
     </InstallExecuteSequence>
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

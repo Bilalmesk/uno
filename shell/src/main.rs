@@ -50,6 +50,9 @@ enum UserEvent {
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
+    /// Another process asked this one to quit: the installer, before it
+    /// replaces the files.
+    Quit,
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -161,7 +164,16 @@ mod single_instance {
     extern "system" {
         fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
         fn GetLastError() -> u32;
+        fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn SetEvent(handle: isize) -> i32;
+        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
     }
+
+    const EVENT_MODIFY_STATE: u32 = 0x0002;
+    const INFINITE: u32 = 0xffff_ffff;
+    const QUIT_EVENT: &str = "Local\\uno-quit-request";
 
     #[link(name = "user32")]
     extern "system" {
@@ -195,6 +207,34 @@ mod single_instance {
     /// Brings an existing Uno window to the front. It looks for a while: a
     /// window that never appears means the other Uno is wedged, and the caller
     /// starts a fresh one instead of leaving the user with nothing.
+    /// The event the installer signals before it replaces the files. The
+    /// running Uno waits on it and leaves through the close path, so an
+    /// upgrade never kills a process that is part way through a write.
+    pub fn quit_event() -> isize {
+        unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(QUIT_EVENT).as_ptr()) }
+    }
+
+    /// Asks a running Uno to quit. False means none was running, which is not
+    /// a failure: there is nothing to close before an install.
+    pub fn request_quit() -> bool {
+        unsafe {
+            let handle = OpenEventW(EVENT_MODIFY_STATE, 0, wide(QUIT_EVENT).as_ptr());
+            if handle == 0 {
+                return false;
+            }
+            let asked = SetEvent(handle) != 0;
+            CloseHandle(handle);
+            asked
+        }
+    }
+
+    /// Blocks until a quit is requested.
+    pub fn wait_for_quit(handle: isize) {
+        unsafe {
+            WaitForSingleObject(handle, INFINITE);
+        }
+    }
+
     pub fn focus_existing() -> bool {
         for _ in 0..20 {
             unsafe {
@@ -489,6 +529,17 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
 
 fn main() {
     #[cfg(windows)]
+    // The installer runs `uno-shell.exe --quit` before it replaces the files.
+    // This path opens no window and asks nothing: it signals the running Uno
+    // and returns, so the upgrade closes the app the way the close button
+    // does instead of terminating it.
+    if std::env::args().any(|arg| arg == "--quit") {
+        let asked = single_instance::request_quit();
+        log_line(&format!("close: quit asked from outside: {asked}"));
+        return;
+    }
+
+    #[cfg(windows)]
     // One Uno at a time, by name rather than by window title.
     if !single_instance::claim() {
         if single_instance::focus_existing() {
@@ -547,6 +598,21 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // An upgrade asks a running Uno to leave before it touches the files. The
+    // request arrives as an event so the exit happens on the event loop, in the
+    // same place and in the same order as the close button.
+    #[cfg(windows)]
+    {
+        let quit_proxy = proxy.clone();
+        let quit_handle = single_instance::quit_event();
+        if quit_handle != 0 {
+            std::thread::spawn(move || {
+                single_instance::wait_for_quit(quit_handle);
+                let _ = quit_proxy.send_event(UserEvent::Quit);
+            });
+        }
+    }
 
     // A token the page must echo on every message. It travels in the query
     // string, which no content policy can strip. A message without it is
@@ -987,6 +1053,13 @@ fn main() {
                     }
                 }
             },
+            Event::UserEvent(UserEvent::Quit) => {
+                log_line("close: quitting, asked from outside");
+                stop_core(&mut child);
+                tray = None;
+                *control_flow = ControlFlow::Exit;
+                std::process::exit(0);
+            }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
                     .as_mut()

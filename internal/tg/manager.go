@@ -168,8 +168,9 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
-	updater           *updates.Manager
-	updaterOnce       sync.Once
+	updaterMu         sync.Mutex
+	updater           updateApplier
+	newUpdater        func() updateApplier
 	reloadForGap      func(context.Context) error
 	client            *telegram.Client
 	inlineButtonKey   [32]byte
@@ -336,28 +337,6 @@ func (m *Manager) Start() {
 	m.folderUpdateHandlers()
 
 	m.profileVerified.Store(false)
-	// The update state manager: one pts per message box, the difference loop
-	// when a gap appears, and differenceTooLong handled as its own state. The
-	// numbers live in the store, so a restart resumes instead of starting over.
-	m.updater = updates.New(updates.Config{
-		Handler: m.dispatcher,
-		Storage: kvUpdatesState{st: m.st},
-		Logger:  gotdLogger{},
-		OnTooLong: func() {
-			m.catchUpFellBack("too many updates were missed to replay them")
-		},
-		OnLoadUserStateFailed: func() {
-			// A first run has no state and nothing to miss, so it must stay
-			// quiet. A store that already holds chats and has lost its update
-			// state is a returning user who may have missed something.
-			if dialogs, err := m.st.Dialogs(); err == nil && len(dialogs) > 0 {
-				m.catchUpFellBack("the stored update state was gone")
-			}
-		},
-		OnChannelGap: func(gap updates.ChannelGap) {
-			m.catchUpFellBack("a channel was too far behind to replay")
-		},
-	})
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
 		Resolver:       m.resolver,
 		SessionStorage: secret.NewSessionStorage(m.sessionPath, m.legacySessionPath),
@@ -428,31 +407,15 @@ func (m *Manager) afterConnect(ctx context.Context) {
 	}
 	m.setState(StateReady, "")
 
-	// Start the update state manager once per connection. It is what replays
-	// what was missed while Uno was away: the difference loop, one pts per
-	// message box, and a reload with a quiet notice when the gap is too large.
-	m.updaterOnce.Do(func() {
-		if m.updater == nil || m.self == nil {
-			return
+	// The update loop belongs to this connection and runs on this connection's
+	// context: it ends when the connection ends, and the next connection starts
+	// a new one. A single loop started once would exit on the first drop and
+	// never come back, which would silently stop live updates.
+	if m.self != nil {
+		if api := m.client.API(); api != nil {
+			m.startUpdater(ctx, api, m.self.ID)
 		}
-		api := m.client.API()
-		if api == nil {
-			return
-		}
-		userID := m.self.ID
-		m.background.Add(1)
-		go func() {
-			defer m.background.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					log.Printf("uno: panic in update catch-up: %v", r)
-				}
-			}()
-			if err := m.updater.Run(ctx, api, userID, updates.AuthOptions{}); err != nil && ctx.Err() == nil {
-				log.Printf("uno: update catch-up stopped: %v", err)
-			}
-		}()
-	})
+	}
 
 	m.applyGhostOnline(ctx)
 	m.background.Add(1)
@@ -475,18 +438,92 @@ func (m *Manager) afterConnect(ctx context.Context) {
 	}()
 }
 
+// updateApplier is the part of gotd's updates.Manager Uno uses: it takes the
+// raw updates and, while running, replays what was missed.
+type updateApplier interface {
+	Handle(ctx context.Context, u tg.UpdatesClass) error
+	Run(ctx context.Context, api *tg.Client, userID int64, opt updates.AuthOptions) error
+}
+
 // handleRawUpdates is the one door every update comes through. It keeps the
 // account check that a half-verified connection needs, and then hands the
 // update to the state manager, which is what knows whether it is the next one
-// in sequence, a duplicate, or the far side of a gap.
+// in sequence, a duplicate, or the far side of a gap. With no manager running,
+// which is the moment between a drop and the next connection, updates still go
+// to the dispatcher: a live message must never be dropped because the catch-up
+// loop is between connections.
 func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return nil // An as-yet unverified connection must not write this cache.
 	}
-	if m.updater == nil {
+	m.updaterMu.Lock()
+	up := m.updater
+	m.updaterMu.Unlock()
+	if up == nil {
 		return m.dispatcher.Handle(ctx, update)
 	}
-	return m.updater.Handle(ctx, update)
+	return up.Handle(ctx, update)
+}
+
+// newUpdateManager builds the state manager: one pts per message box, the
+// difference loop when a gap appears, and differenceTooLong handled as its own
+// state. The numbers live in the store, so a restart resumes instead of
+// starting over.
+func (m *Manager) newUpdateManager() updateApplier {
+	return updates.New(updates.Config{
+		Handler: m.dispatcher,
+		Storage: kvUpdatesState{st: m.st},
+		Logger:  gotdLogger{},
+		OnTooLong: func() {
+			m.catchUpFellBack("too many updates were missed to replay them")
+		},
+		OnLoadUserStateFailed: func() {
+			// A first run has no state and nothing to miss, so it must stay
+			// quiet. A store that already holds chats and has lost its update
+			// state is a returning user who may have missed something.
+			if dialogs, err := m.st.Dialogs(); err == nil && len(dialogs) > 0 {
+				m.catchUpFellBack("the stored update state was gone")
+			}
+		},
+		OnChannelGap: func(gap updates.ChannelGap) {
+			m.catchUpFellBack("a channel was too far behind to replay")
+		},
+	})
+}
+
+// startUpdater runs the update loop for one connection. Each connection gets
+// its own manager and its own goroutine, so a drop ends one loop and the next
+// connection starts another; the fallback in handleRawUpdates covers the
+// moment in between.
+func (m *Manager) startUpdater(ctx context.Context, api *tg.Client, userID int64) {
+	factory := m.newUpdater
+	if factory == nil {
+		factory = m.newUpdateManager
+	}
+	up := factory()
+	m.updaterMu.Lock()
+	m.updater = up
+	m.updaterMu.Unlock()
+	m.background.Add(1)
+	go func() {
+		defer m.background.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("uno: panic in update catch-up: %v", r)
+			}
+		}()
+		defer func() {
+			// This connection's loop is over; stop routing through it.
+			m.updaterMu.Lock()
+			if m.updater == up {
+				m.updater = nil
+			}
+			m.updaterMu.Unlock()
+		}()
+		if err := up.Run(ctx, api, userID, updates.AuthOptions{}); err != nil && ctx.Err() == nil {
+			log.Printf("uno: update catch-up stopped: %v", err)
+		}
+	}()
 }
 
 // catchUpFellBack is what the user is told when the replay is impossible and
@@ -1070,4 +1107,12 @@ func (m *Manager) catchUp(ctx context.Context) {
 		log.Printf("uno: catch-up refreshed %d chats", refreshed)
 		m.hub.Publish(Event{Type: "dialogs", Data: nil})
 	}
+}
+
+// currentUpdater is the loop updates are routed through, or nil between
+// connections.
+func (m *Manager) currentUpdater() updateApplier {
+	m.updaterMu.Lock()
+	defer m.updaterMu.Unlock()
+	return m.updater
 }

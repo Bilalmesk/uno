@@ -1139,7 +1139,12 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 		return "", "", err
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
-	if _, err := client.Download(loc).ToPath(ctx, path); err != nil {
+	started, generation := time.Now(), m.SupportGeneration()
+	_, err = client.Download(loc).ToPath(ctx, path)
+	if thumb {
+		m.RecordSupport(generation, diag.SupportThumbnail, info.Size, time.Since(started), err)
+	}
+	if err != nil {
 		// A thumbnail that fails is what a chat full of blank cards looks like
 		// from the outside, so the facts that tell "the reference expired" from
 		// "the connection went away" are kept until a thumbnail works again.

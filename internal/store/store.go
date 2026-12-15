@@ -156,6 +156,42 @@ CREATE TABLE IF NOT EXISTS downloads (
   UNIQUE(media_id, variant)
 );
 CREATE INDEX IF NOT EXISTS downloads_queue ON downloads(state, priority DESC, id);
+CREATE TABLE IF NOT EXISTS vault_scans (
+  peer_key     TEXT PRIMARY KEY,
+  watermark_id INTEGER NOT NULL DEFAULT 0,
+  scanned_at   INTEGER NOT NULL DEFAULT 0,
+  scanned_rows INTEGER NOT NULL DEFAULT 0,
+  complete     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS vault_items (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  peer_key    TEXT NOT NULL,
+  msg_id      INTEGER NOT NULL,
+  series_key  TEXT NOT NULL DEFAULT '',
+  title       TEXT NOT NULL DEFAULT '',
+  year        INTEGER NOT NULL DEFAULT 0,
+  season      INTEGER NOT NULL DEFAULT 0,
+  episode     INTEGER NOT NULL DEFAULT 0,
+  episode_end INTEGER NOT NULL DEFAULT 0,
+  quality     TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT '',
+  hdr         INTEGER NOT NULL DEFAULT 0,
+  size        INTEGER NOT NULL DEFAULT 0,
+  label       TEXT NOT NULL DEFAULT '',
+  confidence  REAL NOT NULL DEFAULT 0,
+  parsed_at   INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(peer_key, msg_id, quality)
+);
+CREATE INDEX IF NOT EXISTS vault_items_series ON vault_items(series_key, season, episode);
+CREATE TABLE IF NOT EXISTS vault_matches (
+  series_key TEXT PRIMARY KEY,
+  tmdb_id    INTEGER NOT NULL DEFAULT 0,
+  imdb_id    TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL DEFAULT '',
+  year       INTEGER NOT NULL DEFAULT 0,
+  confirmed  INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
 `
 
 // Open creates or opens the database at path.

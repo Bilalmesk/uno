@@ -1,0 +1,228 @@
+package store
+
+import (
+	"fmt"
+	"sort"
+	"time"
+)
+
+// VaultItem is one thing a channel posted: an episode or a film, at one
+// quality. It is what the parser read, kept as a row so a 20k-message channel
+// is parsed once rather than every time it is opened.
+type VaultItem struct {
+	ID         int64   `json:"id"`
+	PeerKey    string  `json:"peer_key"`
+	MsgID      int     `json:"msg_id"`
+	SeriesKey  string  `json:"series_key"`
+	Title      string  `json:"title"`
+	Year       int     `json:"year"`
+	Season     int     `json:"season"`
+	Episode    int     `json:"episode"`
+	EpisodeEnd int     `json:"episode_end"`
+	Quality    string  `json:"quality"`
+	Source     string  `json:"source"`
+	HDR        bool    `json:"hdr"`
+	Size       int64   `json:"size"`
+	Label      string  `json:"label"`
+	Confidence float64 `json:"confidence"`
+	ParsedAt   int64   `json:"parsed_at"`
+}
+
+// ScanState is how far a channel has been read.
+type ScanState struct {
+	PeerKey     string `json:"peer_key"`
+	WatermarkID int    `json:"watermark_id"`
+	ScannedAt   int64  `json:"scanned_at"`
+	ScannedRows int    `json:"scanned_rows"`
+	Complete    bool   `json:"complete"`
+}
+
+// VaultMatch is a decision about what a series actually is: a TMDb or IMDb id,
+// written once when the person confirms it.
+//
+// It is a record, not a cache. The parser stays a guess; the confirmation is
+// never recomputed, which is what makes a wrong parse fixable and a right one
+// permanent.
+type VaultMatch struct {
+	SeriesKey string `json:"series_key"`
+	TMDbID    int64  `json:"tmdb_id"`
+	IMDbID    string `json:"imdb_id"`
+	Title     string `json:"title"`
+	Year      int    `json:"year"`
+	Confirmed bool   `json:"confirmed"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// ScanStateOf returns how far a channel has been read, or a zero state.
+func (s *Store) ScanStateOf(peerKey string) (ScanState, error) {
+	var st ScanState
+	st.PeerKey = peerKey
+	err := s.db.QueryRow(`SELECT watermark_id, scanned_at, scanned_rows, complete FROM vault_scans WHERE peer_key = ?`, peerKey).
+		Scan(&st.WatermarkID, &st.ScannedAt, &st.ScannedRows, &st.Complete)
+	if err != nil {
+		return st, nil // never scanned is not an error
+	}
+	return st, nil
+}
+
+// SetScanWatermark records that everything up to and including msgID has been
+// parsed. It is written after the rows, so a crash between the two leaves the
+// watermark behind rather than ahead, and the next scan repeats a few messages
+// instead of skipping them.
+func (s *Store) SetScanWatermark(peerKey string, watermarkID, rows int, complete bool) error {
+	_, err := s.db.Exec(`
+INSERT INTO vault_scans (peer_key, watermark_id, scanned_at, scanned_rows, complete)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(peer_key) DO UPDATE SET
+  watermark_id = MAX(vault_scans.watermark_id, excluded.watermark_id),
+  scanned_at   = excluded.scanned_at,
+  scanned_rows = vault_scans.scanned_rows + excluded.scanned_rows,
+  complete     = excluded.complete`,
+		peerKey, watermarkID, time.Now().Unix(), rows, complete)
+	if err != nil {
+		return fmt.Errorf("set scan watermark: %w", err)
+	}
+	return nil
+}
+
+// PutVaultItem records one parsed post. Scanning the same message again updates
+// the row instead of adding a second one, so a re-scan cannot double a channel.
+func (s *Store) PutVaultItem(it VaultItem) error {
+	if it.ParsedAt == 0 {
+		it.ParsedAt = time.Now().Unix()
+	}
+	_, err := s.db.Exec(`
+INSERT INTO vault_items (peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, confidence, parsed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET
+  series_key = excluded.series_key, title = excluded.title, year = excluded.year,
+  season = excluded.season, episode = excluded.episode, episode_end = excluded.episode_end,
+  source = excluded.source, hdr = excluded.hdr, size = excluded.size,
+  label = excluded.label, confidence = excluded.confidence, parsed_at = excluded.parsed_at`,
+		it.PeerKey, it.MsgID, it.SeriesKey, it.Title, it.Year, it.Season, it.Episode, it.EpisodeEnd,
+		it.Quality, it.Source, it.HDR, it.Size, it.Label, it.Confidence, it.ParsedAt)
+	if err != nil {
+		return fmt.Errorf("put vault item: %w", err)
+	}
+	return nil
+}
+
+// VaultItems returns everything parsed for a channel, in watch order.
+func (s *Store) VaultItems(peerKey string) ([]VaultItem, error) {
+	rows, err := s.db.Query(`
+SELECT id, peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, confidence, parsed_at
+FROM vault_items WHERE peer_key = ? ORDER BY series_key, season, episode, quality`, peerKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VaultItem
+	for rows.Next() {
+		var it VaultItem
+		if err := rows.Scan(&it.ID, &it.PeerKey, &it.MsgID, &it.SeriesKey, &it.Title, &it.Year, &it.Season, &it.Episode, &it.EpisodeEnd, &it.Quality, &it.Source, &it.HDR, &it.Size, &it.Label, &it.Confidence, &it.ParsedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetMatch records what a series really is. A confirmed match is never
+// overwritten by an unconfirmed one: the person's decision outranks a later
+// guess, which is the whole point of writing it down.
+func (s *Store) SetMatch(m VaultMatch) error {
+	m.UpdatedAt = time.Now().Unix()
+	_, err := s.db.Exec(`
+INSERT INTO vault_matches (series_key, tmdb_id, imdb_id, title, year, confirmed, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(series_key) DO UPDATE SET
+  tmdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.tmdb_id ELSE excluded.tmdb_id END,
+  imdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.imdb_id ELSE excluded.imdb_id END,
+  title      = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.title ELSE excluded.title END,
+  year       = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.year ELSE excluded.year END,
+  confirmed  = MAX(vault_matches.confirmed, excluded.confirmed),
+  updated_at = excluded.updated_at`,
+		m.SeriesKey, m.TMDbID, m.IMDbID, m.Title, m.Year, m.Confirmed, m.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("set match: %w", err)
+	}
+	return nil
+}
+
+// MatchOf returns what is recorded about a series.
+func (s *Store) MatchOf(seriesKey string) (VaultMatch, bool, error) {
+	var m VaultMatch
+	err := s.db.QueryRow(`SELECT series_key, tmdb_id, imdb_id, title, year, confirmed, updated_at FROM vault_matches WHERE series_key = ?`, seriesKey).
+		Scan(&m.SeriesKey, &m.TMDbID, &m.IMDbID, &m.Title, &m.Year, &m.Confirmed, &m.UpdatedAt)
+	if err != nil {
+		return VaultMatch{}, false, nil
+	}
+	return m, true, nil
+}
+
+// SeasonGap is an episode number the channel does not have.
+type SeasonGap struct {
+	Season  int   `json:"season"`
+	Missing []int `json:"missing"`
+}
+
+// MissingEpisodes lists the holes in a series: between the first and the last
+// episode the channel does have, which numbers are absent. It says nothing
+// past the last one, because a series still airing is not missing its future.
+func (s *Store) MissingEpisodes(peerKey, seriesKey string) ([]SeasonGap, error) {
+	items, err := s.VaultItems(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	present := map[int]map[int]bool{}
+	maxEp := map[int]int{}
+	for _, it := range items {
+		if it.SeriesKey != seriesKey || it.Episode == 0 {
+			continue
+		}
+		if present[it.Season] == nil {
+			present[it.Season] = map[int]bool{}
+		}
+		present[it.Season][it.Episode] = true
+		if it.EpisodeEnd > it.Episode {
+			for e := it.Episode + 1; e <= it.EpisodeEnd; e++ {
+				present[it.Season][e] = true
+			}
+		}
+		if it.Episode > maxEp[it.Season] {
+			maxEp[it.Season] = it.Episode
+		}
+		if it.EpisodeEnd > maxEp[it.Season] {
+			maxEp[it.Season] = it.EpisodeEnd
+		}
+	}
+	seasons := make([]int, 0, len(present))
+	for s := range present {
+		seasons = append(seasons, s)
+	}
+	sort.Ints(seasons)
+
+	var out []SeasonGap
+	for _, s := range seasons {
+		first := 0
+		for e := 1; e <= maxEp[s]; e++ {
+			if present[s][e] {
+				first = e
+				break
+			}
+		}
+		if first == 0 {
+			continue
+		}
+		var missing []int
+		for e := first; e <= maxEp[s]; e++ {
+			if !present[s][e] {
+				missing = append(missing, e)
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, SeasonGap{Season: s, Missing: missing})
+		}
+	}
+	return out, nil
+}

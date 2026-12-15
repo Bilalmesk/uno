@@ -1147,7 +1147,11 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
 	started, generation := time.Now(), m.SupportGeneration()
-	_, err = client.Download(loc).ToPath(ctx, path)
+	if thumb && recoverableVideoPreview(msg, info) {
+		err = m.downloadVideoPreview(ctx, client, msg, info, path)
+	} else {
+		_, err = client.Download(loc).ToPath(ctx, path)
+	}
 	if thumb {
 		m.RecordSupport(generation, diag.SupportThumbnail, peerKey, info.Size, time.Since(started), err)
 	}

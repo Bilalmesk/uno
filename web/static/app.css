@@ -725,3 +725,11 @@ body { padding-top: 34px; }
 /* A switch that sits under a settings row's own text rather than beside it. */
 .inline-switch { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 12.3px; color: var(--muted); cursor: pointer; }
 .inline-switch input { flex: none; }
+
+.tmdb-settings { padding-block: 12px; border-block-end: 1px solid var(--line); }
+.tmdb-settings p, .tmdb-credit, .tmdb-lookup-status, .tmdb-matches p, .vault-match { font-size: .85rem; overflow-wrap: anywhere; }
+.tmdb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .4rem; }
+.tmdb-actions input { min-inline-size: 0; flex: 1 1 11rem; }
+.tmdb-credit img { inline-size: 54px; vertical-align: middle; margin-inline-end: .25rem; }
+.vault-tmdb-form { margin-block: 8px; }
+.tmdb-matches > div { margin-block: .6rem; }

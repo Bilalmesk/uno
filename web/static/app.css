@@ -1150,7 +1150,7 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 /* Media in a bubble. A picture runs to the edge and carries its own time, the way
    Telegram draws it, instead of sitting inset with a strip underneath. */
 .bubble.media { padding: 4px; }
-.bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; }
+.msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
@@ -1176,13 +1176,17 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
 
 /* A video shows a poster and its length on the media, not only in a line of text. */
-.bubble .play.video { display: block; padding: 0; inline-size: 100%; }
+.bubble .play.video { display: block; padding: 0; inline-size: 100%; min-inline-size: 0; }
 /* The poster runs to the bubble edge in both directions: the bubble's own padding
    is removed for a video card, the same way it is for a photo. */
-.bubble.media:has(.play.video) { padding: 0; }
+.bubble.media:has(.play.video) { padding: 0; inline-size: 360px; max-inline-size: 100%; min-inline-size: 0; }
 .bubble.media:has(.play.video) .play-text { padding: 6px 10px 4px; }
-.bubble .play.video .poster { position: relative; display: grid; place-items: center; inline-size: 100%; min-inline-size: 230px; aspect-ratio: 16 / 9; border-radius: 12px; background: linear-gradient(135deg, #2b2c3c, #3d3f56); }
+.bubble.media:has(.play.video) .body { display: block; padding: 0 10px 6px; }
+.bubble .play.video .poster { position: relative; display: grid; place-items: center; inline-size: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: linear-gradient(135deg, #2b2c3c, #3d3f56); }
+.bubble .play.video .poster img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 0; cursor: inherit; }
+.bubble .play.video .play-ico { position: relative; }
 .bubble .play.video .poster-dur { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, .5); padding: 1px 6px; border-radius: 8px; }
+.bubble .play.video .poster-dur:empty { display: none; }
 .bubble .play.video .play-text { padding: 6px 8px 2px; }
 
 /* A size and a length are digits and Latin units; isolate them so Arabic does not

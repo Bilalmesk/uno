@@ -456,19 +456,20 @@ async function showInlineImage(card, retry = false) {
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
-  status.textContent = t('Loading preview…');
-  button.hidden = true;
+  if (status) status.textContent = t('Loading preview…');
+  if (button) button.hidden = true;
   const src = await mediaSrc(image.dataset.media, retry);
   if (!card.isConnected) return;
   if (!src) {
     card.dataset.state = 'failed';
-    status.textContent = t('Preview unavailable');
-    button.hidden = false;
+    if (status) status.textContent = t('Preview unavailable');
+    if (button) button.hidden = false;
     return;
   }
   image.src = src;
   image.hidden = false;
-  $('.inline-preview-fallback', card).hidden = true;
+  const fallback = $('.inline-preview-fallback', card);
+  if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
 }
 
@@ -1374,6 +1375,28 @@ function mediaInfoOf(m) {
   } catch (err) { return {}; }
 }
 
+function mediaDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const rounded = Math.max(1, Math.floor(seconds));
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor(rounded / 60) % 60;
+  const tail = String(rounded % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`;
+}
+
+function videoPoster(m, info, icon, length, size) {
+  // Only request an advertised still image, never the movie itself.
+  const thumbnail = typeof info.thumb_type === 'string' && info.thumb_type !== '';
+  const src = thumbnail
+    ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
+    : '';
+  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
+    ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
+    <span class="play-ico">${icon}</span>
+    <span class="poster-dur">${esc([length, size].filter(Boolean).join(' · '))}</span>
+  </span>`;
+}
+
 function inlineImage(m, kind) {
   const photo = kind === 'photo';
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
@@ -1403,7 +1426,9 @@ function bubbleContent(m) {
     // videos must not start pulling every one of them.
     const info = mediaInfoOf(m);
     // A person wants a size and a length, not a content type.
-    const sub = [info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+    const size = info.size ? bytes(info.size) : '';
+    const length = mediaDuration(info.duration);
+    const sub = [size, length].filter(Boolean).join(' · ');
     const ico = m.media_kind === 'video'
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
@@ -1419,7 +1444,7 @@ function bubbleContent(m) {
       </button>`;
     } else {
       html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="video">
-        <span class="poster"><span class="play-ico">${ico}</span><span class="poster-dur">${esc(info.duration ? info.duration + 's' : '')}</span></span>
+        ${videoPoster(m, info, ico, length, size)}
         <span class="play-text"><span class="play-title">Video</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
       </button>`;
     }
@@ -1431,7 +1456,7 @@ function bubbleContent(m) {
     const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
     const extension = m.media_kind === 'file' && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
     const sub = [extension || (name !== label ? label : ''), info.size > 0 ? bytes(info.size) : '',
-      info.duration > 0 ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+      mediaDuration(info.duration)].filter(Boolean).join(' · ');
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
@@ -3550,7 +3575,7 @@ function bindApp() {
         void showInlineImage(retry.closest('.inline-preview'), true);
         return;
       }
-      const img = e.target.closest('.bubble img[data-media]');
+      const img = e.target.closest('.shot img[data-media], .inline-sticker img[data-media]');
       if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
       const row = img.closest('.msg');
       const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);

@@ -25,15 +25,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // decoded picture. Both are checked, because a page that only sets src
   // would pass a check that never looked at what it asked for.
   await page.waitForFunction(() => {
-    const el = document.querySelector('.bubble img');
+    const el = document.querySelector('.bubble .shot img');
     return el && el.naturalWidth > 0;
   }, { timeout: 5000 }).catch(() => {});
-  const imgs = await page.$$eval('.bubble img', (els) => els.map((e) => ({ src: e.getAttribute('src'), media: e.dataset.media || '', w: e.naturalWidth })));
+  const imgs = await page.$$eval('.bubble .shot img', (els) => els.map((e) => ({ src: e.getAttribute('src'), media: e.dataset.media || '', w: e.naturalWidth })));
   check('a photo renders as an image, not a file card', imgs.length === 1 && imgs[0].w > 0, JSON.stringify(imgs));
   check('the list loads the thumbnail', imgs.length === 1 && /thumb=1/.test(imgs[0].media || ''), imgs[0] && imgs[0].media);
   check('the picture arrives as bytes the page can draw', imgs.length === 1 && /^data:image\//.test(imgs[0].src || ''), imgs[0] && (imgs[0].src || '').slice(0, 30));
 
-  await page.click('.bubble img');
+  await page.click('.bubble .shot img');
   await sleep(500);
   check('clicking a photo opens the viewer', await page.$eval('#viewer', (el) => !el.hidden));
   const full = await page.$eval('#viewer-img', (el) => el.getAttribute('src') || '');
@@ -50,13 +50,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const cards = await page.$$eval('.play', (els) => els.map((e) => ({ kind: e.dataset.kind, id: e.dataset.id })));
   check('a video and a voice note render as play cards', cards.length === 2, JSON.stringify(cards));
 
-  const videoCard = await page.$('.play[data-kind="video"]');
+  const videoCard = await page.$('.play[data-kind="video"] .poster');
   if (videoCard) await videoCard.click();
   await sleep(1200);
   const player = await page.$eval('.bubble video.player', (v) => ({ src: v.getAttribute('src') || '', dur: v.duration, ready: v.readyState })).catch(() => null);
   check('pressing play turns the card into a video player', !!player, JSON.stringify(player));
   check('the player points at the core\'s loopback server, not uno://', !!player && /^http:\/\/127\.0\.0\.1:\d+\//.test(player.src), player && player.src);
   check('the video actually loaded and knows its duration', !!player && player.dur > 0 && player.ready >= 1, JSON.stringify(player));
+  check('clicking the video poster does not open the photo viewer', await page.$eval('#viewer', (el) => el.hidden));
 
   const voiceCard = await page.$('.play[data-kind="voice"]');
   if (voiceCard) await voiceCard.click();

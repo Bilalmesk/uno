@@ -12,6 +12,8 @@ const puppeteer = require('puppeteer-core');
   try {
     for (const [width, lang] of [[1280, 'en'], [1280, 'ar'], [870, 'en']]) {
       const page = await browser.newPage();
+      const requests = [];
+      page.on('request', (r) => requests.push(new URL(r.url())));
       await page.setViewport({ width, height: 900 });
       await page.evaluateOnNewDocument(l => localStorage.setItem('uno-lang', l), lang);
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
@@ -62,6 +64,13 @@ const puppeteer = require('puppeteer-core');
         };
       });
       assert.equal(video.poster, true, `${lang} ${width}: a video has no poster`);
+      await page.waitForFunction(() => {
+        const img = document.querySelector('.msg[data-id="412"] .poster img');
+        return img && !img.hidden && img.naturalWidth > 0;
+      });
+      assert.ok(requests.some((url) => url.pathname === '/api/media-b64' &&
+        url.searchParams.get('id') === '412' && url.searchParams.get('thumb') === '1'));
+      assert.ok(!requests.some((url) => url.pathname === '/api/play'), 'showing a thumbnail must not start playback');
       // The poster must run to the bubble edge in both directions, the way a photo
       // does; in Arabic it used to keep the bubble's padding and look inset.
       const poster = await page.evaluate(() => {
@@ -82,11 +91,27 @@ const puppeteer = require('puppeteer-core');
         assert.ok(/[\u0600-\u06FF]/.test(marks.deleted), `ar: the deleted mark is still English: ${marks.deleted}`);
         assert.ok(/[\u0600-\u06FF]/.test(marks.superseded), `ar: the superseded prefix is still English: ${marks.superseded}`);
       }
-      assert.ok(/2s/.test(video.dur), `${lang} ${width}: a video has no length on the media: "${video.dur}"`);
+      assert.match(video.dur, /0:02/, `${lang} ${width}: video length is not formatted as a clock`);
+      assert.equal(await page.evaluate(() => mediaDuration(8045)), '2:14:05');
+      assert.equal(await page.evaluate(() => {
+        const m = state.messages.find((row) => row.msg_id === 412);
+        return bubbleContent({ ...m, media_json: '{"duration":8045}' }).includes('data-media=');
+      }), false, 'no preview request when Telegram does not advertise one');
       assert.ok(!/video\//.test(video.sub), `${lang} ${width}: a video shows a content type: ${video.sub}`);
       assert.equal(video.metaDir, 'ltr', `${lang} ${width}: a time must keep its digits first`);
 
       assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+      const caption = await page.evaluate(() => {
+        document.documentElement.setAttribute('data-wide-messages', '');
+        const photo = state.messages.find(m => m.msg_id === 411);
+        appendMessage({ ...photo, text: 'Botanical exhibit\n' + 'أوقات الزيارة من العاشرة صباحًا إلى السادسة مساءً. '.repeat(12) });
+        const bubble = document.querySelector('.msg[data-id="411"] .bubble');
+        const body = bubble.querySelector('.body');
+        return { w: bubble.getBoundingClientRect().width, dir: body.dir, text: body.textContent };
+      });
+      assert.ok(caption.w <= 385, 'a long caption should not make the portrait card fill the whole chat');
+      assert.equal(caption.dir, 'auto');
+      assert.match(caption.text, /أوقات الزيارة/);
       await page.close();
     }
     console.log('Media layout: photos edge to edge with the time on them, a voice shape, a video poster and length, no content types, times in order in Arabic, nothing overflowing.');

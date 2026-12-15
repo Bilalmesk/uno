@@ -29,6 +29,7 @@ func (s *Server) handleBotStart(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Peer    string `json:"peer"`
 		Attempt string `json:"attempt"`
+		Linked  bool   `json:"linked"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 512)
 	if err := decode(r, &request); err != nil || request.Peer == "" || len(request.Attempt) != 32 {
@@ -37,7 +38,11 @@ func (s *Server) handleBotStart(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	result, err := s.mgr.StartPlainBot(ctx, request.Peer, request.Attempt)
+	start := s.mgr.StartPlainBot
+	if request.Linked {
+		start = s.mgr.StartLinkedBot
+	}
+	result, err := start(ctx, request.Peer, request.Attempt)
 	if err != nil {
 		if errors.Is(err, tg.ErrBotIntroStale) || errors.Is(err, tg.ErrBotStarting) {
 			fail(w, http.StatusConflict, err)

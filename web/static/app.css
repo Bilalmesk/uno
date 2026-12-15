@@ -410,7 +410,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
-/* Row-only context menu: stays in the viewport, outside the scrolling list. */
+/* Context menus stay in the viewport, outside the scrolling lists. */
 .chat-row-menu {
   position: fixed;
   z-index: 35;
@@ -540,6 +540,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble audio.player { width: 260px; max-width: 100%; }
 
 .jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
+
+.bot-link-start { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
+.bot-link-start[hidden] { display: none; }
+.bot-link-start > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.bot-link-start p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
 
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
@@ -1288,3 +1293,16 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
   border: 1px solid var(--line); background: var(--panel-2, transparent); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
 .btn-ghost:hover { background: var(--panel); }
 .btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* An inline button is a control, not an empty outline: the same secondary
+   treatment as the retry button, full width, one per row. */
+.inline-keyboard { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.inline-key-row { display: flex; flex-direction: row; gap: 6px; }
+/* One button fills its row; two share it, and the row follows the interface
+   direction, so the first button of a row starts on the reading edge. */
+.inline-key { display: flex; align-items: center; justify-content: center; flex: 1 1 0; min-inline-size: 0; padding: 8px 12px;
+  border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2, rgba(255,255,255,.04));
+  color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.inline-key:hover { background: var(--panel); }
+.inline-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inline-key:disabled { opacity: .6; cursor: default; }

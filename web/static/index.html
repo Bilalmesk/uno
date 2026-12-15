@@ -180,12 +180,21 @@
         <div class="search-context-bar" id="search-context" hidden>
           <span>Cached search result</span><button type="button" class="link-btn" id="search-latest">Back to latest</button>
         </div>
-        <div class="messages" id="messages">
+        <div class="messages" id="messages" tabindex="0" aria-label="Message history">
           <div class="load-more" id="load-more" hidden>Loading older messages…</div>
         </div>
         <button class="jump" id="jump" hidden title="Jump to latest">
           <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
         </button>
+
+        <section id="bot-link-start" class="bot-link-start" aria-labelledby="bot-link-label" hidden>
+          <div>
+            <strong id="bot-link-label" dir="auto"></strong>
+            <p id="bot-link-status" role="status"></p>
+          </div>
+          <button type="button" class="primary" id="bot-link-confirm">Start</button>
+          <button type="button" class="ghost" id="bot-link-dismiss">Dismiss</button>
+        </section>
 
         <footer class="composer">
           <button class="icon-btn" id="btn-emoji" title="Emoji">☺</button>
@@ -223,6 +232,8 @@
     <p class="chat-row-menu-title" role="presentation"><bdi id="chat-row-menu-title"></bdi></p>
     <div id="chat-row-menu-actions" role="presentation"></div>
   </div>
+
+  <div class="chat-row-menu" id="message-menu" role="menu" aria-label="Message actions" hidden></div>
 
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>

@@ -193,6 +193,8 @@ const AR = {
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
+  'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
+  'Could not confirm Start. Open the original bot link to try again.': 'تعذّر تأكيد البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
   'Start this bot to begin the conversation.': 'ابدأ البوت لفتح المحادثة.',
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
@@ -207,6 +209,7 @@ const AR = {
   'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
+  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 function pickLang() {
@@ -1362,6 +1365,143 @@ function bindChatRowMenu() {
   window.addEventListener('resize', () => closeChatRowMenu(true));
 }
 
+let messageMenuTarget = null;
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+
+function messageMenuMessage(row) {
+  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+      state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
+  const id = Number(row.dataset.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
+  return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function closeMessageMenu(restore = false) {
+  const target = messageMenuTarget;
+  if (!target) return;
+  messageMenuTarget = null;
+  const menu = $('#message-menu');
+  menu.hidden = true;
+  menu.replaceChildren();
+  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope()) {
+    const row = target.row;
+    if (row.isConnected) {
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    } else {
+      $('#messages').focus({ preventScroll: true });
+    }
+  }
+}
+
+function showMessageMenu(row, point) {
+  const message = messageMenuMessage(row);
+  if (!message) return false;
+  closeChatRowMenu();
+  closeMessageMenu();
+  const menu = $('#message-menu');
+  messageMenuTarget = { row, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
+  const actions = ['reply', 'react', 'select'];
+  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  menu.hidden = false;
+  const bounds = row.querySelector('.bubble').getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function bindMessageMenu() {
+  const history = $('#messages');
+  const menu = $('#message-menu');
+  const visibleTarget = () => {
+    const bounds = history.getBoundingClientRect();
+    return [...history.querySelectorAll('.msg')].reverse().find(row => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom && messageMenuMessage(row);
+    });
+  };
+  history.addEventListener('contextmenu', event => {
+    const target = event.target;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
+        !window.getSelection()?.isCollapsed) return;
+    const row = target.closest('.bubble')?.closest('.msg');
+    if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    const row = event.target === history ? visibleTarget() :
+      event.target.matches('.msg') ? event.target : null;
+    if (!row) return;
+    if (request) {
+      if (showMessageMenu(row)) event.preventDefault();
+    } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      const index = rows.indexOf(row);
+      const next = index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
+      if (next) { event.preventDefault(); next.tabIndex = -1; next.focus(); }
+    }
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const button = event.target.closest('[data-message-menu-action]');
+    const target = messageMenuTarget;
+    const message = target && messageMenuMessage(target.row);
+    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === message.peer_key && target.id === message.msg_id;
+    const action = button?.dataset.messageMenuAction;
+    closeMessageMenu(true);
+    if (!valid) return;
+    if (action === 'reply') startReply(message.msg_id);
+    if (action === 'react') {
+      openReactionPicker(message.msg_id);
+      target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
+    }
+    if (action === 'select') startSelect(message.msg_id);
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+      closeMessageMenu(true);
+      return;
+    }
+    const buttons = [...menu.querySelectorAll('[role="menuitem"]')];
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeMessageMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeMessageMenu();
+  });
+  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeMessageMenu(true));
+  new MutationObserver(() => {
+    if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
+  }).observe(history, { childList: true, subtree: true });
+}
+
 /* ---------- conversation ---------- */
 
 // maybeSendTyping tells Telegram you are typing, at most once every few
@@ -1608,6 +1748,11 @@ function inlineImage(m, kind) {
   </div>`;
 }
 
+function bubbleTime(m) {
+  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
+  return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
@@ -1672,8 +1817,7 @@ function bubbleContent(m) {
     // it says what it is instead.
     html += `<span class="body missing-text">${esc(t('This message could not be shown.'))}</span>`;
   }
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  if (!timeOverlaid) html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
 }
 
@@ -1986,6 +2130,7 @@ function messageMarkup(m, ctx) {
     ctx.lastSender = '';
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  const keyboard = inlineKeyboardHTML(m);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
@@ -2000,6 +2145,7 @@ function messageMarkup(m, ctx) {
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
+        ${keyboard ? bubbleTime(m) : ''}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
@@ -2077,10 +2223,12 @@ function renderMessages(forceFrom) {
   state.memFrom = from;
   state.memTo = to;
   if (!len) {
+    // The bot link panel coexists with these states (#61), so it does not
+    // suppress them; the Start card still wins when the bot is new.
     // An empty chat is a state, not an instruction. Loading while the first page
     // is in flight, a plain "no messages here" when Telegram answered and the
     // chat is genuinely empty, and a failure that says what went wrong and
-    // offers a retry.
+    // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
     const message = failed
       ? t('Could not load this chat.')
@@ -2258,12 +2406,14 @@ function scrollToLatest() {
 }
 
 function setSearchContext(id) {
+  closeMessageMenu();
   state.searchTarget = id;
   $('#chat-pane').classList.toggle('search-context', id > 0);
   $('#search-context').hidden = !id;
 }
 
 function resetConversation() {
+  clearBotLink();
   discardAttachment();
   closeOverlays();
   state.searchPeer = null;
@@ -2320,6 +2470,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  clearBotLink();
   discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
@@ -2346,6 +2497,7 @@ async function openPeer(key, around = 0, linked = null) {
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
+  if (!around && linked?.botAttempt) showBotLink(linked.botAttempt);
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
@@ -2512,11 +2664,62 @@ function appendMessage(msg) {
 /* ---------- first conversation with a bot ---------- */
 
 let botIntroView = null;
+let botLinkView = null;
+
+function botLinkTarget() {
+  const account = state.status?.self?.id;
+  const peer = peerOf(state.active);
+  if (!account || state.status?.state !== 'ready' || accountView.changing ||
+      state.searchTarget || peer?.kind !== 'user' || !peer.bot) return null;
+  return { key: peer.key, account: String(account), load: state.chatLoad, scope: accountView.snapshot?.scope || '' };
+}
+
+function clearBotLink() {
+  botLinkView = null;
+  $('#bot-link-start').hidden = true;
+  $('#bot-link-label').textContent = '';
+  $('#bot-link-status').textContent = '';
+}
+
+function showBotLink(attempt) {
+  const target = botLinkTarget();
+  if (!target || !/^[a-f0-9]{32}$/.test(attempt)) return;
+  botLinkView = { target, attempt, used: false };
+  const peer = peerOf(target.key);
+  $('#bot-link-label').textContent = peer.title || peer.username || t('Telegram bot');
+  $('#bot-link-status').textContent = t('Start sends this link’s parameter to the bot.');
+  $('#bot-link-confirm').disabled = false;
+  $('#bot-link-start').hidden = false;
+}
+
+async function startLinkedBot() {
+  const view = botLinkView;
+  if (!view || view.used || !sameBotView(view.target, botLinkTarget())) return;
+  view.used = true;
+  $('#bot-link-confirm').disabled = true;
+  $('#bot-link-status').textContent = t('Starting bot…');
+  const current = () => view === botLinkView && sameBotView(view.target, botLinkTarget());
+  try {
+    const result = await api('/api/bot/start', {
+      method: 'POST',
+      body: JSON.stringify({ peer: view.target.key, attempt: view.attempt, linked: true }),
+    });
+    if (!current()) return;
+    if (result?.message?.peer_key === view.target.key) {
+      appendMessage(result.message);
+      touchDialog(view.target.key, result.message);
+    }
+    $('#bot-link-status').textContent = t('Start sent. Waiting for the bot to reply.');
+  } catch (_) {
+    if (current()) $('#bot-link-status').textContent = t('Could not confirm Start. Open the original bot link to try again.');
+  }
+}
+
 
 function botViewTarget() {
   const account = state.status?.self?.id;
   const peer = peerOf(state.active);
-  if (!account || state.status?.state !== 'ready' || accountView.changing || state.searchTarget ||
+  if (botLinkView || !account || state.status?.state !== 'ready' || accountView.changing || state.searchTarget ||
       state.messages.length || peer?.kind !== 'user' || !peer.bot) return null;
   return { key: peer.key, account: String(account), load: state.chatLoad, scope: accountView.snapshot?.scope || '' };
 }
@@ -3502,16 +3705,8 @@ async function openLink(raw) {
     if (result.peer) {
       if (result.peer_details?.key === result.peer) state.peers[result.peer] = result.peer_details;
       const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-      const openingLoad = state.chatLoad + 1;
-      const opened = await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true } : null);
-      if (opened && attempt === linkNavigation && state.chatLoad === openingLoad && sameAccount() &&
-        state.active === result.peer && typeof result.bot_start === 'string') {
-        // The explicit Start UI can consume this ephemeral token. Opening a
-        // conversation itself never sends a command to a bot.
-        window.dispatchEvent(new CustomEvent('uno:bot-link', {
-          detail: { peer: result.peer, start: result.bot_start },
-        }));
-      }
+      await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
+        : { botAttempt: result.bot_attempt });
     } else if (result.action) {
       await refreshDialogs();
       if (current() && result.action === 'join_chat') toast(t('Joined. The chat is in your list.'));
@@ -3985,6 +4180,12 @@ function bindApp() {
     if (event.target.closest('#bot-start')) startCurrentBot();
   });
 
+  $('#bot-link-confirm').addEventListener('click', startLinkedBot);
+  $('#bot-link-dismiss').addEventListener('click', () => {
+    clearBotLink();
+    loadBotIntro();
+    $('#composer').focus();
+  });
   const composer = $('#composer');
   let draftTimer = null;
   composer.addEventListener('input', () => {
@@ -4498,6 +4699,7 @@ async function boot() {
         bindApp();
         bindChatList();
         bindChatRowMenu();
+  bindMessageMenu();
         bindLinks();
         bindAccounts();
         bound = true;

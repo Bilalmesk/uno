@@ -49,7 +49,10 @@ const puppeteer = require('puppeteer-core');
     await choose();
     await page.type('#attachment-caption', ' with edited caption');
     await page.click('#attachment-send');
-    await page.waitForFunction(() => document.querySelector('#attachment-error').textContent.includes('Check the chat'));
+    // A refusal from the core means the file did not go, so the dialog says that
+    // and passes the reason on; "could not confirm" is for a lost reply only.
+    await page.waitForFunction(() => document.querySelector('#attachment-error').textContent.includes('The file was not sent'));
+    assert.match(await page.$eval('#attachment-error', el => el.textContent), /Could not confirm upload/);
     assert.equal(uploads.length, 1, 'failed upload must not auto-retry');
     assert.match(uploads[0], /name="peer"\r?\n\r?\nuser:1/);
     assert.match(uploads[0], /Preserve this draft with edited caption/);

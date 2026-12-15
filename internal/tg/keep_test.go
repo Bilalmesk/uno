@@ -119,3 +119,34 @@ func TestKeepIsOffByDefaultAndSurvivesARestart(t *testing.T) {
 		t.Fatalf("read back %+v, want %+v", got, want)
 	}
 }
+
+// A delete that cannot be attributed to one chat must still reach the screen as
+// a removal, otherwise the chat on screen keeps drawing a message that is gone.
+func TestUnattributableDeleteIsStillPublishedAsARemoval(t *testing.T) {
+	m, st := keepManager(t)
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:8", MsgID: 21, TS: 1, Text: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:9", MsgID: 21, TS: 1, Text: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	// Keeping is off: the common path publishes the ids without a lookup.
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{21, 22}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		data, _ := ev.Data.(map[string]any)
+		ids, _ := data["ids"].([]int)
+		if ev.Type != "delete" || len(ids) != 2 {
+			t.Fatalf("event = %+v, want a delete naming both ids", ev)
+		}
+		if key, _ := data["peer_key"].(string); key != "" {
+			t.Fatalf("peer_key = %q, want empty so the screen clears them", key)
+		}
+	default:
+		t.Fatal("no event was published for an unattributable delete")
+	}
+}

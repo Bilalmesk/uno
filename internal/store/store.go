@@ -130,6 +130,10 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (peer_key, msg_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
+-- A delete in a private chat names only message ids, so finding which chat holds
+-- one is a lookup on msg_id alone. Without this it is a full table scan on every
+-- such delete.
+CREATE INDEX IF NOT EXISTS messages_by_id ON messages(msg_id);
 CREATE TABLE IF NOT EXISTS media (
   id         TEXT PRIMARY KEY,
   path       TEXT NOT NULL,

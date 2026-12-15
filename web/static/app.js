@@ -198,6 +198,9 @@ const AR = {
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
+  'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'No messages here yet.': 'لا توجد رسائل هنا بعد.',
+  'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -2074,7 +2077,17 @@ function renderMessages(forceFrom) {
   state.memFrom = from;
   state.memTo = to;
   if (!len) {
-    html = botIntroMarkup() || `<div class="hit-empty">${esc(t('No messages cached yet. Scroll or press reload to fetch history.'))}</div>`;
+    // An empty chat is a state, not an instruction. Loading while the first page
+    // is in flight, a plain "no messages here" when Telegram answered and the
+    // chat is genuinely empty, and a failure that says what went wrong and
+    // offers a retry.
+    const failed = state.chatEmpty === 'failed';
+    const message = failed
+      ? t('Could not load this chat.')
+      : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
+    const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
+    const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
+    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
@@ -2322,6 +2335,8 @@ async function openPeer(key, around = 0, linked = null) {
   state.memFrom = state.memTo = 0;
   state.msgCtx = null;
   state.pinBottom = true;
+  state.chatEmpty = 'loading';
+  state.chatError = '';
   state.replyTo = null;
   state.editing = null;
   const eb = $('#edit-bar'); if (eb) eb.hidden = true;
@@ -2379,8 +2394,21 @@ async function openPeer(key, around = 0, linked = null) {
       return !!hit;
     }
     if (data.refresh_failed) {
-      toast(t('Showing cached messages. Use Reload history to try again.'), true);
+      // The cache was served but Telegram was not reached. With nothing cached
+      // that is a failure to say out loud, not a chat that happens to be empty.
+      if (!state.messages.length) {
+        state.chatEmpty = 'failed';
+        state.chatError = '';
+        state.chatDetail = t('Telegram did not answer.');
+        applyHistory(key, data, changes);
+      } else {
+        toast(t('Showing cached messages. Use Reload history to try again.'), true);
+      }
       return true;
+    }
+    if (!state.messages.length) {
+      state.chatEmpty = 'empty';
+      applyHistory(key, data, changes);
     }
     // Chats may have taken the reader back to the list during this request.
     // Keep the loaded history, but do not mark an unseen chat as read.
@@ -2397,7 +2425,13 @@ async function openPeer(key, around = 0, linked = null) {
       state.hasMore = previewLength >= 50;
       toast(t('Showing cached messages. Use Reload history to try again.'), true);
     } else {
-      box.innerHTML = `<div class="hit-empty" role="status">${esc(err.message)}</div>`;
+      state.chatEmpty = 'failed';
+      state.chatError = '';
+      // The core's reason is diagnostic and arrives in English, so it is carried
+      // as the element's title instead of being spliced into an Arabic sentence.
+      state.chatDetail = String(err.message || '').trim();
+      const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
+      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {
@@ -4033,6 +4067,11 @@ function bindApp() {
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('click', (e) => {
+    // A chat that could not load offers the retry where the failure is shown.
+    if (e.target.closest('#chat-retry')) {
+      if (state.active) void openPeer(state.active);
+      return;
+    }
     const inline = e.target.closest('.inline-key');
     if (inline) {
       if (e.isTrusted) void activateInlineButton(inline);

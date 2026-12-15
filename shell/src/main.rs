@@ -952,11 +952,34 @@ fn main() {
             Event::UserEvent(UserEvent::Window(cmd)) => match cmd {
                 WindowCommand::Minimize => window.set_minimized(true),
                 WindowCommand::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                // The app's own title bar closes the window too, and it used to
+                // do it without asking and without ending the process: the
+                // window went away and a windowless Uno kept running. Same
+                // decision as the title bar's X, so there is one close path.
                 WindowCommand::Close => {
-                    window.set_visible(false);
-                    stop_core(&mut child);
-                    tray = None;
-                    *control_flow = ControlFlow::Exit;
+                    let answer = if action == CloseAction::Ask {
+                        Some(ask_keep_running())
+                    } else {
+                        None
+                    };
+                    match close_plan(action, answer) {
+                        ClosePlan::Hide => {
+                            if action == CloseAction::Ask {
+                                action = CloseAction::Tray;
+                                save_close_action(action);
+                                header.set_text(close_label(action));
+                            }
+                            log_line("close: hiding to the tray");
+                            window.set_visible(false);
+                        }
+                        ClosePlan::Exit => {
+                            log_line("close: quitting");
+                            stop_core(&mut child);
+                            tray = None;
+                            *control_flow = ControlFlow::Exit;
+                            std::process::exit(0);
+                        }
+                    }
                 }
             },
             Event::UserEvent(UserEvent::CoreGone) => {

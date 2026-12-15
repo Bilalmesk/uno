@@ -111,6 +111,10 @@ const AR = {
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
+  'Selected message actions': 'إجراءات الرسائل المحددة', 'Select message': 'تحديد الرسالة',
+  '{count} selected': 'المحدد: {count}', 'Delete': 'حذف',
+  'Delete {count} message(s) for you?': 'هل تريد حذف هذه الرسائل عندك؟ العدد: {count}',
+  'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
@@ -1083,34 +1087,123 @@ function openReactionPicker(msgID) {
   });
 }
 
-// Selecting several messages at once.
-function startSelect(msgID) {
-  state.selectMode = true;
-  state.selection = new Set(msgID ? [msgID] : []);
-  renderSelection();
+// Selection is scoped to one conversation. Hide the composer without clearing
+// its draft, reply or edit state, and restore keyboard focus when it ends.
+let selectionFocusID = null;
+let selectionBusy = null;
+
+function selectableMessage(m) {
+  return m && m.peer_key === state.active && Number.isSafeInteger(m.msg_id) &&
+    m.msg_id > 0 && !m.pending && !m.failed && !m.deleted;
 }
 
-function stopSelect() {
+function selectionCheckHTML(m) {
+  if (!selectableMessage(m)) return '';
+  const content = (m.text || m.media_kind || '').trim().slice(0, 100);
+  const label = content ? `${t('Select message')}: ${content}` : t('Select message');
+  return `<button type="button" class="select-check" role="checkbox" aria-label="${esc(label)}"
+    aria-checked="${state.selectMode && state.selection.has(m.msg_id)}"
+    tabindex="${state.selectMode && selectionFocusID === m.msg_id ? 0 : -1}"${state.selectMode ? '' : ' hidden'}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg></button>`;
+}
+
+function startSelect(msgID) {
+  if (state.selectMode || state.searchTarget || !state.messages.some(m => m.msg_id === msgID && selectableMessage(m))) return;
+  selectionFocusID = msgID;
+  state.selectMode = true;
+  state.selection = new Set([msgID]);
+  $('#emoji-pop').hidden = true;
+  $('#chat-pane').removeAttribute('data-file-drop');
+  $('#react-picker')?.remove();
+  renderSelection();
+  const check = $('#messages .select-check[tabindex="0"]');
+  (check || $('#messages')).focus({ preventScroll: true });
+}
+
+function stopSelect(restoreFocus = false) {
+  const focusedRow = selectionFocusID;
   state.selectMode = false;
   state.selection = new Set();
+  selectionFocusID = null;
   renderSelection();
+  if (restoreFocus) {
+    const row = $(`#messages .msg[data-id="${focusedRow}"]`);
+    if (row) row.tabIndex = -1;
+    (row || $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function syncSelectionRow(row) {
+  const check = $('.select-check', row);
+  const id = Number(row.dataset.id);
+  const selected = Boolean(check && state.selectMode && state.selection.has(id));
+  row.classList.toggle('selected', selected);
+  $('.bubble', row).inert = state.selectMode;
+  if (!check) return;
+  check.hidden = !state.selectMode;
+  check.tabIndex = state.selectMode && id === selectionFocusID ? 0 : -1;
+  check.setAttribute('aria-checked', String(selected));
 }
 
 function renderSelection() {
   const bar = $('#sel-bar');
   if (!bar) return;
+  $('#chat-pane').classList.toggle('selection-mode', state.selectMode);
   bar.hidden = !state.selectMode;
-  $('#sel-count').textContent = `${state.selection.size} selected`;
-  $$('#messages .msg').forEach((row) => {
-    const id = parseInt(row.dataset.id, 10);
-    row.classList.toggle('selected', state.selectMode && state.selection.has(id));
-  });
+  const count = state.selection.size;
+  const status = t('{count} selected').replace('{count}', new Intl.NumberFormat(dateLocale()).format(count));
+  if ($('#sel-count').textContent !== status) $('#sel-count').textContent = status;
+  const disabled = !count || state.selection === selectionBusy;
+  const deletes = $('#sel-delete');
+  const summary = $('summary', deletes);
+  if (disabled && deletes.open) deletes.open = false;
+  summary.setAttribute('aria-disabled', String(disabled));
+  summary.tabIndex = disabled ? -1 : 0;
+  $$('button:not([data-sel="cancel"])', bar).forEach(button => { button.disabled = disabled; });
+  $$('#messages .msg').forEach(syncSelectionRow);
 }
 
-function toggleSelected(msgID) {
-  if (state.selection.has(msgID)) state.selection.delete(msgID);
-  else state.selection.add(msgID);
+function focusSelectionCheck(check) {
+  selectionFocusID = Number(check.closest('.msg').dataset.id);
+  const previous = $('#messages .select-check[tabindex="0"]');
+  if (previous && previous !== check) previous.tabIndex = -1;
+  check.tabIndex = 0;
+  check.focus();
+}
+
+function toggleSelected(id) {
+  if (!state.selectMode || !Number.isSafeInteger(id) || state.selection === selectionBusy) return;
+  const check = $(`#messages .msg[data-id="${id}"] .select-check`);
+  if (!check) return;
+  focusSelectionCheck(check);
+  if (state.selection.has(id)) state.selection.delete(id);
+  else state.selection.add(id);
   renderSelection();
+}
+
+function bindSelectionHistory() {
+  const history = $('#messages');
+  history.addEventListener('click', (event) => {
+    // Active bubbles are inert. Only a trusted hit on a row or its selection
+    // control should escape this guard and reach the normal row handler.
+    if (!state.selectMode || (event.isTrusted && !event.target.closest('.bubble, .msg-more'))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  history.addEventListener('keydown', event => {
+    if (!state.selectMode || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const checks = $$('.select-check', history);
+    const index = checks.indexOf(event.target);
+    if (index < 0 && event.target !== history) return;
+    const next = event.key === 'Home' || (index < 0 && event.key === 'ArrowDown') ? 0
+      : event.key === 'End' || index < 0 ? checks.length - 1
+      : Math.min(checks.length - 1, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)));
+    if (!checks[next]) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    focusSelectionCheck(checks[next]);
+  }, true);
 }
 
 function previewOf(d) {
@@ -2331,7 +2424,9 @@ function messageMarkup(m, ctx) {
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup && sender ? sender.title : '';
-    html += `<div class="msg${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
+    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+      ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
@@ -2364,6 +2459,9 @@ function messageMarkup(m, ctx) {
 function nodesFromHTML(html) {
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
+  // Incremental inserts and replacements do not go through renderSelection.
+  // Synchronize before connecting new bubbles so their normal controls can't focus.
+  if (state.selectMode) $$('.msg', tpl.content).forEach(syncSelectionRow);
   hydrateAvatars(tpl.content);
   hydrateImages(tpl.content);
   return tpl.content;
@@ -2384,6 +2482,7 @@ function messageBox() {
 // specific, which is how a jump to an old message lands on it.
 function renderMessages(forceFrom) {
   const box = $('#messages');
+  const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const wasScroll = box.scrollTop;
   // An edit or deletion can change the height of rows above the reader.
@@ -2447,6 +2546,14 @@ function renderMessages(forceFrom) {
       box.scrollTop += row.getBoundingClientRect().top - anchor.top;
       break;
     }
+  }
+  if (state.selectMode) {
+    // Prune messages that disappeared in a refresh/deletion. Restoring focus
+    // without scrolling keeps the keyboard reader anchored near the old row.
+    const selectable = new Set(state.messages.filter(selectableMessage).map(m => m.msg_id));
+    for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
+    renderSelection();
+    if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
   }
 }
 
@@ -2609,6 +2716,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
   closeOverlays();
@@ -2997,7 +3105,7 @@ async function startCurrentBot() {
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
-  if (!text || !state.active) return;
+  if (!text || !state.active || state.selectMode) return;
   if (state.editing) { await saveEdit(); return; }
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
@@ -3262,7 +3370,8 @@ function bindAttachmentPreview() {
 
 function attachmentTarget() {
   const account = state.status?.self?.id;
-  if (accountView.changing || state.status?.state !== 'ready' || !account || !state.active || state.searchTarget) return null;
+  if (accountView.changing || state.status?.state !== 'ready' || !account || !state.active ||
+      state.searchTarget || state.selectMode) return null;
   return { peer: state.active, account: String(account), scope: accountView.snapshot?.scope || '', chatLoad: state.chatLoad };
 }
 
@@ -3288,7 +3397,7 @@ function discardAttachment() {
 }
 
 function reviewAttachment(file, target) {
-  if (!file) return;
+  if (!file || state.selectMode) return;
   if (!isAttachmentTarget(target)) {
     toast(t('The conversation changed. Select the file again.'), true);
     return;
@@ -4423,6 +4532,7 @@ function bindApp() {
       downloadAction(row.dataset.id, btn.dataset.act);
     });
   }
+  bindSelectionHistory();
   const playBox = $('#messages');
   if (playBox) {
     // A receipt or newly cached message may redraw a row while Telegram is
@@ -4549,29 +4659,50 @@ function bindApp() {
   });
   $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
   $('#sel-bar').addEventListener('click', async (e) => {
+    const summary = e.target.closest('#sel-delete summary');
+    if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
     const b = e.target.closest('[data-sel]');
-    if (!b) return;
-    const ids = Array.from(state.selection);
+    if (!b || !e.isTrusted || !state.selectMode) return;
     const act = b.dataset.sel;
-    if (act === 'cancel') { stopSelect(); return; }
-    if (!ids.length) { toast(t('Select a message first'), true); return; }
+    if (act === 'cancel') { stopSelect(true); return; }
+    const selection = state.selection;
+    if (selectionBusy === selection) return;
+    const peer = state.active, load = state.chatLoad, scope = chatMenuScope();
+    const current = () => state.selectMode && state.selection === selection &&
+      peer === state.active && load === state.chatLoad && scope === chatMenuScope();
+    const ids = state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).map(m => m.msg_id);
+    if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
     if (act === 'copy') {
       const text = state.messages.filter((m) => ids.includes(m.msg_id) && m.text).map((m) => m.text).join('\n');
       if (!text) { toast(t('Nothing to copy'), true); return; }
-      try { await navigator.clipboard.writeText(text); toast(t('Copied')); } catch (err) { toast(t('Could not copy'), true); }
-      stopSelect();
+      try {
+        await navigator.clipboard.writeText(text);
+        if (current()) { toast(t('Copied')); stopSelect(true); }
+      } catch (err) { if (current()) toast(t('Could not copy'), true); }
       return;
     }
+    if (act !== 'delete-all' && act !== 'delete-me') return;
     const everyone = act === 'delete-all';
-    if (!confirm('Delete ' + ids.length + ' message(s) ' + (everyone ? 'for everyone' : 'for you') + '?')) return;
+    const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
+      .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));
+    if (!confirm(question) || !current()) return;
+    selectionBusy = selection;
+    $('#sel-bar [data-sel="cancel"]').focus();
+    renderSelection();
     try {
-      await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: ids, revoke: everyone }) });
+      await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids, revoke: everyone }) });
+      if (!current()) return;
       state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
       renderMessages();
-      stopSelect();
+      stopSelect(true);
       toast(t('Deleted'));
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      if (current()) toast(err.message, true);
+    } finally {
+      if (selectionBusy === selection) selectionBusy = null;
+      if (current()) renderSelection();
+    }
   });
 
   $('#edit-cancel').addEventListener('click', cancelEdit);
@@ -4754,6 +4885,21 @@ function bindApp() {
       openSearch(state.active);
     }
     if (e.key === 'Escape') {
+      if (state.selectMode) {
+        if (!$('#viewer').hidden) return;
+        const deletes = $('#sel-delete');
+        if (!$('#overlay').hidden) {
+          closeOverlays();
+          $('#sel-bar [data-sel="forward"]').focus();
+        } else if (deletes.open) {
+          deletes.open = false;
+          $('summary', deletes).focus();
+        } else {
+          stopSelect(true);
+        }
+        e.preventDefault();
+        return;
+      }
       $('#emoji-pop').hidden = true;
       if (state.editing) cancelEdit();
       closeOverlays();

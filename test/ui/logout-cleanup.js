@@ -63,13 +63,21 @@ const puppeteer = require('puppeteer-core');
         await page.waitForSelector('#logout-cleanup-retry', { visible: true });
         assert.equal(await page.$eval('html', el => el.lang), lang);
         assert.equal(await page.$eval('#app', el => el.hidden), true);
-        const warning = savedSignInPending
-          ? (lang === 'en' ? /could not remove this profile’s saved sign-in.*before restarting/ : /إزالة تسجيل الدخول المحفوظ.*قبل إعادة التشغيل/)
-          : (lang === 'en' ? /You’re signed out, but Uno couldn’t clear all cached chats and media/ : /تم تسجيل خروجك.*لم يتمكّن من إزالة/);
-        assert.match(await page.$eval('#logout-cleanup-copy', el => el.textContent), warning);
+        const warning = await page.$eval('#logout-cleanup-copy', el => el.textContent);
         if (savedSignInPending) {
+          // Enforce the guidance, not one sentence structure: the saved
+          // sign-in remains, login is blocked, and both restart and account
+          // switching must wait until the user tries cleanup here.
+          const notice = lang === 'en'
+            ? [/could not remove this profile’s saved sign-in/, /signing in cannot start/, /retry here/i, /do not restart.*or switch accounts/]
+            : [/إزالة تسجيل الدخول المحفوظ/, /لا يمكن بدء تسجيل الدخول/, /أعد المحاولة من هنا/, /لا تعد التشغيل.*لا تبدّل الحساب/];
+          for (const guidance of notice) assert.match(warning, guidance, `${lang}: saved sign-in cleanup guidance`);
           const note = await page.$eval('#logout-unconfirmed', el => el.textContent);
           assert.match(note, lang === 'en' ? /^Telegram could not be told/ : /^تعذّر إبلاغ تيليجرام/);
+        } else {
+          assert.match(warning, lang === 'en'
+            ? /You’re signed out, but Uno couldn’t clear all cached chats and media/
+            : /تم تسجيل خروجك.*لم يتمكّن من إزالة/);
         }
 
         await page.click('#logout-cleanup-retry');

@@ -193,7 +193,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/accounts/select":
 		r.selectAccount(w, req, scope)
 		return
-	case "/api/setup", "/api/auth/logout-cleanup":
+	case "/api/setup", "/api/auth/logout", "/api/auth/logout-cleanup":
 		if req.Method == http.MethodPost {
 			// Serialize profile transitions with setup and explicit local
 			// cache cleanup. Take this lock before registering the lease,

@@ -30,8 +30,8 @@ func signOutAccount(w http.ResponseWriter, r *http.Request, account accountLogou
 		fail(w, http.StatusBadGateway, errors.New("Could not confirm Telegram sign-out. The local cache was not cleared."))
 		return
 	}
-	// Remote sign-out was confirmed. Revoke media access even if its
-	// cached files could not all be removed.
+	// Revoke media access after local sign-out even if Telegram was
+	// unreachable or cached files could not all be removed.
 	invalidateMedia()
 	writeJSON(w, http.StatusOK, account.Status())
 }

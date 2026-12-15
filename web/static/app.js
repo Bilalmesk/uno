@@ -79,6 +79,10 @@ const AR = {
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
   'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
+  'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي. أعد المحاولة قبل إعادة التشغيل أو تبديل الحساب.',
+  'Retry local sign-out cleanup': 'إعادة محاولة إكمال تسجيل الخروج على هذا الجهاز',
+  'This device may still have the saved sign-in. Please retry.': 'قد يظل تسجيل الدخول محفوظًا على هذا الجهاز. يُرجى إعادة المحاولة.',
+  'Telegram could not be told, so the session may still be listed on your account.': 'تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.',
   'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
   'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
   'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
@@ -157,7 +161,7 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Copy diagnostics': 'نسخ معلومات التشخيص',
+  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Uno could not remove this profile’s saved sign-in, so signing in cannot start until it is gone. Retry here; do not restart or switch accounts first.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي، لذا لا يمكن بدء تسجيل الدخول قبل زواله. أعد المحاولة من هنا، ولا تعد التشغيل ولا تبدّل الحساب أولًا.','Signing in is blocked until the saved sign-in is removed. Use the retry above.': 'تسجيل الدخول موقوف حتى تُزال بيانات الدخول المحفوظة. استخدم زر إعادة المحاولة أعلاه.','Use the number your Telegram account is registered to, in international format.': 'استخدم الرقم المسجّل به حسابك في تيليجرام، بالصيغة الدولية.','This number has no Telegram account yet. Enter the name to use and Telegram will create one.': 'لا يوجد حساب تيليجرام لهذا الرقم بعد. أدخل الاسم الذي تريد استخدامه وسينشئ تيليجرام حسابًا.','Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.': 'أونو غير تابع لتيليجرام. يستخدم واجهة برمجة تيليجرام وهو جزء من منظومته.','Telegram gives every third-party client its own API credentials. Create them once and paste them here. They never leave this machine.': 'يمنح تيليجرام كل عميل خارجي بيانات اعتماد خاصة به. أنشئها مرة واحدة وألصقها هنا. ولا تغادر هذا الجهاز أبدًا.','Your account has two-step verification on. This is the password you set in Telegram under Settings, Privacy and Security. It is typed here and sent straight to Telegram.': 'التحقّق بخطوتين مفعّل في حسابك. هذه هي كلمة المرور التي ضبطتها في تيليجرام ضمن الإعدادات والخصوصية والأمان. تُكتب هنا وتُرسل إلى تيليجرام مباشرة.','Copy diagnostics': 'نسخ معلومات التشخيص',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -678,16 +682,38 @@ function unconfirmedSignOut(status) {
 }
 
 function renderLogoutCleanup(status) {
-  $('#logout-cleanup').hidden = !pendingLogoutCleanup(status);
+  const pending = pendingLogoutCleanup(status);
+  const savedSignInPending = pending && status.logout_session_cleanup_pending === true;
+  $('#logout-cleanup').hidden = !pending;
+  $('#logout-cleanup-copy').textContent = t(savedSignInPending
+    ? 'Uno could not remove this profile’s saved sign-in, so signing in cannot start until it is gone. Retry here; do not restart or switch accounts first.'
+    : 'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.');
+  // While the saved sign-in is still on disk a new sign-in is refused, so the
+  // form is not left looking usable: the retry is the only live control.
+  const phoneForm = $('#form-phone');
+  if (phoneForm) {
+    phoneForm.querySelectorAll('input, button').forEach((el) => { el.disabled = savedSignInPending; });
+    $('#login-blocked').hidden = !savedSignInPending;
+    if (savedSignInPending) {
+      $('#login-blocked').textContent = t('Signing in is blocked until the saved sign-in is removed. Use the retry above.');
+    }
+  }
+  $('#logout-cleanup-retry').textContent = t(savedSignInPending ? 'Retry local sign-out cleanup' : 'Retry cache cleanup');
   $('#logout-cleanup-retry').disabled = !!cleanupRetry;
-  if (!pendingLogoutCleanup(status)) $('#logout-cleanup-error').textContent = '';
-  // Telegram was never told, because there was no connection. The local copy
-  // is gone, which is what was asked for, and this says the rest plainly.
+  if (!pending) $('#logout-cleanup-error').textContent = '';
   const unconfirmed = unconfirmedSignOut(status);
   if (unconfirmed) {
-    $('#logout-unconfirmed').textContent = t('Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
+    $('#logout-unconfirmed').textContent = t(savedSignInPending
+      ? 'Telegram could not be told, so the session may still be listed on your account.'
+      : 'Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
   }
   $('#logout-unconfirmed').hidden = !unconfirmed;
+}
+
+function logoutCleanupError(status) {
+  return t(status?.logout_session_cleanup_pending === true
+    ? 'This device may still have the saved sign-in. Please retry.'
+    : 'Local cleanup did not finish. You are still signed out.');
 }
 
 async function retryLogoutCleanup() {
@@ -704,9 +730,9 @@ async function retryLogoutCleanup() {
     if (!current()) return;
     state.status = status;
     renderLogin(status);
-    if (pendingLogoutCleanup(status)) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+    if (pendingLogoutCleanup(status)) error.textContent = logoutCleanupError(status);
   } catch (_) {
-    if (current()) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+    if (current()) error.textContent = logoutCleanupError(state.status);
   } finally {
     if (cleanupRetry === intent) {
       cleanupRetry = null;

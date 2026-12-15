@@ -16,6 +16,29 @@ STATE_SIGNUP = {"state": "need_signup", "has_api_id": True, "configured": True, 
                 "phone": "+212 600 000000"}
 STATE_2FA_HINT = dict(STATE_2FA, password_hint="the one with the cat")
 
+# What a core that has just refused an upload and lost a thumbnail reports.
+# The paste has to open with these, not with the message sample below them.
+DIAGNOSTICS = {
+    "failures": [
+        {"op": "upload", "peer": "user:1", "size": 4194304, "mime": "image/png",
+         "request_id": "up-1750000000", "error": "FILE_PART_INVALID: part 2 of 4 was refused",
+         "at": "2026-12-15T09:58:11Z"},
+        {"op": "thumbnail", "peer": "user:2", "size": 0, "mime": "",
+         "request_id": "thumb-user:2-411", "error": "FILE_REFERENCE_EXPIRED",
+         "at": "2026-12-15T09:59:02Z"},
+    ],
+    "errors": [
+        {"at": "2026-12-15T09:58:11Z", "level": "error", "op": "upload", "peer": "user:1",
+         "msg": "refused: FILE_PART_INVALID: part 2 of 4 was refused"},
+        {"at": "2026-12-15T09:59:02Z", "level": "error", "op": "thumbnail", "peer": "user:2",
+         "msg": "message 411: FILE_REFERENCE_EXPIRED"},
+    ],
+    "log_level": "warn",
+    "version": "0.1.55", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
+    "dialogs": 2, "peers": 2, "status": STATE_READY,
+    "sample": [{"msg_id": 405, "peer": "user:1", "text": "a sample message"}],
+}
+
 def peer(kind, i, title, username="", verified=False, bot=False):
     return {"key": f"{kind}:{i}", "kind": kind, "id": i, "access_hash": 0, "title": title,
             "username": username, "photo_id": 0, "photo_dc": 0, "bot": bot, "self": False,
@@ -160,6 +183,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/stats': return self._json(STATS)
+        if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
+        if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)

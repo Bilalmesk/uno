@@ -21,6 +21,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"uno/internal/diag"
 	"uno/internal/store"
 )
 
@@ -1139,7 +1140,24 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
 	if _, err := client.Download(loc).ToPath(ctx, path); err != nil {
+		// A thumbnail that fails is what a chat full of blank cards looks like
+		// from the outside, so the facts that tell "the reference expired" from
+		// "the connection went away" are kept until a thumbnail works again.
+		if thumb {
+			diag.Fail(diag.Failure{
+				Op:        diag.OpThumbnail,
+				Peer:      peerKey,
+				Size:      info.Size,
+				Mime:      info.Mime,
+				RequestID: fmt.Sprintf("thumb-%s-%d", peerKey, msgID),
+				Err:       err.Error(),
+			})
+			diag.Errorf("thumbnail", peerKey, "message %d: %v", msgID, err)
+		}
 		return "", "", err
+	}
+	if thumb {
+		diag.Clear(diag.OpThumbnail)
 	}
 	st, err := os.Stat(path)
 	var size int64

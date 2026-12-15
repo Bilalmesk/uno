@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	gotdlog "github.com/gotd/log"
+
+	"uno/internal/diag"
 )
 
 // gotdLogger sends gotd's own records to the same log the rest of the core
@@ -14,9 +16,12 @@ import (
 // almost empty log and nothing to read afterwards.
 type gotdLogger struct{}
 
-// Enabled keeps gotd's debug chatter out: the errors and warnings are what a
-// support log needs.
+// Enabled keeps gotd's debug chatter out unless the core was asked for it:
+// the errors and warnings are what a support log needs.
 func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
+	if diag.Enabled(diag.LevelDebug) {
+		return true
+	}
 	return level >= gotdlog.LevelWarn
 }
 

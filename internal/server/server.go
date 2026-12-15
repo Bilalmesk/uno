@@ -25,6 +25,7 @@ import (
 
 	"uno/internal/catalog/tmdb"
 	"uno/internal/config"
+	"uno/internal/diag"
 	"uno/internal/nativeexport"
 	"uno/internal/store"
 	"uno/internal/stream"
@@ -467,6 +468,11 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	dialogs, dialogErr := s.st.Dialogs()
 	peers, peerErr := s.st.Peers()
 	out := map[string]any{
+		// The failures come first in the paste, so they are first here too:
+		// what broke, what was sent, and what the server said about it.
+		"failures":  diag.Failures(),
+		"errors":    diag.Entries(),
+		"log_level": diag.Current().String(),
 		"version":   Version,
 		"commit":    Commit,
 		"transport": "ipc",
@@ -855,9 +861,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
 	if err != nil {
+		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
 		return
 	}
+	diag.Clear(diag.OpUpload)
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
 }
 
@@ -917,10 +925,38 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
 	if err != nil {
+		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)
 		return
 	}
+	diag.Clear(diag.OpUpload)
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+// recordUploadFailure keeps the last refused upload with the facts that tell
+// "the file was refused" apart from "the connection went away": which peer,
+// how big, what type, which attempt, and what the server said. It stays until
+// an upload succeeds, so one paste after a failure still carries it.
+func (s *Server) recordUploadFailure(r *http.Request, peer string, size int64, mime string, err error) {
+	diag.Fail(diag.Failure{
+		Op:        diag.OpUpload,
+		Peer:      peer,
+		Size:      size,
+		Mime:      mime,
+		RequestID: uploadRequestID(r),
+		Err:       err.Error(),
+	})
+	diag.Errorf("upload", peer, "refused: %v", err)
+}
+
+// uploadRequestID names one upload attempt. A request that already carries an
+// id keeps it, so the same attempt can be found in the log; otherwise one is
+// minted here.
+func uploadRequestID(r *http.Request) string {
+	if id := strings.TrimSpace(r.Header.Get("X-Request-Id")); id != "" {
+		return id
+	}
+	return fmt.Sprintf("up-%d", time.Now().UnixNano())
 }
 
 func mimeOf(h *multipart.FileHeader) string {

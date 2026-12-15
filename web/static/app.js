@@ -1745,11 +1745,13 @@ function closeMessageMenu(restore = false) {
   if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
     const history = $('#messages');
     const row = target.row.isConnected ? target.row :
-      target.trigger && $(`.msg[data-id="${target.id}"]`, history);
+      (target.trigger || target.preview) && $(`.msg[data-id="${target.id}"]`, history);
     if (row && messageMenuMessage(row)) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
-      const trigger = target.trigger && $('.msg-more', row);
+      const trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
+        : target.trigger && $('.msg-more', row);
       if (trigger) trigger.focus({ preventScroll: true });
       else {
         row.tabIndex = -1;
@@ -1771,6 +1773,7 @@ function showMessageMenu(row, point, trigger = null) {
   const actions = ['reply', 'react', 'select'];
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
+  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
@@ -1868,6 +1871,59 @@ function bindMessageMenu() {
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
   }).observe(history, { childList: true, subtree: true });
+  bindVideoPreviewMenu(history);
+}
+
+function messageMenuVideoSave(row, message) {
+  if (!useBridge() || !accountView.snapshot?.scope || !videoSaveEligible(message) || videoSaves.size) return null;
+  const save = $('button[data-video-save]', row);
+  return save && !save.disabled && save.getAttribute('aria-disabled') !== 'true' &&
+    save.dataset.peer === message.peer_key && Number(save.dataset.msgId) === message.msg_id ? save : null;
+}
+
+function addVideoMessageMenuItem(menu, row, message, target) {
+  if (!messageMenuVideoSave(row, message)) return;
+  const account = signedInAccount(), media = message.media_json;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute('role', 'menuitem');
+  button.tabIndex = -1;
+  button.dataset.messageMenuAction = 'download';
+  button.textContent = t('Download video') + '…';
+  menu.insertBefore(button, menu.lastElementChild);
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!event.isTrusted || messageMenuTarget !== target) return;
+    const save = messageMenuMessage(row) === message && message.media_json === media &&
+      target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === state.active && account === signedInAccount()
+      ? messageMenuVideoSave(row, message) : null;
+    closeMessageMenu(true);
+    // The card and menu share the native picker and Telegram protection checks.
+    if (save) void saveVideo(save);
+  });
+}
+
+function bindVideoPreviewMenu(history) {
+  const open = (event, preview, point) => {
+    if (!event.isTrusted || !preview || preview.hidden || window.getSelection()?.isCollapsed === false) return;
+    const row = preview.closest('.msg'), message = messageMenuMessage(row);
+    if (!message || preview.dataset.peer !== message.peer_key || Number(preview.dataset.id) !== message.msg_id ||
+        !messageMenuVideoSave(row, message)) return;
+    if (showMessageMenu(row, point)) {
+      messageMenuTarget.preview = preview;
+      event.preventDefault();
+    }
+  };
+  const selector = '.play.video[data-kind="video"]';
+  history.addEventListener('contextmenu', event => {
+    open(event, event.target.closest(selector), { x: event.clientX, y: event.clientY });
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    open(event, event.target.matches(selector) ? event.target : null, null);
+  });
 }
 
 /* ---------- conversation ---------- */

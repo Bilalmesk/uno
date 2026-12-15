@@ -10,7 +10,7 @@ const puppeteer = require('puppeteer-core');
     headless: true, args: ['--no-sandbox'],
   });
   try {
-    for (const [width, lang] of [[1280, 'en'], [1280, 'ar'], [870, 'en']]) {
+    for (const [width, lang] of [[1280, 'en'], [1280, 'ar'], [870, 'en'], [390, 'ar']]) {
       const page = await browser.newPage();
       const requests = [];
       page.on('request', (r) => requests.push(new URL(r.url())));
@@ -97,9 +97,73 @@ const puppeteer = require('puppeteer-core');
         const m = document.querySelector('.msg[data-id="412"]');
         const bubble = m.querySelector('.bubble').getBoundingClientRect();
         const tile = m.querySelector('.poster').getBoundingClientRect();
-        return { left: Math.round(tile.left - bubble.left), right: Math.round(bubble.right - tile.right) };
+        const play = m.querySelector('.play.video');
+        const icon = m.querySelector('.play-ico');
+        const center = icon.getBoundingClientRect();
+        const duration = m.querySelector('.poster-dur').getBoundingClientRect();
+        const stamp = m.querySelector('.meta').getBoundingClientRect();
+        const dist = document.documentElement.dir === 'rtl' ? tile.right - duration.right : duration.left - tile.left;
+        const timeDist = document.documentElement.dir === 'rtl' ? stamp.left - bubble.left : bubble.right - stamp.right;
+        return {
+          left: Math.round(tile.left - bubble.left), right: Math.round(bubble.right - tile.right),
+          durationAtTop: Math.abs(duration.top - tile.top - 8) <= 1 && Math.abs(dist - 8) <= 1,
+          durationCount: m.querySelectorAll('.poster-dur').length,
+          titleCount: play.querySelectorAll('.play-title').length,
+          timeCount: m.querySelectorAll('.meta').length,
+          timeInFooter: stamp.top >= tile.bottom && stamp.bottom <= bubble.bottom && timeDist >= 8 && timeDist <= 13,
+          controlCentered: Math.abs(center.left + center.width / 2 - tile.left - tile.width / 2) <= 1
+            && Math.abs(center.top + center.height / 2 - tile.top - tile.height / 2) <= 1,
+          controlName: play.getAttribute('aria-label'),
+          describedBy: document.getElementById(play.getAttribute('aria-describedby'))?.textContent,
+          controlColor: getComputedStyle(icon).color, controlBackground: getComputedStyle(icon).backgroundColor,
+        };
       });
       assert.ok(poster.left <= 1 && poster.right <= 1, `${lang} ${width}: the video poster is inset ${poster.left}/${poster.right}px inside the bubble`);
+      assert.equal(poster.durationAtTop, true, `${lang} ${width}: video details do not follow the top leading edge`);
+      assert.equal(poster.durationCount, 1);
+      assert.equal(poster.titleCount, 0, 'the generic title repeats the visible play control');
+      assert.equal(poster.timeCount, 1);
+      assert.equal(poster.timeInFooter, true, `${lang} ${width}: timestamp sits outside its own footer`);
+      assert.equal(poster.controlCentered, true);
+      assert.equal(poster.controlName, lang === 'ar' ? 'تشغيل الفيديو' : 'Play video');
+      assert.match(poster.describedBy, /^0:02 · 18(?:\.\d+)? ?KB$/i);
+      assert.equal(poster.controlColor, 'rgb(255, 255, 255)');
+      assert.match(poster.controlBackground, /^rgba\(12, 16, 23,/);
+
+      const videoCard = '.msg[data-id="412"] .play.video';
+      if (width === 390) {
+        let playAttempts = 0;
+        await page.setRequestInterception(true);
+        page.on('request', (r) => {
+          if (new URL(r.url()).pathname !== '/api/play') return r.continue();
+          ++playAttempts;
+          return r.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Media unavailable' }) });
+        });
+        await page.focus(videoCard);
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        assert.equal(await page.$eval(videoCard, (el) => el.getAttribute('aria-disabled')), null);
+        await Promise.all([
+          page.waitForResponse((response) => new URL(response.url()).pathname === '/api/play'),
+          page.keyboard.press('Enter'),
+        ]);
+        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        assert.equal(playAttempts, 2, 'the video can retry by keyboard after the first request fails');
+      }
+
+      const videoCaption = await page.evaluate(() => {
+        const m = state.messages.find((row) => row.msg_id === 412);
+        appendMessage({ ...m, text: 'جولة في المدينة‏\nCity walk' });
+        const row = document.querySelector('.msg[data-id="412"]');
+        const art = row.querySelector('.poster').getBoundingClientRect();
+        const caption = row.querySelector('.body');
+        const bounds = caption.getBoundingClientRect();
+        return { text: caption.textContent, dir: caption.dir, between: art.bottom <= bounds.top && bounds.bottom <= row.querySelector('.meta').getBoundingClientRect().top };
+      });
+      assert.ok(videoCaption.between, 'video caption sits between the preview and timestamp');
+      assert.equal(videoCaption.dir, 'auto');
+      assert.match(videoCaption.text, /City walk/);
+
       // A deleted mark and the superseded prefix are interface words, so they are
       // Arabic in the Arabic interface like everything else.
       const marks = await page.evaluate(() => ({
@@ -120,7 +184,14 @@ const puppeteer = require('puppeteer-core');
       assert.ok(!/video\//.test(video.sub), `${lang} ${width}: a video shows a content type: ${video.sub}`);
       assert.equal(video.metaDir, 'ltr', `${lang} ${width}: a time must keep its digits first`);
 
-      assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+      assert.ok(await page.$eval('.msg[data-id="412"] .bubble', (el) => {
+        const row = el.getBoundingClientRect();
+        const chat = document.querySelector('#messages').getBoundingClientRect();
+        return row.left >= chat.left && row.right <= chat.right;
+      }), `${lang} ${width}: the video card overflows sideways`);
+      if (width !== 390) {
+        assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+      }
       const caption = await page.evaluate(() => {
         document.documentElement.setAttribute('data-wide-messages', '');
         const photo = state.messages.find(m => m.msg_id === 411);

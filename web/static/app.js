@@ -2084,7 +2084,9 @@ function renderMessages(forceFrom) {
   state.msgCtx = ctx;
   state.memFrom = from;
   state.memTo = to;
-  if (!len && !botLinkView) {
+  if (!len) {
+    // The bot link panel coexists with these states (#61), so it does not
+    // suppress them; the Start card still wins when the bot is new.
     // An empty chat is a state, not an instruction. Loading while the first page
     // is in flight, a plain "no messages here" when Telegram answered and the
     // chat is genuinely empty, and a failure that says what went wrong and
@@ -4042,7 +4044,6 @@ function bindApp() {
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
   $('#bot-link-dismiss').addEventListener('click', () => {
     clearBotLink();
-    if (!state.pendingHistory && !state.messages.length) renderMessages();
     loadBotIntro();
     $('#composer').focus();
   });

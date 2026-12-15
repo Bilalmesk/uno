@@ -465,8 +465,8 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 // handleDiagnostics reports what the core actually holds, so an empty screen
 // can be told apart from an empty store.
 func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	dialogs, dialogErr := s.st.Dialogs()
-	peers, peerErr := s.st.Peers()
+	dialogs, _ := s.st.Dialogs()
+	peers, _ := s.st.Peers()
 	out := map[string]any{
 		// The failures come first in the paste, so they are first here too:
 		// what broke, what was sent, and what the server said about it.

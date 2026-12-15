@@ -37,13 +37,19 @@ const puppeteer = require('puppeteer-core');
 
     await page.goto(url, { waitUntil: 'networkidle2' });
     await addLongMessage();
-    const usual = await geometry();
-    assert.equal(usual.wide, false);
-    await setWide();
     const wider = await geometry();
     assert.equal(wider.wide, true);
-    assert.ok(wider.width >= usual.width + 90, [usual.width, wider.width]);
     assert.ok(wider.contained && !wider.scrolls);
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-wide-messages')), null);
+    await setWide();
+    const usual = await geometry();
+    assert.equal(usual.wide, false);
+    assert.ok(wider.width >= usual.width + 90, [usual.width, wider.width]);
+    await page.reload({ waitUntil: 'networkidle2' });
+    await addLongMessage();
+    assert.equal((await geometry()).wide, false, 'a saved off choice must survive reloading');
+    await setWide();
+    assert.equal((await geometry()).wide, true);
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await page.reload({ waitUntil: 'networkidle2' });
     await addLongMessage();
@@ -57,8 +63,8 @@ const puppeteer = require('puppeteer-core');
     assert.ok(narrow.contained && !narrow.scrolls);
     await setWide();
     assert.equal((await geometry()).wide, false);
-    assert.equal(await page.evaluate(() => localStorage.getItem('uno-wide-messages')), null);
-    console.log('Message width: off by default, wider when chosen, persistent in RTL, contained on narrow screens, and reversible.');
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-wide-messages')), '0');
+    console.log('Message width: on by default, explicit off survives reload, persistent in RTL, and contained on narrow screens.');
   } finally {
     await browser.close();
   }

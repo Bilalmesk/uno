@@ -78,7 +78,7 @@ const AR = {
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'ألوان النافذة كاملة.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
-  'Give long messages more room on this device. Off by default.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. متوقف افتراضيًا.',
+  'Give long messages more room on this device. On by default.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. مفعّل افتراضيًا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
@@ -2819,15 +2819,14 @@ function bindApp() {
   });
 
   const wideMessages = $('#wide-messages');
-  let wide = false;
-  try { wide = localStorage.getItem('uno-wide-messages') === '1'; } catch (e) { /* default off */ }
+  let wide = true;
+  try { wide = localStorage.getItem('uno-wide-messages') !== '0'; } catch (e) { /* default on */ }
   wideMessages.checked = wide;
   document.documentElement.toggleAttribute('data-wide-messages', wide);
   wideMessages.addEventListener('change', () => {
     document.documentElement.toggleAttribute('data-wide-messages', wideMessages.checked);
     try {
-      if (wideMessages.checked) localStorage.setItem('uno-wide-messages', '1');
-      else localStorage.removeItem('uno-wide-messages');
+      localStorage.setItem('uno-wide-messages', wideMessages.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
   });
 

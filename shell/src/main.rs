@@ -47,10 +47,6 @@ enum UserEvent {
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
-    /// Test-only: replace both icon slots with a solid red square.
-    IconProbe,
-    /// Test-only: hide and show the window, which rebuilds its taskbar button.
-    IconProbeAgain,
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -278,58 +274,6 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "")
 }
 
-/// Asks Windows to redraw the window frame after the icon slots changed. A
-/// plain icon change is meant to be enough, so this is the difference between
-/// "the taskbar ignored the change" and "nothing was repainted at all".
-#[cfg(windows)]
-fn force_frame_changed() {
-    #[link(name = "user32")]
-    extern "system" {
-        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
-        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
-    }
-    const SWP_NOSIZE: u32 = 0x0001;
-    const SWP_NOMOVE: u32 = 0x0002;
-    const SWP_NOZORDER: u32 = 0x0004;
-    const SWP_NOACTIVATE: u32 = 0x0010;
-    const SWP_FRAMECHANGED: u32 = 0x0020;
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    let title: Vec<u16> = OsStr::new("Uno")
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if hwnd == 0 {
-            log_line("probe: no window was found to repaint");
-            return;
-        }
-        SetWindowPos(
-            hwnd,
-            0,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
-    }
-}
-
-/// A solid colour as a window icon, drawn here rather than loaded, so the
-/// taskbar cannot recognise it from any file or cache entry.
-#[cfg(windows)]
-fn solid_icon(px: u32, rgba: [u8; 4]) -> Option<tao::window::Icon> {
-    let mut pixels = Vec::with_capacity((px * px * 4) as usize);
-    for _ in 0..(px * px) {
-        pixels.extend_from_slice(&rgba);
-    }
-    tao::window::Icon::from_rgba(pixels, px, px).ok()
-}
-
-/// The application's identity on the taskbar. Without it Windows guesses, and
-/// a pinned shortcut and the running window can end up as two different apps.
 /// Whether this process can load its own icon group, asked from inside the
 /// process the taskbar is looking at.
 #[cfg(windows)]
@@ -414,18 +358,17 @@ fn icon_at(px: u32) -> Option<tao::window::Icon> {
     tao::window::Icon::from_rgba(rgba.to_vec(), size, size).ok()
 }
 
-/// Both icon slots, set again whenever the window moves to a monitor with a
+/// The caption icon, set again whenever the window moves to a monitor with a
 /// different scale, because the size Windows asks for changes with the DPI.
+/// The taskbar slot is not touched: the taskbar button takes its picture from
+/// the app identity, not from the window, which is what the red square test in
+/// the launch gate established.
 #[cfg(windows)]
 fn set_window_icons(window: &tao::window::Window, scale: f64) {
     use tao::platform::windows::WindowExtWindows;
     let small = ((16.0 * scale).round() as u32).max(16);
-    let big = ((32.0 * scale).round() as u32).max(32);
     if let Some(icon) = icon_at(small) {
         window.set_window_icon(Some(icon));
-    }
-    if let Some(icon) = icon_at(big) {
-        window.set_taskbar_icon(Some(icon));
     }
 }
 
@@ -739,32 +682,6 @@ fn main() {
             .ok();
     }
 
-    // Test hook, inert unless UNO_TEST_ICON is set: once the window has been
-    // on screen long enough for its taskbar button to exist, both icon slots
-    // become a solid red square, and eight seconds later the window is hidden
-    // and shown again so the button is rebuilt. Photographed at each stage.
-    // Red at the first stage means the taskbar reads this window's icon live,
-    // and only the ordering was wrong. Red only at the second means the button
-    // takes the icon when it is created. Never red means the button does not
-    // read this window's icon at all, and the icon has to come from the
-    // shortcut or the exe as Windows sees it.
-    #[cfg(windows)]
-    if std::env::var("UNO_TEST_ICON").is_ok() {
-        let delay = std::env::var("UNO_TEST_ICON_DELAY")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(12);
-        let probe_proxy = proxy.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(delay));
-            log_line("probe: setting a solid red icon on both slots");
-            let _ = probe_proxy.send_event(UserEvent::IconProbe);
-            std::thread::sleep(std::time::Duration::from_secs(8));
-            log_line("probe: hiding and showing the window");
-            let _ = probe_proxy.send_event(UserEvent::IconProbeAgain);
-        });
-    }
-
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -836,26 +753,6 @@ fn main() {
                     *control_flow = ControlFlow::Exit;
                 }
             },
-            Event::UserEvent(UserEvent::IconProbe) => {
-                #[cfg(windows)]
-                {
-                    use tao::platform::windows::WindowExtWindows;
-                    if let Some(small) = solid_icon(16, [255, 0, 0, 255]) {
-                        window.set_window_icon(Some(small));
-                    }
-                    if let Some(big) = solid_icon(32, [255, 0, 0, 255]) {
-                        window.set_taskbar_icon(Some(big));
-                    }
-                    log_line("probe: both icon slots are a solid red square");
-                    force_frame_changed();
-                    log_line("probe: asked Windows to redraw the frame");
-                }
-            }
-            Event::UserEvent(UserEvent::IconProbeAgain) => {
-                window.set_visible(false);
-                window.set_visible(true);
-                log_line("probe: the window was hidden and shown again");
-            }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
                     .as_mut()

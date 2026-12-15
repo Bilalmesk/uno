@@ -60,13 +60,13 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/4.0.5
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.44-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.45-x64.msi
       # The bootstrapper is the file users are meant to take: one exe that
       # installs the MSI and draws its own setup window.
       - name: Install the bootstrapper extension
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
-        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.44.exe
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.45.exe
       # An icon that Windows refuses looks like a generic window glyph, and the
       # only way anyone noticed was a person squinting at a screenshot. This
       # asks Windows for the icon it actually associates with the exe and
@@ -124,8 +124,8 @@ jobs:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.44-x64.msi
-            dist/Uno-Setup-0.1.44.exe
+            dist/uno-0.1.45-x64.msi
+            dist/Uno-Setup-0.1.45.exe
           retention-days: 7
 
   installer:
@@ -143,7 +143,7 @@ jobs:
       - name: Install with the setup exe and check the result
         shell: pwsh
         run: |
-          $exe = "dist\Uno-Setup-0.1.44.exe"
+          $exe = "dist\Uno-Setup-0.1.45.exe"
           if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
           $log = "$env:TEMP\uno-bundle.log"
           $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
@@ -362,7 +362,7 @@ jobs:
             return $false
           }
 
-          $exe = Resolve-Path "dist\Uno-Setup-0.1.44.exe"
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.45.exe"
           # Started the way a person starts it: from the Start Menu shortcut,
           # which is the thing that carries the app identity and its icon.
           $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -609,7 +609,7 @@ jobs:
       - name: Install quietly
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.44.exe") -ArgumentList "/quiet" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.45.exe") -ArgumentList "/quiet" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
       - name: Start the app and check it came up
         shell: pwsh
@@ -688,88 +688,6 @@ jobs:
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { exit 1 }
           Write-Host "the window opened, the page carried its token, and the core answered"
-
-      # Does the taskbar read this window's icon at all? The app is started
-      # from a path Explorer has never seen, so no cached picture can stand in
-      # for the icon, and then, with the button already on screen, both icon
-      # slots are replaced by a solid red square drawn in memory. Photographed
-      # before the change, after it, and after the window is hidden and shown
-      # again (which rebuilds the button). Red at the first picture means the
-      # button reads the window's icon live and only the ordering was wrong.
-      # Red only at the third means the button reads the icon when it is
-      # created. Never red means the button never reads this window's icon and
-      # the icon has to come from the shortcut or the exe.
-      - name: Change the icon live to a red square and photograph the taskbar
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:LOCALAPPDATA "Uno"
-          Get-Process -Name "uno-*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
-          $probe = Join-Path $dir "uno-probe.exe"
-          Copy-Item (Join-Path $dir "uno-shell.exe") $probe -Force
-          $log = Join-Path $env:APPDATA "uno\uno.log"
-          Remove-Item $log -Force -ErrorAction SilentlyContinue
-          $env:UNO_TEST_ICON = "red"
-          # The icon changes after the liveness check below, so that the first
-          # picture still shows the button as the app first drew it.
-          $env:UNO_TEST_ICON_DELAY = "90"
-          $proc = Start-Process -FilePath $probe -PassThru
-          for ($i = 0; $i -lt 45; $i++) {
-            Start-Sleep -Seconds 1
-            $proc.Refresh()
-            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
-          }
-          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the probe never showed a window"; exit 1 }
-          New-Item -ItemType Directory -Force -Path shots | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          # Every picture prints its hash, so the log alone shows whether two
-          # stages produced the same pixels.
-          function Shot($name) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$PWD\shots\$name")
-            $hash = (Get-FileHash "$PWD\shots\$name" -Algorithm SHA256).Hash.Substring(0, 12)
-            Write-Host "saved shots/$name hash=$hash"
-            return $hash
-          }
-          # A screen capture can come back as a stale frame when the desktop
-          # stops compositing, and a stale frame looks exactly like an icon that
-          # did not change. The taskbar clock changes every minute, so two
-          # pictures a minute apart say whether the capture is live at all.
-          Shot "live-1.png" | Out-Null
-          Start-Sleep -Seconds 65
-          $live = Shot "live-2.png"
-          $first = (Get-FileHash "$PWD\shots\live-1.png" -Algorithm SHA256).Hash.Substring(0, 12)
-          if ($first -eq $live) {
-            Write-Host "CAPTURE IS STALE: two pictures a minute apart are identical, so the screen is not being redrawn"
-          } else {
-            Write-Host "capture is live: the two pictures differ, so the screen is being redrawn"
-          }
-          # The button exists and still carries whatever icon it had.
-          Start-Sleep -Seconds 3
-          Shot "probe-0-button.png" | Out-Null
-          # Wait for the icon to be replaced, then photograph at once.
-          for ($i = 0; $i -lt 60; $i++) {
-            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
-            if ($text -match "both icon slots are a solid red square") { break }
-            Start-Sleep -Seconds 1
-          }
-          Start-Sleep -Seconds 2
-          Shot "probe-1-red.png" | Out-Null
-          # Wait for the window to be hidden and shown again.
-          for ($i = 0; $i -lt 60; $i++) {
-            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
-            if ($text -match "the window was hidden and shown again") { break }
-            Start-Sleep -Seconds 1
-          }
-          Start-Sleep -Seconds 4
-          Shot "probe-2-after-show.png" | Out-Null
-          Write-Host "--- probe log ---"
-          if (Test-Path $log) { Get-Content $log | Select-Object -Last 30 }
-          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
       # The taskbar caches icons by path, so a copy at a new path is a new
       # cache entry. If the copy shows the mark, the cache was hiding it all

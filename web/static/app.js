@@ -3613,7 +3613,12 @@ function bindApp() {
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    // Enter confirms an IME candidate rather than sending the current draft.
+    // Windows can report the confirmation as an IME-processed key (229)
+    // even when composition has already ended.
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
   $('#btn-emoji').addEventListener('click', (e) => {

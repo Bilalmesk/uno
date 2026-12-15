@@ -35,10 +35,11 @@ const server = http.createServer((req, res) => {
       });
       const counters = window.avatarCounters = { active: 0, peak: 0, refused: 0, byPeer: {} };
       const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 8;
+      canvas.width = 12;
+      canvas.height = 8;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = 'orange';
-      ctx.fillRect(0, 0, 8, 8);
+      ctx.fillRect(0, 0, 12, 8);
       const image = canvas.toDataURL('image/png').split(',')[1];
       function reply(id, status, body) {
         window.__unoReply(id, status, body);
@@ -91,18 +92,48 @@ const server = http.createServer((req, res) => {
     assert.equal(counts.byPeer['user:104'], 1);
     const chip = await page.waitForSelector('#premium-chip:not([hidden])', { visible: true });
     assert.ok(chip, 'the local badge survives avatar rendering');
+    async function checkRailAvatar() {
+      const sizes = await page.evaluate(() => {
+        const button = document.querySelector('#btn-me');
+        const face = button.querySelector('.rail-avatar-face');
+        const img = face.querySelector('img');
+        const rect = (el) => {
+          const {width, height} = el.getBoundingClientRect();
+          return [width, height];
+        };
+        return {
+          button: rect(button), face: rect(face), photo: rect(img),
+          source: [img.naturalWidth, img.naturalHeight],
+          padding: getComputedStyle(button).padding,
+          fit: getComputedStyle(img).objectFit,
+        };
+      });
+      assert.equal(sizes.button[0], sizes.button[1], `round rail button: ${JSON.stringify(sizes)}`);
+      assert.equal(sizes.face[0], sizes.face[1], `round clipping area: ${JSON.stringify(sizes)}`);
+      assert.deepEqual(sizes.photo, sizes.face);
+      assert.deepEqual(sizes.source, [12, 8], 'fixture photo is intentionally rectangular');
+      assert.equal(sizes.padding, '0px', 'photo fills the frame without default button padding');
+      assert.equal(sizes.fit, 'cover', 'crop the picture rather than stretching it');
+    }
+    await checkRailAvatar();
     await page.click('#btn-me');
     await page.waitForFunction(() => {
       const avatar = document.querySelector('#account .avatar img');
       return avatar && avatar.complete && avatar.naturalWidth > 0;
     });
+    const settingsPhoto = await page.$eval('#account .avatar img', (img) => [img.clientWidth, img.clientHeight, getComputedStyle(img).objectFit]);
+    assert.equal(settingsPhoto[0], settingsPhoto[1], 'the Settings photo also uses a square crop');
+    assert.equal(settingsPhoto[2], 'cover');
     await page.keyboard.press('Escape');
+    await page.setViewport({ width: 560, height: 245 });
+    await checkRailAvatar();
+    assert.equal(await page.$eval('#premium-chip', (el) => el.hidden), false);
     await page.evaluate(() => renderDialogs());
     await page.waitForFunction(() => document.querySelectorAll('#chatlist .avatar img').length === 17);
     assert.equal(await page.$eval('[data-avatar="user:104"]', (el) => el.textContent), 'F1');
     assert.deepEqual(await page.evaluate(() => window.avatarCounters.byPeer), counts.byPeer, 'redraw should reuse both loaded and no-photo results');
     assert.deepEqual(errors, []);
-    console.log('Account rail, Settings, chat-list and header avatars render through IPC; badge, retries and initials verified.');
+    console.log('Account rail, Settings, chat-list and header avatars render through IPC; round crop, badge, retries and initials verified.');
   } finally {
     await browser.close();
   }

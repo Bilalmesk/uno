@@ -28,6 +28,7 @@ run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
+run node test/ui/peer-profile.js http://127.0.0.1:8901/
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/signout-cache-warning.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1

@@ -1,0 +1,224 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'],
+  });
+  try {
+    for (const [width, lang] of [[1200, 'en'], [360, 'ar']]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.setViewport({width, height: 760});
+      await page.evaluateOnNewDocument(l => {
+        localStorage.setItem('uno-lang', l);
+        const primary = 'a'.repeat(32);
+        const peers = [
+          {key:'user:1',kind:'user',title:'Saved Contact',contact:true,username:'saved_contact',phone:'12025550109',photo_id:1},
+          {key:'user:2',kind:'user',title:'Other User'},
+          {key:'user:3',kind:'user',title:'Example Bot',bot:true},
+          {key:'chat:4',kind:'chat',title:'Small Group'},
+          {key:'channel:5',kind:'channel',title:'Community',group:true},
+          {key:'channel:6',kind:'channel',title:'Updates'},
+          {key:'user:7',kind:'user',title:'Old Profile',username:'old_identity',phone:'12025550190'},
+          {key:'user:8',kind:'user',title:'Confirmed deletion legacy identity',username:'should_not_reappear',deleted:true},
+          {key:'user:987654321012345678',kind:'user',title:'User 987654321012345678'},
+          {key:'user:10',kind:'user',title:'User 24'},
+        ];
+        const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rY0cAAAAASUVORK5CYII=';
+        window.profileRequests = [];
+        window.profilePosts = [];
+        window.profileAnswers = [];
+        window.ipc = {postMessage(raw) {
+          const req = JSON.parse(raw);
+          const url = new URL(req.path, location.href), peer = url.searchParams.get('peer');
+          const answer = (body, status=200) => queueMicrotask(() => window.__unoReply(req.id, status, body, req.account_scope));
+          if (url.pathname === '/api/accounts/bootstrap') return answer({active:'primary',scope:primary,profiles:[{id:'primary',label:'Primary fixture'}]});
+          if (url.pathname === '/api/state') return answer({state:'ready',self:{id:90,first_name:'Fixture Owner'},configured:true});
+          if (url.pathname === '/api/dialogs') return answer({dialogs:peers.map((p, i) => ({
+            peer:p,dialog:{peer_key:p.key,unread:0,read_inbox:20,order_ts:100-i},
+          }))});
+          if (url.pathname === '/api/messages') {
+            return answer({messages:[{peer_key:peer,msg_id:10,ts:10,out:true,text:'Synthetic chat text'}], read_inbox:20});
+          }
+          if (url.pathname === '/api/avatar-b64' && peer === 'user:1') return answer({mime:'image/png',data:pixel});
+          if (url.pathname === '/api/peer-profile') {
+            window.profileRequests.push({peer,method:req.method,scope:req.account_scope});
+            window.profileAnswers.push(answer);
+            return;
+          }
+          if (req.method === 'POST') window.profilePosts.push(url.pathname);
+          return answer({});
+        }};
+      }, lang);
+      const pageErrors = [];
+      page.on('pageerror', e => pageErrors.push(String(e)));
+      await page.goto(process.argv[2], {waitUntil:'networkidle2'});
+      await page.waitForSelector('#chatlist [data-peer="user:1"]');
+      const openChat = async (peer, chatList = false) => {
+        if (chatList) await page.click(`#chatlist [data-peer="${peer}"]`);
+        else await page.evaluate(async key => { await openPeer(key); }, peer);
+        await page.waitForFunction(key => document.querySelector('#btn-peer-profile').dataset.peer === key &&
+          document.querySelector('.msg .body')?.textContent === 'Synthetic chat text', {}, peer);
+      };
+      const trigger = '#btn-peer-profile';
+      const modal = '#peer-profile';
+      const name = '#peer-profile-name';
+      const kind = '#peer-profile-kind';
+      const rows = '#peer-profile-rows';
+      const status = '#peer-profile-status';
+      const count = () => page.evaluate(() => window.profileRequests.length);
+      const posts = () => page.evaluate(() => window.profilePosts);
+      const text = (selector) => page.$eval(selector, el => el.textContent);
+      const expectName = (target) => page.waitForFunction(n => document.querySelector('#peer-profile-name').textContent === n, {}, target);
+      const reply = (data, code=200, index=0) =>
+        page.evaluate(({data,code,index}) => window.profileAnswers.splice(index,1)[0](data,code), {data,code,index});
+      const open = async (expectedPeer, mode='pointer', expectedScope='a'.repeat(32)) => {
+        const requests = await count();
+        if (mode === 'keyboard') {
+          await page.focus(trigger);
+          await page.keyboard.press('Enter');
+        } else {
+          // Click the avatar coordinates using the same actual button that
+          // covers both the visible title and the current exact avatar.
+          const pos = await page.$eval('#chat-avatar', el => {
+            const r = el.getBoundingClientRect();
+            return {x:(r.left+r.right)/2,y:(r.top+r.bottom)/2};
+          });
+          await page.mouse.click(pos.x,pos.y);
+        }
+        await page.waitForSelector(modal+'[open]');
+        await page.waitForFunction(n => window.profileRequests.length === n, {}, requests+1);
+        const req = await page.evaluate(() => window.profileRequests.at(-1));
+        assert.deepEqual(req,{peer:expectedPeer,method:'GET',scope:expectedScope});
+      };
+      const close = async (escape = true) => {
+        if (escape) await page.keyboard.press('Escape');
+        else await page.click('#peer-profile-close');
+        await page.waitForFunction(() => !document.querySelector('#peer-profile').open);
+        assert.equal(await text(rows), '', 'closing scrubs all live fields');
+        assert.equal(await text(name), '', 'closing scrubs the identity and returns to the chat');
+      };
+      await openChat('user:1', true);
+      assert.equal(await count(), 0, 'opening a chat or loading its avatar must not fetch a profile');
+      assert.match(await page.$eval(trigger, el => el.getAttribute('aria-label')), lang === 'ar' ? /عرض ملف المحادثة/ : /^View chat profile$/);
+      await page.waitForSelector('#chat-avatar img');
+      await page.focus('#composer');
+      await page.type('#composer', 'Synthetic draft kept here');
+      const before = await posts();
+      await page.$eval(trigger, el => el.click());
+      assert.equal(await count(), 0, 'script activation may not fetch the profile');
+      await open('user:1','keyboard');
+      assert.equal(await text(name), 'Saved Contact');
+      assert.match(await text(status), lang === 'ar' ? /تحميل/ : /Loading/);
+      assert.ok(await page.$('#peer-profile-photo img'), 'reuse the exact already displayed header avatar');
+      assert.equal(await page.$eval('#peer-profile-close', el => el === document.activeElement), true);
+      assert.ok(!(await text(modal)).includes('12025550109'), 'cached phone must not be shown');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval(modal, el => el.contains(document.activeElement)), true, 'native dialog keeps tab focus inside');
+      await reply({peer:'user:1',kind:'user',name:'Contact <em>name</em>',username:'live_contact',about:'نبذة fixture\n literal <img>',
+        contact:true,mutual:true,verified:true,avatar:true,phone:'+12025550101',live:true});
+      await expectName('Contact <em>name</em>');
+      assert.match(await text(kind), lang === 'ar' ? /مشتركة/ : /Mutual contact/);
+      assert.match(await text(rows), /\+12025550101/);
+      assert.match(await text(rows), /literal <img>/);
+      assert.deepEqual(await page.$$eval(modal+' h4 em,'+rows+' img,'+rows+' a', nodes => nodes.map(e => e.outerHTML)), []);
+      assert.equal(await page.$eval(modal, el => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+      }), true, 'profile stays in the narrow Arabic or wide English window');
+      await close();
+      assert.equal(await page.$eval('#composer', el => el.value), 'Synthetic draft kept here');
+      assert.equal(await page.$eval(trigger, el => el === document.activeElement), true, 'Escape restores header control focus');
+      assert.deepEqual(await posts(),before,'opening and closing profiles must not mark read, type, or send');
+
+      // A private-chat response from an old peer must never paint on the new
+      // dialog, even if the request returns after the next modal is open.
+      await open('user:1');
+      await openChat('user:2');
+      await open('user:2');
+      await reply({peer:'user:1',kind:'user',name:'Stale contact',about:'private stale bio',phone:'+12025550101',contact:true,live:true});
+      assert.doesNotMatch(await text(modal), /Stale contact|private stale bio|12025550101/);
+      await reply({peer:'user:2',kind:'user',name:'Other live user',about:'Public bio',phone:'+12025550199',contact:false,live:true});
+      await expectName('Other live user');
+      assert.doesNotMatch(await text(modal), /12025550199/, 'stranger phone cannot render even if malformed reply includes one');
+      await close(false);
+      const unnamedKey = 'user:987654321012345678';
+      const unnamedLabel = lang === 'ar' ? 'بدون اسم' : 'Unnamed';
+      await openChat(unnamedKey);
+      await open(unnamedKey);
+      assert.equal(await text(name), unnamedLabel, 'cached preview must not show a generated numeric ID');
+      await reply({peer:unnamedKey,kind:'user',name:'User 987654321012345678',live:false});
+      await page.waitForFunction(() => !document.querySelector('#peer-profile-status').textContent.includes('…'));
+      assert.equal(await text(name), unnamedLabel, 'offline reply must not show a generated numeric ID');
+      await close();
+      await openChat('user:10');
+      await open('user:10');
+      assert.equal(await text(name), 'User 24', 'similar genuine names are preserved');
+      await reply({peer:'user:10',kind:'user',name:'User 10',live:true});
+      await expectName('User 10');
+      await close();
+
+      const profiles = [
+        ['user:3','bot','Fixture Bot',true,'Description', 'وصف', undefined],
+        ['chat:4','group','Basic Group',true,'Members','الأعضاء',0],
+        ['channel:5','supergroup','Community',true,'Online now','متصلون الآن',12],
+        ['channel:6','channel','Broadcast',true,'Subscribers','المشتركون',null],
+      ];
+      for (const [key, role, title, live, en, ar, members] of profiles) {
+        await openChat(key);
+        await open(key);
+        await reply({peer:key,kind:role,name:title,about:'Fixture about',live,member_count:members,
+          ...(role==='supergroup' ? {online_count:5} : {})});
+        await expectName(title);
+        const labels = await text(rows);
+        if (role==='channel') assert.ok(!labels.includes(lang==='ar'?ar:en),'omit unreturned counts');
+        else assert.ok(labels.includes(lang==='ar'?ar:en),role+' has expected translated profile facts');
+        await close();
+      }
+      await openChat('user:7');
+      await open('user:7');
+      await reply({peer:'user:7',kind:'deleted',name:'Old Profile',username:'old_identity',
+        about:'Stale biography',contact:true,phone:'+12025550190',avatar:true,live:true});
+      await expectName(lang==='ar'?'حساب محذوف':'Deleted account');
+      assert.doesNotMatch(await text(modal),/Old Profile|old_identity|Stale biography|12025550190/);
+      assert.equal(await page.$('#peer-profile-photo img'),null);
+      await close();
+
+      await openChat('user:8');
+      const deletedBefore = await count();
+      await page.click(trigger);
+      await expectName(lang==='ar'?'حساب محذوف':'Deleted account');
+      assert.equal(await count(),deletedBefore,'known deletion makes no new profile lookup');
+      assert.doesNotMatch(await text(modal),/legacy identity|should_not_reappear/);
+      await close();
+
+      await openChat('user:2');
+      await open('user:2');
+      await reply({error:'Synthetic sensitive raw error'},503);
+      await page.waitForFunction(() => !document.querySelector('#peer-profile-status').textContent.includes('…'));
+      assert.equal(await text(name),'Other User');
+      assert.match(await text(status),lang==='ar'?/المحفوظة/:/Showing saved details/);
+      assert.doesNotMatch(await text(modal),/Synthetic sensitive raw error/);
+      await close();
+
+      await open('user:2');
+      await page.evaluate(() => setAccountSwitchBusy(true));
+      assert.equal(await page.$eval(modal, el => el.open),false);
+      await page.evaluate(() => {
+        accountView.snapshot = {...accountView.snapshot,scope:'b'.repeat(32)};
+        setAccountSwitchBusy(false);
+      });
+      await open('user:2','pointer','b'.repeat(32));
+      await reply({peer:'user:2',kind:'user',name:'Late original account',contact:true,phone:'+12025550101',live:true});
+      assert.doesNotMatch(await text(modal),/Late original account|12025550101/);
+      await reply({peer:'user:2',kind:'user',name:'Current account profile',live:true});
+      await expectName('Current account profile');
+      await close();
+      assert.deepEqual(pageErrors,[]);
+      await context.close();
+    }
+    console.log('Chat profiles: exact explicit read-only IPC target, EN/compact AR, native focus/drafts, typed facts, deleted/offline, stale chat/account and private-field suppression passed.');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode=1; });

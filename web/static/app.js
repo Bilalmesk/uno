@@ -173,7 +173,8 @@ const AR = {
   'Uno does not send the typing action. Nothing else about sending changes.':
     'لا يرسل Uno حالة الكتابة. ولا يتغيّر أي شيء آخر في الإرسال.',
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
-  'Ends the session on this device. Your chats stay cached locally.': 'ينهي الجلسة على هذا الجهاز. تبقى محادثاتك محفوظة محليًا.',
+  "Signs out on this device and clears this profile's cached chats and media. It does not delete Telegram messages or files you saved separately.": 'يسجّل خروجك من هذا الجهاز ويمسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب. لا يحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
+  "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
 
@@ -4935,7 +4936,7 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm('Sign out of this account on this device?')) return;
+    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;

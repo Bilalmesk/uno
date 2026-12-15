@@ -71,7 +71,21 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Enter');
       assert.deepEqual(await page.evaluate(() => [...state.selection]), [Number(next)]);
       await page.$eval(body, el => el.scrollIntoView({ block: 'center' }));
-      await page.click(row + ' .body');
+      // In selection mode a click on the inert bubble should hit the owning
+      // row. Use real pointer input instead of asking Puppeteer to click a
+      // DOM node that intentionally cannot be the hit target.
+      const hit = await page.waitForFunction((body, row) => {
+        const text = document.querySelector(body);
+        if (!text) return false;
+        const { left, top, width, height } = text.getBoundingClientRect();
+        if (!width || !height) return false;
+        const point = { x: left + width / 2, y: top + height / 2 };
+        const target = document.elementFromPoint(point.x, point.y);
+        return target?.closest('.msg')?.matches(row) && !text.contains(target) ? point : false;
+      }, { timeout: 5000 }, body, row);
+      const { x, y } = await hit.jsonValue();
+      await hit.dispose();
+      await page.mouse.click(x, y);
       assert.deepEqual(await page.evaluate(() => [...state.selection]), [Number(next), 405]);
       await page.evaluate(() => renderMessages());
       assert.equal(await page.$eval(check, el => el.getAttribute('aria-checked')), 'true', 'selection survives a history redraw');

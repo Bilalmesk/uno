@@ -1926,6 +1926,8 @@ function closeOverlays() {
   $('#overlay').hidden = true;
   $('#settings').hidden = true;
   readTimeSettings.request++;
+  ++tmdbSettings.revision;
+  $("#tmdb-credential").value = "";
   if (state.forwardID) {
     state.forwardID = null;
     $('#palette-input').placeholder = 'Search every message you have cached';
@@ -1945,6 +1947,7 @@ function openSettings() {
   renderSettings();
   $('#settings').hidden = false;
   loadReadTimePrivacy();
+  loadTMDBSettings();
 }
 
 async function loadReadTimePrivacy() {
@@ -2334,7 +2337,7 @@ async function openLink(raw) {
 // The series view: what a channel's captions add up to, and the downloads that
 // come from it. Everything here is a read of /api/vault plus two actions, so a
 // channel nobody has scanned shows an empty state rather than a spinner.
-const vaultState = { peer: '', data: null };
+const vaultState = { peer: '', data: null, request: 0 };
 
 async function openVault(peer) {
   const box = $('#vault');
@@ -2351,16 +2354,19 @@ async function openVault(peer) {
 function closeVault() {
   const box = $('#vault');
   if (box) box.hidden = true;
+  ++vaultState.request;
 }
 
 async function refreshVault() {
   if (!vaultState.peer) return;
+  const request = ++vaultState.request;
   try {
     const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
+    if (request !== vaultState.request) return;
     vaultState.data = data;
     renderVault(data);
   } catch (err) {
-    $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+    if (request === vaultState.request) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
     return;
   }
   await refreshDownloads();
@@ -2384,6 +2390,8 @@ function renderVault(data) {
   body.innerHTML = series.map((s) => `
     <section class="vault-series" data-key="${esc(s.key)}">
       <h4>${esc(s.title || s.key)}${s.year ? ` <span class="vault-year">${s.year}</span>` : ''}</h4>
+      ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
+      <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? 'Change TMDB match' : 'Find on TMDB'}</button>
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${season.season}">
           <span class="vault-season-name">${season.season ? 'Season ' + season.season : 'Film'}</span>
@@ -2398,6 +2406,140 @@ function renderVault(data) {
           </div>
         </div>`).join('')}
     </section>`).join('');
+}
+
+const tmdbSettings = { revision: 0, busy: false };
+
+async function loadTMDBSettings() {
+  const request = ++tmdbSettings.revision;
+  const status = $('#tmdb-settings-status');
+  const remove = $('#tmdb-remove');
+  status.textContent = '';
+  remove.disabled = true;
+  try {
+    const data = await api('/api/vault/tmdb');
+    if (request !== tmdbSettings.revision) return;
+    remove.disabled = !data.configured;
+    status.textContent = data.configured ? 'A credential is saved on this device.' : 'No credential saved. The Vault still works without it.';
+  } catch (err) {
+    if (request !== tmdbSettings.revision) return;
+    status.textContent = err.message || 'Could not read the TMDB setting.';
+    remove.disabled = false;
+  }
+}
+
+async function changeTMDBSettings(remove) {
+  if (tmdbSettings.busy) return;
+  const input = $('#tmdb-credential');
+  const status = $('#tmdb-settings-status');
+  const value = input.value.trim();
+  if (!remove && !value) {
+    status.textContent = 'Enter a TMDB API key or Read Access Token.';
+    input.focus();
+    return;
+  }
+  ++tmdbSettings.revision;
+  tmdbSettings.busy = true;
+  input.value = '';
+  $('#tmdb-save').disabled = true;
+  $('#tmdb-remove').disabled = true;
+  try {
+    await api('/api/vault/tmdb', remove ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify({ credential: value }) });
+    await loadTMDBSettings();
+  } catch (err) {
+    status.textContent = err.message || 'Could not update the TMDB setting.';
+    $('#tmdb-remove').disabled = false;
+  } finally {
+    $('#tmdb-save').disabled = false;
+    tmdbSettings.busy = false;
+  }
+}
+
+function showTMDBLookup(button) {
+  const card = button.closest('.vault-series');
+  if (card.querySelector('.vault-tmdb-form')) return;
+  const series = vaultState.data?.series?.find(s => s.key === card.dataset.key);
+  if (!series) return;
+  const form = document.createElement('form');
+  form.className = 'vault-tmdb-form';
+  form.innerHTML = `<div class="tmdb-actions">
+    <input required maxlength="150" aria-label="TMDB title">
+    <select aria-label="Media type"><option value="tv">TV series</option><option value="movie">Film</option></select>
+    <button class="ghost tmdb-submit" type="submit">Search TMDB</button>
+    <button class="ghost tmdb-cancel" type="button">Cancel</button>
+  </div>
+  <p class="tmdb-lookup-status" role="status">Search sends this title to TMDB.</p>
+  <div class="tmdb-matches"></div>`;
+  const field = form.querySelector('input');
+  const kind = form.querySelector('select');
+  const submit = form.querySelector('.tmdb-submit');
+  const status = form.querySelector('.tmdb-lookup-status');
+  const choices = form.querySelector('.tmdb-matches');
+  field.value = series.title || series.key;
+  kind.value = (series.seasons || []).some(season => season.season > 0) ? 'tv' : 'movie';
+  button.after(form);
+  button.hidden = true;
+  field.focus();
+  form.querySelector('.tmdb-cancel').onclick = () => {
+    form.remove();
+    button.hidden = false;
+    button.focus();
+  };
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    choices.replaceChildren();
+    status.textContent = 'Looking up titles…';
+    const current = () => form.isConnected && !$('#vault').hidden;
+    try {
+      const query = field.value.trim();
+      const data = await api('/api/vault/tmdb/search', { method: 'POST', body: JSON.stringify({
+        query, kind: kind.value, language: document.documentElement.lang,
+      }) });
+      if (!current()) return;
+      const matches = data.results || [];
+      status.textContent = matches.length ? 'Choose the match to save it to the Vault.' : 'No matches. Try a different title or media type.';
+      for (const match of matches) {
+        const row = document.createElement('div');
+        const pick = document.createElement('button');
+        const original = match.original_title && match.original_title !== match.title ? ' / ' + match.original_title : '';
+        pick.type = 'button';
+        pick.className = 'ghost';
+        pick.textContent = match.title + original + (match.year ? ' (' + match.year + ')' : '');
+        row.append(pick);
+        if (match.overview) {
+          const note = document.createElement('p');
+          note.textContent = match.overview;
+          row.append(note);
+        }
+        pick.addEventListener('click', async () => {
+          if (submit.disabled || !current()) return;
+          const buttons = choices.querySelectorAll('button');
+          for (const option of buttons) option.disabled = true;
+          submit.disabled = true;
+          try {
+            await api('/api/vault/match', { method: 'POST', body: JSON.stringify({
+              series_key: series.key, tmdb_id: match.id, title: match.title, year: match.year || 0,
+            }) });
+            if (current()) {
+              await refreshVault();
+              const updated = [...document.querySelectorAll('.vault-series')].find(el => el.dataset.key === series.key);
+              updated?.querySelector('.vault-tmdb-open')?.focus();
+            }
+          } catch (err) {
+            if (current()) status.textContent = err.message || 'Could not save this match.';
+          } finally {
+            for (const option of buttons) option.disabled = false;
+            submit.disabled = false;
+          }
+        });
+        choices.append(row);
+      }
+    } catch (err) {
+      if (current()) status.textContent = err.message || 'Could not search TMDB.';
+    } finally { submit.disabled = false; }
+  });
 }
 
 async function queueVaultDownload(btn) {
@@ -2581,6 +2723,8 @@ function bindApp() {
   const vaultBody = $('#vault-body');
   if (vaultBody) {
     vaultBody.addEventListener('click', (ev) => {
+      const lookup = ev.target.closest('.vault-tmdb-open');
+      if (lookup) { showTMDBLookup(lookup); return; }
       const btn = ev.target.closest && ev.target.closest('.vault-ep');
       if (!btn) return;
       ev.preventDefault();
@@ -2766,6 +2910,9 @@ function bindApp() {
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
+  $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
+  $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
+  $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
 
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {

@@ -20,8 +20,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"uno/internal/catalog/tmdb"
 	"uno/internal/config"
 	"uno/internal/store"
 	"uno/internal/stream"
@@ -47,12 +49,14 @@ type Server struct {
 	hub     *tg.Hub
 	stream  *stream.Server
 	updates *update.Client
+	tmdb    *tmdb.Client
+	tmdbMu  sync.Mutex
 	mux     *http.ServeMux
 }
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -86,6 +90,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("GET /api/vault/tmdb", s.handleTMDBSettings)
+	s.mux.HandleFunc("PUT /api/vault/tmdb", s.handleTMDBSettings)
+	s.mux.HandleFunc("DELETE /api/vault/tmdb", s.handleTMDBSettings)
+	s.mux.HandleFunc("POST /api/vault/tmdb/search", s.handleTMDBSearch)
 	s.mux.HandleFunc("GET /api/vault", s.handleVault)
 	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
 	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)

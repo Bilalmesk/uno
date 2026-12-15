@@ -49,6 +49,7 @@ kill $p7 2>/dev/null
 
 p8=$(start_stub 8908); sleep 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
 kill $p8 2>/dev/null
 
 p9=$(start_stub 8909); sleep 1

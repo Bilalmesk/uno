@@ -334,7 +334,20 @@
           </div>
           <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
         </div>
+        <section class="tmdb-settings" aria-labelledby="tmdb-heading">
+          <h4 id="tmdb-heading">Media Vault metadata (optional)</h4>
+          <p>Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.</p>
+          <label for="tmdb-credential">TMDB API key or Read Access Token</label>
+          <div class="tmdb-actions">
+            <input id="tmdb-credential" type="password" maxlength="1024" autocomplete="off" spellcheck="false">
+            <button type="button" class="ghost" id="tmdb-save">Save</button>
+            <button type="button" class="ghost" id="tmdb-remove" disabled>Remove</button>
+          </div>
+          <p id="tmdb-settings-status" role="status"></p>
+          <button type="button" class="ghost" id="tmdb-get-key">Open TMDB API settings</button>
+        </section>
         <div class="about" id="about"></div>
+        <p class="tmdb-credit"><img src="tmdb-logo.svg" width="54" alt="TMDB"> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </div>
     </div>
   </div>

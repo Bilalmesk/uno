@@ -53,6 +53,19 @@ What a channel posts is a guess and stays a guess: the parse is stored as a row 
 
 Pressing an episode queues it at that quality; the download list at the bottom of the panel shows the queue, with pause and resume.
 
+### Optional TMDB metadata for the Vault
+
+The Vault can group channels and queue downloads without a TMDB credential.
+To look up a movie or series, add your own v3 API key or API Read Access Token from
+[TMDB API settings](https://www.themoviedb.org/settings/api) under **Settings →
+Media Vault metadata**. The Windows app protects it with the current user's
+Windows credentials, and you can remove or replace it without touching Telegram.
+
+Pick **Find on TMDB** next to a Vault title, check the title and media type, then
+choose **Search TMDB**. Only this explicit lookup sends the search title and
+media type to TMDB; it does not send Telegram credentials, chats, or files.
+Nothing changes in the local catalog until you confirm a match.
+
 ## Playback
 
 Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.

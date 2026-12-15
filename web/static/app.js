@@ -214,6 +214,11 @@ const AR = {
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
+  'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
+  'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
+  'Full image unavailable': 'الصورة بالحجم الكامل غير متاحة',
+  'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
@@ -481,6 +486,12 @@ let mediaRequests = 0;
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, entry, resolve } = mediaQueue.shift();
+    if (entry.startAllowed && !entry.startAllowed()) {
+      if (mediaCache.get(path) === entry) mediaCache.delete(path);
+      resolve('');
+      continue;
+    }
+    entry.startAllowed = null;
     mediaRequests++;
     (async () => {
       const reply = await api(path);
@@ -507,12 +518,13 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false) {
+function mediaSrc(path, retry = false, startAllowed = null) {
   const old = mediaCache.get(path);
-  if (old && (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+  if (old && (!old.startAllowed || old.startAllowed()) &&
+      (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
     return old.promise;
   }
-  const entry = { until: 0 };
+  const entry = { until: 0, startAllowed };
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, entry, resolve });
     else mediaQueue.push({ path, entry, resolve });
@@ -540,6 +552,8 @@ async function showInlineImage(card, retry = false) {
   }
   image.src = src;
   image.hidden = false;
+  const opener = $('[data-view-image]', card);
+  if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
   if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
@@ -2093,7 +2107,9 @@ function inlineImage(m, kind) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
   const label = t(photo ? 'Photo' : 'Sticker');
   return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
-    <img data-media="${esc(src)}" alt="${esc(label)}" hidden />
+    <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
+      <img data-media="${esc(src)}" alt="" hidden />
+    </button>
     <div class="inline-preview-fallback">
       <strong>${esc(label)}</strong>
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
@@ -2877,6 +2893,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -2939,6 +2956,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  closeViewer(false);
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
@@ -4156,7 +4174,10 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
+      if (signedInAccount() !== previousSupportOwner) {
+        closeViewer(false);
+        invalidateSupportView();
+      }
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
@@ -4808,26 +4829,110 @@ async function downloadAction(id, action) {
   await refreshDownloads();
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const img = $('#viewer-img');
-  if (!box || !img) return;
-  img.removeAttribute('src');
-  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
-    if (src) img.src = src;
-  });
-  img.alt = m.text || 'photo';
-  // A caption if there is one; nothing otherwise. A clock in the corner of a
-  // photo viewer is noise, not information.
-  $('#viewer-name').textContent = m.text || '';
-  box.hidden = false;
+let viewerTarget = null;
+
+function viewerContextCurrent(target) {
+  return target && !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.load === state.chatLoad && target.peer === state.active;
 }
 
-function closeViewer() {
+function currentViewerMessage(target) {
+  if (!viewerContextCurrent(target)) return null;
+  return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
+    m.media_kind === target.kind && m.media_json === target.media &&
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+}
+
+function openViewer(m) {
   const box = $('#viewer');
-  if (box) box.hidden = true;
+  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
+  $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
+  $('#viewer-name').textContent = m.text || '';
+  box.hidden = false;
+  box.showModal();
+  void loadViewerImage(target);
+}
+
+async function loadViewerImage(target, retry = false) {
+  const box = $('#viewer');
   const img = $('#viewer-img');
-  if (img) img.src = '';
+  const feedback = $('#viewer-feedback');
+  const status = $('#viewer-status');
+  const retryButton = $('#viewer-retry');
+  if (viewerTarget !== target || !currentViewerMessage(target) ||
+      (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
+  box.dataset.state = 'loading';
+  img.hidden = true;
+  feedback.hidden = false;
+  status.textContent = t('Loading full image…');
+  retryButton.hidden = !retry;
+  retryButton.setAttribute('aria-disabled', 'true');
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // The small media queue can outlive a closed viewer. Do not start a full
+  // fetch after the person has left its photo, chat, or account.
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  if (viewerTarget !== target) return;
+  if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  if (!src) {
+    box.dataset.state = 'failed';
+    status.textContent = t('Full image unavailable');
+    retryButton.hidden = target.ttl || target.deleted;
+    retryButton.removeAttribute('aria-disabled');
+    return;
+  }
+  img.src = src;
+  img.hidden = false;
+  box.dataset.state = 'ready';
+  if (document.activeElement === retryButton) $('#viewer-close').focus();
+  status.textContent = '';
+  feedback.hidden = true;
+}
+
+function closeViewer(restore = true) {
+  const box = $('#viewer');
+  const target = viewerTarget;
+  if (!target && !box.open) return;
+  viewerTarget = null;
+  box.hidden = true;
+  if (box.open) box.close();
+  delete box.dataset.state;
+  const img = $('#viewer-img');
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#viewer-name').textContent = '';
+  $('#viewer-status').textContent = '';
+  if (restore && viewerContextCurrent(target)) {
+    const row = $(`#messages .msg[data-id="${target.id}"]`);
+    const freshOpener = currentViewerMessage(target) && row?.querySelector('[data-view-image]:not([hidden])');
+    (freshOpener || $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function bindPhotoViewer() {
+  const viewer = $('#viewer');
+  const history = $('#messages');
+  viewer.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
+    if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+  });
+  viewer.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeViewer();
+  });
+  // A reloaded or edited row can revoke or replace what the viewer opened.
+  // Never show the old response under a newer caption or in another account.
+  new MutationObserver(() => {
+    if (!viewerTarget) return;
+    const message = currentViewerMessage(viewerTarget);
+    if (!message) closeViewer(false);
+    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
+  }).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -4977,16 +5082,7 @@ function bindApp() {
     ev.stopPropagation();
     void saveVideo(button);
   });
-  // Photos open at full size; Escape and a click on the dimmed area close them.
-  const viewer = $('#viewer');
-  if (viewer) {
-    viewer.addEventListener('click', (e) => {
-      if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
-    });
-  }
+  bindPhotoViewer();
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
@@ -4996,10 +5092,10 @@ function bindApp() {
         void showInlineImage(retry.closest('.inline-preview'), true);
         return;
       }
-      const img = e.target.closest('.shot img[data-media], .inline-sticker img[data-media]');
-      if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
-      const row = img.closest('.msg');
-      const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
+      const opener = e.target.closest('[data-view-image]');
+      if (!opener || !e.isTrusted || opener.closest('.inline-preview')?.dataset.state !== 'ready') return;
+      const id = Number(opener.closest('.msg')?.dataset.id);
+      const m = state.messages.find(x => x.msg_id === id && x.peer_key === state.active);
       if (m) openViewer(m);
     });
   }
@@ -5289,7 +5385,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -5300,7 +5396,6 @@ function bindApp() {
     }
     if (e.key === 'Escape') {
       if (state.selectMode) {
-        if (!$('#viewer').hidden) return;
         const deletes = $('#sel-delete');
         if (!$('#overlay').hidden) {
           closeOverlays();
@@ -5415,6 +5510,7 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
+  if (busy) closeViewer(false);
   accountView.changing = busy;
   if (busy) invalidateSupportView();
   const dialog = $('#account-switcher');

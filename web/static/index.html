@@ -509,11 +509,17 @@
     </form>
   </dialog>
 
-  <div id="viewer" class="viewer" hidden>
-    <img id="viewer-img" alt="" />
-    <button id="viewer-close" aria-label="Close the photo">&#10005;</button>
-    <span id="viewer-name"></span>
-  </div>
+  <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
+    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
+    <div id="viewer-stage" class="viewer-stage">
+      <img id="viewer-img" alt="" hidden />
+      <div id="viewer-feedback" class="viewer-feedback" hidden>
+        <p id="viewer-status" role="status"></p>
+        <button type="button" id="viewer-retry" hidden>Retry full image</button>
+      </div>
+    </div>
+    <p id="viewer-name" dir="auto"></p>
+  </dialog>
   <script src="/updates.js"></script>
   <script src="/app.js"></script>
 </body>

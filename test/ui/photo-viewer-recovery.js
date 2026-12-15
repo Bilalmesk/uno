@@ -1,0 +1,167 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+const tiny = { mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1sAAAAASUVORK5CYII=' };
+const busy = { status: 503, contentType: 'application/json', body: '{"error":"Synthetic pipe failure"}' };
+const json = data => ({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+const row = id => `.msg[data-id="${id}"]`;
+const opener = id => row(id) + ' [data-view-image]';
+const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    for (const [lang, theme, width, height] of [['en', 'telegram-light', 920, 640], ['ar', 'telegram-dark', 350, 520]]) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(7000);
+      await page.setViewport({ width, height });
+      await page.evaluateOnNewDocument((lang, theme) => {
+        localStorage.setItem('uno-lang', lang);
+        localStorage.setItem('uno-theme', theme);
+      }, lang, theme);
+      const full = [];
+      const thumbs = [];
+      const errors = [];
+      const held = new Map();
+      page.on('pageerror', err => errors.push(err.message));
+      await page.setRequestInterception(true);
+      page.on('request', req => {
+        const url = new URL(req.url());
+        const id = Number(url.searchParams.get('id'));
+        if (url.pathname !== '/api/media-b64' || id < 901) return req.continue();
+        if (url.searchParams.has('thumb')) { thumbs.push(id); return req.continue(); }
+        assert.equal(req.method(), 'GET');
+        assert.equal(url.searchParams.get('peer'), 'user:1');
+        full.push(id);
+        if ((id === 901 && full.filter(x => x === id).length === 1) || id === 905) return req.respond(busy);
+        if (id === 903 || id === 906) { held.set(id, req); return; }
+        if (id === 904) return req.continue(); // The stock stub returns a different 320px-wide valid PNG.
+        return req.respond(json(tiny));
+      });
+      await page.goto(url, { waitUntil: 'networkidle2' });
+      await page.waitForFunction(() => state.active === 'user:1' && state.messages.length > 0);
+      const caption = lang === 'ar' ? 'هذه صورة للاختبار وتبقى عبارتها قابلة للقراءة. '.repeat(8) :
+        'A longer caption stays readable in the viewer; the status never replaces it. '.repeat(5);
+      await page.evaluate(caption => {
+        const message = (msg_id, text, extra = {}) => ({
+          sender_key: 'user:1', peer_key: 'user:1', msg_id, ts: 1700000000 + msg_id,
+          text, media_kind: 'photo', media_json: '{"w":320,"h":200}', ...extra,
+        });
+        state.messages = [message(901, caption), message(903, 'A pending image'),
+          message(904, 'The second image'), message(905, 'TTL', { ttl: 20 }), message(906, 'Removed image'),
+          message(907, 'Closed while queued')];
+        state.hasMore = false;
+        state.pinBottom = true;
+        renderMessages();
+      }, caption);
+      const scrollReady = async id => {
+        const source = row(id) + ' img[data-media]';
+        await page.$eval(row(id) + ' .inline-preview', el => {
+          state.pinBottom = false;
+          el.scrollIntoView({ block: 'center' });
+        });
+        await page.waitForFunction(sel => document.querySelector(sel)?.naturalWidth > 0, {}, source)
+          .catch(async (err) => {
+            throw new Error(`${lang} thumbnail ${id}: ${JSON.stringify({ thumbs, errors, info: await page.$eval(source, el =>
+              ({ state: el.closest('.inline-preview').dataset.state, rect: el.getBoundingClientRect().toJSON(),
+                history: document.querySelector('#messages').getBoundingClientRect().toJSON() })).catch(() => null) })}`,
+              { cause: err });
+          });
+        return source;
+      };
+      const firstPhoto = await scrollReady(901);
+      assert.deepEqual(full, [], 'loading thumbnails must not prefetch original photos');
+      await page.click(firstPhoto);
+      await page.waitForFunction(() => !document.querySelector('#viewer').hidden);
+      // This fails on released Uno: the same 503 leaves the overlay blank, with no way to retry.
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed')
+        .catch(async err => {
+          assert.fail(`Full image failure left the viewer blank: ${JSON.stringify({ full,
+            status: await page.$eval('#viewer', el => ({ image: el.querySelector('img').getAttribute('src'),
+              retry: !!el.querySelector('#viewer-retry'), visible: !el.hidden })) })}; ${err.message}`);
+        });
+      assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
+      assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
+        ? 'الصورة بالحجم الكامل غير متاحة' : 'Full image unavailable');
+      assert.equal(await page.$eval('#viewer-name', el => el.textContent), caption);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
+      assert.equal(await page.$eval('#viewer', (el, dir) => {
+        const caption = el.querySelector('#viewer-name');
+        const button = el.querySelector('#viewer-retry');
+        const within = item => {
+          const r = item.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.height > 0;
+        };
+        return getComputedStyle(el).direction === dir && within(caption) && within(button) &&
+          (dir !== 'rtl' || caption.scrollHeight > caption.clientHeight) && document.documentElement.scrollWidth === innerWidth;
+      }, lang === 'ar' ? 'rtl' : 'ltr'), true);
+      await page.$eval('#viewer-retry', el => el.click());
+      assert.deepEqual(full, [901], 'untrusted or automatic retries must not fire');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-retry');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
+      assert.deepEqual(full, [901, 901]);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval(opener(901), el => el === document.activeElement), true);
+
+      await scrollReady(903);
+      await page.focus(opener(903));
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
+      assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
+        ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval(opener(903), el => el === document.activeElement), true);
+      await scrollReady(904);
+      await page.focus(opener(904));
+      await page.keyboard.press('Space');
+      await page.waitForFunction(() => document.querySelector('#viewer-img').naturalWidth === 320);
+      assert.ok(held.has(903), 'the older full response was truly pending');
+      await held.get(903).respond(json(tiny));
+      held.delete(903);
+      await page.waitForFunction(() => [...mediaCache.entries()].some(([p, entry]) =>
+        p.endsWith('&id=903') && entry.until === Infinity));
+      assert.equal(await page.$eval('#viewer-img', el => el.naturalWidth), 320, 'late bytes cannot replace the current image');
+      assert.equal(await page.$eval('#viewer-name', el => el.textContent), 'The second image');
+      await page.keyboard.press('Escape');
+
+      await scrollReady(905);
+      await page.click(opener(905));
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed');
+      assert.equal(await page.$eval('#viewer-retry', el => el.hidden), true, 'retry does not widen TTL access');
+      await page.keyboard.press('Escape');
+
+      await scrollReady(906);
+      await page.click(opener(906));
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
+      await page.evaluate(() => handleEvent('message_gone', { peer_key: 'user:1', msg_id: 906 }));
+      await page.waitForFunction(() => document.querySelector('#viewer').hidden);
+      assert.ok(held.has(906));
+      await held.get(906).respond(json(tiny));
+      held.delete(906);
+      await page.waitForFunction(() => [...mediaCache.entries()].some(([p, entry]) =>
+        p.endsWith('&id=906') && entry.until === Infinity));
+      assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
+      await scrollReady(907);
+      // Hold two media slots so this full-size GET cannot be issued yet.
+      await page.waitForFunction(() => mediaRequests === 0);
+      await page.evaluate(() => { mediaRequests = 2; });
+      await page.click(opener(907));
+      await page.waitForFunction(() => mediaQueue.some(entry => entry.path.endsWith('&id=907')));
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => { mediaRequests = 0; drainMediaQueue(); });
+      assert.equal(await page.evaluate(() => ![...mediaCache.keys()].some(p => p.endsWith('&id=907'))), true);
+      assert.deepEqual(full, [901, 901, 903, 904, 905, 906], 'a closed viewer does not dispatch queued full image GETs');
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+    console.log('Full image retry, keyboard/focus, compact RTL, TTL, and stale response rejection passed.');
+  } finally {
+    await browser.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -1037,17 +1037,29 @@ body { padding-top: 34px; }
 .pane .secondary { width: 100%; min-height: 44px; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .pane .secondary:hover { border-color: var(--accent); color: var(--accent); }
 
-/* The photo viewer: the picture at full size, the chat behind it all but gone.
-   One control, at the top right, the way every photo viewer does it. */
-.viewer { position: fixed; inset: 34px 0 0 0; background: rgba(0, 0, 0, .94); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 40px; }
-.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+/* Full-size image viewer: keep controls and readable captions out of the artwork. */
+.viewer {
+  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none; max-block-size: none;
+  margin: 0; border: 0; color: #fff; background: rgba(0, 0, 0, .94);
+  padding: 62px clamp(12px, 4vw, 40px) 16px;
+}
+.viewer[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
+.viewer::backdrop { background: transparent; }
+.viewer-stage { min-inline-size: 0; min-block-size: 0; display: grid; place-items: center; }
+.viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 6px; }
 .viewer #viewer-close {
-  position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%;
-  background: rgba(255, 255, 255, .12); border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer;
-  display: grid; place-items: center;
+  position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
+  width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
+  border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
-.viewer #viewer-name { position: absolute; left: 20px; bottom: 18px; right: 72px; color: rgba(255, 255, 255, .85); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
+.viewer #viewer-name:empty { display: none; }
+.viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
+.viewer-feedback p { margin: 0; color: #e9edf5; }
+.viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
+.viewer-feedback button[aria-disabled="true"] { opacity: .7; cursor: wait; }
+.viewer button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .bubble img { cursor: zoom-in; }
 /* A picture that did not arrive says so, instead of showing a broken icon
    with no explanation. */
@@ -1289,6 +1301,8 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .bubble.media { padding: 4px; }
 .msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
+.inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }

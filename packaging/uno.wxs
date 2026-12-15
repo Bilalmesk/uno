@@ -2,9 +2,16 @@
 <!-- WiX v4 source for the Uno installer. CI builds it on a Windows runner
      with the wix dotnet tool; see .github/workflows/build.yml. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Uno" Manufacturer="Bilal" Version="0.1.46" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
+
+    <!-- Both processes are closed before an upgrade or an uninstall touches the
+         files: the shell owns the window and starts the core, and a locked exe
+         is what turns an uninstall into a half-finished one. -->
+    <util:CloseApplication Id="CloseUnoShell" Target="uno-shell.exe" CloseMessage="no" RebootPrompt="no" />
+    <util:CloseApplication Id="CloseUnoCore" Target="uno.exe" CloseMessage="no" RebootPrompt="no" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install
@@ -16,6 +23,20 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Uno" />
     </StandardDirectory>
+    <!-- The state folder. Uninstall takes the session with it, because a
+         session left behind is account access left behind, and keeps the
+         settings and the cache, because those are the user's and cost nothing
+         to keep. -->
+    <StandardDirectory Id="AppDataFolder">
+      <Directory Id="UNOSTATE" Name="uno">
+        <Component Id="UnoSession" Guid="9d2f4c11-6a3e-4b7d-8f21-5c0e7a3b9d14">
+          <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="sessionpolicy" Type="integer" Value="1" KeyPath="yes" />
+          <RemoveFile Id="RemoveSessionBin" Name="session.bin" On="uninstall" />
+          <RemoveFile Id="RemoveSessionJson" Name="session.json" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppMenuFolder" Name="Uno" />
     </StandardDirectory>
@@ -53,6 +74,7 @@
       <Feature Id="Desktop" Title="Desktop shortcut" Level="1">
         <ComponentRef Id="DesktopShortcut" />
       </Feature>
+      <ComponentRef Id="UnoSession" />
     </Feature>
 
     <!-- The shell is the program a user runs: it opens the window and starts

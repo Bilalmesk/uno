@@ -227,20 +227,42 @@ jobs:
         shell: pwsh
         run: |
           $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          $state = Join-Path $env:APPDATA "uno"
           $uninstaller = Get-ChildItem $dir -Filter "*.exe" | Where-Object { $_.Name -like "*msi*" } | Select-Object -First 1
           $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
             Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" } | Select-Object -First 1
           $cmd = (Get-ItemProperty $entry.PSPath).QuietUninstallString
           if (-not $cmd) { $cmd = (Get-ItemProperty $entry.PSPath).UninstallString }
           Write-Host "uninstall command: $cmd"
+
+          # What the state folder holds: a session (account access), settings and
+          # a cache. The policy is that the session goes and the rest stays.
+          New-Item -ItemType Directory -Force -Path $state | Out-Null
+          Set-Content -Path (Join-Path $state "session.bin") -Value "pretend session"
+          Set-Content -Path (Join-Path $state "session.json") -Value "{}"
+          Set-Content -Path (Join-Path $state "config.json") -Value '{"theme":"midnight"}'
           $marker = Join-Path $dir "keep-me.txt"
           Set-Content -Path $marker -Value "the uninstaller must not delete this"
+
+          # Both processes running, so the uninstall has to close them itself.
+          $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
+          Start-Sleep -Seconds 8
+          Write-Host "started the app, pid $($shell.Id)"
+
           # The uninstall command is the bundle itself with a quoted path, so
           # it is run through cmd rather than split by hand.
           $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -Wait -PassThru
           Write-Host "uninstall exit code: $($proc.ExitCode)"
-          if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; exit 1 }
-          Write-Host "uninstalled and left the data alone"
+
+          $ok = $true
+          if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; $ok = $false }
+          if (Test-Path (Join-Path $state "session.bin")) { Write-Error "the session survived the uninstall: that is account access left on the machine"; $ok = $false }
+          if (Test-Path (Join-Path $state "session.json")) { Write-Error "the session index survived the uninstall"; $ok = $false }
+          if (-not (Test-Path (Join-Path $state "config.json"))) { Write-Error "the settings were deleted by the uninstall"; $ok = $false }
+          $left = Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue
+          if ($left) { Write-Error "an Uno process is still running after the uninstall: $($left.Name -join ', ')"; $ok = $false }
+          if (-not $ok) { exit 1 }
+          Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
 
   # An installer whose own windows nobody has looked at is the same gap as an
   # app nobody started: the banner and the side panel only exist on screen.

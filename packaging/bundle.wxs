@@ -7,17 +7,15 @@
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
     <BootstrapperApplication>
-      <!-- Burn's stock window, for now. packaging/theme.xml and theme.wxl hold
-           Uno's own theme, but WiX 4's parser rejects that file at startup:
-           the bundle exits with 0x80070057 "Failed to initialize data in
-           bootstrapper application" before it draws anything, with the theme
-           wired and with its window background attribute removed. An installer
-           that cannot install is worse than one that looks like Windows, so
-           the stock window stays until the theme can be validated on a machine
-           that can run it. The managed WPF window in installer/ui stays parked
-           for the same reason (0x80070490). -->
+      <!-- Burn's C++ window, drawn from WiX 4's own theme structure with Uno's
+           colours and logo on it. Adapted from WiX 4's HyperlinkTheme.xml, not
+           from the WiX 3 theme, because the v4 parser rejects a v3 theme file
+           with 0x80070057 before the bundle draws anything. Every page, control
+           name and action below is the one the bootstrapper looks up. -->
       <bal:WixStandardBootstrapperApplication
           Theme="hyperlinkLicense"
+          ThemeFile="packaging\theme.xml"
+          LocalizationFile="packaging\theme.wxl"
           LogoFile="packaging\uno-256.png"
           LicenseUrl=""
           ShowVersion="yes"

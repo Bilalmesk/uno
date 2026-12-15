@@ -790,9 +790,9 @@ jobs:
       # and `stable` moves under it.
       - uses: dtolnay/rust-toolchain@1.100.1
       - name: Test the shell
-        run: cargo test --manifest-path shell/Cargo.toml
+        run: cargo test --locked --manifest-path shell/Cargo.toml
       - name: Build the shell
-        run: cargo build --release --manifest-path shell/Cargo.toml
+        run: cargo build --locked --release --manifest-path shell/Cargo.toml
       - name: Bundle the portable folder
         shell: pwsh
         run: |
@@ -822,17 +822,9 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           "$(go env GOPATH)/bin/govulncheck" ./...
       - uses: dtolnay/rust-toolchain@1.100.1
-      # The shell's lockfile is generated here and kept as an artifact so it can
-      # be committed and the build switched to --locked; until then this is the
-      # only place the resolved versions are pinned.
+      # The lockfile is committed and the shell builds with --locked, so this
+      # audits exactly the versions that ship.
       - name: Look for known advisories in the shell's dependencies
         run: |
-          cargo generate-lockfile --manifest-path shell/Cargo.toml
           cargo install cargo-audit --locked
           cargo audit --file shell/Cargo.lock
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shell-cargo-lock
-          path: shell/Cargo.lock
-          retention-days: 7

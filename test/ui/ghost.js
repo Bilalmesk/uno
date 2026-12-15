@@ -18,6 +18,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   await page.goto(URL, { waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
   await page.click('#btn-settings');
+  await page.click('#settings-tab-privacy');
   await page.waitForSelector('#ghost-read', { visible: true });
   await new Promise((r) => setTimeout(r, 300));
 
@@ -40,6 +41,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
   await page.click('#btn-settings');
+  await page.click('#settings-tab-privacy');
   await page.waitForSelector('#ghost-read', { visible: true });
   await new Promise((r) => setTimeout(r, 300));
   check('the choice is still there after a reload', JSON.stringify(await boxes()) === JSON.stringify([false, true, false]), JSON.stringify(await boxes()));

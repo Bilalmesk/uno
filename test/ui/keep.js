@@ -25,6 +25,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('the text an edit replaced is shown as superseded', superseded.length === 1 && /the build is up, no hashes yet/.test(superseded[0]), superseded.join(' | ').slice(0, 80));
 
   await page.click('#btn-settings');
+
+  await page.click('#settings-tab-privacy');
   await page.waitForSelector('#keep-deleted', { visible: true });
   await new Promise((r) => setTimeout(r, 300));
   const boxes = () => page.evaluate(() => [document.querySelector('#keep-deleted').checked, document.querySelector('#keep-edits').checked]);
@@ -43,6 +45,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
   await page.click('#btn-settings');
+  await page.click('#settings-tab-privacy');
   await page.waitForSelector('#keep-deleted', { visible: true });
   await new Promise((r) => setTimeout(r, 300));
   check('the choice survives a reload', JSON.stringify(await boxes()) === JSON.stringify([true, false]), JSON.stringify(await boxes()));

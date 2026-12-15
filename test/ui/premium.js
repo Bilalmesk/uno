@@ -23,6 +23,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('the badge is not drawn before it is chosen', await page.$eval('#premium-chip', (e) => e.hidden));
 
   await page.click('#btn-settings');
+
+  await page.click('#settings-tab-privacy');
   await page.waitForSelector('#premium-look', { visible: true });
   await new Promise((r) => setTimeout(r, 300));
   check('the switch is off by default', (await page.$eval('#premium-look', (e) => e.checked)) === false);

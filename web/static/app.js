@@ -1610,6 +1610,11 @@ function inlineImage(m, kind) {
   </div>`;
 }
 
+function bubbleTime(m) {
+  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
+  return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
@@ -1674,8 +1679,7 @@ function bubbleContent(m) {
     // it says what it is instead.
     html += `<span class="body missing-text">${esc(t('This message could not be shown.'))}</span>`;
   }
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  if (!timeOverlaid) html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
 }
 
@@ -1988,6 +1992,7 @@ function messageMarkup(m, ctx) {
     ctx.lastSender = '';
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  const keyboard = inlineKeyboardHTML(m);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
@@ -2002,6 +2007,7 @@ function messageMarkup(m, ctx) {
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
+        ${keyboard ? bubbleTime(m) : ''}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>

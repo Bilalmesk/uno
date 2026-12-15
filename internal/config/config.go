@@ -40,6 +40,68 @@ func loadCredentials(dir string) (credentials, bool, error) {
 	return c, true, nil
 }
 
+// sharedCredentialsFile holds the pair for the whole account set. One api_id and
+// api_hash identify the application, not the account, so every account signed
+// into this client uses the same pair. It sits at the account set's root, not in
+// an account's own directory.
+const sharedCredentialsFile = "credentials-shared.bin"
+
+// LoadShared reads the pair for the whole account set. The second result is
+// false when the set has never stored one.
+func LoadShared(root string) (int, string, bool, error) {
+	raw, ok, err := secret.Load(root, sharedCredentialsFile)
+	if err != nil || !ok {
+		return 0, "", false, err
+	}
+	var c credentials
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return 0, "", false, err
+	}
+	if c.APIID == 0 || c.APIHash == "" {
+		return 0, "", false, nil
+	}
+	return c.APIID, c.APIHash, true, nil
+}
+
+// SeedShared writes the pair for the whole account set if the set has none. An
+// existing shared pair is never overwritten: it is the one every account signs
+// in with, and an account that disagrees is the one that is wrong.
+func SeedShared(root string, id int, hash string) error {
+	if id == 0 || hash == "" {
+		return nil
+	}
+	if _, _, ok, err := LoadShared(root); err != nil || ok {
+		return err
+	}
+	raw, err := json.Marshal(credentials{APIID: id, APIHash: hash})
+	if err != nil {
+		return err
+	}
+	return secret.Save(root, sharedCredentialsFile, raw)
+}
+
+// LoadWithShared is Load with the account set's pair as a fallback: an account
+// that has never stored its own pair uses the set's, which is what stops the
+// add-account screen asking for it a second time.
+func LoadWithShared(dir, root string) (Config, error) {
+	cfg, err := Load(dir)
+	if err != nil {
+		return cfg, err
+	}
+	// The set's pair wins when there is one, even over an account's own copy: one
+	// application identity is the whole point, and an account that disagrees is
+	// the one that is wrong. The account's copy is left on disk untouched so a
+	// rollback still finds it.
+	id, hash, ok, err := LoadShared(root)
+	if err != nil {
+		return cfg, err
+	}
+	if ok {
+		cfg.APIID, cfg.APIHash = id, hash
+	}
+	return cfg, nil
+}
+
 // Config is persisted as JSON in the user's config directory.
 type Config struct {
 	APIID int `json:"api_id"`

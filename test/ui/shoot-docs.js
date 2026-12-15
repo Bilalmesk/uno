@@ -20,7 +20,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
   // exist to exercise hostile links, so this replaces them with an ordinary
   // exchange between the same four people, and leaves everything else alone.
   const people = {
-    'user:1': { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim Elyaagoubi', username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
+    'user:1': { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:6': { key: 'user:6', kind: 'user', id: 6, access_hash: 0, title: 'Hamza Amrani', username: 'hamzaamrani', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:4': { key: 'user:4', kind: 'user', id: 4, access_hash: 0, title: 'Youssef Bouziani', username: 'youssefb', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'channel:2': { key: 'channel:2', kind: 'channel', id: 2, access_hash: 0, title: 'Bilal Meskine', username: 'bilalmesk', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },

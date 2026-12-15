@@ -84,14 +84,14 @@ func picture() string {
 
 func peers() map[string]any {
 	return map[string]any{
-		"user:1": map[string]any{"key": "user:1", "kind": "user", "id": 1, "title": "Karim Elyaagoubi", "username": "karimel"},
+		"user:1": map[string]any{"key": "user:1", "kind": "user", "id": 1, "title": "Karim El Yaagoubi", "username": "karimel"},
 		"user:2": map[string]any{"key": "user:2", "kind": "user", "id": 2, "title": "Youssef Bouziani", "username": "youssefb"},
 	}
 }
 
 func dialogs(now int64) []any {
 	return []any{
-		map[string]any{"peer": map[string]any{"key": "user:1", "kind": "user", "id": 1, "title": "Karim Elyaagoubi"},
+		map[string]any{"peer": map[string]any{"key": "user:1", "kind": "user", "id": 1, "title": "Karim El Yaagoubi"},
 			"dialog": map[string]any{"peer_key": "user:1", "pinned": true, "unread": 0, "top_message": 11, "folder": 0, "order_ts": now - 60},
 			"last":   map[string]any{"peer_key": "user:1", "msg_id": 11, "sender_key": "user:1", "ts": now - 60, "text": "send me the build when it finishes"}},
 		map[string]any{"peer": map[string]any{"key": "user:2", "kind": "user", "id": 2, "title": "Youssef Bouziani"},

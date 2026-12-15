@@ -22,7 +22,7 @@ def peer(kind, i, title, username="", verified=False, bot=False):
             "verified": verified, "updated_at": 0}
 
 P = {
-  "user:1": {**peer("user", 1, "Karim Elyaagoubi", "karimel"), "status": "online", "status_at": 0},
+  "user:1": {**peer("user", 1, "Karim El Yaagoubi", "karimel"), "status": "online", "status_at": 0},
   "channel:2": peer("channel", 2, "Bilal Meskine", "bilalmesk", True),
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
   "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),

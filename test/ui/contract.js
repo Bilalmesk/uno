@@ -38,7 +38,7 @@ function guard(promise, ms, what) {
 }
 
 const PEER = {
-  key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim Elyaagoubi',
+  key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi',
   username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false,
   verified: false, updated_at: 0, status: 'online', status_at: 0,
 };

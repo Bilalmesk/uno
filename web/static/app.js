@@ -1731,6 +1731,142 @@ async function openLink(raw) {
 
 // openViewer shows one photo at full size. The list loads thumbnails, so a
 // photo has to be openable to be worth anything.
+
+// The series view: what a channel's captions add up to, and the downloads that
+// come from it. Everything here is a read of /api/vault plus two actions, so a
+// channel nobody has scanned shows an empty state rather than a spinner.
+const vaultState = { peer: '', data: null };
+
+async function openVault(peer) {
+  const box = $('#vault');
+  if (!box) return;
+  vaultState.peer = peer || state.active || '';
+  box.hidden = false;
+  $('#vault-title').textContent = 'Series';
+  $('#vault-sub').textContent = 'Reading what this channel posted…';
+  $('#vault-body').innerHTML = '';
+  $('#vault-downloads').innerHTML = '';
+  await refreshVault();
+}
+
+function closeVault() {
+  const box = $('#vault');
+  if (box) box.hidden = true;
+}
+
+async function refreshVault() {
+  if (!vaultState.peer) return;
+  try {
+    const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
+    vaultState.data = data;
+    renderVault(data);
+  } catch (err) {
+    $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+    return;
+  }
+  await refreshDownloads();
+}
+
+function renderVault(data) {
+  const body = $('#vault-body');
+  const series = (data && data.series) || [];
+  const scan = (data && data.scan) || {};
+  if (scan.complete) {
+    $('#vault-sub').textContent = `Read up to message ${scan.watermark_id}. ${series.length} ${series.length === 1 ? 'series' : 'series'}.`;
+  } else if (series.length) {
+    $('#vault-sub').textContent = `${series.length} series so far. Press Scan channel to read the history.`;
+  } else {
+    $('#vault-sub').textContent = 'Nothing read from this channel yet. Press Scan channel.';
+  }
+  if (!series.length) {
+    body.innerHTML = '<p class="vault-empty">No series found here yet.</p>';
+    return;
+  }
+  body.innerHTML = series.map((s) => `
+    <section class="vault-series" data-key="${esc(s.key)}">
+      <h4>${esc(s.title || s.key)}${s.year ? ` <span class="vault-year">${s.year}</span>` : ''}</h4>
+      ${(s.seasons || []).map((season) => `
+        <div class="vault-season" data-season="${season.season}">
+          <span class="vault-season-name">${season.season ? 'Season ' + season.season : 'Film'}</span>
+          <div class="vault-eps">
+            ${(season.episodes || []).map((e) => `
+              <button class="vault-ep" data-msg="${e.msg_id}" data-file="${e.file_id || 0}" data-size="${e.size || 0}"
+                      data-quality="${esc(e.quality || '')}" data-title="${esc(s.title || s.key)}"
+                      data-season-n="${season.season}" data-ep="${e.episode}">
+                ${e.episode ? 'E' + e.episode + (e.episode_end > e.episode ? '–' + e.episode_end : '') : 'Film'}${e.quality ? ' · ' + esc(e.quality) : ''}
+              </button>`).join('')}
+            ${(season.missing || []).map((n) => `<span class="vault-missing">E${n} missing</span>`).join('')}
+          </div>
+        </div>`).join('')}
+    </section>`).join('');
+}
+
+async function queueVaultDownload(btn) {
+  const peer = vaultState.peer;
+  if (!peer) return;
+  const quality = btn.dataset.quality || '';
+  const title = btn.dataset.title || 'episode';
+  const season = Number(btn.dataset.seasonN || 0);
+  const ep = Number(btn.dataset.ep || 0);
+  const name = `${title}${season ? ' S' + String(season).padStart(2, '0') : ''}${ep ? 'E' + String(ep).padStart(2, '0') : ''}`;
+  btn.disabled = true;
+  try {
+    await api('/api/vault/download', {
+      method: 'POST',
+      body: JSON.stringify({
+        peer, msg_id: Number(btn.dataset.msg), variant: quality,
+        size: Number(btn.dataset.size || 0), file_id: Number(btn.dataset.file || 0), name,
+      }),
+    });
+    btn.classList.add('queued');
+    await refreshDownloads();
+  } catch (err) {
+    btn.disabled = false;
+    btn.title = err.message || 'That download could not be queued.';
+  }
+}
+
+async function refreshDownloads() {
+  const box = $('#vault-downloads');
+  if (!box) return;
+  let data;
+  try {
+    data = await api('/api/downloads');
+  } catch (err) {
+    box.innerHTML = `<p class="vault-empty">${esc(err.message || 'The download list could not be read.')}</p>`;
+    return;
+  }
+  const rows = (data && data.downloads) || [];
+  if (!rows.length) {
+    box.innerHTML = '<p class="vault-empty">Nothing queued.</p>';
+    return;
+  }
+  box.innerHTML = rows.map((d) => {
+    const total = Number(d.size || 0);
+    const done = Number(d.offset || 0);
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const label = d.state === 'failed' ? `failed · ${esc(d.last_error || '')}`
+      : d.state === 'done' ? 'done'
+      : d.state === 'running' ? `${pct}%`
+      : d.state;
+    return `<div class="download-row" data-id="${d.id}" data-state="${esc(d.state)}">
+      <span class="download-name">${esc(d.file_name || d.media_id)}${d.variant ? ' · ' + esc(d.variant) : ''}</span>
+      <span class="download-state">${label}</span>
+      <button class="ghost-btn" data-act="pause" ${d.state === 'paused' || d.state === 'done' ? 'hidden' : ''}>Pause</button>
+      <button class="ghost-btn" data-act="resume" ${d.state === 'paused' ? '' : 'hidden'}>Resume</button>
+    </div>`;
+  }).join('');
+}
+
+async function downloadAction(id, action) {
+  try {
+    await api('/api/downloads/action', { method: 'POST', body: JSON.stringify({ id: Number(id), action }) });
+  } catch (err) {
+    console.warn('download action failed', err && err.message);
+  }
+  await refreshDownloads();
+}
+
 function openViewer(m) {
   const box = $('#viewer');
   const img = $('#viewer-img');
@@ -1811,6 +1947,45 @@ function bindLinks() {
 /* ---------- wiring ---------- */
 
 function bindApp() {
+  const vaultBtn = $('#btn-vault');
+  if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
+  const vaultClose = $('#vault-close');
+  if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  const vaultScan = $('#vault-scan');
+  if (vaultScan) {
+    vaultScan.addEventListener('click', async () => {
+      if (!vaultState.peer) return;
+      vaultScan.disabled = true;
+      $('#vault-sub').textContent = 'Reading this channel…';
+      try {
+        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: vaultState.peer }) });
+        $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
+        await refreshVault();
+      } catch (err) {
+        $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+      }
+      vaultScan.disabled = false;
+    });
+  }
+  const vaultBody = $('#vault-body');
+  if (vaultBody) {
+    vaultBody.addEventListener('click', (ev) => {
+      const btn = ev.target.closest && ev.target.closest('.vault-ep');
+      if (!btn) return;
+      ev.preventDefault();
+      queueVaultDownload(btn);
+    });
+  }
+  const downloads = $('#vault-downloads');
+  if (downloads) {
+    downloads.addEventListener('click', (ev) => {
+      const btn = ev.target.closest && ev.target.closest('[data-act]');
+      if (!btn) return;
+      const row = btn.closest('.download-row');
+      if (!row) return;
+      downloadAction(row.dataset.id, btn.dataset.act);
+    });
+  }
   const playBox = $('#messages');
   if (playBox) {
     playBox.addEventListener('click', (ev) => {

@@ -171,6 +171,9 @@
             <button class="icon-btn" id="btn-chat-search" title="Search in this chat" aria-label="Search in this chat">
               <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
             </button>
+            <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
+              <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/></svg>
+            </button>
             <button class="icon-btn" id="btn-refresh" title="Reload history">
               <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
             </button>
@@ -266,6 +269,19 @@
 
   <!-- A photo opened at full size. The list shows the thumbnail; this shows the
        photo itself, on its own, with the chat behind it dimmed. -->
+  <div id="vault" class="vault" hidden>
+    <div class="vault-head">
+      <h3 id="vault-title">Series</h3>
+      <div class="vault-head-actions">
+        <button class="ghost-btn" id="vault-scan">Scan channel</button>
+        <button class="icon-btn" id="vault-close" aria-label="Close the series view">&#10005;</button>
+      </div>
+    </div>
+    <p class="vault-sub" id="vault-sub"></p>
+    <div class="vault-body" id="vault-body"></div>
+    <h4 class="vault-downloads-title">Downloads</h4>
+    <div class="vault-downloads" id="vault-downloads"></div>
+  </div>
   <div id="viewer" class="viewer" hidden>
     <img id="viewer-img" alt="" />
     <button id="viewer-close" aria-label="Close the photo">&#10005;</button>

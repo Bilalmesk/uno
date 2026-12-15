@@ -69,6 +69,32 @@ MESSAGES = [
 ]
 
 STATS = {"typing": 0}
+
+# The series view's fixtures: one series with two seasons, a hole at episode 3,
+# two qualities of one episode, and one film.
+VAULT = {
+    "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
+    "series": [
+        {"key": "the-sniffer", "title": "The Sniffer", "year": 2013, "seasons": [
+            {"season": 1, "qualities": ["1080p", "720p"], "missing": [3], "episodes": [
+                {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "1080p", "size": 700},
+                {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "720p", "size": 400},
+                {"episode": 2, "episode_end": 0, "msg_id": 502, "file_id": 9002, "quality": "1080p", "size": 700},
+                {"episode": 4, "episode_end": 0, "msg_id": 504, "file_id": 9004, "quality": "1080p", "size": 700},
+            ]},
+            {"season": 2, "qualities": ["1080p"], "missing": [], "episodes": [
+                {"episode": 1, "episode_end": 0, "msg_id": 601, "file_id": 9101, "quality": "1080p", "size": 700},
+            ]},
+        ]},
+        {"key": "dune", "title": "Dune", "year": 2021, "seasons": [
+            {"season": 0, "qualities": ["2160p"], "missing": [], "episodes": [
+                {"episode": 0, "episode_end": 0, "msg_id": 701, "file_id": 9201, "quality": "2160p", "size": 9000},
+            ]},
+        ]},
+    ],
+}
+
+DOWNLOADS = []
 CLIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip.mp4")
 CLIP_SIZE = os.path.getsize(CLIP)
 
@@ -153,6 +179,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             png = _make_png()
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return
+        if p == '/api/vault':
+            return self._json(VAULT)
+        if p == '/api/downloads':
+            return self._json({"downloads": DOWNLOADS})
         if p == '/api/play':
             # The core answers with a URL on its loopback media server. Here the
             # stub is that server, so the page gets a real URL to play from and
@@ -175,9 +205,26 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         return super().do_GET()
     def do_POST(self):
+        global DOWNLOADS
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/vault/scan':
+            return self._json({"scanned": 6, "scan": VAULT["scan"]})
+        if route == '/api/vault/download':
+            body = json.loads(raw or b'{}')
+            row = {"id": len(DOWNLOADS) + 1, "media_id": f"{body.get('peer')}|{body.get('msg_id')}",
+                   "variant": body.get("variant", ""), "file_id": body.get("file_id", 0),
+                   "file_name": body.get("name", ""), "state": "queued", "offset": 0,
+                   "size": body.get("size", 0), "priority": 0}
+            DOWNLOADS.append(row)
+            return self._json({"download": row})
+        if route == '/api/downloads/action':
+            body = json.loads(raw or b'{}')
+            for row in DOWNLOADS:
+                if row["id"] == body.get("id"):
+                    row["state"] = {"pause": "paused", "resume": "queued", "remove": "removed"}.get(body.get("action"), row["state"])
+            return self._json({"ok": True})
         if route == '/api/typing':
             STATS["typing"] += 1
         if route == '/api/send':

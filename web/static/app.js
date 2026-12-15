@@ -1835,7 +1835,7 @@ function renderMessages(forceFrom) {
   state.msgCtx = ctx;
   state.memFrom = from;
   state.memTo = to;
-  if (!len && !botLinkView) {
+  if (!len) {
     html = botIntroMarkup() || `<div class="hit-empty">${esc(t('No messages cached yet. Scroll or press reload to fetch history.'))}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
@@ -3755,7 +3755,6 @@ function bindApp() {
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
   $('#bot-link-dismiss').addEventListener('click', () => {
     clearBotLink();
-    if (!state.pendingHistory && !state.messages.length) renderMessages();
     loadBotIntro();
     $('#composer').focus();
   });

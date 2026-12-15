@@ -120,7 +120,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("uno: cannot listen on %s: %v", cfg.Addr, err)
 	}
-	// The standalone server answers only the browser that was handed its token.
+	// The standalone server answers only the browser that was handed its link.
+	// That link is printed and works once: the first visit trades it for a cookie,
+	// so the copy of this line sitting in a terminal scrollback or a CI log is
+	// dead by the time anyone reads it.
 	guard := devguard.New("", ln.Addr().String())
 	url := guard.URL("http://" + ln.Addr().String())
 	fmt.Printf("Uno is running at %s\n", url)

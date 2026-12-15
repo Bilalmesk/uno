@@ -234,9 +234,11 @@ fn split_url(url: &str) -> Option<Parts> {
     })
 }
 
-/// True for the app's own pages. On Windows the webview rewrites uno:// to
-/// https://uno.localhost/, so both spellings count as ours, and nothing else
-/// does: the host has to match exactly and the port has to be the default one.
+/// True for the app's own pages. The webview never loads `uno://` as written:
+/// the runtime serves the custom scheme as `http://uno.localhost/`, and older
+/// versions of it used `https://uno.localhost/`, so all three spellings count
+/// as ours. Nothing else does: the host is compared exactly and the port has to
+/// be the default one for its scheme, which is what a substring test cannot do.
 fn is_internal(url: &str) -> bool {
     if url.is_empty() || url == "about:blank" {
         return true;
@@ -245,12 +247,14 @@ fn is_internal(url: &str) -> bool {
         Some(parts) => parts,
         None => return false,
     };
+    let default_port = |want: &str| match parts.port.as_deref() {
+        None => true,
+        Some(port) => port == want,
+    };
     match parts.scheme.as_str() {
         "uno" => parts.host == "localhost" && parts.port.is_none(),
-        "https" => {
-            parts.host == "uno.localhost"
-                && (parts.port.is_none() || parts.port.as_deref() == Some("443"))
-        }
+        "http" => parts.host == "uno.localhost" && default_port("80"),
+        "https" => parts.host == "uno.localhost" && default_port("443"),
         _ => false,
     }
 }
@@ -594,6 +598,15 @@ fn main() {
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
+            // The address the webview actually asks for is the one thing the
+            // guard cannot tell from the outside, and getting it wrong once
+            // already cost a red build with a blank window. It is written down
+            // on the first request of every run.
+            static FIRST_REQUEST: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(true);
+            if FIRST_REQUEST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                log_line(&format!("page: first request {}", request.uri()));
+            }
             match asset(&path) {
                 Some((mime, body)) => wry::http::Response::builder()
                     .header("Content-Type", mime)
@@ -616,6 +629,7 @@ fn main() {
                 return true;
             }
             if is_external_web(&url) {
+                log_line(&format!("navigation: handed to the browser: {url}"));
                 open_external(&url);
             } else {
                 log_line(&format!("blocked navigation: {url}"));
@@ -885,6 +899,9 @@ mod tests {
     #[test]
     fn our_own_pages_are_internal() {
         assert!(is_internal("uno://localhost/index.html?t=abc"));
+        // The form the webview really loads, on Windows and elsewhere.
+        assert!(is_internal("http://uno.localhost/index.html?t=abc"));
+        assert!(is_internal("http://uno.localhost:80/app.js"));
         assert!(is_internal("https://uno.localhost/index.html"));
         assert!(is_internal("https://uno.localhost:443/index.html"));
         assert!(is_internal("about:blank"));
@@ -900,8 +917,9 @@ mod tests {
             "https://uno.localhost.evil.example/",
             "https://eviluno.localhost/",
             "https://uno.localhost:8443/x",
+            "http://uno.localhost:8080/x",
+            "http://uno.localhost.attacker.tld/x",
             "https://user@attacker.tld/uno.localhost",
-            "http://uno.localhost/",
             "uno://localhost.attacker.tld/x",
             "javascript:alert(1)",
         ] {
@@ -912,7 +930,9 @@ mod tests {
     #[test]
     fn lookalikes_are_external_web_so_the_browser_gets_them() {
         assert!(is_external_web("https://uno.localhost.attacker.tld/x"));
+        assert!(is_external_web("http://uno.localhost.attacker.tld/x"));
         assert!(is_external_web("https://example.com/run"));
+        assert!(!is_external_web("http://uno.localhost/index.html"));
         assert!(!is_external_web("https://uno.localhost/index.html"));
         assert!(!is_external_web("uno://localhost/index.html"));
         assert!(!is_external_web("javascript:alert(1)"));

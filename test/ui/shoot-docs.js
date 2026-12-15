@@ -37,7 +37,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
     ['fine. and video playback?', false],
     ['video and voice notes are next, after the installer window', true],
     ['send me the build when it is green', false],
-    ['0.1.45 goes up tonight, hashes with it', true],
+    ['0.1.46 goes up tonight, hashes with it', true],
   ]
   let step = 0
   const messages = exchange.map(([text, out], index) => ({

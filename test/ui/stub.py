@@ -34,7 +34,7 @@ import time
 now = int(time.time())
 DIALOGS = [
   {"peer": P["user:1"], "dialog": {"peer_key": "user:1", "pinned": True, "unread": 0, "top_message": 412, "folder": 0, "order_ts": now-60},
-   "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-60, "text": "0.1.45 is on the releases page tonight, with the hashes", "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}},
+   "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-60, "text": "0.1.46 is on the releases page tonight, with the hashes", "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["chat:3"], "dialog": {"peer_key": "chat:3", "pinned": False, "unread": 4, "top_message": 88, "folder": 0, "order_ts": now-540},
    "last": {"peer_key": "chat:3", "msg_id": 88, "sender_key": "user:2", "ts": now-540, "text": "streamcue: the queue skips files it has already converted", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:2"], "dialog": {"peer_key": "user:2", "pinned": False, "unread": 0, "top_message": 61, "folder": 0, "order_ts": now-1500},

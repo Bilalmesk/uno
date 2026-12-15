@@ -726,7 +726,11 @@ jobs:
           # icon that did not change. So each shot also renders the taskbar
           # window directly and prints the hash of both pictures: identical
           # hashes across the three stages mean the capture lied, not the icon.
-          Add-Type @"
+          # The C# below names System.Drawing types, so it has to be compiled
+          # against the assembly that is already loaded rather than the default
+          # set, or the type is only "forwarded" and will not compile.
+          $drawing = [System.Drawing.Bitmap].Assembly.Location
+          Add-Type -ReferencedAssemblies $drawing -TypeDefinition @"
           using System;
           using System.Drawing;
           using System.Runtime.InteropServices;

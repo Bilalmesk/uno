@@ -1024,3 +1024,30 @@ jobs:
         run: |
           cargo install cargo-audit --locked --version 0.23.0
           cargo audit --file shell/Cargo.lock
+
+  # Runs only when every other job passed, so its artifact exists only for a
+  # run whose gates were all green. It ties the installer hashes to the commit
+  # and the run, which is what "this release came from that build" rests on.
+  manifest:
+    name: The release manifest names the commit and the hashes
+    runs-on: ubuntu-latest
+    needs: [windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Write the manifest
+        run: |
+          cd dist
+          {
+            echo "commit: ${{ github.sha }}"
+            echo "run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "sha256:"
+            sha256sum Uno-Setup-*.exe uno-*-x64.msi
+          } | tee ../release-manifest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest.txt
+          retention-days: 30

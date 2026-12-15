@@ -65,6 +65,14 @@ bash test/ui/run-all.sh
 
 A release is built by dispatching the workflow by hand, downloading its artifacts, creating the release, and verifying both hashes against the assets API, so the files on the release page are the files that built.
 
+A run whose every gate passes also writes a `release-manifest` artifact: the commit, the run address and the sha256 of the setup exe and the MSI. A release is cut from a run that has one, so the files on the release page trace to a commit and a run.
+
+The toolchains (Go 1.26.12, Rust 1.100.1) and the two advisory tools are pinned, the shell builds with `--locked` from the committed `shell/Cargo.lock`, and the Windows build waits for the advisory check, so an installer is not built from a tree with a known advisory the core reaches.
+
+### Known limits of the upload endpoint
+
+The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the packaged app has no listening socket at all: it uses the pipe and `/api/upload-b64`.
+
 ## What is proven, and what is not
 
 This section matters more than any badge.

@@ -114,10 +114,13 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
-  'Save video…': 'حفظ الفيديو…', 'Saving video…': 'جارٍ حفظ الفيديو…',
+  'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
   'Uno could not confirm that the video was saved.': 'لم يتمكن Uno من تأكيد حفظ الفيديو.',
   'The video could not be saved.': 'تعذر حفظ الفيديو.',
+  'Telegram does not allow saving this video.': 'لا يسمح تيليجرام بحفظ هذا الفيديو.',
+  'That video is no longer available to save.': 'لم يعد هذا الفيديو متاحًا للحفظ.',
+  'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -252,6 +255,7 @@ const AR = {
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
+  'Buffering video…': 'جارٍ تخزين الفيديو مؤقتًا…',
   'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
@@ -1956,7 +1960,9 @@ async function playVideo(btn) {
     clearTimeout(openTimer);
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    player.pause();
     player.removeAttribute('src');
+    player.load();
     player.replaceWith(opener);
     toggle.remove();
     setStatus(text);
@@ -1970,7 +1976,8 @@ async function playVideo(btn) {
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
   player.addEventListener('ended', updateToggle);
-  player.addEventListener('playing', () => setStatus(''));
+  player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
+  player.addEventListener('playing', () => { if (visible()) setStatus(''); });
   player.addEventListener('canplay', () => {
     clearTimeout(openTimer);
     if (!visible()) return;
@@ -2105,12 +2112,33 @@ function inlineImage(m, kind) {
 
 const videoSaves = new Set();
 
+function videoSaveEligible(m) {
+  return m && m.media_kind === 'video' && Number.isSafeInteger(m.msg_id) &&
+    m.msg_id > 0 && m.msg_id <= 2147483647 && !m.ttl && !m.deleted;
+}
+
 function videoSaveControl(m) {
-  if (!useBridge() || m.media_kind !== 'video' || m.msg_id <= 0 || m.ttl || m.deleted) return '';
+  if (!useBridge() || !videoSaveEligible(m)) return '';
   const info = mediaInfoOf(m);
-  const format = typeof info.name === 'string' && /.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
-  return `<button type="button" class="ghost save-video" data-video-save data-peer="${esc(m.peer_key)}"
-    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}">${esc(t('Save video…'))}</button>`;
+  const format = typeof info.name === 'string' && /\.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
+  const scope = accountView.snapshot?.scope || '';
+  const busy = videoSaves.has(`${scope}|${m.peer_key}|${m.msg_id}`);
+  return `<button type="button" class="video-download" data-video-save data-peer="${esc(m.peer_key)}"
+    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}"${busy ? ' aria-busy="true" aria-disabled="true"' : ''}>
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3"/></svg>
+    <span>${esc(t(busy ? 'Waiting for video save…' : 'Download video'))}</span>
+  </button>`;
+}
+
+function paintVideoSave(button, busy) {
+  if (busy) {
+    button.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-disabled', 'true');
+  } else {
+    button.removeAttribute('aria-busy');
+    button.removeAttribute('aria-disabled');
+  }
+  $('span', button).textContent = t(busy ? 'Waiting for video save…' : 'Download video');
 }
 
 async function saveVideo(button) {
@@ -2118,13 +2146,14 @@ async function saveVideo(button) {
   const msgID = Number(button.dataset.msgId);
   const scope = accountView.snapshot?.scope || '';
   const key = `${scope}|${peer}|${msgID}`;
-  if (!scope || accountView.changing || state.selectMode || peer !== state.active ||
-      !Number.isSafeInteger(msgID) || msgID <= 0 || videoSaves.size) return;
+  const message = state.messages.find((m) => m.peer_key === peer && m.msg_id === msgID);
+  if (!useBridge() || !scope || accountView.changing || state.selectMode || peer !== state.active ||
+      !videoSaveEligible(message) || videoSaves.size) return;
+  const load = state.chatLoad;
   videoSaves.add(key);
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  button.textContent = t('Saving video…');
-  const current = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  paintVideoSave(button, true);
+  const sameChat = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  const current = () => sameChat() && load === state.chatLoad && state.status?.state === 'ready';
   try {
     const result = await api('/api/video/save', {
       method: 'POST', body: JSON.stringify({peer, msg_id:msgID, format:button.dataset.format}),
@@ -2132,12 +2161,13 @@ async function saveVideo(button) {
     if (current() && result?.ok) toast(t('Video saved.'));
     else if (current() && !result?.cancelled) toast(t('Uno could not confirm that the video was saved.'), true);
   } catch (err) {
-    if (current()) toast(err.message || t('The video could not be saved.'), true);
+    if (current()) toast(t(err.message || 'The video could not be saved.'), true);
   } finally {
     videoSaves.delete(key);
-    button.disabled = false;
-    button.removeAttribute('aria-busy');
-    button.textContent = t('Save video…');
+    if (sameChat()) {
+      const live = $('#messages').querySelector(`.msg[data-id="${msgID}"] [data-video-save]`);
+      if (live?.dataset.peer === peer) paintVideoSave(live, false);
+    }
   }
 }
 
@@ -2178,7 +2208,9 @@ function bubbleContent(m) {
       </button>`;
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
-      html += `<div class="video-surface">
+      const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
+      const save = videoSaveControl(m);
+      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}">
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
@@ -2186,6 +2218,7 @@ function bubbleContent(m) {
           <span class="video-status" role="status"></span>
           <button type="button" class="video-wait-cancel" hidden>${esc(t('Stop waiting'))}</button>
         </div>
+        ${save ? `<div class="video-actions">${save}</div>` : ''}
       </div>`;
     }
   } else if (m.media_kind) {
@@ -2200,7 +2233,6 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
-  html += videoSaveControl(m);
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
@@ -2592,6 +2624,8 @@ function messageBox() {
 function renderMessages(forceFrom) {
   const box = $('#messages');
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
+  const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
+    ? document.activeElement.dataset : null;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const wasScroll = box.scrollTop;
   // An edit or deletion can change the height of rows above the reader.
@@ -2663,6 +2697,10 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
+  } else if (focusedDownload?.peer === state.active) {
+    const next = $$('.video-download', box).find((b) =>
+      b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
+    next?.focus({ preventScroll: true });
   }
 }
 

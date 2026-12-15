@@ -1140,7 +1140,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Render the published setup icons with and without the AND mask
-        shell: pwsh
+        # Windows PowerShell, not pwsh: System.Drawing.Icon lives in the .NET
+        # Framework here, and pwsh's .NET needs an extra reference for it.
+        shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path probe | Out-Null
           foreach ($v in @("0.1.57","0.1.58")) {

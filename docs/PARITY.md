@@ -146,11 +146,20 @@ disappearing". Enforcement lands on the api_id, which is yours.
 
 ### 9.1 Server-visible behaviour
 
+Ghost mode is in the app as three switches under Settings, all off until chosen,
+each with a line under it saying what it cannot do. What is tested is the
+manager: with the switch on, no read and no typing call is made, and the settings
+survive a restart. What is not tested is a real account: nothing here can log in,
+so no one has watched the other side stay unread. The online switch can only ever
+say "offline", and Telegram can still show you online for a while after you send
+something.
+
+
 | Feature | What it actually does | Scope | Status | Legal |
 | --- | --- | --- | --- | --- |
-| Ghost mode: don't read | Suppresses `messages.readHistory`, so the sender never sees their ticks | server-visible | not built | Forbidden, ToS 1.4 |
-| Ghost mode: don't send online | Suppresses `account.updateStatus(offline)`, so you never appear online | server-visible | not built | Forbidden, ToS 1.4 |
-| Ghost mode: don't send typing | Suppresses `messages.setTyping` | server-visible | not built | Forbidden, ToS 1.4 |
+| Ghost mode: don't read | Suppresses `messages.readHistory`, so the sender never sees their ticks | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
+| Ghost mode: don't send online | Sends `account.updateStatus(offline)` and never reports online | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
+| Ghost mode: don't send typing | Suppresses `messages.setTyping` | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
 | Ghost mode: don't read stories | Suppresses `stories.readStories` | server-visible | not built | Forbidden, ToS 1.4 |
 | Read on interact | Reads a chat a second after you act, to look natural | server-visible | not built | Forbidden in effect: still hides reads |
 | Anti-recall / message history | Keeps messages the other side deleted, and edits the server overwrote | server-visible in effect | not built | Forbidden, ToS 1.4 |

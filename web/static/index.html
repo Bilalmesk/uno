@@ -252,6 +252,31 @@
             <option value="graphite">Graphite</option>
           </select>
         </div>
+        <section class="extras" id="extras" aria-labelledby="extras-title">
+          <h4 id="extras-title">Privacy extras</h4>
+          <p class="extras-warning" id="extras-warning">
+            These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms
+            forbids interfering with basic functionality, and names hiding last seen and online
+            status, tampering with read statuses (for example a ghost mode) and preventing typing
+            statuses from being sent. Telegram can limit or ban an account that uses them. They
+            are off until you turn them on, and the risk is yours, not Uno's.
+          </p>
+          <label class="extra-row" for="ghost-online">
+            <input type="checkbox" id="ghost-online" />
+            <span><strong>Hide that I am online</strong>
+              <em>Uno tells Telegram you are offline and never says you are online. It cannot stop Telegram showing you as online for a while after other activity, sending a message in particular.</em></span>
+          </label>
+          <label class="extra-row" for="ghost-read">
+            <input type="checkbox" id="ghost-read" />
+            <span><strong>Hide that I read messages</strong>
+              <em>Uno does not tell Telegram a chat was read. The chat shows as read here only: it stays unread on your other devices and for the other person, and they may still guess you saw it from what you do next.</em></span>
+          </label>
+          <label class="extra-row" for="ghost-typing">
+            <input type="checkbox" id="ghost-typing" />
+            <span><strong>Hide that I am typing</strong>
+              <em>Uno does not send the typing action. Nothing else about sending changes.</em></span>
+          </label>
+        </section>
         <div class="setting-row">
           <div><strong>Language</strong><p>The language of the interface. Changing it reloads the window.</p></div>
           <select id="lang">

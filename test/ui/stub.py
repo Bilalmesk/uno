@@ -72,6 +72,7 @@ STATS = {"typing": 0}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
 # two qualities of one episode, and one film.
+GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -142,6 +143,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
+        if p == '/api/ghost': return self._json(GHOST)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
@@ -209,6 +211,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/ghost':
+            GHOST.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in GHOST})
+            return self._json(GHOST)
         if route == '/api/vault/scan':
             return self._json({"scanned": 6, "scan": VAULT["scan"]})
         if route == '/api/vault/download':

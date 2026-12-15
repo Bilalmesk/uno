@@ -120,3 +120,21 @@ The demo chats in the screenshots are Karim El Yaagoubi, Hamza Amrani, Bilal Mes
 GPL-3.0. Copyright (C) 2026 Bilal.
 
 Uno implements the Telegram API Terms of Service: it uses its own api_id, it does not pretend to be another client, and it deliberately leaves out features those terms forbid (see `docs/PARITY.md` for which ones and why).
+
+### Privacy extras, and the risk you take with them
+
+Settings has three switches, all off when you install Uno: hide that you are
+online, hide that you read messages, and hide that you are typing. They work by
+not sending what Telegram's own clients send, and section 1.4 of the Telegram API
+terms (core.telegram.org/api/terms) names exactly that as interfering with basic
+functionality: it forbids preventing last seen and online statuses from being
+displayed correctly, tampering with read statuses ("e.g. implementing a ghost
+mode") and preventing typing statuses from being sent. Telegram can limit or ban
+an account that does it. The switch is yours to flip and the risk is yours; Uno
+does not turn any of it on for you.
+
+What they cannot do: hiding online only means Uno never reports you online and
+says offline when it connects, so Telegram can still show you online for a short
+time after other activity, sending a message in particular. Hiding read leaves
+the chat unread on your other devices and for the other person, who may still
+guess from what you do next.

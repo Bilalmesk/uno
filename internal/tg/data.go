@@ -937,6 +937,11 @@ func (m *Manager) onUserStatus(ctx context.Context, e tg.Entities, u *tg.UpdateU
 
 // SendTyping tells the chat that you are typing.
 func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
+	// Ghost mode: no typing action goes out at all. This returns before
+	// anything touches the network.
+	if m.Ghost().HideTyping {
+		return nil
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err
@@ -972,6 +977,11 @@ func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateU
 
 // MarkRead reports the chat as read up to maxID.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
+	// Ghost mode: Telegram is not told. The chat still reads as read on this
+	// machine, so the badge clears here; everywhere else it stays unread.
+	if m.Ghost().HideRead {
+		return m.st.ClearUnread(peerKey)
+	}
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}

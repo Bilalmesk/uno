@@ -9,6 +9,9 @@ const puppeteer = require('puppeteer-core');
   try {
     const page = await browser.newPage();
     await page.goto(process.argv[2] || 'http://127.0.0.1:18692/', {waitUntil:'domcontentloaded'});
+    // DOMContentLoaded is earlier than enterApp's own dialog snapshot.
+    await page.waitForFunction(() => state.status?.state === 'ready' && Boolean(state.about?.version) &&
+      !pendingDialogSnapshot && document.querySelector('#chatlist .row[data-peer]'));
     const got = await page.evaluate(async () => {
       // Work with the shipped reducer, renderer and refresh function, using
       // only synthetic messages and a held dialog snapshot.
@@ -45,37 +48,60 @@ const puppeteer = require('puppeteer-core');
       results.push(summary());
 
       const nativeFetch = window.fetch;
-      let waiters = [];
-      window.fetch = (url, options) => String(url)==='/api/dialogs'
-        ? new Promise((resolve) => waiters.push((body) => resolve(Response.json(body))))
-        : nativeFetch(url,options);
+      let intercept = null;
+      window.fetch = (url, options) => {
+        if (String(url) !== '/api/dialogs' || !intercept) return nativeFetch(url, options);
+        const request = intercept;
+        intercept = null;
+        return new Promise(resolve => { request.respond = body => resolve(Response.json(body)); });
+      };
+      const hold = label => {
+        // Only this specific synchronous start owns a held response. Other
+        // requests (including future startup/event refreshes) go to the stub.
+        const request = {label};
+        intercept = request;
+        try { request.done = refreshDialogs(); }
+        finally { intercept = null; }
+        if (!request.respond) throw new Error(`No dialog request was captured for "${label}"`);
+        return request;
+      };
+      const finish = async (request, body) => {
+        let timer;
+        try {
+          request.respond(body);
+          await Promise.race([request.done, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Dialog case "${request.label}" did not finish`)), 3000);
+          })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       try {
         const stale = {dialogs:[dialog(message(45,140,'genuine new message'),2),structuredClone(other)]};
-        const inFlight = refreshDialogs();
+        const inFlight = hold('edit while loading');
         event(message(45,140,'edited while loading',150),true);
-        waiters.shift()(stale);
-        await inFlight;
+        // A real unrelated GET must reach the fixture core without consuming
+        // the held response owned by the explicitly started refresh.
+        const incidental = await fetch('/api/dialogs', {signal: AbortSignal.timeout(3000)});
+        if (!incidental.ok || !Array.isArray((await incidental.json()).dialogs)) {
+          throw new Error('Unrelated dialog fetch did not reach the fixture core');
+        }
+        await finish(inFlight, stale);
         results.push(summary());
-        const includesNew = refreshDialogs();
+        const includesNew = hold('snapshot already includes live arrival');
         const newMsg = message(46,155,'next message');
         event(newMsg);
-        waiters.shift()({dialogs:[dialog(newMsg,3),structuredClone(other)]});
-        await includesNew;
+        await finish(includesNew, {dialogs:[dialog(newMsg,3),structuredClone(other)]});
         results.push(summary());
-        const outdated = refreshDialogs();
-        const current = refreshDialogs();
-        const finishOld = waiters.shift(), finishCurrent = waiters.shift();
-        finishCurrent({dialogs:[dialog(message(47,175,'fresh snapshot'),4),structuredClone(other)]});
-        await current;
-        finishOld(initial());
-        await outdated;
+        const outdated = hold('superseded snapshot');
+        const current = hold('latest snapshot');
+        await finish(current, {dialogs:[dialog(message(47,175,'fresh snapshot'),4),structuredClone(other)]});
+        await finish(outdated, initial());
         results.push(summary());
-        const obsoleteProfile = refreshDialogs();
-        const finishOldProfile = waiters.shift();
+        const obsoleteProfile = hold('obsolete profile snapshot');
         accountView.snapshot = {scope:'next profile'};
         applyDialogs({dialogs:[dialog(message(51,200,'different profile'),5),structuredClone(other)]});
-        finishOldProfile(initial());
-        await obsoleteProfile;
+        await finish(obsoleteProfile, initial());
         results.push(summary());
 
         state.active = key;

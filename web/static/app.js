@@ -2642,7 +2642,6 @@ function bindApp() {
     const { saved, account } = readTimeSettings;
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
-  });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
     if (!confirm('Sign out of this account on this device?')) return;

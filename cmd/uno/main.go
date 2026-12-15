@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"uno/internal/config"
+	"uno/internal/devguard"
 	"uno/internal/ipc"
 	"uno/internal/server"
 	"uno/internal/store"
@@ -109,11 +110,19 @@ func main() {
 		return
 	}
 
+	// A dev server that answers the whole network is not a dev server. The
+	// address has to be loopback, and saying so out loud beats binding 0.0.0.0
+	// and hoping nobody notices.
+	if err := loopbackOnly(cfg.Addr); err != nil {
+		log.Fatalf("uno: %v", err)
+	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		log.Fatalf("uno: cannot listen on %s: %v", cfg.Addr, err)
 	}
-	url := "http://" + ln.Addr().String()
+	// The standalone server answers only the browser that was handed its token.
+	guard := devguard.New("", ln.Addr().String())
+	url := guard.URL("http://" + ln.Addr().String())
 	fmt.Printf("Uno is running at %s\n", url)
 	fmt.Printf("Local data: %s\n", dir)
 
@@ -131,9 +140,33 @@ func main() {
 	}()
 
 	srv := server.New(cfg, dir, st, mgr, hub, media)
-	if err := srv.Serve(ln); err != nil {
+	if err := srv.ServeGuarded(ln, guard.Wrap); err != nil {
 		log.Fatalf("uno: server stopped: %v", err)
 	}
+}
+
+// loopbackOnly refuses an address that is not the local machine. 0.0.0.0 and a
+// bare port both mean "every interface", which for this server would mean
+// handing the interface, and the account behind it, to the network.
+func loopbackOnly(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("cannot read the listen address %q: %w", addr, err)
+	}
+	if host == "" {
+		return fmt.Errorf("the listen address %q has no host, which means every interface; use 127.0.0.1", addr)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("the listen address %q is not an IP address; use 127.0.0.1", addr)
+	}
+	if !ip.IsLoopback() {
+		return fmt.Errorf("refusing to listen on %s: the dev server is loopback only, use 127.0.0.1", addr)
+	}
+	return nil
 }
 
 func openBrowser(url string) {

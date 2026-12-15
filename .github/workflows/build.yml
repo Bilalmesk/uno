@@ -787,6 +787,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Test the shell
+        run: cargo test --manifest-path shell/Cargo.toml
       - name: Build the shell
         run: cargo build --release --manifest-path shell/Cargo.toml
       - name: Bundle the portable folder

@@ -107,8 +107,19 @@ func (s *Server) Handler() http.Handler { return s.mux }
 
 // Serve runs the HTTP server on ln.
 func (s *Server) Serve(ln net.Listener) error {
+	return s.ServeGuarded(ln, nil)
+}
+
+// ServeGuarded is Serve with a wrapper around the whole router, which is how
+// the standalone server gets its token, Host and Origin checks. The packaged app
+// does not use this path: it talks over a pipe.
+func (s *Server) ServeGuarded(ln net.Listener, wrap func(http.Handler) http.Handler) error {
+	var handler http.Handler = s.mux
+	if wrap != nil {
+		handler = wrap(handler)
+	}
 	srv := &http.Server{
-		Handler:           s.mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)

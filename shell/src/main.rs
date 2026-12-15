@@ -200,27 +200,71 @@ fn log_tail_from(offset: u64, limit: usize) -> Vec<String> {
     lines[start..].iter().map(|l| l.to_string()).collect()
 }
 
+/// A URL taken apart far enough to compare its host exactly.
+///
+/// A substring test is not a host test: `https://uno.localhost.attacker.tld/`
+/// contains `uno.localhost` and is not ours. Everything below compares the
+/// scheme, the host and the port, and treats anything else as foreign.
+struct Parts {
+    scheme: String,
+    host: String,
+    port: Option<String>,
+}
+
+fn split_url(url: &str) -> Option<Parts> {
+    let (scheme, rest) = url.split_once(':')?;
+    let scheme = scheme.to_ascii_lowercase();
+    let rest = rest.strip_prefix("//").unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // userinfo is not part of the host, and `user@host` must not pass as host.
+    let authority = match authority.rsplit_once('@') {
+        Some((_, host)) => host,
+        None => authority,
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() => {
+            (host, Some(port.to_string()))
+        }
+        _ => (authority, None),
+    };
+    Some(Parts {
+        scheme,
+        host: host.to_ascii_lowercase(),
+        port,
+    })
+}
+
 /// True for the app's own pages. On Windows the webview rewrites uno:// to
-/// https://uno.localhost/, so both spellings count as ours.
+/// https://uno.localhost/, so both spellings count as ours, and nothing else
+/// does: the host has to match exactly and the port has to be the default one.
 fn is_internal(url: &str) -> bool {
     if url.is_empty() || url == "about:blank" {
         return true;
     }
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("uno:") || lower.contains("uno.localhost")
+    let parts = match split_url(url) {
+        Some(parts) => parts,
+        None => return false,
+    };
+    match parts.scheme.as_str() {
+        "uno" => parts.host == "localhost" && parts.port.is_none(),
+        "https" => {
+            parts.host == "uno.localhost"
+                && (parts.port.is_none() || parts.port.as_deref() == Some("443"))
+        }
+        _ => false,
+    }
 }
 
 fn is_external_web(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
     // Web links open in the browser; mail and phone links open their own app.
-    if !(lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("mailto:")
-        || lower.starts_with("tel:"))
-    {
+    // The app's own pages are not external, and a lookalike host is.
+    if is_internal(url) {
         return false;
     }
-    !(lower.contains("uno.localhost") || lower.starts_with("uno:"))
+    match split_url(url) {
+        Some(parts) => matches!(parts.scheme.as_str(), "http" | "https" | "mailto" | "tel"),
+        None => false,
+    }
 }
 
 fn log_line(message: &str) {
@@ -585,9 +629,15 @@ fn main() {
             // Anything the shell can answer itself is answered here, so the
             // interface still works when the core is not running.
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                // The token is the only thing that separates our page from any
+                // other page the webview might be showing. A message without it
+                // is refused, not forwarded: forwarding it is what would let a
+                // foreign page speak the core's protocol as the user.
                 if value.get("token").and_then(|v| v.as_str()) != Some(expected.as_str()) {
-                    log_line("bridge: a message arrived without the page token; forwarding it anyway");
-                } else if !token_seen.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    log_line("bridge: refused a message without the page token");
+                    return;
+                }
+                if !token_seen.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     log_line("bridge: page token accepted");
                 }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
@@ -823,5 +873,48 @@ fn close_label(action: CloseAction) -> &'static str {
         CloseAction::Ask => "Closing the window: ask me",
         CloseAction::Tray => "Closing the window: keep in tray",
         CloseAction::Quit => "Closing the window: quit",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The guard exists to answer one question: is this URL ours? A substring is
+    // not an answer, because any attacker can put our name in their hostname.
+    #[test]
+    fn our_own_pages_are_internal() {
+        assert!(is_internal("uno://localhost/index.html?t=abc"));
+        assert!(is_internal("https://uno.localhost/index.html"));
+        assert!(is_internal("https://uno.localhost:443/index.html"));
+        assert!(is_internal("about:blank"));
+        assert!(is_internal(""));
+    }
+
+    #[test]
+    fn lookalike_hosts_are_not_internal() {
+        for url in [
+            "https://uno.localhost.attacker.tld/x",
+            "https://attacker.tld/?uno.localhost",
+            "https://attacker.tld/uno.localhost/x",
+            "https://uno.localhost.evil.example/",
+            "https://eviluno.localhost/",
+            "https://uno.localhost:8443/x",
+            "https://user@attacker.tld/uno.localhost",
+            "http://uno.localhost/",
+            "uno://localhost.attacker.tld/x",
+            "javascript:alert(1)",
+        ] {
+            assert!(!is_internal(url), "{url} was treated as ours");
+        }
+    }
+
+    #[test]
+    fn lookalikes_are_external_web_so_the_browser_gets_them() {
+        assert!(is_external_web("https://uno.localhost.attacker.tld/x"));
+        assert!(is_external_web("https://example.com/run"));
+        assert!(!is_external_web("https://uno.localhost/index.html"));
+        assert!(!is_external_web("uno://localhost/index.html"));
+        assert!(!is_external_web("javascript:alert(1)"));
     }
 }

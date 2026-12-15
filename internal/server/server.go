@@ -69,6 +69,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/auth/call", s.handleCall)
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("POST /api/auth/logout-cleanup", s.handleLogoutCleanup)
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
 	s.mux.HandleFunc("POST /api/dialog/action", s.handleDialogAction)
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
@@ -316,20 +317,6 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.SubmitPassword(ctx, req.Password); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
-	}
-	writeJSON(w, http.StatusOK, s.mgr.Status())
-}
-
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	if err := s.mgr.Logout(ctx); err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
-	}
-	// The account is gone, so every media URL handed out for it dies with it.
-	if s.stream != nil {
-		s.stream.Invalidate()
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
 }

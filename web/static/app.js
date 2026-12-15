@@ -78,6 +78,10 @@ const AR = {
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
+  'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
+  'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
+  'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
+  'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
   'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
@@ -659,12 +663,50 @@ function codeChannelText(status) {
   }
 }
 
+let cleanupRetry = null;
+
+function pendingLogoutCleanup(status) {
+  return status?.state === 'need_phone' && status.logout_cleanup_pending === true;
+}
+
+function renderLogoutCleanup(status) {
+  $('#logout-cleanup').hidden = !pendingLogoutCleanup(status);
+  $('#logout-cleanup-retry').disabled = !!cleanupRetry;
+  if (!pendingLogoutCleanup(status)) $('#logout-cleanup-error').textContent = '';
+}
+
+async function retryLogoutCleanup() {
+  if (cleanupRetry || accountView.changing || !pendingLogoutCleanup(state.status)) return;
+  const intent = { scope: accountView.snapshot?.scope || '' };
+  const current = () => cleanupRetry === intent && !accountView.changing &&
+    intent.scope === (accountView.snapshot?.scope || '') && pendingLogoutCleanup(state.status);
+  const error = $('#logout-cleanup-error');
+  cleanupRetry = intent;
+  error.textContent = '';
+  renderLogoutCleanup(state.status);
+  try {
+    const status = await api('/api/auth/logout-cleanup', { method: 'POST' });
+    if (!current()) return;
+    state.status = status;
+    renderLogin(status);
+    if (pendingLogoutCleanup(status)) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+  } catch (_) {
+    if (current()) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+  } finally {
+    if (cleanupRetry === intent) {
+      cleanupRetry = null;
+      renderLogoutCleanup(state.status);
+    }
+  }
+}
+
 function renderLogin(status) {
   const login = $('#login');
   const app = $('#app');
   const ready = status.state === 'ready';
   login.hidden = ready;
   app.hidden = !ready;
+  renderLogoutCleanup(status);
 
   if (ready) return;
 
@@ -763,6 +805,7 @@ function loginBusy(form, on) {
 function bindLogin() {
   const apps = $('#open-apps');
   if (apps) apps.addEventListener('click', () => openExternal('https://my.telegram.org/apps'));
+  $('#logout-cleanup-retry').addEventListener('click', retryLogoutCleanup);
   $('#form-api').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -4888,7 +4931,7 @@ function bindApp() {
       state.dialogs = [];
       resetConversation();
       renderLogin(status);
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { toast(t(err.message), true); }
   });
 
   const langSel = $('#lang');

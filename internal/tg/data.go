@@ -870,7 +870,8 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	if client == nil {
 		return store.Message{}, ErrUploadOffline
 	}
-	ip, err := m.inputPeer(peerKey)
+	// Saved Messages needs InputPeerSelf even before a local dialog exists.
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}

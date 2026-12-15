@@ -195,9 +195,33 @@ jobs:
           if (-not $lnk) { Write-Error "no Uno shortcut was installed"; exit 1 }
           $shell = New-Object -ComObject Shell.Application
           $item = $shell.Namespace($lnk.DirectoryName).ParseName($lnk.Name)
-          $aumid = $item.ExtendedProperty('System.AppUserModel.ID')
+          $aumid = [string]$item.ExtendedProperty('System.AppUserModel.ID')
           Write-Host "shortcut: $($lnk.FullName)"
           Write-Host "shortcut identity: '$aumid'"
+          # Compared byte for byte with what the shell sets on the process.
+          # "Bilal.Uno.Client" and "bilal.uno.client" are the same in intent and
+          # two different apps to Windows, so intent is not what is checked.
+          $expected = 'Bilal.Uno.Client'
+          $codes = [string]::Join(' ', ($aumid.ToCharArray() | ForEach-Object { [int]$_ }))
+          Write-Host "shortcut identity, character codes: $codes"
+          if ([string]::Equals($aumid, $expected, [System.StringComparison]::Ordinal)) {
+            Write-Host "shortcut identity matches the process identity exactly"
+          } else {
+            Write-Error "the shortcut carries '$aumid', which is not '$expected' character for character"
+            exit 1
+          }
+          $desktop = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($desktop) {
+            $d = $shell.Namespace($desktop.DirectoryName).ParseName($desktop.Name)
+            $daumid = [string]$d.ExtendedProperty('System.AppUserModel.ID')
+            Write-Host "desktop shortcut identity: '$daumid'"
+            if (-not [string]::Equals($daumid, $expected, [System.StringComparison]::Ordinal)) {
+              Write-Error "the desktop shortcut carries '$daumid', which is not '$expected' character for character"
+              exit 1
+            }
+          } else {
+            Write-Host "no desktop shortcut was installed"
+          }
 
       - name: Uninstall and check the data policy
         shell: pwsh
@@ -621,6 +645,11 @@ jobs:
           if ($text -notmatch "bridge: page token accepted") { Write-Error "the page never reached the shell with its token"; $ok = $false }
           if ($text -match "without the page token") { Write-Error "the page talked to the shell without its token"; $ok = $false }
           if ($text -notmatch "bridge: core replied") { Write-Error "the core never answered the page"; $ok = $false }
+          # The identity the process gives Windows has to be the same string the
+          # shortcut carries, so both are checked against the same literal.
+          if ($text -notmatch 'identity: this process is Bilal\.Uno\.Client') {
+            Write-Error "the process identity is not exactly Bilal.Uno.Client"; $ok = $false
+          }
           # What the window actually has, asked of Windows rather than guessed
           # from a screenshot: the two icon slots and the class icon.
           Add-Type @"

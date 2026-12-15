@@ -92,7 +92,7 @@ func (s *Store) ClaimNextDownload(now int64) (Download, bool, error) {
 	err = tx.QueryRow(`
 SELECT id, media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
 FROM downloads
-WHERE state IN ('queued', 'paused') OR (state = 'failed' AND retry_at <= ?)
+WHERE state = 'queued' OR (state = 'failed' AND retry_at <= ?)
 ORDER BY priority DESC, id ASC
 LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
@@ -108,6 +108,22 @@ LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size
 	d.Attempts++
 	d.UpdatedAt = now
 	return d, true, nil
+}
+
+// PauseDownload stops a file being picked up. A paused file is not ready work:
+// only ResumeDownload puts it back, so a pause is a decision rather than a
+// delay that expires on its own.
+func (s *Store) PauseDownload(id int64) error {
+	_, err := s.db.Exec(`UPDATE downloads SET state = ?, updated_at = ? WHERE id = ? AND state IN ('queued', 'running', 'failed')`,
+		DownloadPaused, time.Now().Unix(), id)
+	return err
+}
+
+// ResumeDownload puts a paused file back in the queue, keeping its parts.
+func (s *Store) ResumeDownload(id int64) error {
+	_, err := s.db.Exec(`UPDATE downloads SET state = ?, retry_at = 0, updated_at = ? WHERE id = ? AND state = ?`,
+		DownloadQueued, time.Now().Unix(), id, DownloadPaused)
+	return err
 }
 
 // SetDownloadProgress records how many bytes are on disk. It is called while a

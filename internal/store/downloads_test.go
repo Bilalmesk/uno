@@ -237,3 +237,25 @@ func TestMarkingAPartOutsideTheGridIsRefused(t *testing.T) {
 		t.Fatal("part -1 was accepted")
 	}
 }
+
+// A paused file is a decision, not a delay: the queue must not pick it up
+// again until it is resumed, or a pause would last until the next tick.
+func TestAPausedDownloadIsNotPickedUpAgain(t *testing.T) {
+	st := openTest(t)
+	id := enqueue(t, st, Download{MediaID: "chat:1|10", Variant: "1080p"})
+	if _, ok, _ := st.ClaimNextDownload(1000); !ok {
+		t.Fatal("nothing was claimed")
+	}
+	if err := st.PauseDownload(id); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if d, ok, _ := st.ClaimNextDownload(2000); ok {
+		t.Fatalf("a paused file was claimed again: %+v", d)
+	}
+	if err := st.ResumeDownload(id); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if d, ok, _ := st.ClaimNextDownload(3000); !ok || d.ID != id {
+		t.Fatalf("after resuming, the file was not handed out: ok=%v id=%d", ok, d.ID)
+	}
+}

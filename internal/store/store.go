@@ -133,6 +133,29 @@ CREATE TABLE IF NOT EXISTS kv (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   text, peer_key UNINDEXED, msg_id UNINDEXED, tokenize='unicode61'
 );
+CREATE TABLE IF NOT EXISTS downloads (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_id   TEXT NOT NULL,
+  variant    TEXT NOT NULL DEFAULT '',
+  peer_key   TEXT NOT NULL DEFAULT '',
+  msg_id     INTEGER NOT NULL DEFAULT 0,
+  size       INTEGER NOT NULL DEFAULT 0,
+  file_name  TEXT NOT NULL DEFAULT '',
+  path       TEXT NOT NULL DEFAULT '',
+  state      TEXT NOT NULL DEFAULT 'queued',
+  priority   INTEGER NOT NULL DEFAULT 0,
+  offset     INTEGER NOT NULL DEFAULT 0,
+  part_size  INTEGER NOT NULL DEFAULT 0,
+  parts_total INTEGER NOT NULL DEFAULT 0,
+  parts_done BLOB,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  retry_at   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(media_id, variant)
+);
+CREATE INDEX IF NOT EXISTS downloads_queue ON downloads(state, priority DESC, id);
 `
 
 // Open creates or opens the database at path.

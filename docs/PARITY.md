@@ -35,7 +35,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Mute / unmute | missing | `account.updateNotifySettings` |
 | Archive | missing | Folder id 1 and the archived view |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
-| Right-click context menu | missing | Mark read, pin, mute, archive, clear history |
+| Chat-list right-click menu | partial | Open, mark read/unread, archive/unarchive, and pin/unpin outside custom folders; keyboard access. Mute and clear history are not offered here. |
 | Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
 | Chat preview on hover | missing | Desktop-only nicety |
 | Online / last-seen status | missing | `updateUserStatus` is not handled yet |

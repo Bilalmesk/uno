@@ -65,7 +65,114 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
       direction: 'rtl', label: 'أزرار الرسالة', failure: 'لم يستجب البوت.',
       rowSizes: [2, 1], contained: true, firstRowRTL: true,
     });
-    console.log('PASS inline menu rows, deliberate clicks, plain-text replies, and narrow RTL');
+    // Hold actual browser requests while a normal message repaint replaces
+    // the controls. A second trusted click must not have a second side effect.
+    await page.evaluate(() => {
+      window.heldBotCalls = [];
+      window.savedFetch = window.fetch;
+      window.fetch = (input, options) => {
+        if (new URL(input, location.href).pathname !== '/api/bot-button') {
+          return window.savedFetch(input, options);
+        }
+        return new Promise(resolve => window.heldBotCalls.push({
+          body: JSON.parse(options.body), finish: message => resolve(Response.json({message})),
+        }));
+      };
+    });
+    await page.focus(first);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.heldBotCalls.length === 1);
+    assert.ok(await page.$eval(first, b => document.activeElement === b && b.matches(':focus-visible')),
+      'starting a callback stole keyboard focus');
+    await page.evaluate(() => renderMessages());
+    await page.click(first);
+    const callbackCount = await page.evaluate(() => window.heldBotCalls.length);
+    assert.equal(callbackCount, 1, 'a repaint re-enabled an in-flight bot action');
+    const pending = await page.$eval(first, (b) => ({
+      busy: b.getAttribute('aria-busy'),
+      disabled: b.getAttribute('aria-disabled'),
+      status: b.closest('.inline-keyboard').querySelector('[role="status"]')?.textContent.trim(),
+      visible: !b.closest('.inline-keyboard').querySelector('[role="status"]')?.hidden,
+    }));
+    assert.deepEqual(pending, { busy: 'true', disabled: 'true', status: 'بانتظار رد البوت…', visible: true });
+
+    // A new bot keyboard can reuse the message and coordinates. Its old
+    // answer no longer belongs to the new action, even in the same chat.
+    await page.evaluate(() => {
+      const message = state.messages.find(m => m.msg_id === 408);
+      const rows = JSON.parse(message.inline_buttons);
+      rows[0][0].proof = 'c'.repeat(64);
+      rows[0][0].text = 'Different exact action';
+      message.inline_buttons = JSON.stringify(rows);
+      renderMessages();
+      window.heldBotCalls[0].finish('Old keyboard result');
+    });
+    await page.click(first);
+    await page.waitForFunction(() => window.heldBotCalls.length === 2);
+    await page.evaluate(() => window.heldBotCalls[1].finish('Current keyboard result'));
+    await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Current keyboard result'));
+    assert.doesNotMatch(await page.$eval('#toasts', e => e.textContent), /Old keyboard result/);
+    await page.$eval(first, (b) => {
+      if (b.hasAttribute('aria-busy') || b.hasAttribute('aria-disabled')) throw Error('completed control still busy');
+    });
+
+    // Coming back to the same chat preserves the operation's pending lock
+    // but the old window generation must not get a chance to show its reply.
+    await page.click(first);
+    await page.waitForFunction(() => window.heldBotCalls.length === 3);
+    await page.evaluate(() => { state.chatLoad++; renderMessages(); });
+    assert.equal(await page.$eval(first, b => b.getAttribute('aria-busy')), 'true');
+    await page.click(first);
+    assert.equal(await page.evaluate(() => window.heldBotCalls.length), 3);
+    await page.evaluate(() => window.heldBotCalls[2].finish('Previous view result'));
+    await page.waitForFunction(() => !document.querySelector('.msg[data-id="408"] .inline-key[data-inline-proof]').hasAttribute('aria-busy'));
+    assert.doesNotMatch(await page.$eval('#toasts', e => e.textContent), /Previous view result/);
+
+    // A separate active account/scope must get neither old feedback nor a
+    // waiting control after the same DOM happens to contain the same IDs.
+    await page.click(first);
+    await page.waitForFunction(() => window.heldBotCalls.length === 4);
+    await page.evaluate(() => {
+      accountView.snapshot = {scope: 'next-fixture-account'};
+      renderMessages();
+      window.heldBotCalls[3].finish('Previous account result');
+    });
+    await page.waitForFunction(() => !document.querySelector('.msg[data-id="408"] .inline-key[data-inline-proof]').hasAttribute('aria-busy'));
+    assert.doesNotMatch(await page.$eval('#toasts', e => e.textContent), /Previous account result/);
+
+    await page.setViewport({width: 320, height: 800});
+    await page.evaluate(() => {
+      const message = state.messages.find(m => m.msg_id === 408);
+      const rows = JSON.parse(message.inline_buttons);
+      rows.push(['خيار طويل قابل للقراءة', 'Continue at 1080p', 'التالي · العربية', 'More choices'].map((text, col) => ({
+        text, row: 4, col, proof: ['d','e','f','1'][col].repeat(64),
+      })));
+      message.inline_buttons = JSON.stringify(rows);
+      renderMessages();
+    });
+    const compact = await page.$eval('.msg[data-id="408"] .inline-keyboard', board => {
+      const area = board.getBoundingClientRect();
+      const rows = [...board.querySelectorAll('.inline-key-row')];
+      const last = [...rows.at(-1).querySelectorAll('.inline-key')];
+      const first = [...rows[0].querySelectorAll('.inline-key')].map(b => b.getBoundingClientRect());
+      const pane = document.querySelector('#messages').getBoundingClientRect();
+      return {
+        rows: rows.length,
+        twoTogether: first.length === 2 && Math.abs(first[0].top - first[1].top) < 1,
+        fitsPane: area.left >= pane.left - 1 && area.right <= pane.right + 1,
+        coordinates: last.map(b => [b.dataset.inlineRow, b.dataset.inlineCol]),
+        contained: last.every(b => {
+          const r = b.getBoundingClientRect();
+          return r.width >= 40 && r.height >= 35 && r.left >= area.left - 1 && r.right <= area.right + 1;
+        }),
+      };
+    });
+    assert.deepEqual(compact, {
+      rows: 3, twoTogether: true, fitsPane: true,
+      coordinates: [['4','0'],['4','1'],['4','2'],['4','3']], contained: true,
+    });
+
+    console.log('PASS inline menu rows, deliberate clicks, bounded RTL layout, visible pending state and stale reply guards');
   } finally {
     await browser.close();
   }

@@ -243,7 +243,7 @@ const AR = {
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
-  'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
+  'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
@@ -2462,54 +2462,118 @@ function ctxBefore(idx) {
   return ctx;
 }
 
-function inlineKeyboardHTML(m) {
-  if (state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return '';
+const pendingInlineActions = new Set();
+
+function inlineButtonAccount() {
+  const account = signedInAccount();
+  return account && !accountView.changing ? JSON.stringify([account, accountView.snapshot?.scope || '']) : '';
+}
+
+function inlineButtonKey(account, peer, id, row, col, proof) {
+  return JSON.stringify([account, peer, id, row, col, proof]);
+}
+
+function inlineButtonRows(m) {
+  if (!m || state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return [];
   let rows;
-  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return ''; }
-  if (!Array.isArray(rows)) return '';
-  const html = rows.slice(0, 24).map((row) => {
-    if (!Array.isArray(row)) return '';
-    const buttons = row.slice(0, 24).map((b) => {
+  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return []; }
+  return Array.isArray(rows) ? rows.slice(0, 24).filter(Array.isArray).map(row => row.slice(0, 24)) : [];
+}
+
+function supportedInlineURL(url) {
+  return typeof url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(url);
+}
+
+function inlineCallbackIdentity(b) {
+  const row = b.row ?? 0, col = b.col ?? 0;
+  if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
+      || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return null;
+  return { row, col, proof: b.proof };
+}
+
+function inlineKeyboardHTML(m) {
+  let waiting = false;
+  const account = inlineButtonAccount();
+  const html = inlineButtonRows(m).map((row) => {
+    const buttons = row.map((b) => {
       if (!b || typeof b.text !== 'string' || !b.text.trim()) return '';
-      if (typeof b.url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(b.url)) {
-        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${esc(b.text)}</button>`;
+      const label = `<bdi class="inline-key-label">${esc(b.text)}</bdi>`;
+      if (supportedInlineURL(b.url)) {
+        const indicator = '<svg class="inline-key-link" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 11l6-6M6 5h5v5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${label}${indicator}</button>`;
       }
-      const row = b.row ?? 0, col = b.col ?? 0;
-      if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
-        || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return '';
-      return `<button type="button" class="inline-key" data-inline-row="${row}" data-inline-col="${col}" data-inline-proof="${esc(b.proof)}">${esc(b.text)}</button>`;
+      const action = inlineCallbackIdentity(b);
+      if (!action) return '';
+      const busy = pendingInlineActions.has(inlineButtonKey(account, m.peer_key, m.msg_id, action.row, action.col, action.proof));
+      waiting ||= busy;
+      return `<button type="button" class="inline-key" data-inline-row="${action.row}" data-inline-col="${action.col}"
+        data-inline-proof="${esc(action.proof)}"${busy ? ' aria-busy="true" aria-disabled="true"' : ''}>${label}</button>`;
     }).join('');
     return buttons ? `<div class="inline-key-row">${buttons}</div>` : '';
   }).join('');
-  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}</div>` : '';
+  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}
+    <span class="inline-key-status" role="status"${waiting ? '' : ' hidden'}>${esc(t('Waiting for the bot…'))}</span></div>` : '';
+}
+
+function setInlineButtonWaiting(btn, waiting) {
+  if (waiting) {
+    btn.setAttribute('aria-busy', 'true');
+    btn.setAttribute('aria-disabled', 'true');
+  } else {
+    btn.removeAttribute('aria-busy');
+    btn.removeAttribute('aria-disabled');
+  }
+  const keyboard = btn.closest('.inline-keyboard');
+  const status = keyboard?.querySelector('.inline-key-status');
+  if (status) status.hidden = !keyboard.querySelector('.inline-key[aria-busy="true"]');
 }
 
 async function activateInlineButton(btn) {
-  if (btn.disabled || state.searchTarget || state.selectMode || !state.active) return;
+  if (btn.disabled || btn.getAttribute('aria-disabled') === 'true' || state.searchTarget || state.selectMode || !state.active) return;
   const row = btn.closest('.msg');
   if (!row || !row.isConnected) return;
   const id = Number(row.dataset.id);
   const peer = state.active;
   const load = state.chatLoad;
-  const current = () => state.active === peer && state.chatLoad === load &&
-    state.messages.some((m) => m.peer_key === peer && m.msg_id === id && !m.deleted && !m.ttl);
-  if (!current()) return;
+  const account = inlineButtonAccount();
+  if (!account || !Number.isSafeInteger(id) || id <= 0) return;
+  const sameChat = () => inlineButtonAccount() === account && state.active === peer;
+  const message = () => state.messages.find((m) => m.peer_key === peer && m.msg_id === id);
   const url = btn.dataset.inlineUrl;
+  const action = inlineCallbackIdentity({
+    row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof: btn.dataset.inlineProof,
+  });
+  const exactButton = () => inlineButtonRows(message()).some(r => r.some((b) => {
+    if (!b || typeof b.text !== 'string' || !b.text.trim()) return false;
+    if (url) return supportedInlineURL(url) && b.url === url;
+    const a = inlineCallbackIdentity(b);
+    return action && a && a.proof === action.proof && a.row === action.row && a.col === action.col && !supportedInlineURL(b.url);
+  }));
+  const current = () => sameChat() && state.chatLoad === load && !state.selectMode &&
+    $('#app').classList.contains('reading') && exactButton();
+  if (!current()) return;
   if (url) { await openLink(url); return; }
-  const proof = btn.dataset.inlineProof;
-  if (!proof) return;
-  btn.disabled = true;
-  btn.setAttribute('aria-busy', 'true');
+  if (!action) return;
+  // Keep the operation busy across message redraws and reopening this same
+  // chat. Its eventual answer still belongs only to the original view.
+  const key = inlineButtonKey(account, peer, id, action.row, action.col, action.proof);
+  if (pendingInlineActions.has(key)) return;
+  pendingInlineActions.add(key);
+  setInlineButtonWaiting(btn, true);
   try {
-    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({
-      peer, msg_id: id, row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof,
-    }) });
-    if (current() && typeof result.message === 'string' && result.message) toast(result.message);
+    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({ peer, msg_id: id, ...action }) });
+    if (current() && typeof result?.message === 'string' && result.message) toast(result.message);
   } catch (err) {
     if (current()) toast(err.message || t('The bot did not answer.'), true);
   } finally {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
+    pendingInlineActions.delete(key);
+    if (sameChat()) {
+      const liveRow = $('#messages').querySelector(`.msg[data-id="${id}"]`);
+      if (liveRow) for (const button of $$('.inline-key[data-inline-proof]', liveRow)) {
+        if (button.dataset.inlineProof === action.proof && Number(button.dataset.inlineRow) === action.row &&
+            Number(button.dataset.inlineCol) === action.col) setInlineButtonWaiting(button, false);
+      }
+    }
   }
 }
 

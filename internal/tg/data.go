@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,19 +26,20 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
-	Kind       string `json:"kind"`
-	PhotoID    int64  `json:"photo_id,omitempty"`
-	DocID      int64  `json:"doc_id,omitempty"`
-	AccessHash int64  `json:"access_hash,omitempty"`
-	FileRef    string `json:"file_ref,omitempty"`
-	DC         int    `json:"dc,omitempty"`
-	Size       int64  `json:"size,omitempty"`
-	Mime       string `json:"mime,omitempty"`
-	Name       string `json:"name,omitempty"`
-	W          int    `json:"w,omitempty"`
-	H          int    `json:"h,omitempty"`
-	Duration   int    `json:"duration,omitempty"`
-	ThumbType  string `json:"thumb_type,omitempty"`
+	Kind        string `json:"kind"`
+	PhotoID     int64  `json:"photo_id,omitempty"`
+	DocID       int64  `json:"doc_id,omitempty"`
+	AccessHash  int64  `json:"access_hash,omitempty"`
+	FileRef     string `json:"file_ref,omitempty"`
+	DC          int    `json:"dc,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	Mime        string `json:"mime,omitempty"`
+	Name        string `json:"name,omitempty"`
+	W           int    `json:"w,omitempty"`
+	H           int    `json:"h,omitempty"`
+	Duration    int    `json:"duration,omitempty"`
+	ThumbType   string `json:"thumb_type,omitempty"`
+	PreviewType string `json:"preview_type,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -486,19 +488,19 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			FileRef:    base64.StdEncoding.EncodeToString(ph.FileReference),
 			DC:         ph.DCID,
 		}
-		for _, s := range ph.Sizes {
-			switch sz := s.(type) {
-			case *tg.PhotoSize:
-				if sz.W*sz.H > info.W*info.H {
-					info.W, info.H = sz.W, sz.H
-					info.ThumbType = sz.Type
-					info.Size = int64(sz.Size)
-				}
-			case *tg.PhotoSizeProgressive:
-				if sz.W*sz.H > info.W*info.H {
-					info.W, info.H = sz.W, sz.H
-					info.ThumbType = sz.Type
-				}
+		previewArea := 0
+		for _, size := range ph.Sizes {
+			kind, w, h, bytes := downloadedPhotoSize(size)
+			if kind == "" {
+				continue
+			}
+			if w*h > info.W*info.H {
+				info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
+			}
+			// Prefer the largest preview bounded by 320px. If none
+			// exists, fileLocation uses the known full-size variant.
+			if w <= 320 && h <= 320 && w*h > previewArea {
+				info.PreviewType, previewArea = kind, w*h
 			}
 		}
 		return "photo", info
@@ -521,8 +523,8 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			Mime:       doc.MimeType,
 		}
 		for _, t := range doc.Thumbs {
-			if sz, ok := t.(*tg.PhotoSize); ok {
-				info.ThumbType = sz.Type
+			if kind, _, _, _ := downloadedPhotoSize(t); kind != "" {
+				info.ThumbType = kind
 				break
 			}
 		}
@@ -607,7 +609,26 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	case *tg.MessageMediaEmpty:
 		return "", MediaInfo{}
 	}
-	return "", MediaInfo{}
+	// Keep a generic card for media formats this build does not support.
+	// Do not flatten their captions into indistinguishable text messages.
+	return "unsupported", MediaInfo{Kind: "unsupported", Name: "Unsupported attachment"}
+}
+
+func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {
+	switch v := size.(type) {
+	case *tg.PhotoSize:
+		if v != nil {
+			return v.Type, v.W, v.H, int64(v.Size)
+		}
+	case *tg.PhotoSizeProgressive:
+		if v != nil {
+			if n := len(v.Sizes); n > 0 {
+				bytes = int64(v.Sizes[n-1])
+			}
+			return v.Type, v.W, v.H, bytes
+		}
+	}
+	return "", 0, 0, 0
 }
 
 // entityInfo is the flattened form of a Telegram message entity: the UI needs
@@ -1040,7 +1061,7 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	}
 	if path, ok := m.st.MediaPath(cacheID); ok {
 		if _, err := os.Stat(path); err == nil {
-			return path, mimeFor(info, path), nil
+			return path, mimeFor(info, path, thumb), nil
 		}
 	}
 
@@ -1048,12 +1069,16 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	if err != nil {
 		return "", "", err
 	}
+	client := m.connectedClient()
+	if client == nil {
+		return "", "", errors.New("Telegram is not connected yet")
+	}
 	dir := filepath.Join(m.dir, "media")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
-	if _, err := m.client.Download(loc).ToPath(ctx, path); err != nil {
+	if _, err := client.Download(loc).ToPath(ctx, path); err != nil {
 		return "", "", err
 	}
 	st, err := os.Stat(path)
@@ -1061,8 +1086,9 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	if err == nil {
 		size = st.Size()
 	}
-	_ = m.st.SetMediaPath(cacheID, path, mimeFor(info, path), size)
-	return path, mimeFor(info, path), nil
+	mime := mimeFor(info, path, thumb)
+	_ = m.st.SetMediaPath(cacheID, path, mime, size)
+	return path, mime, nil
 }
 
 // ErrNoProfilePhoto distinguishes peers without a photo from a temporary
@@ -1146,30 +1172,36 @@ func writeCompleteAvatar(path string, download func(string) error) error {
 	return err
 }
 
+// ErrNoMediaThumbnail means Telegram did not advertise a usable preview.
+// It is not a temporary download failure.
+var ErrNoMediaThumbnail = errors.New("media has no downloadable thumbnail")
+
 func fileLocation(info MediaInfo, thumb bool) (tg.InputFileLocationClass, error) {
 	ref, err := base64.StdEncoding.DecodeString(info.FileRef)
 	if err != nil {
 		return nil, err
 	}
-	switch info.Kind {
-	case "photo":
+	if info.PhotoID != 0 {
 		size := info.ThumbType
-		if size == "" {
-			size = "y"
+		if thumb && info.PreviewType != "" {
+			size = info.PreviewType
 		}
-		if thumb {
-			size = "m"
+		if size == "" {
+			return nil, ErrNoMediaThumbnail
 		}
 		return &tg.InputPhotoFileLocation{ID: info.PhotoID, AccessHash: info.AccessHash, FileReference: ref, ThumbSize: size}, nil
 	}
 	if info.DocID == 0 {
 		return nil, fmt.Errorf("media cannot be downloaded")
 	}
+	// A picture sent as a file still uses the document constructor. Without
+	// a separate preview, the original is itself an image. For other
+	// documents, do not download the whole file just to paint a thumbnail.
 	size := ""
 	if thumb {
 		size = info.ThumbType
-		if size == "" {
-			size = "m"
+		if size == "" && info.Kind != "photo" {
+			return nil, ErrNoMediaThumbnail
 		}
 	}
 	return &tg.InputDocumentFileLocation{ID: info.DocID, AccessHash: info.AccessHash, FileReference: ref, ThumbSize: size}, nil
@@ -1183,6 +1215,9 @@ func cacheTag(thumb bool) string {
 }
 
 func extFor(info MediaInfo) string {
+	if info.PhotoID != 0 {
+		return ".jpg"
+	}
 	if info.Name != "" {
 		if i := strings.LastIndex(info.Name, "."); i >= 0 && len(info.Name)-i <= 6 {
 			return info.Name[i:]
@@ -1207,11 +1242,26 @@ func extFor(info MediaInfo) string {
 	return ".bin"
 }
 
-func mimeFor(info MediaInfo, path string) string {
+func mimeFor(info MediaInfo, path string, thumb bool) string {
+	if info.PhotoID != 0 {
+		return "image/jpeg"
+	}
+	if (thumb && info.ThumbType != "") || (info.Kind == "photo" && !strings.HasPrefix(info.Mime, "image/")) {
+		// A document thumbnail can be JPEG even when the original is an MP4
+		// or PNG. Give the native data URL the format of the actual preview.
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			var prefix [512]byte
+			n, _ := f.Read(prefix[:])
+			if detected := http.DetectContentType(prefix[:n]); strings.HasPrefix(detected, "image/") {
+				return detected
+			}
+		}
+	}
 	if info.Mime != "" {
 		return info.Mime
 	}
-	switch filepath.Ext(path) {
+	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
 	case ".png":

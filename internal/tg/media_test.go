@@ -1,6 +1,7 @@
 package tg
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -203,5 +204,58 @@ func TestMediaFromTGDoesNotPanicOnEmptyShapes(t *testing.T) {
 				t.Logf("%s: kind = %q (harmless, but nothing was classified)", name, kind)
 			}
 		}()
+	}
+}
+
+func TestMediaLocationUsesTelegramObjectAndAdvertisedSize(t *testing.T) {
+	fixture := testPhoto()
+	kind, photo := mediaFromTG(&tg.MessageMediaPhoto{Photo: fixture})
+	if kind != "photo" || photo.PreviewType != "m" || photo.ThumbType != "y" || photo.Size != 8000 {
+		t.Fatalf("photo metadata: %s %+v", kind, photo)
+	}
+	for _, thumb := range []bool{true, false} {
+		loc, err := fileLocation(photo, thumb)
+		input, ok := loc.(*tg.InputPhotoFileLocation)
+		want := "y"
+		if thumb {
+			want = "m"
+		}
+		if err != nil || !ok || input.ID != 111 || input.ThumbSize != want {
+			t.Fatalf("photo thumb=%v: %+v, %v", thumb, loc, err)
+		}
+	}
+	fixture.Sizes = fixture.Sizes[1:]
+	_, photo = mediaFromTG(&tg.MessageMediaPhoto{Photo: fixture})
+	loc, err := fileLocation(photo, true)
+	if input, ok := loc.(*tg.InputPhotoFileLocation); err != nil || !ok || input.ThumbSize != "y" {
+		t.Fatalf("photo with only a large size: %+v, %v", loc, err)
+	}
+
+	kind, doc := mediaFromTG(testDocument("image/jpeg", named("IMG_0001.JPG")))
+	for _, thumb := range []bool{true, false} {
+		loc, err := fileLocation(doc, thumb)
+		input, ok := loc.(*tg.InputDocumentFileLocation)
+		if kind != "photo" || doc.Name != "IMG_0001.JPG" || err != nil || !ok || input.ID != 333 || input.ThumbSize != "" {
+			t.Fatalf("image as file thumb=%v: %s %+v %v", thumb, kind, loc, err)
+		}
+	}
+
+	raw := testDocument("video/mp4", &tg.DocumentAttributeVideo{})
+	raw.Document.(*tg.Document).Thumbs = []tg.PhotoSizeClass{
+		&tg.PhotoStrippedSize{Type: "i"},
+		&tg.PhotoSizeProgressive{Type: "x", W: 500, H: 400, Sizes: []int{3000}},
+	}
+	_, video := mediaFromTG(raw)
+	loc, err = fileLocation(video, true)
+	if input, ok := loc.(*tg.InputDocumentFileLocation); err != nil || !ok || input.ID != 333 || input.ThumbSize != "x" {
+		t.Fatalf("document thumbnail: %+v, %v", loc, err)
+	}
+	_, audio := mediaFromTG(testDocument("audio/mpeg", &tg.DocumentAttributeAudio{Title: "Offline fixture"}))
+	if _, err := fileLocation(audio, true); !errors.Is(err, ErrNoMediaThumbnail) {
+		t.Fatalf("audio without art: %v", err)
+	}
+
+	if kind, info := mediaFromTG(&tg.MessageMediaUnsupported{}); kind != "unsupported" || info.Name == "" {
+		t.Fatalf("unsupported attachment: %s %+v", kind, info)
 	}
 }

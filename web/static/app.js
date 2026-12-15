@@ -158,6 +158,9 @@ const AR = {
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Chat folder position': 'موضع مجلدات المحادثات',
+  'Show folders above the chat list or in the side rail on this device.': 'اعرض المجلدات فوق قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
+  'Above chats': 'فوق المحادثات', 'Side rail': 'الشريط الجانبي',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
@@ -807,6 +810,20 @@ function matchesFolder(d, folder, now) {
   // An unresolved or legacy peer hasn't been confirmed as a non-contact yet.
   return (folder.contacts && folder.non_contacts)
     || (d.peer.contact === true ? !!folder.contacts : d.peer.contact === false && !!folder.non_contacts);
+}
+
+function setFolderPosition(position) {
+  const side = position === 'side';
+  const rail = $('#folder-rail');
+  const folders = $('#folders');
+  const host = side ? rail : $('#folder-header');
+  if (folders.parentElement !== host) {
+    host.append(folders);
+    folders.scrollTop = 0;
+    folders.scrollLeft = 0;
+  }
+  rail.hidden = !side;
+  $('#app').dataset.folderPosition = side ? 'side' : 'top';
 }
 
 function renderFolderChips() {
@@ -3462,6 +3479,16 @@ function bindApp() {
     try {
       localStorage.setItem(profileKey('uno-wide-messages'), wideMessages.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
+  });
+  const folderPosition = $('#folder-position');
+  try {
+    if (localStorage.getItem(profileKey('uno-folder-position')) === 'side') folderPosition.value = 'side';
+  } catch (e) { /* use Above chats */ }
+  setFolderPosition(folderPosition.value);
+  folderPosition.addEventListener('change', () => {
+    setFolderPosition(folderPosition.value);
+    try { localStorage.setItem(profileKey('uno-folder-position'), folderPosition.value); }
+    catch (e) { /* keep the choice for this window */ }
   });
 
   document.addEventListener('keydown', (e) => {

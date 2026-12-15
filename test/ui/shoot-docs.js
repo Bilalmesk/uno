@@ -24,8 +24,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
     'user:2': { key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:6': { key: 'user:6', kind: 'user', id: 6, access_hash: 0, title: 'Hamza Amrani', username: 'hamzaamrani', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:4': { key: 'user:4', kind: 'user', id: 4, access_hash: 0, title: 'Youssef Bouziani', username: 'youssefb', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
-    'channel:2': { key: 'channel:2', kind: 'channel', id: 2, access_hash: 0, title: 'Bilal Meskine', username: 'bilalmesk', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },
-    'channel:5': { key: 'channel:5', kind: 'channel', id: 5, access_hash: 0, title: 'Youssef Bouziani', username: 'youssefb', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },
     'chat:3': { key: 'chat:3', kind: 'chat', id: 3, access_hash: 0, title: 'Bilal, Karim & Hamza', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
   }
   const now = Math.floor(Date.now() / 1000)

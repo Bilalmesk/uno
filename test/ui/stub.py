@@ -29,8 +29,6 @@ P = {
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
   "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
-  "channel:2": peer("channel", 2, "Bilal Meskine", "bilalmesk", True),
-  "channel:5": peer("channel", 5, "Youssef Bouziani", "youssefb", True),
 }
 import time
 now = int(time.time())
@@ -45,10 +43,6 @@ DIALOGS = [
    "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-3600, "text": "ffmpeg-batch-convert: hardware encoding is the default now", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
-  {"peer": P["channel:2"], "dialog": {"peer_key": "channel:2", "pinned": False, "unread": 0, "top_message": 990, "folder": 0, "order_ts": now-5400},
-   "last": {"peer_key": "channel:2", "msg_id": 990, "sender_key": "channel:2", "ts": now-5400, "text": "session-recovery 0.4 restores the window layout too", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
-  {"peer": P["channel:5"], "dialog": {"peer_key": "channel:5", "pinned": False, "unread": 0, "top_message": 33, "folder": 0, "order_ts": now-86400},
-   "last": {"peer_key": "channel:5", "msg_id": 33, "sender_key": "channel:5", "ts": now-86400, "text": "oncf-stop-tracker: the timetable parser reads the new PDF", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,

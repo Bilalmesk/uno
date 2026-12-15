@@ -212,6 +212,8 @@ const AR = {
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Chat folder position': 'موضع مجلدات المحادثات',
+  'Folder actions': 'إجراءات المجلد', 'Open folder': 'فتح المجلد',
+  'Folder layout settings…': 'إعدادات موضع المجلدات…',
   'Show folders above the chat list or in the side rail on this device.': 'اعرض المجلدات فوق قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
   'Above chats': 'فوق المحادثات', 'Side rail': 'الشريط الجانبي',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
@@ -1087,6 +1089,7 @@ function renderFolderChips() {
 
   const layout = JSON.stringify(tabs);
   if (bar.dataset.layout !== layout) {
+    closeFolderMenu(true);
     const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
     const scroll = bar.scrollLeft;
     bar.replaceChildren(...tabs.map(([id, title, icon]) => {
@@ -1094,6 +1097,8 @@ function renderFolderChips() {
       chip.type = 'button';
       chip.className = 'chip';
       chip.dataset.folder = id;
+      chip.setAttribute('aria-haspopup', 'menu');
+      chip.setAttribute('aria-expanded', 'false');
       chip.dir = 'auto';
       chip.title = title;
       const label = document.createElement('span');
@@ -1139,6 +1144,124 @@ function renderFolderChips() {
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+}
+
+let folderMenuTarget = null;
+const folderMenuActions = {
+  open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
+  settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
+};
+
+function validFolderMenuTarget(target) {
+  return target && target.chip.isConnected && !accountView.changing &&
+    !$('#app').hidden && state.status?.state === 'ready' && target.scope === chatMenuScope();
+}
+
+function closeFolderMenu(restore = false) {
+  const target = folderMenuTarget;
+  if (!target) return;
+  folderMenuTarget = null;
+  $('#folder-menu').hidden = true;
+  target.chip.setAttribute('aria-expanded', 'false');
+  if (restore && validFolderMenuTarget(target) && target.chip.getClientRects().length) {
+    target.chip.focus({ preventScroll: true });
+  }
+}
+
+function showFolderMenu(chip, point) {
+  const target = { chip, scope: chatMenuScope() };
+  if (!validFolderMenuTarget(target) || !target.scope) return false;
+  closeFolderMenu();
+  folderMenuTarget = target;
+  chip.setAttribute('aria-expanded', 'true');
+  const menu = $('#folder-menu');
+  menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
+  $('#folder-menu-title').textContent = chip.title;
+  const actions = chip.dataset.folder === state.folder ? ['settings'] : ['open', 'settings'];
+  $('#folder-menu-actions').innerHTML = actions.map(action => {
+    const [label, icon] = folderMenuActions[action];
+    return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${esc(t(label))}</span>
+    </button>`;
+  }).join('');
+  menu.style.left = menu.style.top = '0px';
+  menu.hidden = false;
+  const bounds = chip.getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const top = y + h > innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+  $('[role="menuitem"]', menu).focus({ preventScroll: true });
+  return true;
+}
+
+function bindFolderMenu() {
+  const bar = $('#folders');
+  const menu = $('#folder-menu');
+  bar.addEventListener('contextmenu', event => {
+    const chip = event.target.closest('.chip[data-folder]');
+    if (!chip) return;
+    const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
+    if (showFolderMenu(chip, point)) event.preventDefault();
+  });
+  bar.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const chip = event.target.closest('.chip[data-folder]');
+    if (chip && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && showFolderMenu(chip)) {
+      event.preventDefault();
+    }
+  });
+  menu.addEventListener('click', event => {
+    const button = event.target.closest('[data-folder-action]');
+    if (!event.isTrusted || !button) return;
+    const target = folderMenuTarget;
+    closeFolderMenu(true);
+    if (!validFolderMenuTarget(target)) return;
+    if (button.dataset.folderAction === 'open') {
+      // Reuse ordinary chip activation, including its placement/scroll behavior.
+      target.chip.click();
+    } else if (button.dataset.folderAction === 'settings') {
+      openSettingsAndExtras();
+      $('#folder-position').focus();
+    }
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Tab' || event.key === 'Escape') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      closeFolderMenu(true);
+      return;
+    }
+    const buttons = $$('[role="menuitem"]', menu);
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeFolderMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeFolderMenu(false);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!bar.contains(event.target) && !menu.contains(event.target)) closeFolderMenu(false);
+  });
+  bar.addEventListener('scroll', () => closeFolderMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeFolderMenu(true));
 }
 
 function applyChatFolders(snapshot) {
@@ -1358,6 +1481,7 @@ function renderSkeletons(count = 9) {
 function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
+  if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
@@ -5690,6 +5814,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();
         bindLinks();

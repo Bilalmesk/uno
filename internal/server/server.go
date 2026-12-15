@@ -392,25 +392,50 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 // what to do with anything else.
 func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL string `json:"url"`
+		URL       string `json:"url"`
+		Confirmed bool   `json:"confirmed"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	kind, _, _ := tg.ParseLink(req.URL)
-	if kind != tg.LinkTelegram {
-		writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkExternal})
+	link := tg.ParseLinkEx(req.URL)
+	if link.Kind != tg.LinkTelegram {
+		writeJSON(w, http.StatusOK, map[string]any{"kind": link.Kind, "message": link.What})
+		return
+	}
+	// Opening a conversation is read-only. Invite/folder membership and
+	// installed packs must never change without a second, explicit step.
+	action := ""
+	switch {
+	case link.Invite != "":
+		action = "join_chat"
+	case link.Chatlist != "":
+		action = "join_folder"
+	case link.StickerSet != "":
+		action = "install_pack"
+	}
+	if action != "" && !req.Confirmed {
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "confirm", "action": action})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	peer, post, err := s.mgr.OpenLink(ctx, req.URL)
+	peer, post, err := s.mgr.OpenLink(ctx, link)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post})
+	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": link.ChannelID != 0}
+	if peer != "" {
+		if details, err := s.st.GetPeer(peer); err == nil {
+			out["peer_details"] = details
+			if details.Bot && link.Start != nil {
+				out["bot_start"] = *link.Start
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleLog returns the tail of the core's own log, so a screenshot is not the
@@ -505,8 +530,28 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		msgs, err = s.st.MessagesAround(peer, id, 20)
+		linked := r.URL.Query().Get("linked") == "1"
+		verifyLinkedPeer := linked && r.URL.Query().Get("verify_access") == "1"
+		if linked && err == nil && (verifyLinkedPeer || len(msgs) == 0) {
+			if s.mgr != nil && s.mgr.Status().State == tg.StateReady {
+				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+				defer cancel()
+				msgs, err = s.mgr.HistoryAround(ctx, peer, id)
+				if err != nil {
+					fail(w, http.StatusBadGateway, err)
+					return
+				}
+			} else if verifyLinkedPeer {
+				fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before opening that private link."))
+				return
+			}
+		}
 		if err == nil && len(msgs) == 0 {
-			fail(w, http.StatusNotFound, errors.New("that message is no longer in the cache"))
+			if linked {
+				fail(w, http.StatusNotFound, errors.New("That Telegram message is not available in this account."))
+			} else {
+				fail(w, http.StatusNotFound, errors.New("that message is no longer in the cache"))
+			}
 			return
 		}
 	} else {

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/gotd/td/tg"
+	"uno/internal/store"
 )
 
 // Link kinds the interface can act on.
@@ -24,10 +26,12 @@ type Link struct {
 	Kind       string // LinkTelegram, LinkExternal, LinkUnsupported
 	Username   string
 	Invite     string
-	Chatlist   string // t.me/addlist/<slug>
-	StickerSet string // t.me/addstickers/<name>, t.me/addemoji/<name>
-	Post       int    // t.me/<channel>/<id>
-	What       string // for an unsupported link: what it is, in a sentence
+	Chatlist   string  // t.me/addlist/<slug>
+	StickerSet string  // t.me/addstickers/<name>, t.me/addemoji/<name>
+	Post       int     // exact message in the resolved peer
+	ChannelID  int64   // private channel or supergroup from this account
+	Start      *string // explicit bot start parameter; nil when absent
+	What       string  // for an unsupported link: what it is, in a sentence
 }
 
 // LinkUnsupported marks a Telegram link whose type this build does not act on.
@@ -35,77 +39,199 @@ type Link struct {
 // resolveUsername and coming back as USERNAME_INVALID.
 const LinkUnsupported = "unsupported"
 
-// ParseLinkEx classifies a link in full: a chat, an invite, a folder invite, a
-// sticker set, a message inside a channel, or somebody else's website.
+// ParseLinkEx classifies Telegram destinations without performing an action.
+// Unsupported deep links must not silently open a different conversation.
 func ParseLinkEx(raw string) Link {
-	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
+	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return Link{Kind: LinkExternal}
 	}
+	q, err := url.ParseQuery(u.RawQuery)
 	if strings.EqualFold(u.Scheme, "tg") {
-		q := u.Query()
-		switch strings.ToLower(u.Host) {
+		if err != nil || u.User != nil {
+			return unsupportedLink("That Telegram link is not valid.")
+		}
+		var action string
+		switch {
+		case u.Host != "" && strings.Trim(u.Path, "/") == "":
+			action = u.Host
+		case u.Host == "" && u.Opaque != "":
+			action = u.Opaque
+		}
+		switch strings.ToLower(action) {
 		case "resolve":
-			return Link{Kind: LinkTelegram, Username: strings.TrimPrefix(q.Get("domain"), "@")}
-		case "joinchat":
-			if q.Get("invite") == "" {
-				return Link{Kind: LinkUnsupported, What: "that is an invite link with no invite in it"}
+			if q.Has("phone") {
+				return unsupportedLink("Uno does not open Telegram phone-number links yet.")
 			}
-			return Link{Kind: LinkTelegram, Invite: q.Get("invite")}
+			return publicLink(q.Get("domain"), q.Get("post"), q.Has("post"), q)
+		case "privatepost":
+			return privatePostLink(q.Get("channel"), q.Get("post"), q)
+		case "joinchat":
+			return inviteLink(q.Get("invite"))
+		case "addlist":
+			return namedAction(q.Get("slug"), "folder")
+		case "addstickers", "addemoji":
+			return namedAction(q.Get("set"), "sticker")
+		default:
+			return unsupportedLink("Uno does not handle this type of Telegram link yet.")
 		}
-		// tg:// with nothing after it is still a Telegram link, just not one
-		// that points anywhere.
-		return Link{Kind: LinkUnsupported, What: "that is a Telegram link this build does not handle yet"}
 	}
-	if u.Host == "" {
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return Link{Kind: LinkExternal}
 	}
-	// The host is not enough: ftp://t.me/x and javascript://t.me/x have the
-	// same host and are not Telegram links. Only these schemes are ours.
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-	default:
+	if u.User != nil || (u.Port() != "" && !((scheme == "http" && u.Port() == "80") || (scheme == "https" && u.Port() == "443"))) {
 		return Link{Kind: LinkExternal}
 	}
-	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
+	host := strings.ToLower(u.Hostname())
+	parts := splitLinkPath(u.Path)
 	switch host {
-	case "t.me", "telegram.me", "telegram.dog":
+	case "t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog":
 	default:
-		return Link{Kind: LinkExternal}
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		return Link{Kind: LinkUnsupported, What: "that is a Telegram link with nothing in it"}
-	}
-	switch {
-	case parts[0] == "addlist" && len(parts) > 1:
-		return Link{Kind: LinkTelegram, Chatlist: parts[1]}
-	case parts[0] == "addstickers" && len(parts) > 1:
-		return Link{Kind: LinkTelegram, StickerSet: parts[1]}
-	case parts[0] == "addemoji" && len(parts) > 1:
-		return Link{Kind: LinkTelegram, StickerSet: parts[1]}
-	case parts[0] == "addtheme":
-		return Link{Kind: LinkUnsupported, What: "that is a theme link, and Uno does not install themes yet"}
-	case parts[0] == "s" && len(parts) > 1:
-		return Link{Kind: LinkTelegram, Username: parts[1]}
-	case parts[0] == "joinchat" && len(parts) > 1:
-		return Link{Kind: LinkTelegram, Invite: parts[1]}
-	case parts[0] == "joinchat":
-		// /joinchat with nothing after it is not a username called joinchat.
-		return Link{Kind: LinkUnsupported, What: "that is an invite link with no invite in it"}
-	case strings.HasPrefix(parts[0], "+"):
-		return Link{Kind: LinkTelegram, Invite: strings.TrimPrefix(parts[0], "+")}
-	case parts[0] == "c" && len(parts) > 2:
-		return Link{Kind: LinkUnsupported, What: "that is a private message link, which needs the chat to be open already"}
-	case len(parts) > 1:
-		post := 0
-		if n, cerr := strconv.Atoi(parts[1]); cerr == nil {
-			post = n
+		user, ok := strings.CutSuffix(host, ".t.me")
+		if !ok || len(user) < 2 || !validUsername.MatchString(user) || reservedTelegramPath[user] {
+			return Link{Kind: LinkExternal}
 		}
-		return Link{Kind: LinkTelegram, Username: strings.TrimPrefix(parts[0], "@"), Post: post}
+		parts = append([]string{user}, parts...)
 	}
-	return Link{Kind: LinkTelegram, Username: strings.TrimPrefix(parts[0], "@")}
+	if err != nil {
+		return unsupportedLink("That Telegram link is not valid.")
+	}
+	if len(parts) == 0 {
+		return unsupportedLink("That Telegram link has no destination.")
+	}
+	switch p := strings.ToLower(parts[0]); p {
+	case "s":
+		// t.me/s is the web preview for a public channel, not its username.
+		if len(parts) > 1 {
+			parts = parts[1:]
+			break
+		}
+		return unsupportedLink("That Telegram channel preview has no destination.")
+	case "c":
+		if len(parts) == 3 {
+			return privatePostLink(parts[1], parts[2], q)
+		}
+		return unsupportedLink("Uno does not open this type of private Telegram link.")
+	case "joinchat":
+		if len(parts) == 2 {
+			return inviteLink(parts[1])
+		}
+		return unsupportedLink("That Telegram invite link has no invite code.")
+	case "addlist", "addstickers", "addemoji":
+		if len(parts) != 2 {
+			return unsupportedLink("That Telegram link has no destination.")
+		}
+		if p == "addlist" {
+			return namedAction(parts[1], "folder")
+		}
+		return namedAction(parts[1], "sticker")
+	}
+	if strings.HasPrefix(parts[0], "+") {
+		if len(parts) != 1 || digitsOnly.MatchString(strings.TrimPrefix(parts[0], "+")) {
+			return unsupportedLink("Uno does not open Telegram phone-number links yet.")
+		}
+		return inviteLink(strings.TrimPrefix(parts[0], "+"))
+	}
+	if reservedTelegramPath[strings.ToLower(parts[0])] {
+		return unsupportedLink("Uno does not handle this type of Telegram link yet.")
+	}
+	if len(parts) == 1 {
+		return publicLink(parts[0], "", false, q)
+	}
+	if len(parts) == 2 {
+		return publicLink(parts[0], parts[1], true, q)
+	}
+	return unsupportedLink("Uno does not open this type of Telegram message link yet.")
+}
+
+var validUsername = regexp.MustCompile(`^[A-Za-z0-9_]{1,32}$`)
+var linkToken = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var digitsOnly = regexp.MustCompile(`^[0-9]+$`)
+
+var reservedTelegramPath = map[string]bool{
+	"a": true, "addemoji": true, "addlist": true, "addstickers": true,
+	"addstyle": true, "addtheme": true, "auction": true, "auth": true,
+	"boost": true, "c": true, "call": true, "confirmphone": true, "contact": true,
+	"giftcode": true, "invoice": true, "joinchat": true, "k": true, "login": true,
+	"m": true, "nft": true, "proxy": true, "s": true, "setlanguage": true,
+	"share": true, "socks": true, "web": true, "www": true, "z": true,
+}
+
+func splitLinkPath(path string) []string {
+	trimmed := strings.Trim(path, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+func unsupportedLink(what string) Link { return Link{Kind: LinkUnsupported, What: what} }
+
+func publicLink(user, post string, hasPost bool, q url.Values) Link {
+	user = strings.TrimPrefix(user, "@")
+	if !validUsername.MatchString(user) {
+		return unsupportedLink("That Telegram link has no valid username.")
+	}
+	if hasSpecialPurpose(q) {
+		return unsupportedLink("Uno does not handle the extra action in this Telegram link yet.")
+	}
+	link := Link{Kind: LinkTelegram, Username: user}
+	if hasPost {
+		id, ok := validPostID(post)
+		if !ok || q.Has("start") {
+			return unsupportedLink("That Telegram message link has no valid post number.")
+		}
+		link.Post = id
+	}
+	if q.Has("start") {
+		start := q.Get("start")
+		if len(q["start"]) != 1 || len(start) > 64 || (start != "" && !linkToken.MatchString(start)) {
+			return unsupportedLink("That Telegram bot link contains an invalid Start parameter.")
+		}
+		link.Start = &start
+	}
+	return link
+}
+
+func privatePostLink(channel, post string, q url.Values) Link {
+	id, ok := validPostID(post)
+	channelID, err := strconv.ParseInt(channel, 10, 64)
+	if err != nil || channelID <= 0 || !digitsOnly.MatchString(channel) || !ok || hasSpecialPurpose(q) || q.Has("start") {
+		return unsupportedLink("Uno does not open this type of private Telegram link.")
+	}
+	return Link{Kind: LinkTelegram, ChannelID: channelID, Post: id}
+}
+
+func hasSpecialPurpose(q url.Values) bool {
+	for _, key := range []string{"admin", "appname", "attach", "choose", "comment", "direct", "game", "option", "profile", "startapp", "startattach", "startchannel", "startgroup", "t", "task", "text", "thread"} {
+		if q.Has(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func validPostID(raw string) (int, bool) {
+	id, err := strconv.ParseInt(raw, 10, 32)
+	return int(id), err == nil && id > 0 && digitsOnly.MatchString(raw)
+}
+
+func inviteLink(invite string) Link {
+	if !linkToken.MatchString(invite) {
+		return unsupportedLink("That Telegram invite link has no valid invite code.")
+	}
+	return Link{Kind: LinkTelegram, Invite: invite}
+}
+
+func namedAction(value, kind string) Link {
+	if !linkToken.MatchString(value) {
+		return unsupportedLink("That Telegram link has no valid destination.")
+	}
+	if kind == "folder" {
+		return Link{Kind: LinkTelegram, Chatlist: value}
+	}
+	return Link{Kind: LinkTelegram, StickerSet: value}
 }
 
 // ParseLink classifies a link. Telegram links carry a username or an invite
@@ -132,13 +258,26 @@ func peerOfChat(c tg.ChatClass) tg.PeerClass {
 
 // OpenLink resolves a Telegram link to a peer key, joining the chat when the
 // link is an invite.
-func (m *Manager) OpenLink(ctx context.Context, raw string) (string, int, error) {
-	link := ParseLinkEx(raw)
+func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) {
 	if link.Kind == LinkExternal {
 		return "", 0, nil
 	}
 	if link.Kind == LinkUnsupported {
 		return "", 0, errors.New(link.What)
+	}
+	if link.ChannelID != 0 {
+		key := fmt.Sprintf("channel:%d", link.ChannelID)
+		peer, err := m.st.GetPeer(key)
+		if err != nil || peer.Kind != store.KindChannel || peer.AccessHash == 0 {
+			return "", 0, errors.New("That private chat is not available in this account.")
+		}
+		return key, link.Post, nil
+	}
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client == nil {
+		return "", 0, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
 	if link.Chatlist != "" {
 		return "", 0, m.joinChatlist(ctx, link.Chatlist)
@@ -148,7 +287,7 @@ func (m *Manager) OpenLink(ctx context.Context, raw string) (string, int, error)
 	}
 	username, invite := link.Username, link.Invite
 	if username != "" {
-		res, err := m.client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
+		res, err := client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 		if err != nil {
 			return "", 0, humanError(err)
 		}
@@ -157,24 +296,24 @@ func (m *Manager) OpenLink(ctx context.Context, raw string) (string, int, error)
 		}
 		m.absorbEntities(res.Users, res.Chats)
 		if key, ok := PeerKey(res.Peer); ok {
-			m.hub.Publish(Event{Type: "dialogs", Data: nil})
 			return key, link.Post, nil
 		}
 		return "", 0, errors.New("that link points at something Uno cannot open")
 	}
 	if invite != "" {
-		checked, err := m.client.API().MessagesCheckChatInvite(ctx, invite)
+		checked, err := client.API().MessagesCheckChatInvite(ctx, invite)
 		if err != nil {
 			return "", 0, humanError(err)
 		}
 		switch v := checked.(type) {
 		case *tg.ChatInviteAlready:
+			m.absorbEntities(nil, []tg.ChatClass{v.Chat})
 			if key, ok := PeerKey(peerOfChat(v.Chat)); ok {
 				m.hub.Publish(Event{Type: "dialogs", Data: nil})
 				return key, 0, nil
 			}
 		case *tg.ChatInvite:
-			if _, err := m.client.API().MessagesImportChatInvite(ctx, invite); err != nil {
+			if _, err := client.API().MessagesImportChatInvite(ctx, invite); err != nil {
 				return "", 0, humanError(err)
 			}
 			if err := m.SyncDialogs(ctx); err != nil {

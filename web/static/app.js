@@ -1470,21 +1470,30 @@ const ENTITY_TAGS = {
 function safeHref(raw) {
   const value = String(raw || '').trim();
   if (!value) return '';
+  if (/^(?:t\.me|telegram\.me|telegram\.dog|[a-z0-9_]+\.t\.me)\//i.test(value)) return 'https://' + value;
   // Relative and protocol-relative forms have no business in a chat message.
   if (/^\/\/|^\//.test(value)) return '';
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(value);
   if (!m) return '';
   const scheme = m[1].toLowerCase();
   if (scheme === 'http' || scheme === 'https') return value;
-  if (scheme === 'mailto') return value;
+  if (scheme === 'mailto' || scheme === 'tg') return value;
   return '';
+}
+
+function messageLinkTag(href) {
+  // Even a middle-click must not pass a Telegram command to the OS. An
+  // inert hash anchors these links; the app routes the actual URL itself.
+  return /^tg:/i.test(href)
+    ? `<a href="#telegram-link" data-telegram-link="${esc(href)}">`
+    : `<a href="${esc(href)}" target="_blank" rel="noreferrer">`;
 }
 
 function tagFor(e) {
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
     if (!href) return null;
-    return [`<a href="${esc(href)}" target="_blank" rel="noreferrer">`, '</a>'];
+    return [messageLinkTag(href), '</a>'];
   }
   if (e.t === 'url') return ['<a href="', '</a>']; // filled in by the caller
   if (e.t === 'email') return ['<a href="mailto:', '</a>'];
@@ -1508,7 +1517,7 @@ function renderText(m) {
       const raw = text.slice(e.o, e.o + e.l);
       const href = safeHref(e.t === 'email' ? 'mailto:' + raw : raw);
       if (!href) continue;
-      at(e.o).open.push(`<a href="${esc(href)}" target="_blank" rel="noreferrer">`);
+      at(e.o).open.push(messageLinkTag(href));
       at(e.o + e.l).close.push('</a>');
       continue;
     }
@@ -2019,7 +2028,7 @@ function applyHistory(key, data, changes) {
   if (changed || wasEmpty) renderMessages();
 }
 
-async function openPeer(key, around = 0) {
+async function openPeer(key, around = 0, linked = null) {
   discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
@@ -2060,6 +2069,10 @@ async function openPeer(key, around = 0) {
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   if (around) params.set('around', String(around));
+  if (around && linked) {
+    params.set('linked', '1');
+    if (linked.verifyAccess) params.set('verify_access', '1');
+  }
   const preview = around ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
@@ -2072,6 +2085,7 @@ async function openPeer(key, around = 0) {
     if (!current()) return false;
     allowPreview = false;
     applyHistory(key, data, changes);
+    if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     state.hasMore = !around && data.messages?.length >= 50;
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
@@ -2079,6 +2093,10 @@ async function openPeer(key, around = 0) {
         hit.scrollIntoView({ block: 'center' });
         hit.tabIndex = -1;
         hit.focus({ preventScroll: true });
+        if (linked) {
+          hit.classList.add('linked');
+          setTimeout(() => hit.classList.remove('linked'), 2400);
+        }
       }
       return !!hit;
     }
@@ -3024,30 +3042,64 @@ async function enterApp() {
 
 // A link inside a conversation either names a Telegram chat or belongs to the
 // user's browser. Nothing is ever loaded into the app window.
+let linkNavigation = 0;
+const linkConfirmations = {
+  join_chat: 'Join this Telegram chat?',
+  join_folder: 'Add this Telegram chat folder?',
+  install_pack: 'Install this Telegram sticker or emoji pack?',
+};
+
 async function openLink(raw) {
   const url = String(raw || '').trim();
   if (!url) return;
-  let result = null;
+  const attempt = ++linkNavigation;
+  const sourceLoad = state.chatLoad;
+  const sourceAccount = state.status?.self?.id;
+  const sameAccount = () => state.status?.self?.id === sourceAccount;
+  const current = () => attempt === linkNavigation && sourceLoad === state.chatLoad && sameAccount();
+  const route = (confirmed = false) => withTimeout(api('/api/open-link', {
+    method: 'POST', body: JSON.stringify({ url, confirmed }),
+  }), 35000, 'Telegram did not answer about that link.');
+
+  let result;
   try {
-    result = await withTimeout(api('/api/open-link', { method: 'POST', body: JSON.stringify({ url }) }), 20000,
-      'Telegram did not answer about that link.');
+    result = await route();
+    if (!current()) return;
+    if (result?.kind === 'confirm') {
+      const question = Object.hasOwn(linkConfirmations, result.action) && linkConfirmations[result.action];
+      if (!question || !confirm(t(question))) return;
+      result = await route(true);
+      if (!current()) return;
+    }
   } catch (err) {
-    toast(err.message || 'That link could not be opened.', true);
+    if (current()) toast(err.message || 'That link could not be opened.', true);
     return;
   }
-  if (result && result.kind === 'telegram') {
+  if (result?.kind === 'unsupported') {
+    toast(t(result.message || 'Uno does not handle this type of Telegram link yet.'), true);
+    return;
+  }
+  if (result?.kind === 'telegram') {
     if (result.peer) {
+      if (result.peer_details?.key === result.peer) state.peers[result.peer] = result.peer_details;
+      const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
+      const openingLoad = state.chatLoad + 1;
+      const opened = await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true } : null);
+      if (opened && attempt === linkNavigation && state.chatLoad === openingLoad && sameAccount() &&
+        state.active === result.peer && typeof result.bot_start === 'string') {
+        // The explicit Start UI can consume this ephemeral token. Opening a
+        // conversation itself never sends a command to a bot.
+        window.dispatchEvent(new CustomEvent('uno:bot-link', {
+          detail: { peer: result.peer, start: result.bot_start },
+        }));
+      }
+    } else if (result.action) {
       await refreshDialogs();
-      const opened = await openPeer(result.peer);
-      // t.me/<channel>/<id> opens that message, not just the chat.
-      if (opened && result.post) await jumpToMessage(result.post);
-    } else {
-      await refreshDialogs();
-      toast('Joined. The chat is in your list.');
+      if (current() && result.action === 'join_chat') toast(t('Joined. The chat is in your list.'));
     }
     return;
   }
-  openExternal(url);
+  if (result?.kind === 'external') openExternal(url);
 }
 
 // openViewer shows one photo at full size. The list loads thumbnails, so a
@@ -3408,6 +3460,12 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    const internal = a.dataset.telegramLink;
+    if (internal) {
+      e.preventDefault();
+      openLink(internal);
+      return;
+    }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#') || href.startsWith('javascript:')) return;
     e.preventDefault();

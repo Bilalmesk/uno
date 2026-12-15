@@ -291,6 +291,12 @@ jobs:
         with:
           name: uno-windows-x64
           path: dist
+      # Compare against the exact shell payload that the Windows build fed WiX,
+      # without changing the contents of the downloadable installer artifact.
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: dist
       - name: Upgrade with a synthetic session and settings
         shell: pwsh
         run: ./test/windows/setup-upgrade.ps1 -Candidate dist\Uno-Setup-0.1.50.exe
@@ -328,6 +334,8 @@ jobs:
           Add-Type @"
           using System;
           using System.Text;
+          using System.Collections.Generic;
+          using System.Text.RegularExpressions;
           using System.Runtime.InteropServices;
           public class Win {
             public delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -337,6 +345,13 @@ jobs:
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
             [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(
+                IntPtr h, uint message, UIntPtr w, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+            [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr info);
             [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 
             // The bundle hands its window to a second process, so the handle
@@ -354,6 +369,52 @@ jobs:
                 return false;
               }, IntPtr.Zero);
               return found;
+            }
+
+            // Burn's native controls are not always exposed as UI Automation
+            // buttons. Match visible, enabled native buttons by their actual
+            // captions, not a default key or hard-coded screen coordinate.
+            static string ButtonCaption(IntPtr h) {
+              if (!IsWindowVisible(h) || !IsWindowEnabled(h)) return "";
+              var kind = new StringBuilder(64);
+              GetClassName(h, kind, kind.Capacity);
+              if (!String.Equals(kind.ToString(), "Button", StringComparison.OrdinalIgnoreCase)) return "";
+              var label = new StringBuilder(256);
+              UIntPtr read;
+              if (SendMessageTimeout(h, 0x000D, new UIntPtr((uint)label.Capacity), label, 2, 250, out read) == IntPtr.Zero) return "";
+              return label.ToString().Replace("&", "").Trim();
+            }
+
+            public static string NativeButtonNames(IntPtr parent) {
+              var labels = new List<string>();
+              EnumChildWindows(parent, delegate(IntPtr h, IntPtr l) {
+                var label = ButtonCaption(h);
+                if (label.Length > 0) labels.Add(label);
+                return true;
+              }, IntPtr.Zero);
+              return String.Join(", ", labels);
+            }
+
+            public static IntPtr FindButton(IntPtr parent, string pattern) {
+              IntPtr found = IntPtr.Zero;
+              EnumChildWindows(parent, delegate(IntPtr h, IntPtr l) {
+                var label = ButtonCaption(h);
+                if (label.Length == 0 || !Regex.IsMatch(label, pattern, RegexOptions.IgnoreCase)) return true;
+                found = h;
+                return false;
+              }, IntPtr.Zero);
+              return found;
+            }
+
+            public static bool ClickButton(IntPtr parent, IntPtr button) {
+              RECT r;
+              if (!IsWindowVisible(button) || !IsWindowEnabled(button) || !GetWindowRect(button, out r)
+                  || r.R <= r.L || r.B <= r.T) return false;
+              SetForegroundWindow(parent);
+              if (!SetCursorPos((r.L + r.R) / 2, (r.T + r.B) / 2)) return false;
+              mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+              mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+              return true;
             }
 
             public static string Title(IntPtr h) {
@@ -407,23 +468,34 @@ jobs:
           function Names($hwnd) {
             $out = @()
             foreach ($b in (Elements $hwnd ([System.Windows.Automation.ControlType]::Button))) { $out += "'" + $b.Current.Name + "'" }
-            return ($out -join ", ")
+            return "UIA: $($out -join ', '); native: $([Win]::NativeButtonNames($hwnd))"
           }
 
           function Button($hwnd, $pattern) {
             foreach ($b in (Elements $hwnd ([System.Windows.Automation.ControlType]::Button))) {
               if ($b.Current.Name -match $pattern -and $b.Current.IsEnabled -and -not $b.Current.IsOffscreen) {
-                return $b
+                return @{ UIA = $b; Native = [IntPtr]::Zero }
               }
             }
+            $native = [Win]::FindButton($hwnd, $pattern)
+            if ($native -ne [IntPtr]::Zero) { return @{ UIA = $null; Native = $native } }
           }
 
           function Press($hwnd, $pattern) {
             $b = Button $hwnd $pattern
             if (-not $b) { return $false }
-            Write-Host "pressing '$($b.Current.Name)'"
-            $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            return $true
+            if ($b.UIA) {
+              $invoke = $null
+              if ($b.UIA.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+                Write-Host "pressing '$($b.UIA.Current.Name)'"
+                $invoke.Invoke()
+                return $true
+              }
+              $b.Native = [Win]::FindButton($hwnd, $pattern)
+            }
+            if ($b.Native -eq [IntPtr]::Zero) { return $false }
+            Write-Host "pressing native button matching '$pattern'"
+            return [Win]::ClickButton($hwnd, $b.Native)
           }
 
           $exe = Resolve-Path "dist\Uno-Setup-0.1.50.exe"
@@ -479,7 +551,7 @@ jobs:
           }
           if (-not $running) { throw "Open Uno did not start the installed shell" }
           if ($hwnd -ne [IntPtr]::Zero) {
-            try { [void](Press $hwnd "^Close$") } catch [System.Windows.Automation.ElementNotAvailableException] {}
+            try { [void](Press $hwnd "^&?Close$") } catch [System.Windows.Automation.ElementNotAvailableException] {}
           }
           for ($i = 0; $i -lt 30 -and [Win]::Find("Uno Setup") -ne [IntPtr]::Zero; $i++) {
             Start-Sleep -Seconds 1

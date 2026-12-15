@@ -1092,6 +1092,42 @@ jobs:
           if ($text -notmatch "close: hiding to the tray") { Write-Error "the close path never reported hiding"; exit 1 }
           Write-Host "the process stayed alive with the window hidden"
 
+      # The installer asks a running Uno to leave before it replaces the files.
+      # This is that request, run the way the installer runs it.
+      - name: Asking the app to quit from outside closes it
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          Get-Process -Name "uno-shell*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $proc = Start-Process -FilePath $exe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
+          Start-Sleep -Seconds 3
+          # Wait for the helper, never for the app: the helper is what has to
+          # mean the app is gone, because the installer waits for the helper
+          # and nothing else. PowerShell does not wait on a GUI program with &,
+          # which is why this is Start-Process -Wait.
+          $helper = Start-Process -FilePath $exe -ArgumentList '--quit' -Wait -PassThru
+          $code = $helper.ExitCode
+          $proc.Refresh()
+          if (-not $proc.HasExited) {
+            Write-Error "the app was still running the moment the quit helper returned (exit code $code)"
+            Stop-Process -Id $proc.Id -Force
+            exit 1
+          }
+          if ($code -ne 0) { Write-Error "the quit helper reported failure: $code"; exit 1 }
+          $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          if ($text -notmatch "close: quitting, asked from outside") { Write-Error "the outside quit did not go through the close path"; exit 1 }
+          if ($text -notmatch "app gone: true") { Write-Error "the quit helper did not wait for the app to be gone"; exit 1 }
+          Write-Host "the app closed when another process asked it to"
+
       # The taskbar caches icons by path, so a copy at a new path is a new
       # cache entry. If the copy shows the mark, the cache was hiding it all
       # along and the icon must not depend on a path rewritten in place.

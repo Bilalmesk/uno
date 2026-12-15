@@ -167,10 +167,14 @@
 
       <div class="chat-pane" id="chat-pane" hidden>
         <header class="chat-head">
-          <div class="avatar" id="chat-avatar"></div>
-          <div class="chat-head-text">
-            <h3 id="chat-title">—</h3>
-            <p id="chat-sub">—</p>
+          <div class="peer-profile-entry">
+            <div class="avatar" id="chat-avatar"></div>
+            <div class="chat-head-text">
+              <h3 id="chat-title">—</h3>
+              <p id="chat-sub">—</p>
+            </div>
+            <button type="button" id="btn-peer-profile" class="peer-profile-trigger" aria-haspopup="dialog"
+              aria-controls="peer-profile" aria-label="View chat profile" aria-describedby="chat-title" title="View chat profile"></button>
           </div>
           <div class="chat-head-actions">
             <button class="icon-btn" id="btn-chat-search" title="Search in this chat" aria-label="Search in this chat">
@@ -452,6 +456,24 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <dialog id="peer-profile" class="modal peer-profile" aria-labelledby="peer-profile-title">
+    <header>
+      <h3 id="peer-profile-title">Chat profile</h3>
+      <button type="button" class="icon-btn" id="peer-profile-close" aria-label="Close" autofocus>×</button>
+    </header>
+    <div class="modal-body">
+      <div class="peer-profile-identity">
+        <div class="avatar peer-profile-photo" id="peer-profile-photo" aria-hidden="true"></div>
+        <div class="peer-profile-identity-text">
+          <h4 id="peer-profile-name" dir="auto"></h4>
+          <p id="peer-profile-kind"></p>
+        </div>
+      </div>
+      <dl id="peer-profile-rows" class="peer-profile-rows" hidden></dl>
+      <p id="peer-profile-status" class="peer-profile-status" role="status"></p>
+    </div>
+  </dialog>
+
   <dialog id="account-switcher" class="account-switcher" aria-labelledby="account-switch-title">
     <header class="account-switch-head">
       <h2 id="account-switch-title">Telegram accounts</h2>

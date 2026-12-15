@@ -541,13 +541,6 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\shots\pipe.png")
-          # The range probe runs a few seconds after the window is up, so the log
-          # is given time to carry its answer before anything is asserted.
-          for ($i = 0; $i -lt 30; $i++) {
-            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
-            if ($text -match "range probe: result") { break }
-            Start-Sleep -Seconds 1
-          }
           Write-Host "--- app log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 }
           $ok = $true
@@ -667,6 +660,13 @@ jobs:
           for ($i = 0; $i -lt 30; $i++) {
             $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
             if ($text -match "bridge: core replied") { break }
+            Start-Sleep -Seconds 1
+          }
+          # The range probe runs a few seconds after the window is up, so the log
+          # is given time to carry its answer before anything is asserted.
+          for ($i = 0; $i -lt 30; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "range probe: result") { break }
             Start-Sleep -Seconds 1
           }
           Write-Host "--- app log ---"

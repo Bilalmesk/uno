@@ -192,6 +192,7 @@ const AR = {
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
+  'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
 };
@@ -1731,6 +1732,57 @@ function ctxBefore(idx) {
   return ctx;
 }
 
+function inlineKeyboardHTML(m) {
+  if (state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return '';
+  let rows;
+  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return ''; }
+  if (!Array.isArray(rows)) return '';
+  const html = rows.slice(0, 24).map((row) => {
+    if (!Array.isArray(row)) return '';
+    const buttons = row.slice(0, 24).map((b) => {
+      if (!b || typeof b.text !== 'string' || !b.text.trim()) return '';
+      if (typeof b.url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(b.url)) {
+        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${esc(b.text)}</button>`;
+      }
+      const row = b.row ?? 0, col = b.col ?? 0;
+      if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
+        || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return '';
+      return `<button type="button" class="inline-key" data-inline-row="${row}" data-inline-col="${col}" data-inline-proof="${esc(b.proof)}">${esc(b.text)}</button>`;
+    }).join('');
+    return buttons ? `<div class="inline-key-row">${buttons}</div>` : '';
+  }).join('');
+  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}</div>` : '';
+}
+
+async function activateInlineButton(btn) {
+  if (btn.disabled || state.searchTarget || state.selectMode || !state.active) return;
+  const row = btn.closest('.msg');
+  if (!row || !row.isConnected) return;
+  const id = Number(row.dataset.id);
+  const peer = state.active;
+  const load = state.chatLoad;
+  const current = () => state.active === peer && state.chatLoad === load &&
+    state.messages.some((m) => m.peer_key === peer && m.msg_id === id && !m.deleted && !m.ttl);
+  if (!current()) return;
+  const url = btn.dataset.inlineUrl;
+  if (url) { await openLink(url); return; }
+  const proof = btn.dataset.inlineProof;
+  if (!proof) return;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({
+      peer, msg_id: id, row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof,
+    }) });
+    if (current() && typeof result.message === 'string' && result.message) toast(result.message);
+  } catch (err) {
+    if (current()) toast(err.message || t('The bot did not answer.'), true);
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+  }
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -1757,6 +1809,7 @@ function messageMarkup(m, ctx) {
         ${bubbleContent(m)}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
+        ${inlineKeyboardHTML(m)}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
@@ -3781,6 +3834,11 @@ function bindApp() {
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('click', (e) => {
+    const inline = e.target.closest('.inline-key');
+    if (inline) {
+      if (e.isTrusted) void activateInlineButton(inline);
+      return;
+    }
     if (state.searchTarget) return;
     const chip = e.target.closest('.reaction');
     if (chip) {

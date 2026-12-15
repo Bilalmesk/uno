@@ -110,13 +110,21 @@ if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before)
 # arrives: an empty list is a broken upgrade, not a slow one.
 $entry = @()
 $polls = 0
+$agreed = 0
 $waited = [System.Diagnostics.Stopwatch]::StartNew()
 while ($waited.Elapsed.TotalSeconds -lt 30) {
     $polls++
     $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
         ForEach-Object { Get-ItemProperty $_.PSPath } |
         Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
-    if ($entry.Count -eq 1) { break }
+    # One poll seeing exactly one entry is not enough: a second entry can land a
+    # second later, and the old single read, arriving later, would have seen it.
+    if ($entry.Count -eq 1) {
+        $agreed++
+        if ($agreed -ge 2) { break }
+    } else {
+        $agreed = 0
+    }
     Start-Sleep -Seconds 1
 }
 $waited.Stop()

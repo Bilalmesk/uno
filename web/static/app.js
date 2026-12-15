@@ -193,6 +193,8 @@ const AR = {
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
+  'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
+  'Could not confirm Start. Open the original bot link to try again.': 'تعذّر تأكيد البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
   'Start this bot to begin the conversation.': 'ابدأ البوت لفتح المحادثة.',
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
@@ -2076,11 +2078,11 @@ function renderMessages(forceFrom) {
   state.msgCtx = ctx;
   state.memFrom = from;
   state.memTo = to;
-  if (!len) {
+  if (!len && !botLinkView) {
     // An empty chat is a state, not an instruction. Loading while the first page
     // is in flight, a plain "no messages here" when Telegram answered and the
     // chat is genuinely empty, and a failure that says what went wrong and
-    // offers a retry.
+    // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
     const message = failed
       ? t('Could not load this chat.')
@@ -2264,6 +2266,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  clearBotLink();
   discardAttachment();
   closeOverlays();
   state.searchPeer = null;
@@ -2320,6 +2323,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  clearBotLink();
   discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
@@ -2346,6 +2350,7 @@ async function openPeer(key, around = 0, linked = null) {
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
+  if (!around && linked?.botAttempt) showBotLink(linked.botAttempt);
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
@@ -2512,11 +2517,62 @@ function appendMessage(msg) {
 /* ---------- first conversation with a bot ---------- */
 
 let botIntroView = null;
+let botLinkView = null;
+
+function botLinkTarget() {
+  const account = state.status?.self?.id;
+  const peer = peerOf(state.active);
+  if (!account || state.status?.state !== 'ready' || accountView.changing ||
+      state.searchTarget || peer?.kind !== 'user' || !peer.bot) return null;
+  return { key: peer.key, account: String(account), load: state.chatLoad, scope: accountView.snapshot?.scope || '' };
+}
+
+function clearBotLink() {
+  botLinkView = null;
+  $('#bot-link-start').hidden = true;
+  $('#bot-link-label').textContent = '';
+  $('#bot-link-status').textContent = '';
+}
+
+function showBotLink(attempt) {
+  const target = botLinkTarget();
+  if (!target || !/^[a-f0-9]{32}$/.test(attempt)) return;
+  botLinkView = { target, attempt, used: false };
+  const peer = peerOf(target.key);
+  $('#bot-link-label').textContent = peer.title || peer.username || t('Telegram bot');
+  $('#bot-link-status').textContent = t('Start sends this link’s parameter to the bot.');
+  $('#bot-link-confirm').disabled = false;
+  $('#bot-link-start').hidden = false;
+}
+
+async function startLinkedBot() {
+  const view = botLinkView;
+  if (!view || view.used || !sameBotView(view.target, botLinkTarget())) return;
+  view.used = true;
+  $('#bot-link-confirm').disabled = true;
+  $('#bot-link-status').textContent = t('Starting bot…');
+  const current = () => view === botLinkView && sameBotView(view.target, botLinkTarget());
+  try {
+    const result = await api('/api/bot/start', {
+      method: 'POST',
+      body: JSON.stringify({ peer: view.target.key, attempt: view.attempt, linked: true }),
+    });
+    if (!current()) return;
+    if (result?.message?.peer_key === view.target.key) {
+      appendMessage(result.message);
+      touchDialog(view.target.key, result.message);
+    }
+    $('#bot-link-status').textContent = t('Start sent. Waiting for the bot to reply.');
+  } catch (_) {
+    if (current()) $('#bot-link-status').textContent = t('Could not confirm Start. Open the original bot link to try again.');
+  }
+}
+
 
 function botViewTarget() {
   const account = state.status?.self?.id;
   const peer = peerOf(state.active);
-  if (!account || state.status?.state !== 'ready' || accountView.changing || state.searchTarget ||
+  if (botLinkView || !account || state.status?.state !== 'ready' || accountView.changing || state.searchTarget ||
       state.messages.length || peer?.kind !== 'user' || !peer.bot) return null;
   return { key: peer.key, account: String(account), load: state.chatLoad, scope: accountView.snapshot?.scope || '' };
 }
@@ -3502,16 +3558,8 @@ async function openLink(raw) {
     if (result.peer) {
       if (result.peer_details?.key === result.peer) state.peers[result.peer] = result.peer_details;
       const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-      const openingLoad = state.chatLoad + 1;
-      const opened = await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true } : null);
-      if (opened && attempt === linkNavigation && state.chatLoad === openingLoad && sameAccount() &&
-        state.active === result.peer && typeof result.bot_start === 'string') {
-        // The explicit Start UI can consume this ephemeral token. Opening a
-        // conversation itself never sends a command to a bot.
-        window.dispatchEvent(new CustomEvent('uno:bot-link', {
-          detail: { peer: result.peer, start: result.bot_start },
-        }));
-      }
+      await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
+        : { botAttempt: result.bot_attempt });
     } else if (result.action) {
       await refreshDialogs();
       if (current() && result.action === 'join_chat') toast(t('Joined. The chat is in your list.'));
@@ -3985,6 +4033,13 @@ function bindApp() {
     if (event.target.closest('#bot-start')) startCurrentBot();
   });
 
+  $('#bot-link-confirm').addEventListener('click', startLinkedBot);
+  $('#bot-link-dismiss').addEventListener('click', () => {
+    clearBotLink();
+    if (!state.pendingHistory && !state.messages.length) renderMessages();
+    loadBotIntro();
+    $('#composer').focus();
+  });
   const composer = $('#composer');
   let draftTimer = null;
   composer.addEventListener('input', () => {

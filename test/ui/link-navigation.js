@@ -24,8 +24,7 @@ const server = http.createServer((req, res) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.evaluateOnNewDocument(() => {
-      const stat = window.linkNav = {requests: [], botEvents: [], prompts: [], allow: false};
-      window.addEventListener('uno:bot-link', (evt) => stat.botEvents.push(evt.detail));
+      const stat = window.linkNav = {requests: [], prompts: [], allow: false, botHasHistory: true};
       window.confirm = (question) => { stat.prompts.push(question); return stat.allow; };
       const source = { key:'channel:41', title:'Source channel', id:41, kind:'channel' };
       const channel = { key:'channel:51', title:'Resolved channel', id:51, kind:'channel' };
@@ -55,6 +54,12 @@ const server = http.createServer((req, res) => {
             reply({kind:'telegram', peer:bot.key, peer_details:bot});
           }, 350);
         }
+        if (u.pathname === '/api/bot/start') {
+          return setTimeout(() => {
+            stat.startAnswered = true;
+            reply({message: message(bot, 62, 'Synthetic response')});
+          }, 350);
+        }
         queueMicrotask(() => {
           if (u.pathname === '/api/state') return reply({state:'ready',configured:true,self:{id:9,first_name:'Fixture'}});
           if (u.pathname === '/api/dialogs') return reply({dialogs:[{peer:source,dialog:{peer_key:source.key,order_ts:1,unread:0}}]});
@@ -62,7 +67,7 @@ const server = http.createServer((req, res) => {
           if (u.pathname === '/api/open-link') {
             switch (body.url) {
               case linkTargets[0][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,post:73});
-              case linkTargets[1][1]: return reply({kind:'telegram',peer:bot.key,peer_details:bot,bot_start:'fixture_91'});
+              case linkTargets[1][1]: return reply({kind:'telegram',peer:bot.key,peer_details:bot,bot_attempt:'13579bdf'.repeat(4)});
               case linkTargets[2][1]: return reply({kind:'telegram',peer:privateChat.key,peer_details:privateChat,post:316,verify_link_access:true});
               case linkTargets[3][1]: return reply(body.confirmed ? {kind:'telegram',action:'join_chat'} : {kind:'confirm',action:'join_chat'});
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
@@ -78,7 +83,7 @@ const server = http.createServer((req, res) => {
             if (key === privateChat.key && around === '316' && u.searchParams.get('verify_access') === '1') return reply({
               peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')],
             });
-            if (key === bot.key) return reply({peers:{[key]:bot},messages:[]});
+            if (key === bot.key) return reply({peers:{[key]:bot},messages:stat.botHasHistory ? [message(bot,61,'Earlier conversation')] : []});
             return reply({error:'Latest history cannot locate the fixture post'}, 404);
           }
           return reply({});
@@ -104,9 +109,27 @@ const server = http.createServer((req, res) => {
 
     await source();
     await page.click(link(902));
-    await page.waitForFunction(() => window.linkNav.botEvents.length === 1);
+    await page.waitForSelector('#bot-link-confirm', { visible: true });
+    await page.waitForSelector('.msg[data-id="61"]');
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Resolved fixture bot');
-    assert.deepEqual(await page.evaluate(() => window.linkNav.botEvents), [{peer:'user:61',start:'fixture_91'}]);
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path}) => path === '/api/bot/start')), false,
+      'opening a bot with existing messages must not send Start');
+    await page.click('#bot-link-dismiss');
+    assert.equal(await page.$eval('#bot-link-start', el => el.hidden), true);
+    await source();
+    await page.evaluate(() => { window.linkNav.botHasHistory = false; });
+    await page.click(link(902));
+    await page.waitForSelector('#bot-link-confirm', { visible: true });
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path}) => path === '/api/bot/start')), false,
+      'opening a new bot must not send Start');
+    await page.click('#bot-link-confirm');
+    await page.waitForFunction(() => window.linkNav.requests.some(({path}) => path === '/api/bot/start'));
+    assert.deepEqual(await page.evaluate(() => window.linkNav.requests.filter(({path}) => path === '/api/bot/start').map(({body}) => body)),
+      [{peer:'user:61',attempt:'13579bdf'.repeat(4),linked:true}]);
+    await source();
+    await page.waitForFunction(() => window.linkNav.startAnswered);
+    assert.equal(await page.$eval('#bot-link-start', el => el.hidden), true, 'a delayed Start reply cannot restore the vanished control');
+    assert.equal(await page.$('.msg[data-id="62"]'), null, 'a stale bot reply does not enter the other conversation');
 
     await source();
     await page.click(link(903));
@@ -133,7 +156,8 @@ const server = http.createServer((req, res) => {
     await page.waitForFunction(() => window.linkNav.slowAnswered);
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Source channel', 'a stale link reply must not steal the chosen chat');
     const routes = await page.evaluate(() => window.linkNav.requests.map(({path}) => path));
-    assert.ok(!routes.some((p) => /^\/api\/(?:send|bot-start)/.test(p)), 'opening links never sends or starts a bot');
+    assert.ok(!routes.some((p) => /^\/api\/send/.test(p)), 'opening links never sends an ordinary message');
+    assert.equal(routes.filter(p => p === '/api/bot/start').length, 1, 'only the explicit click starts a bot');
     assert.equal(page.url(), shellURL);
     assert.deepEqual(errors, []);
     console.log('Telegram link clicks open exact public/private posts and bot chats, preserve confirmation, and ignore stale navigation.');

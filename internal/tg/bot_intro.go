@@ -41,10 +41,16 @@ type botIntroRPC interface {
 	MessagesSendMessage(context.Context, *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error)
 }
 
+type linkedBotRPC interface {
+	MessagesStartBot(context.Context, *tg.MessagesStartBotRequest) (tg.UpdatesClass, error)
+}
+
 type botAttempt struct {
 	token    string
 	randomID int64
-	api      botIntroRPC
+	api      any
+	peer     string
+	param    string
 	expires  time.Time
 	busy     bool
 	sent     bool
@@ -165,15 +171,10 @@ func (m *Manager) botIntro(ctx context.Context, api botIntroRPC, key string) (*B
 	if len(set.items) >= 64 {
 		return nil, ErrBotIntroStale
 	}
-	var bytes [16]byte
-	if _, err := rand.Read(bytes[:]); err != nil {
+	entry, err := newBotAttempt(now, api)
+	if err != nil {
 		return nil, err
 	}
-	id := int64(binary.BigEndian.Uint64(bytes[:8]) & math.MaxInt64)
-	if id == 0 {
-		id = 1
-	}
-	entry := &botAttempt{token: hex.EncodeToString(bytes[:]), randomID: id, api: api, expires: now.Add(botAttemptLife)}
 	set.items[key] = entry
 	return &BotIntro{Description: desc, Attempt: entry.token}, nil
 }
@@ -236,6 +237,121 @@ func (m *Manager) startPlainBot(ctx context.Context, api botIntroRPC, key, token
 		return BotStartResult{Message: &cached}, nil
 	}
 	return BotStartResult{}, nil // accepted; wait for the real update
+}
+
+func newBotAttempt(now time.Time, api any) (*botAttempt, error) {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		return nil, err
+	}
+	id := int64(binary.BigEndian.Uint64(bytes[:8]) & math.MaxInt64)
+	if id == 0 {
+		id = 1
+	}
+	return &botAttempt{token: hex.EncodeToString(bytes[:]), randomID: id, api: api, expires: now.Add(botAttemptLife)}, nil
+}
+
+// PrepareLinkedBot records a validated private bot payload in memory only.
+// The renderer receives an opaque attempt and cannot substitute the payload.
+func (m *Manager) PrepareLinkedBot(key, param string) (string, error) {
+	client := m.connectedClient()
+	if client == nil || m.Status().State != StateReady {
+		return "", ErrBotOffline
+	}
+	return m.prepareLinkedBot(client.API(), key, param)
+}
+
+func (m *Manager) prepareLinkedBot(api linkedBotRPC, key, param string) (string, error) {
+	if len(param) == 0 || len(param) > 64 || !linkToken.MatchString(param) {
+		return "", ErrBotIntroStale
+	}
+	if bot, err := m.directBot(key); err != nil || bot == nil {
+		return "", ErrBotIntroStale
+	}
+	now := time.Now()
+	set := &m.botStarts
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	if set.items == nil {
+		set.items = make(map[string]*botAttempt)
+	}
+	for entryKey, entry := range set.items {
+		if !entry.busy && (entry.api != api || !now.Before(entry.expires)) {
+			delete(set.items, entryKey)
+			continue
+		}
+		if entry.api == api && entry.peer == key && entry.param == param && !entry.sent && now.Before(entry.expires) {
+			return entry.token, nil
+		}
+	}
+	if len(set.items) >= 64 {
+		return "", ErrBotIntroStale
+	}
+	entry, err := newBotAttempt(now, api)
+	if err != nil {
+		return "", err
+	}
+	entry.peer, entry.param = key, param
+	set.items["link:"+entry.token] = entry
+	return entry.token, nil
+}
+
+func (m *Manager) StartLinkedBot(ctx context.Context, key, token string) (BotStartResult, error) {
+	client := m.connectedClient()
+	if client == nil || m.Status().State != StateReady {
+		return BotStartResult{}, ErrBotOffline
+	}
+	return m.startLinkedBot(ctx, client.API(), key, token)
+}
+
+func (m *Manager) startLinkedBot(ctx context.Context, api linkedBotRPC, key, token string) (BotStartResult, error) {
+	set := &m.botStarts
+	set.mu.Lock()
+	attempt := set.items["link:"+token]
+	if attempt == nil || attempt.peer != key || attempt.api != api || !time.Now().Before(attempt.expires) {
+		set.mu.Unlock()
+		return BotStartResult{}, ErrBotIntroStale
+	}
+	if attempt.sent {
+		set.mu.Unlock()
+		return BotStartResult{Already: true}, nil
+	}
+	if attempt.busy {
+		set.mu.Unlock()
+		return BotStartResult{}, ErrBotStarting
+	}
+	attempt.busy = true
+	defer func() {
+		set.mu.Lock()
+		attempt.busy = false
+		set.mu.Unlock()
+	}()
+	set.mu.Unlock()
+	bot, err := m.directBot(key)
+	if err != nil || bot == nil {
+		return BotStartResult{}, ErrBotIntroStale
+	}
+	if err := ctx.Err(); err != nil {
+		return BotStartResult{}, err
+	}
+	result, err := api.MessagesStartBot(ctx, &tg.MessagesStartBotRequest{
+		Bot:  &tg.InputUser{UserID: bot.UserID, AccessHash: bot.AccessHash},
+		Peer: bot, RandomID: attempt.randomID, StartParam: attempt.param,
+	})
+	if err != nil {
+		return BotStartResult{}, err
+	}
+	set.mu.Lock()
+	attempt.sent = true
+	set.mu.Unlock()
+	if msg := messageFromUpdates(result); msg != nil {
+		if peer, ok := PeerKey(msg.PeerID); ok && peer == key && msg.Out {
+			cached := m.cacheMessage(key, msg)
+			m.touchStartedBot(key, cached)
+			return BotStartResult{Message: &cached}, nil
+		}
+	}
+	return BotStartResult{}, nil
 }
 
 func (m *Manager) touchStartedBot(key string, msg store.Message) {

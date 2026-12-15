@@ -78,6 +78,10 @@ const AR = {
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
+  'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
+  'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
+  'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
+  'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
   'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
@@ -150,7 +154,7 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Copy diagnostics': 'نسخ معلومات التشخيص',
+  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Copy diagnostics': 'نسخ معلومات التشخيص',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -660,12 +664,61 @@ function codeChannelText(status) {
   }
 }
 
+let cleanupRetry = null;
+
+function pendingLogoutCleanup(status) {
+  return status?.state === 'need_phone' && status.logout_cleanup_pending === true;
+}
+
+function unconfirmedSignOut(status) {
+  return status?.state === 'need_phone' && status.sign_out_unconfirmed === true;
+}
+
+function renderLogoutCleanup(status) {
+  $('#logout-cleanup').hidden = !pendingLogoutCleanup(status);
+  $('#logout-cleanup-retry').disabled = !!cleanupRetry;
+  if (!pendingLogoutCleanup(status)) $('#logout-cleanup-error').textContent = '';
+  // Telegram was never told, because there was no connection. The local copy
+  // is gone, which is what was asked for, and this says the rest plainly.
+  const unconfirmed = unconfirmedSignOut(status);
+  if (unconfirmed) {
+    $('#logout-unconfirmed').textContent = t('Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
+  }
+  $('#logout-unconfirmed').hidden = !unconfirmed;
+}
+
+async function retryLogoutCleanup() {
+  if (cleanupRetry || accountView.changing || !pendingLogoutCleanup(state.status)) return;
+  const intent = { scope: accountView.snapshot?.scope || '' };
+  const current = () => cleanupRetry === intent && !accountView.changing &&
+    intent.scope === (accountView.snapshot?.scope || '') && pendingLogoutCleanup(state.status);
+  const error = $('#logout-cleanup-error');
+  cleanupRetry = intent;
+  error.textContent = '';
+  renderLogoutCleanup(state.status);
+  try {
+    const status = await api('/api/auth/logout-cleanup', { method: 'POST' });
+    if (!current()) return;
+    state.status = status;
+    renderLogin(status);
+    if (pendingLogoutCleanup(status)) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+  } catch (_) {
+    if (current()) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+  } finally {
+    if (cleanupRetry === intent) {
+      cleanupRetry = null;
+      renderLogoutCleanup(state.status);
+    }
+  }
+}
+
 function renderLogin(status) {
   const login = $('#login');
   const app = $('#app');
   const ready = status.state === 'ready';
   login.hidden = ready;
   app.hidden = !ready;
+  renderLogoutCleanup(status);
 
   if (ready) return;
 
@@ -764,6 +817,7 @@ function loginBusy(form, on) {
 function bindLogin() {
   const apps = $('#open-apps');
   if (apps) apps.addEventListener('click', () => openExternal('https://my.telegram.org/apps'));
+  $('#logout-cleanup-retry').addEventListener('click', retryLogoutCleanup);
   $('#form-api').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -4956,7 +5010,7 @@ function bindApp() {
       state.dialogs = [];
       resetConversation();
       renderLogin(status);
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { toast(t(err.message), true); }
   });
 
   const langSel = $('#lang');

@@ -1419,7 +1419,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		}
 	}
 	sm := m.cacheMessage(key, msg)
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
 	return nil
 }
 

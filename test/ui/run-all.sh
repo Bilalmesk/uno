@@ -21,6 +21,7 @@ run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
+run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1

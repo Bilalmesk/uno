@@ -92,11 +92,12 @@ func prepareAccount(paths accountset.Paths) (accountset.Instance, error) {
 		Hub: hub,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			path := req.URL.Path
-			// Login is the only workflow allowed before the verified account
-			// is ready. A profile opened with the wrong authorization never
+			// Before login, only setup, app metadata and the embedded CI fixture
+			// may run. A profile opened with the wrong authorization never
 			// gets a chance to access cached data or use account actions.
 			allowedWhenBlocked := path == "/api/state" || path == "/api/about"
-			if blocked.Load() && !allowedWhenBlocked || !safeWhileConnecting(path) && mgr.Status().State != tg.StateReady {
+			allowedWhileConnecting := safeWhileConnecting(path) || server.IsSyntheticPlaybackProbe(req)
+			if (blocked.Load() && !allowedWhenBlocked) || (!allowedWhileConnecting && mgr.Status().State != tg.StateReady) {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
 				w.WriteHeader(http.StatusConflict)

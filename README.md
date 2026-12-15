@@ -60,7 +60,7 @@ In **Settings → Exact read time**, you can ask Telegram to apply your Last See
 
 ## Updates
 
-Uno checks the official GitHub release repository after sign-in, at most once a day after a successful check. **Settings → Check for updates** also checks on demand. A newer stable release shows a notice with its release notes and a link to the official download. After a later version starts, **What’s new** links to that installed version’s notes. Checks use no Telegram credentials and notes are shown as plain text. This does not download and execute installers automatically; use the official setup to update.
+Uno checks the official GitHub release repository after sign-in, at most once a day after a successful check, and Settings has a switch that stops the daily check (the button still checks on demand). **Settings → Check for updates** also checks on demand. A newer stable release shows a notice with its release notes and a link to the official download. After a later version starts, **What’s new** links to that installed version’s notes. Checks use no Telegram credentials and notes are shown as plain text. This does not download and execute installers automatically; use the official setup to update.
 
 ## Message width
 

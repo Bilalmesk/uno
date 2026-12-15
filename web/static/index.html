@@ -324,7 +324,14 @@
           </div>
         </div>
         <div class="setting-row">
-          <div><strong>Updates</strong><p id="update-check-status" role="status"></p></div>
+          <div>
+            <strong>Updates</strong>
+            <p id="update-check-status" role="status"></p>
+            <label class="inline-switch" for="update-auto">
+              <input type="checkbox" id="update-auto" checked />
+              <span>Check once a day for new versions</span>
+            </label>
+          </div>
           <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
         </div>
         <div class="about" id="about"></div>

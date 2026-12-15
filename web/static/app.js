@@ -83,6 +83,8 @@ const AR = {
   'Uno is up to date.': 'Uno محدّث.', 'Could not check for Uno updates.': 'تعذّر التحقق من تحديثات Uno.',
   'Read the release notes on GitHub.': 'اقرأ ملاحظات الإصدار على GitHub.',
   'Open release on GitHub': 'افتح الإصدار على GitHub',
+  'Check once a day for new versions': 'التحقق مرة يوميًا من الإصدارات الجديدة',
+  'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',

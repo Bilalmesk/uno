@@ -55,6 +55,23 @@ const puppeteer = require('puppeteer-core');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
     assert.ok(requested.includes('installed'));
-    console.log('Update notice: checks once, safe release link, plain-text notes, dismiss and installed-version changelog passed.');
+        // The daily check has an off switch, and it is on until someone turns it off.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#update-auto', { visible: true });
+    const auto = () => page.$eval('#update-auto', (el) => el.checked);
+    assert.equal(await auto(), true, 'the daily check is on by default');
+    await page.click('#update-auto');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await auto(), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0');
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+    await page.click('#btn-settings');
+    await page.waitForSelector('#update-auto', { visible: true });
+    assert.equal(await auto(), false, 'turning the daily check off must survive a reload');
+    await page.click('#update-auto');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '1');
+console.log('Update notice: checks once, safe release link, plain-text notes, dismiss and installed-version changelog passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -4,6 +4,9 @@ const unoUpdates = (() => {
     installed: 'uno-release-seen',
     dismissed: 'uno-release-dismissed',
     checked: 'uno-release-checked',
+    // The daily check is on unless it is turned off. The manual button below
+    // works either way: the switch is about Uno going to GitHub on its own.
+    auto: 'uno-release-auto',
   };
   let activeVersion = '';
   let notice = null;
@@ -84,12 +87,21 @@ const unoUpdates = (() => {
         }
       }).catch(() => { /* Keep the exact-version release link available. */ });
     }
+    const auto = byID('update-auto');
+    if (auto) auto.checked = read(keys.auto) !== '0';
     const [checked, millis] = read(keys.checked).split(':');
-    if (checked !== current || Date.now() - Number(millis) >= 86400000) void check();
+    if (auto?.checked !== false && (checked !== current || Date.now() - Number(millis) >= 86400000)) void check();
   }
 
   function bind() {
     byID('update-check').addEventListener('click', () => { void check(true); });
+    const auto = byID('update-auto');
+    if (auto) {
+      auto.addEventListener('change', () => {
+        write(keys.auto, auto.checked ? '1' : '0');
+        if (!auto.checked) text('update-check-status', t('Daily check off. The button still works.'));
+      });
+    }
     byID('update-notice-open').addEventListener('click', () => {
       if (notice) showDetails(notice.kind, notice.release);
     });

@@ -40,6 +40,21 @@ const puppeteer = require('puppeteer-core');
       assert.equal(photo.metaOnImage, true, `${lang} ${width}: the time is not on the picture`);
       assert.ok(Math.abs(photo.ratio - 1.6) < 0.05, `${lang} ${width}: aspect ratio changed to ${photo.ratio}`);
 
+      // Nothing is drawn on the picture: the action row lives in the message
+      // menu, and the button that opens it sits beside the bubble, not on it.
+      const chrome = await page.evaluate(() => {
+        const m = document.querySelector('.msg[data-id="411"]');
+        const img = m.querySelector('img').getBoundingClientRect();
+        const more = m.querySelector('.msg-more');
+        const mb = more && more.getBoundingClientRect();
+        const overlap = mb ? !(mb.right <= img.left || mb.left >= img.right || mb.bottom <= img.top || mb.top >= img.bottom) : null;
+        return { actions: !!m.querySelector('.msg-actions'), more: !!more, overlap };
+      });
+      assert.equal(chrome.actions, false, `${lang} ${width}: a photo still carries the action row inside its bubble`);
+      assert.equal(chrome.more, true, `${lang} ${width}: a photo has no menu button`);
+      assert.equal(chrome.overlap, false, `${lang} ${width}: the menu button sits on the picture`);
+      if (width === 1280) await (await page.$('.msg[data-id="411"]')).screenshot({ path: `/tmp/shots/photo-menu-${lang}.png` });
+
       const voice = await page.evaluate(() => {
         const m = document.querySelector('.msg[data-id="413"]');
         return {

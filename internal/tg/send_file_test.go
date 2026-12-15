@@ -19,7 +19,7 @@ import (
 	"uno/internal/store"
 )
 
-func TestSendFileResolvesSavedMessagesWithoutCachedPeer(t *testing.T) {
+func TestSendFileResolvesSavedMessages(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "cache.db"))
 	if err != nil {
@@ -49,14 +49,21 @@ func TestSendFileResolvesSavedMessagesWithoutCachedPeer(t *testing.T) {
 	cases := []struct {
 		name, peer string
 		wantSelf   bool
+		cacheSelf  bool
 		wantError  bool
 	}{
 		{name: "uncached own chat", peer: "user:30", wantSelf: true},
+		{name: "own cached chat without access hash", peer: "user:30", wantSelf: true, cacheSelf: true},
 		{name: "cached other user", peer: "user:31"},
 		{name: "unknown other user", peer: "user:32", wantError: true},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.cacheSelf {
+				if err := st.UpsertPeer(store.Peer{Key: tt.peer, ID: 30, Kind: store.KindUser, Self: true, Title: "Own display name"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var mu sync.Mutex
 			parts := make(map[int][]byte)
 			sent := 0

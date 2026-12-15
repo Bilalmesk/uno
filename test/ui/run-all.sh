@@ -21,6 +21,7 @@ kill $p1 2>/dev/null
 
 p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 kill $p2 2>/dev/null
 
 p3=$(SEND_MODE=settle python3 test/ui/stub.py 8903 app >/tmp/stub-8903.log 2>&1 & echo $!); sleep 1
@@ -41,10 +42,6 @@ p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 kill $p7 2>/dev/null
-
-p8=$(start_stub 8908); sleep 1
-run node test/ui/chat-contrast.js http://127.0.0.1:8908/#peer=user:1
-kill $p8 2>/dev/null
 
 run node test/ui/contract.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"

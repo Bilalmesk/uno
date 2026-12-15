@@ -189,7 +189,7 @@ something.
 | --- | --- | --- |
 | Streamer mode | Blurs names, numbers and avatars for screenshots | planned |
 | Message shot | Renders one message as a shareable image | planned |
-| Wide messages | Off by default; the switch widens bubbles on this device only | done |
+| Wide messages | Wider by default; switch can restore standard width on this device | done |
 | Show peer ID in profile | Prints the numeric id and access hash | planned |
 | Mono font / font customisation | Font family, size and spacing | part (themes done) |
 | Application icon picker | Swaps the window icon | planned |

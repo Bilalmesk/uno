@@ -17,6 +17,7 @@ type fakeMyProfileAPI struct {
 	reads          int
 	writes         int
 	failRead       int
+	duringConfig   func()
 	flipAfterWrite func()
 	last           *tg.AccountUpdateProfileRequest
 }
@@ -35,6 +36,9 @@ func (f *fakeMyProfileAPI) UsersGetFullUser(_ context.Context, input tg.InputUse
 }
 
 func (f *fakeMyProfileAPI) HelpGetAppConfig(context.Context, int) (tg.HelpAppConfigClass, error) {
+	if f.duringConfig != nil {
+		f.duringConfig()
+	}
 	return f.config, nil
 }
 
@@ -146,6 +150,16 @@ func TestMyProfileRejectsStaleIdentityMalformedInputAndUnconfirmedWrite(t *testi
 		_, err := (myProfileSession{f, 7, func() bool { return true }}).save(context.Background(), MyProfilePatch{AccountID: "7", FirstName: new("Example")})
 		if err != nil || f.writes != 0 {
 			t.Fatalf("same field required write: %v", err)
+		}
+	})
+	t.Run("cancelled account lease during config cannot start a write", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := testOwnProfile()
+		f.duringConfig = cancel
+		_, err := (myProfileSession{f, 7, func() bool { return true }}).save(ctx, MyProfilePatch{AccountID: "7", Bio: new("Cancelled")})
+		if err == nil || f.writes != 0 {
+			t.Fatalf("cancelled read reached update: %v (%d writes)", err, f.writes)
 		}
 	})
 	t.Run("late result after switch cannot be used", func(t *testing.T) {

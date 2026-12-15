@@ -22,6 +22,13 @@ func (s *Server) handleMyProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveMyProfile(w http.ResponseWriter, r *http.Request, service ownProfileService) {
+	// ServeMux also matches HEAD against the GET pattern. Only an explicit
+	// PUT may reach the profile mutation, even if another method has a body.
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		w.Header().Set("Allow", "GET, PUT")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 	timeout := 12 * time.Second
 	if r.Method == http.MethodPut {
 		timeout = 18 * time.Second

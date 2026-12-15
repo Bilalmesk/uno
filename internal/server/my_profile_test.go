@@ -22,6 +22,7 @@ func TestMyProfileRouteRejectsImplicitWritesAndOtherFields(t *testing.T) {
 		code         int
 	}{
 		{http.MethodGet, "", 401},
+		{http.MethodHead, `{"account_id":"7","bio":"Private"}`, 405},
 		{http.MethodPost, "{}", 405},
 		{http.MethodPut, `{"account_id":"7"}`, 400},
 		{http.MethodPut, `{"account_id":"07","bio":"Private"}`, 400},

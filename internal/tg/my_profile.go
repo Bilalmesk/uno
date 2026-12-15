@@ -233,6 +233,11 @@ func (s myProfileSession) save(ctx context.Context, patch MyProfilePatch) (MyPro
 	if !s.current() {
 		return MyProfile{}, ErrMyProfileAccountChanged
 	}
+	// Switching accounts cancels this lease before the old manager retires.
+	// A cancelled config lookup must not fall back to starting a mutation.
+	if ctx.Err() != nil {
+		return MyProfile{}, ErrMyProfileUnavailable
+	}
 	result, err := s.api.AccountUpdateProfile(ctx, request)
 	if !s.current() {
 		return MyProfile{}, ErrMyProfileAccountChanged

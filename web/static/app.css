@@ -999,3 +999,45 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
   unicode-bidi: plaintext;
   text-align: start;
 }
+
+/* Media in a bubble. A picture runs to the edge and carries its own time, the way
+   Telegram draws it, instead of sitting inset with a strip underneath. */
+.bubble.media { padding: 4px; }
+.bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; }
+.shot { position: relative; display: block; line-height: 0; }
+.shot img { display: block; max-inline-size: 100%; height: auto; }
+.bubble.media:has(.shot) .body { display: block; padding: 6px 10px 8px; }
+.shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5; }
+
+/* A time is digits, a tick and a marker such as ص. Laid out left to right and
+   isolated from the Arabic around it, so the marker follows the digits instead of
+   being pushed to the other side of them. */
+.meta { direction: ltr; unicode-bidi: isolate; }
+/* float: inline-end follows the element's own direction, so an LTR time inside an
+   RTL bubble has to be pinned to that bubble's end explicitly. */
+html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px; }
+
+/* A voice note looks like one: a play control, a shape, and its length. */
+.bubble .play.voice { min-inline-size: 230px; }
+.bubble .play.voice .wave { display: flex; align-items: center; gap: 2px; block-size: 26px; flex: 1; }
+.bubble .play.voice .wave i { inline-size: 2px; border-radius: 1px; background: var(--accent); opacity: .7; }
+.bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
+
+/* A video shows a poster and its length on the media, not only in a line of text. */
+.bubble .play.video { display: block; padding: 0; inline-size: 100%; }
+/* The poster runs to the bubble edge in both directions: the bubble's own padding
+   is removed for a video card, the same way it is for a photo. */
+.bubble.media:has(.play.video) { padding: 0; }
+.bubble.media:has(.play.video) .play-text { padding: 6px 10px 4px; }
+.bubble .play.video .poster { position: relative; display: grid; place-items: center; inline-size: 100%; min-inline-size: 230px; aspect-ratio: 16 / 9; border-radius: 12px; background: linear-gradient(135deg, #2b2c3c, #3d3f56); }
+.bubble .play.video .poster-dur { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, .5); padding: 1px 6px; border-radius: 8px; }
+.bubble .play.video .play-text { padding: 6px 8px 2px; }
+
+/* A size and a length are digits and Latin units; isolate them so Arabic does not
+   reorder "18 KB · 2s" into "KB · 2s 18". */
+/* These strings are digits and Latin units only, so they are laid out left to
+   right and isolated from the Arabic paragraph around them. Without the explicit
+   direction, "18 KB · 2s" comes out as "KB · 2s 18". */
+.play-sub, .poster-dur { direction: ltr; unicode-bidi: isolate; text-align: start; }
+.play-title { unicode-bidi: isolate; }
+.bubble .play.video { inline-size: 100%; }

@@ -76,6 +76,11 @@ const AR = {
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
+  'Manage your Uno experience': 'خصّص تجربة Uno',
+  'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
+  'Account and device': 'الحساب والجهاز', 'Media Vault': 'خزنة الوسائط',
+  'Media Vault metadata (optional)': 'بيانات خزنة الوسائط (اختياري)',
+  'Updates and about': 'التحديثات وحول التطبيق', 'Updates': 'التحديثات',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'ألوان النافذة كاملة.',
   'Uno was updated': 'تم تحديث Uno', 'Uno update available': 'يتوفر تحديث لـ Uno',
   'What’s new': 'ما الجديد', 'View update': 'عرض التحديث', 'Dismiss': 'تجاهل',
@@ -2964,6 +2969,14 @@ function bindApp() {
   });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
+  $('#settings').querySelectorAll('.settings-jump').forEach((button) => {
+    button.addEventListener('click', () => {
+      const heading = document.getElementById(button.dataset.settingsTarget);
+      if (!heading) return;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start', inline: 'nearest' });
+    });
+  });
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));

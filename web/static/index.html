@@ -236,14 +236,26 @@
 
   <!-- Settings -->
   <dialog id="settings" class="modal settings-dialog" aria-labelledby="settings-title">
-      <header>
-        <h3 id="settings-title">Settings</h3>
-        <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
-      </header>
-      <div class="modal-body">
-        <div class="account" id="account"></div>
-        <div class="setting-row">
-          <div><strong>Theme</strong><p>Colour scheme for the whole window.</p></div>
+    <header class="settings-header">
+      <div class="settings-heading">
+        <img src="/mark-32.png" alt="" width="32" height="32" />
+        <div><h3 id="settings-title">Settings</h3><p>Manage your Uno experience</p></div>
+      </div>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
+    </header>
+    <div class="settings-layout">
+      <nav class="settings-nav" aria-label="Settings sections">
+        <button type="button" class="settings-jump" data-settings-target="settings-appearance"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
+        <button type="button" class="settings-jump" data-settings-target="settings-account"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
+        <button type="button" class="settings-jump" data-settings-target="settings-privacy"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
+        <button type="button" class="settings-jump" data-settings-target="tmdb-heading"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
+        <button type="button" class="settings-jump" data-settings-target="settings-updates"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
+      </nav>
+      <div class="modal-body settings-body">
+        <section class="settings-card" aria-labelledby="settings-appearance">
+          <h4 class="settings-card-title" id="settings-appearance" tabindex="-1">Appearance</h4>
+          <div class="setting-row">
+          <div><label for="theme"><strong>Theme</strong></label><p>Colour scheme for the whole window.</p></div>
           <select id="theme">
             <option value="telegram-dark">Telegram Dark</option>
             <option value="telegram-light">Telegram Light</option>
@@ -251,7 +263,50 @@
             <option value="graphite">Graphite</option>
           </select>
         </div>
-        <section class="extras" id="extras" aria-labelledby="extras-title">
+          <div class="setting-row">
+          <div><label for="lang"><strong>Language</strong></label><p>The language of the interface. Changing it reloads the window.</p></div>
+          <select id="lang">
+            <option value="en">English</option>
+            <option value="ar">العربية</option>
+          </select>
+        </div>
+          <div class="setting-row">
+          <div>
+            <label for="wide-messages"><strong>Wider message bubbles</strong></label>
+            <p id="wide-messages-note">Give long messages more room on this device. Off by default; turn it on and it stays on here.</p>
+          </div>
+          <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
+        </div>
+        </section>
+        <section class="settings-card" aria-labelledby="settings-account">
+          <h4 class="settings-card-title" id="settings-account" tabindex="-1">Account and device</h4>
+          <div class="account" id="account"></div>
+          <div class="setting-row">
+          <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
+          <span class="soon">soon</span>
+        </div>
+          <div class="setting-row">
+          <div><strong>Sign out</strong><p>Ends the session on this device. Your chats stay cached locally.</p></div>
+          <button class="ghost danger" id="btn-logout">Sign out</button>
+        </div>
+        </section>
+        <section class="settings-card" aria-labelledby="settings-privacy">
+          <h4 class="settings-card-title" id="settings-privacy" tabindex="-1">Privacy</h4>
+          <div class="setting-row">
+          <div>
+            <label for="read-time-privacy"><strong>Exact read time</strong></label>
+            <p id="read-time-note">Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.</p>
+            <p id="read-time-status" role="status"></p>
+          </div>
+          <div class="account-setting-controls">
+            <select id="read-time-privacy" aria-describedby="read-time-note read-time-status" disabled>
+              <option value="show">Use Telegram default</option>
+              <option value="hide">Follow Last Seen rules</option>
+            </select>
+            <button type="button" class="ghost" id="read-time-save" disabled>Save</button>
+          </div>
+        </div>
+          <section class="extras" id="extras" aria-labelledby="extras-title">
           <h4 id="extras-title">Privacy extras</h4>
           <p class="extras-warning" id="extras-warning">
             These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms
@@ -291,43 +346,23 @@
               <em>Uno does not send the typing action. Nothing else about sending changes.</em></span>
           </label>
         </section>
-        <div class="setting-row">
-          <div><strong>Language</strong><p>The language of the interface. Changing it reloads the window.</p></div>
-          <select id="lang">
-            <option value="en">English</option>
-            <option value="ar">العربية</option>
-          </select>
-        </div>
-        <div class="setting-row">
-          <div>
-            <label for="wide-messages"><strong>Wider message bubbles</strong></label>
-            <p id="wide-messages-note">Give long messages more room on this device. Off by default; turn it on and it stays on here.</p>
+        </section>
+        <section class="settings-card" aria-labelledby="tmdb-heading">
+          <h4 class="settings-card-title" id="tmdb-heading" tabindex="-1">Media Vault metadata (optional)</h4>
+          <p>Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.</p>
+          <label for="tmdb-credential">TMDB API key or Read Access Token</label>
+          <div class="tmdb-actions">
+            <input id="tmdb-credential" type="password" maxlength="1024" autocomplete="off" spellcheck="false">
+            <button type="button" class="ghost" id="tmdb-save">Save</button>
+            <button type="button" class="ghost" id="tmdb-remove" disabled>Remove</button>
           </div>
-          <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
-        </div>
-        <div class="setting-row">
-          <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
-          <span class="soon">soon</span>
-        </div>
-        <div class="setting-row">
-          <div><strong>Sign out</strong><p>Ends the session on this device. Your chats stay cached locally.</p></div>
-          <button class="ghost" id="btn-logout">Sign out</button>
-        </div>
-        <div class="setting-row">
-          <div>
-            <label for="read-time-privacy"><strong>Exact read time</strong></label>
-            <p id="read-time-note">Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.</p>
-            <p id="read-time-status" role="status"></p>
-          </div>
-          <div class="account-setting-controls">
-            <select id="read-time-privacy" aria-describedby="read-time-note read-time-status" disabled>
-              <option value="show">Use Telegram default</option>
-              <option value="hide">Follow Last Seen rules</option>
-            </select>
-            <button type="button" class="ghost" id="read-time-save" disabled>Save</button>
-          </div>
-        </div>
-        <div class="setting-row">
+          <p id="tmdb-settings-status" role="status"></p>
+          <button type="button" class="ghost" id="tmdb-get-key">Open TMDB API settings</button>
+          <p class="tmdb-credit"><img src="tmdb-logo.svg" width="54" alt="TMDB"> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        </section>
+        <section class="settings-card" aria-labelledby="settings-updates">
+          <h4 class="settings-card-title" id="settings-updates" tabindex="-1">Updates and about</h4>
+          <div class="setting-row">
           <div>
             <strong>Updates</strong>
             <p id="update-check-status" role="status"></p>
@@ -338,21 +373,10 @@
           </div>
           <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
         </div>
-        <section class="tmdb-settings" aria-labelledby="tmdb-heading">
-          <h4 id="tmdb-heading">Media Vault metadata (optional)</h4>
-          <p>Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.</p>
-          <label for="tmdb-credential">TMDB API key or Read Access Token</label>
-          <div class="tmdb-actions">
-            <input id="tmdb-credential" type="password" maxlength="1024" autocomplete="off" spellcheck="false">
-            <button type="button" class="ghost" id="tmdb-save">Save</button>
-            <button type="button" class="ghost" id="tmdb-remove" disabled>Remove</button>
-          </div>
-          <p id="tmdb-settings-status" role="status"></p>
-          <button type="button" class="ghost" id="tmdb-get-key">Open TMDB API settings</button>
+          <div class="about" id="about"></div>
         </section>
-        <div class="about" id="about"></div>
-        <p class="tmdb-credit"><img src="tmdb-logo.svg" width="54" alt="TMDB"> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </div>
+    </div>
   </dialog>
 
   <aside id="update-notice" class="update-notice" aria-label="Uno updates" hidden>

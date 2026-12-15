@@ -100,6 +100,7 @@ const AR = {
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
+  'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
@@ -2528,9 +2529,11 @@ async function sendAttachment() {
     // error can arrive after Telegram accepted a message. Never auto-retry.
     const message = err?.status === 503 && err.code === 'upload_busy'
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
-      : err?.code === 'file_read_failed'
-        ? 'Uno couldn’t read this file. Select it again.'
-        : 'Could not confirm the upload. Check the chat before trying again.';
+      : err?.status === 503 && err.code === 'upload_offline'
+        ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
+        : err?.code === 'file_read_failed'
+          ? 'Uno couldn’t read this file. Select it again.'
+          : 'Could not confirm the upload. Check the chat before trying again.';
     $('#attachment-error').textContent = t(message);
   }
 }

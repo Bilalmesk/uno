@@ -25,6 +25,13 @@ const state = {
   forwardIDs: [],
   loadingOlder: false,
   hasMore: true,
+  // The message list keeps a window of what is on screen instead of the whole
+  // chat: memFrom is the index in state.messages of the first bubble in the
+  // DOM, and msgCtx is the day, last sender and unread divider the next bubble
+  // depends on. See the message list section below.
+  memFrom: 0,
+  memTo: 0,
+  msgCtx: null,
 };
 
 /* ---------- helpers ---------- */
@@ -1082,7 +1089,9 @@ async function saveEdit() {
       if (t) t.text = text;
     }
     cancelEdit();
-    renderMessages();
+    const edited = state.messages.find((m) => m.msg_id === id);
+    if (edited) replaceRow(edited);
+    else renderMessages();
     toast('Edited');
   } catch (err) {
     toast(err.message, true);
@@ -1104,26 +1113,61 @@ async function deleteMessage(msgID, forEveryone = true) {
   }
 }
 
-function renderMessages() {
-  const box = $('#messages');
-  const msgs = state.messages;
+// ---------- the message list ----------
+//
+// A chat is the one list that grows without limit: tens of thousands of
+// messages, and every one of them used to be rebuilt from scratch on the next
+// older page and on every message that arrived. Two things stop that from
+// costing more as the chat gets longer:
+//
+//   * a page of older messages is inserted above what is on screen and a new
+//     message is inserted at the bottom, so neither rebuilds the rest;
+//   * the window holds at most MESSAGE_DOM_CAP bubbles. Rows it drops stay in
+//     state.messages and come back from memory when the reader scrolls up, so
+//     nothing is lost and nothing is fetched twice.
+//
+// state.msgCtx carries what the next bubble's markup depends on, so one
+// message can be drawn on its own without replaying the list.
+const MESSAGE_DOM_CAP = 400;
+const MESSAGE_PAGE = 50;
+
+function newMsgCtx() {
+  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false };
+}
+
+// stepCtx is the bookkeeping messageMarkup does, without the markup.
+function stepCtx(ctx, m) {
+  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox) ctx.unreadMarked = true;
+  const day = dayOf(m.ts);
+  if (day !== ctx.lastDay) {
+    ctx.lastDay = day;
+    ctx.lastSender = '';
+  }
+  ctx.lastSender = m.sender_key;
+  ctx.lastTs = m.ts;
+}
+
+// ctxBefore is the context the message at idx is drawn in.
+function ctxBefore(idx) {
+  const ctx = newMsgCtx();
+  for (let i = 0; i < idx && i < state.messages.length; i++) stepCtx(ctx, state.messages[i]);
+  return ctx;
+}
+
+function messageMarkup(m, ctx) {
   let html = '';
-  let lastDay = '';
-  let lastSender = '';
-  let lastTs = 0;
-  let unreadMarked = false;
-  msgs.forEach((m) => {
-    if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !unreadMarked) {
-      html += '<div class="divider unread"><span>Unread messages</span></div>';
-      unreadMarked = true;
-    }
-    const day = dayOf(m.ts);
-    if (day !== lastDay) {
-      html += `<div class="divider"><span>${esc(day)}</span></div>`;
-      lastDay = day;
-      lastSender = '';
-    }
-    const grouped = m.sender_key === lastSender && (m.ts - lastTs) < 300;
+  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
+    html += '<div class="divider unread"><span>Unread messages</span></div>';
+    ctx.unreadMarked = true;
+  }
+  const day = dayOf(m.ts);
+  if (day !== ctx.lastDay) {
+    html += `<div class="divider"><span>${esc(day)}</span></div>`;
+    ctx.lastDay = day;
+    ctx.lastSender = '';
+  }
+  const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
@@ -1147,14 +1191,62 @@ function renderMessages() {
         </div>
       </div>
     </div>`;
-    lastSender = m.sender_key;
-    lastTs = m.ts;
-  });
-  if (!msgs.length) {
-    html = `<div class="hit-empty">No messages cached yet. Scroll or press reload to fetch history.</div>`;
+    ctx.lastSender = m.sender_key;
+    ctx.lastTs = m.ts;
   }
+  return html;
+}
+
+// nodesFromHTML turns markup into nodes with their pictures and avatars
+// already being filled in, so a page only costs the rows it adds.
+function nodesFromHTML(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  hydrateAvatars(tpl.content);
+  hydrateImages(tpl.content);
+  return tpl.content;
+}
+
+// messageBox makes sure the box has its loading marker and no placeholder.
+function messageBox() {
+  const box = $('#messages');
+  const empty = box.querySelector('.hit-empty');
+  if (empty) empty.remove();
+  if (!$('#load-more', box)) {
+    box.insertAdjacentHTML('afterbegin', '<div class="load-more" id="load-more" hidden>Loading older messages…</div>');
+  }
+  return box;
+}
+
+// renderMessages redraws the window. forceFrom puts the window somewhere
+// specific, which is how a jump to an old message lands on it.
+function renderMessages(forceFrom) {
+  const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const wasScroll = box.scrollTop;
+  const len = state.messages.length;
+  let from;
+  let to;
+  if (typeof forceFrom === 'number') {
+    from = Math.max(0, Math.min(forceFrom, len));
+    to = Math.min(len, from + MESSAGE_DOM_CAP);
+  } else if (atBottom || state.pinBottom) {
+    to = len;
+    from = Math.max(0, len - MESSAGE_DOM_CAP);
+  } else {
+    // Reading history: keep the window where the reader has it, clamped.
+    from = Math.min(state.memFrom, Math.max(0, len - MESSAGE_DOM_CAP));
+    to = Math.min(len, Math.max(from + 1, Math.min(state.memTo || len, from + MESSAGE_DOM_CAP)));
+  }
+  const ctx = ctxBefore(from);
+  let html = '';
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  state.msgCtx = ctx;
+  state.memFrom = from;
+  state.memTo = to;
+  if (!len) {
+    html = `<div class="hit-empty">No messages cached yet. Scroll or press reload to fetch history.</div>`;
+  }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
   hydrateImages(box);
@@ -1166,9 +1258,152 @@ function renderMessages() {
   }
 }
 
+// appendDOM adds messages to the bottom and leaves everything above untouched.
+// It does nothing when the window is not at the newest message: those are added
+// when the reader comes back down.
+function appendDOM(msgs) {
+  if (!msgs.length || state.memTo < state.messages.length) return false;
+  const box = messageBox();
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const ctx = state.msgCtx || newMsgCtx();
+  let html = '';
+  for (const m of msgs) html += messageMarkup(m, ctx);
+  state.msgCtx = ctx;
+  box.appendChild(nodesFromHTML(html));
+  state.memTo = state.messages.length;
+  // Only trim while the reader is at the bottom: dropping rows above them
+  // would move what they are reading.
+  if (atBottom) trimTop(box);
+  return true;
+}
+
+// trimTop bounds the window from above.
+function trimTop(box) {
+  const extra = box.querySelectorAll('.msg').length - MESSAGE_DOM_CAP;
+  if (extra <= 0) return;
+  let left = extra;
+  let node = box.firstElementChild;
+  while (node && left > 0) {
+    const next = node.nextElementSibling;
+    if (node.id !== 'load-more') {
+      if (node.classList.contains('msg')) left--;
+      node.remove();
+    }
+    node = next;
+  }
+  state.memFrom = Math.min(state.messages.length, state.memFrom + extra);
+}
+
+// trimBottom bounds the window from below, which is what keeps the row count
+// flat while the reader scrolls back: the rows below the viewport come back out
+// of memory when they scroll down again.
+function trimBottom(box) {
+  const extra = box.querySelectorAll('.msg').length - MESSAGE_DOM_CAP;
+  if (extra <= 0) return;
+  let left = extra;
+  let node = box.lastElementChild;
+  while (node && left > 0) {
+    const prev = node.previousElementSibling;
+    if (node.classList.contains('msg')) left--;
+    node.remove();
+    node = prev;
+  }
+  // A day divider with nothing under it is not part of anything any more.
+  let tail = box.lastElementChild;
+  while (tail && tail.classList.contains('divider')) {
+    const prev = tail.previousElementSibling;
+    tail.remove();
+    tail = prev;
+  }
+  state.memTo = Math.max(state.memFrom, state.memTo - extra);
+  state.msgCtx = ctxBefore(state.memTo);
+}
+
+// appendWindow draws state.messages[from, to) at the bottom, from memory, when
+// the reader scrolls back down into rows the window had dropped.
+function appendWindow(from, to) {
+  if (from >= to) return;
+  const box = messageBox();
+  const ctx = state.msgCtx || ctxBefore(from);
+  let html = '';
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  state.msgCtx = ctx;
+  state.memTo = to;
+  box.appendChild(nodesFromHTML(html));
+  trimTop(box);
+}
+
+// prependWindow draws state.messages[from, to) above the window. The bubble
+// that was on top is drawn again with them, because its day divider, its
+// avatar and its grouping depend on what now sits above it.
+function prependWindow(from, to) {
+  const box = messageBox();
+  const ctx = ctxBefore(from);
+  let html = '';
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  const oldHead = to < state.messages.length ? state.messages[to] : null;
+  if (oldHead) html += messageMarkup(oldHead, ctx);
+  const head = box.querySelector('.msg');
+  // The row that was at the top is the anchor: whatever is added above and
+  // dropped below, that row stays exactly where the reader had it. Measuring
+  // the scroll height instead is what made a page that trims as it adds look
+  // like no movement at all, and load the next page on top of itself.
+  const anchorID = head ? head.dataset.id : '';
+  const anchorTop = head ? head.getBoundingClientRect().top : 0;
+  if (head) {
+    const above = head.previousElementSibling;
+    if (above && above.classList.contains('divider')) above.remove();
+  }
+  const marker = $('#load-more', box);
+  const at = head || (marker ? marker.nextSibling : box.firstChild);
+  box.insertBefore(nodesFromHTML(html), at);
+  if (head) head.remove();
+  state.memFrom = from;
+  trimBottom(box);
+  const anchor = anchorID ? box.querySelector(`.msg[data-id="${anchorID}"]`) : null;
+  if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+}
+
+// replaceRow redraws one bubble in place. It only does that when the bubble is
+// the last one in the window, where nothing below depends on its markup.
+function replaceRow(msg) {
+  const idx = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+  const box = $('#messages');
+  const last = box.lastElementChild;
+  if (idx < 0 || !last || !last.classList.contains('msg') || last.dataset.id !== String(msg.msg_id)) {
+    renderMessages();
+    return;
+  }
+  const ctx = ctxBefore(idx);
+  const html = messageMarkup(msg, ctx);
+  const above = last.previousElementSibling;
+  if (above && above.classList.contains('divider')) above.remove();
+  last.replaceWith(nodesFromHTML(html));
+  state.msgCtx = ctx;
+}
+
+// dropLastRow removes the newest bubble, for a message the core replaced with
+// the copy it sent back.
+function dropLastRow(id) {
+  const box = $('#messages');
+  const last = box.lastElementChild;
+  if (!last || !last.classList.contains('msg') || last.dataset.id !== String(id)) return false;
+  const above = last.previousElementSibling;
+  last.remove();
+  // The divider above it is drawn again with whatever lands in its place.
+  if (above && above.classList.contains('divider')) above.remove();
+  return true;
+}
+
 function scrollToLatest() {
   const box = $('#messages');
   if (!box) return;
+  // The newest message may be outside the window: put the window back on it.
+  if (state.memTo < state.messages.length) {
+    state.pinBottom = true;
+    renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
+    return;
+  }
   state.pinBottom = true;
   box.scrollTop = box.scrollHeight;
 }
@@ -1260,11 +1495,17 @@ async function openPeer(key, around = 0) {
 }
 
 async function loadOlder() {
-  if (state.searchTarget || state.loadingOlder || !state.hasMore || !state.active || !state.messages.length) return;
+  if (state.searchTarget || state.loadingOlder || !state.active || !state.messages.length) return;
+  // Rows the window dropped while the reader was at the bottom are still in
+  // memory: they come back before the core is asked for anything.
+  if (state.memFrom > 0) {
+    prependWindow(Math.max(0, state.memFrom - MESSAGE_PAGE), state.memFrom);
+    return;
+  }
+  if (!state.hasMore) return;
   const load = state.chatLoad;
   const key = state.active;
   state.loadingOlder = true;
-  const box = $('#messages');
   const before = state.messages[0].msg_id;
   const marker = $('#load-more');
   if (marker) marker.hidden = false;
@@ -1276,10 +1517,8 @@ async function loadOlder() {
     if (!older.length) {
       state.hasMore = false;
     } else {
-      const prevHeight = box.scrollHeight;
       state.messages = older.concat(state.messages);
-      renderMessages();
-      box.scrollTop = box.scrollHeight - prevHeight;
+      prependWindow(0, older.length);
     }
   } catch (err) {
     if (load === state.chatLoad) toast(err.message, true);
@@ -1294,20 +1533,29 @@ async function loadOlder() {
 
 function appendMessage(msg) {
   if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
-  if (state.messages.some((m) => m.msg_id === msg.msg_id)) {
-    state.messages = state.messages.map((m) => (m.msg_id === msg.msg_id ? msg : m));
+  const box = $('#messages');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+  if (known >= 0) {
+    // The same message again: an edit, a receipt, a reaction.
+    state.messages[known] = msg;
+    replaceRow(msg);
   } else {
     // A copy of a message this machine already showed locally takes that
     // bubble's place instead of appearing a second time under it.
     const local = msg.out
       ? state.messages.findIndex((m) => m.local && m.out && m.text === msg.text && Math.abs((m.ts || 0) - (msg.ts || 0)) <= 300)
       : -1;
-    if (local >= 0) state.messages[local] = msg;
-    else state.messages.push(msg);
+    if (local >= 0) {
+      state.messages[local] = msg;
+      replaceRow(msg);
+    } else {
+      state.messages.push(msg);
+      // The window is not at the newest message when the reader is up in the
+      // history: the bubble is drawn when they come back down to it.
+      appendDOM([msg]);
+    }
   }
-  const box = $('#messages');
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  renderMessages();
   if (!atBottom) $('#jump').hidden = false;
 }
 
@@ -1333,26 +1581,43 @@ async function sendMessage() {
   };
   pending.pending = true;
   state.messages.push(pending);
-  state.pinBottom = true;
-  renderMessages();
+  // Sending puts the reader back on the newest message, so the window follows
+  // them there and the bubble is drawn where they will look for it.
+  if (state.memTo < state.messages.length - 1) {
+    state.pinBottom = true;
+    renderMessages();
+  } else {
+    appendDOM([pending]);
+    scrollToLatest();
+  }
   const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
       body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
     });
+    const dropped = dropLastRow(pending.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
+    let tail;
     if (data.message) {
-      state.messages.push(data.message);
+      tail = data.message;
     } else {
       // The core says the message went but had no copy to hand back. Keep the
       // bubble where it is and stop calling it pending; the copy that arrives
       // later takes its place.
       pending.pending = false;
       pending.local = true;
-      state.messages.push(pending);
+      tail = pending;
     }
-    renderMessages();
+    state.messages.push(tail);
+    if (dropped) {
+      state.msgCtx = ctxBefore(state.messages.length - 1);
+      appendDOM([tail]);
+      scrollToLatest();
+    } else {
+      state.pinBottom = true;
+      renderMessages();
+    }
     state.replyTo = null;
     $('#reply-bar').hidden = true;
     touchDialog(state.active, data.message);
@@ -1362,7 +1627,7 @@ async function sendMessage() {
     pending.pending = false;
     pending.failed = true;
     pending.error = err.message;
-    renderMessages();
+    replaceRow(pending);
   }
 }
 
@@ -1372,20 +1637,27 @@ async function retrySend(id) {
   if (!row || !row.failed) return;
   row.failed = false;
   row.pending = true;
-  renderMessages();
+  replaceRow(row);
   try {
     const data = await api('/api/send', {
       method: 'POST',
       body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
     });
+    const dropped = dropLastRow(row.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
     if (data.message) state.messages.push(data.message);
-    renderMessages();
+    if (dropped && data.message) {
+      state.msgCtx = ctxBefore(state.messages.length - 1);
+      appendDOM([data.message]);
+      scrollToLatest();
+    } else {
+      renderMessages();
+    }
     touchDialog(row.peer_key, data.message);
   } catch (err) {
     row.pending = false;
     row.failed = true;
-    renderMessages();
+    replaceRow(row);
   }
 }
 
@@ -1901,12 +2173,23 @@ async function jumpToMessage(id) {
   }
   const row = document.querySelector(`.msg[data-id="${id}"]`);
   if (!row) {
+    // The message is in memory but the window is elsewhere: put the window on
+    // it rather than telling the reader to scroll.
+    const idx = state.messages.findIndex((m) => m.msg_id === id);
+    if (idx < 0) {
+      toast('That message is further back than this build can scroll. Open the chat and scroll up.');
+      return;
+    }
+    renderMessages(idx);
+  }
+  const landed = document.querySelector(`.msg[data-id="${id}"]`);
+  if (!landed) {
     toast('That message is further back than this build can scroll. Open the chat and scroll up.');
     return;
   }
-  row.scrollIntoView({ block: 'center' });
-  row.classList.add('linked');
-  setTimeout(() => row.classList.remove('linked'), 2400);
+  landed.scrollIntoView({ block: 'center' });
+  landed.classList.add('linked');
+  setTimeout(() => landed.classList.remove('linked'), 2400);
 }
 
 function openExternal(url) {
@@ -2120,10 +2403,18 @@ function bindApp() {
     if (state.searchTarget) { $('#jump').hidden = true; return; }
     const box = $('#messages');
     if (box.scrollTop < 120) loadOlder();
+    // Coming back down into rows the window had dropped: they are drawn again
+    // from memory, so the reader never sees a hole.
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
+      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+    }
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   });
   $('#jump').addEventListener('click', () => {
     const box = $('#messages');
+    if (state.memTo < state.messages.length) {
+      renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
+    }
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   });
 

@@ -28,7 +28,7 @@ ON CONFLICT(peer_key) DO UPDATE SET
 // "last_week", "last_month", or "" for unknown. statusAt is when they were last
 // seen, for the offline case.
 func (s *Store) SetPeerStatus(peerKey, status string, statusAt int64) error {
-	_, err := s.db.Exec(`UPDATE peers SET status = ?, status_at = ? WHERE key = ?`, status, statusAt, peerKey)
+	_, err := s.db.Exec(`UPDATE peers SET status = ?, status_at = ? WHERE key = ? AND is_deleted = 0`, status, statusAt, peerKey)
 	return err
 }
 

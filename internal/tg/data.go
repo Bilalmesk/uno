@@ -60,6 +60,10 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 	if u == nil {
 		return store.Peer{}, false
 	}
+	if u.Deleted {
+		return store.Peer{Key: fmt.Sprintf("user:%d", u.ID), Kind: store.KindUser, ID: u.ID,
+			AccessHash: u.AccessHash, Title: store.DeletedAccountTitle, Deleted: true}, true
+	}
 	p := store.Peer{
 		Key:        fmt.Sprintf("user:%d", u.ID),
 		Kind:       store.KindUser,
@@ -81,8 +85,8 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 	if p.Title == "" {
 		p.Title = fmt.Sprintf("User %d", u.ID)
 	}
-	// Every one of these is optional in real data: a deleted account has no
-	// photo, no username and no phone. Type-switch instead of assuming.
+	// A regular user can also have no username, phone or photo; missing
+	// fields are not evidence that the account was deleted.
 	if ph, ok := u.Photo.(*tg.UserProfilePhoto); ok && ph != nil {
 		p.PhotoID = ph.PhotoID
 		p.PhotoDC = ph.DCID
@@ -136,7 +140,9 @@ func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
 	skipped := 0
 	for _, u := range users {
 		if e, ok := u.(*tg.UserEmpty); ok && e != nil {
-			_ = m.st.UpsertPeer(store.Peer{Key: fmt.Sprintf("user:%d", e.ID), Kind: store.KindUser, ID: e.ID, Title: fmt.Sprintf("User %d", e.ID)})
+			if err := m.st.EnsureUserPlaceholder(e.ID); err != nil {
+				skipped++
+			}
 			continue
 		}
 		v, ok := u.(*tg.User)
@@ -144,8 +150,7 @@ func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
 			skipped++
 			continue
 		}
-		peer, ok := peerFromUser(v)
-		if !ok || m.st.UpsertPeer(peer) != nil {
+		if err := m.cacheUserEntity(v); err != nil {
 			skipped++
 		}
 	}
@@ -189,6 +194,34 @@ func (m *Manager) absorbEntities(users []tg.UserClass, chats []tg.ChatClass) {
 		m.mu.Unlock()
 		log.Printf("uno: skipped %d entities that could not be mapped", skipped)
 	}
+}
+
+func (m *Manager) cacheUserEntity(u *tg.User) error {
+	peer, ok := peerFromUser(u)
+	if !ok {
+		return nil
+	}
+	if !peer.Deleted {
+		return m.st.UpsertPeer(peer)
+	}
+	changed, err := m.st.MarkUserDeleted(peer)
+	if err == nil && changed && m.hub != nil {
+		m.hub.Publish(Event{Type: "peer_deleted", Data: map[string]string{"peer_key": peer.Key}})
+	}
+	return err
+}
+
+// updateUser always carries the updated User in its envelope. Do not
+// infer deletion from the update ID or fetch additional user information.
+func (m *Manager) onUserInfo(_ context.Context, e tg.Entities, update *tg.UpdateUser) error {
+	if update == nil {
+		return nil
+	}
+	user := e.Users[update.UserID]
+	if user == nil || user.ID != update.UserID || !user.Deleted {
+		return nil
+	}
+	return m.cacheUserEntity(user)
 }
 
 func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
@@ -1201,7 +1234,7 @@ var ErrNoProfilePhoto = errors.New("no profile photo")
 // AvatarFile makes sure a peer's complete profile photo is on disk.
 func (m *Manager) AvatarFile(ctx context.Context, peerKey string, big bool) (string, error) {
 	p, err := m.st.GetPeer(peerKey)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && p.PhotoID == 0) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (p.Deleted || p.PhotoID == 0)) {
 		return "", ErrNoProfilePhoto
 	}
 	if err != nil {

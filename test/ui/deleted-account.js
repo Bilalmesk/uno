@@ -1,0 +1,128 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    for (const [lang, expected] of [['en', 'Deleted Account'], ['ar', 'حساب محذوف']]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width: lang === 'ar' ? 550 : 1120, height: 800 });
+      await page.evaluateOnNewDocument(lang => {
+        localStorage.setItem('uno-lang', lang);
+        window.avatarFixtureRequests = [];
+        const fetchOriginal = window.fetch;
+        const claimedOld = { key: 'user:9', kind: 'user', title: 'Synthetic Old Identity', deleted: true,
+          username: 'synthetic_old', phone: 'synthetic_phone', photo_id: 42, status: 'online', verified: true };
+        const blank = { key: 'user:10', kind: 'user', title: '' };
+        const sender = { key: 'user:11', kind: 'user', title: 'Synthetic Live Sender', photo_id: 73 };
+        const group = { key: 'chat:19', kind: 'chat', title: 'Synthetic group' };
+        const people = [claimedOld, blank, sender, group];
+        const peers = Object.fromEntries(people.map(p => [p.key, p]));
+        const msg = (peer, from, id, text, replyTo = 0) => ({
+          peer_key: peer, sender_key: from, msg_id: id, text, reply_to: replyTo, ts: 1700000000 + id, out: false,
+        });
+        const direct = [msg('user:9', 'user:9', 740, 'Synthetic cached history')];
+        const groupMessages = [
+          msg('chat:19', 'user:11', 801, 'Synthetic first'),
+          msg('chat:19', 'user:10', 802, 'Synthetic reply', 801),
+          msg('chat:19', 'user:10', 803, 'Unaffected synthetic row'),
+        ];
+        window.fetch = (url, init) => {
+          const p = new URL(url, location.href);
+          if (p.pathname === '/api/dialogs') return Promise.resolve(Response.json({
+            dialogs: people.map(peer => ({
+              peer: peer.key === sender.key && window.senderDeletedInDialog ? { ...peer, deleted: true } : peer,
+              dialog: { peer_key: peer.key },
+            })),
+          }));
+          if (p.pathname === '/api/messages') {
+            const peer = p.searchParams.get('peer');
+            return Promise.resolve(Response.json({
+              peers, messages: peer === 'user:9' ? direct : peer === 'chat:19' ? groupMessages : [],
+            }));
+          }
+          if (p.pathname === '/api/search') return Promise.resolve(Response.json({ hits: [
+            { peer_key: 'user:9', msg_id: 740, title: 'Synthetic Old Identity', peer_deleted: true, text: 'Synthetic match' },
+            { peer_key: 'user:10', msg_id: 741, title: 'Unclassified fixture', text: 'Synthetic match 2' },
+          ] }));
+          if (p.pathname === '/api/avatar-b64') window.avatarFixtureRequests.push(p.searchParams.get('peer'));
+          return fetchOriginal(url, init);
+        };
+      }, lang);
+      await page.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
+      const deletedRow = '.row[data-peer="user:9"]';
+      await page.waitForSelector(deletedRow);
+      await page.waitForFunction(lang => document.documentElement.lang === lang, {}, lang);
+      assert.equal(await page.$eval(`${deletedRow} .row-name`, n => n.textContent), expected);
+      assert.ok(await page.$(`${deletedRow} .avatar[data-deleted-avatar]`));
+      assert.equal(await page.$(`${deletedRow} [data-avatar], ${deletedRow} .verified`), null);
+      assert.notEqual(await page.$eval('.row[data-peer="user:10"] .row-name', n => n.textContent), expected);
+      assert.equal(await page.$eval('.row[data-peer="user:11"] .row-name', n => n.textContent), 'Synthetic Live Sender');
+
+      await page.click(deletedRow);
+      await page.waitForSelector('.msg[data-id="740"]');
+      assert.equal(await page.$eval('#chat-title', n => n.textContent), expected);
+      assert.equal(await page.$eval('#chat-sub', n => n.textContent), '');
+      assert.ok(await page.$('#chat-avatar[data-deleted-avatar]'));
+      assert.ok(await page.$('.msg[data-id="740"] .avatar[data-deleted-avatar]'));
+      assert.equal(await page.$eval('.msg[data-id="740"] .bubble', n => n.textContent.includes('Synthetic cached history')), true);
+      assert.equal(await page.evaluate(() => window.avatarFixtureRequests.includes('user:9')), false);
+
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.type('#palette-input', 'fixture');
+      await page.waitForSelector('.hit[data-peer="user:9"]');
+      assert.equal(await page.$eval('.hit[data-peer="user:9"] .hit-title', n => n.textContent), expected);
+      assert.equal(await page.$eval('.hit[data-peer="user:10"] .hit-title', n => n.textContent), 'Unclassified fixture');
+      await page.keyboard.press('Escape');
+
+      // A compact reading pane hides the list. The real Back button exposes it.
+      await page.click('[data-nav="chats"]');
+      await page.click('.row[data-peer="chat:19"]');
+      await page.waitForSelector('.msg[data-id="803"]');
+      await page.waitForFunction(() => !state.pendingHistory);
+      assert.equal(await page.$eval('.msg[data-id="801"] .sender', n => n.textContent), 'Synthetic Live Sender');
+      assert.equal(await page.$eval('.msg[data-id="802"] .quote-name', n => n.textContent), 'Synthetic Live Sender');
+
+      await page.focus('#composer');
+      await page.type('#composer', 'Synthetic unsent draft');
+      await page.evaluate(async snapshotFirst => {
+        window.unaffectedRow = document.querySelector('.msg[data-id="803"]');
+        if (snapshotFirst) {
+          window.senderDeletedInDialog = true;
+          await refreshDialogs();
+          window.senderDeletedInDialog = false;
+        }
+        __unoEvent('peer_deleted', { peer_key: 'user:11' });
+      }, lang === 'ar');
+      await page.waitForFunction(expected => document.querySelector('.msg[data-id="801"] .sender')?.textContent === expected,
+        {}, expected);
+      assert.equal(await page.$eval('.msg[data-id="802"] .quote-name', n => n.textContent), expected);
+      assert.ok(await page.$('.msg[data-id="801"] [data-deleted-avatar]'));
+      assert.equal(await page.$eval('.row[data-peer="user:11"] .row-name', n => n.textContent), expected);
+      const active = await page.evaluate(() => ({
+        focus: document.activeElement?.id, draft: document.querySelector('#composer').value,
+        untouched: window.unaffectedRow === document.querySelector('.msg[data-id="803"]'),
+      }));
+      assert.deepEqual(active, { focus: 'composer', draft: 'Synthetic unsent draft', untouched: true });
+      // The next response still carries a non-deleted snapshot for this sender.
+      // The known deletion must win until the profile is reset.
+      await page.evaluate(async () => {
+        await refreshDialogs();
+        const data = await api('/api/messages?peer=chat%3A19');
+        applyHistory('chat:19', data, []);
+      });
+      assert.equal(await page.$eval('.row[data-peer="user:11"] .row-name', n => n.textContent), expected);
+      assert.equal(await page.$eval('.msg[data-id="801"] .sender', n => n.textContent), expected);
+      assert.equal(await page.evaluate(() => window.unaffectedRow === document.querySelector('.msg[data-id="803"]')), true);
+      await page.close();
+    }
+    console.log('Deleted accounts: translated neutral identities, retained history, cached search, live update, and unchanged active/unknown peers passed.');
+  } finally {
+    await browser.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });

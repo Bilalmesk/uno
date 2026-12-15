@@ -107,6 +107,22 @@ const seed = 1731589200;
               }));
               return Response.json({messages, peers, read_outbox:204});
             }
+            case '/api/vault':
+              if (url.searchParams.get('peer') !== vault) return new Response(null, {status:404});
+              return Response.json({
+                scan:{complete:true,watermark_id:871},
+                series:[
+                  {key:'midnight-express',title:'Midnight Express',year:2026,seasons:[
+                    {season:1,missing:[3],episodes:[
+                      {episode:1,quality:'1080p',msg_id:861},
+                      {episode:2,quality:'1080p',msg_id:863},
+                      {episode:2,quality:'720p',msg_id:864},
+                      {episode:4,quality:'1080p',msg_id:871},
+                    ]},
+                  ]},
+                ],
+              });
+            case '/api/downloads': return Response.json({jobs:[]});
             case '/api/avatar-b64': {
               const image = avatars[url.searchParams.get('peer')];
               return image ? Response.json({mime:'image/png', data:image.split(',')[1]}) : new Response(null, {status:404});

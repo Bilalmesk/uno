@@ -18,6 +18,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/telegram/updates"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
@@ -167,6 +168,9 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
+	updater           *updates.Manager
+	updaterOnce       sync.Once
+	reloadForGap      func(context.Context) error
 	client            *telegram.Client
 	inlineButtonKey   [32]byte
 	dispatcher        *tg.UpdateDispatcher
@@ -191,7 +195,7 @@ func New(dir string, cfg config.Config, st *store.Store, hub *Hub) *Manager {
 // A nil resolver keeps the default network behavior.
 func NewWithResolver(dir string, cfg config.Config, st *store.Store, hub *Hub, resolver dcs.Resolver) *Manager {
 	d := tg.NewUpdateDispatcher()
-	return &Manager{
+	m := &Manager{
 		cfg:               cfg,
 		dir:               dir,
 		st:                st,
@@ -204,6 +208,8 @@ func NewWithResolver(dir string, cfg config.Config, st *store.Store, hub *Hub, r
 		sessionPath:       filepath.Join(dir, "session.bin"),
 		legacySessionPath: filepath.Join(dir, "session.json"),
 	}
+	m.reloadForGap = m.syncAndCatchUp
+	return m
 }
 
 // SetAccountStorage configures an isolated profile before Start. The verifier
@@ -330,10 +336,27 @@ func (m *Manager) Start() {
 	m.folderUpdateHandlers()
 
 	m.profileVerified.Store(false)
+	// The update state manager: one pts per message box, the difference loop
+	// when a gap appears, and differenceTooLong handled as its own state. The
+	// numbers live in the store, so a restart resumes instead of starting over.
+	m.updater = updates.New(updates.Config{
+		Handler: m.dispatcher,
+		Storage: kvUpdatesState{st: m.st},
+		Logger:  gotdLogger{},
+		OnTooLong: func() {
+			m.catchUpFellBack("too many updates were missed to replay them")
+		},
+		OnLoadUserStateFailed: func() {
+			m.catchUpFellBack("the stored update state was gone")
+		},
+		OnChannelGap: func(gap updates.ChannelGap) {
+			m.catchUpFellBack("a channel was too far behind to replay")
+		},
+	})
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
 		Resolver:       m.resolver,
 		SessionStorage: secret.NewSessionStorage(m.sessionPath, m.legacySessionPath),
-		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleProfileUpdate),
+		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleRawUpdates),
 		Logger:         gotdLogger{},
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
@@ -399,6 +422,33 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		return
 	}
 	m.setState(StateReady, "")
+
+	// Start the update state manager once per connection. It is what replays
+	// what was missed while Uno was away: the difference loop, one pts per
+	// message box, and a reload with a quiet notice when the gap is too large.
+	m.updaterOnce.Do(func() {
+		if m.updater == nil || m.self == nil {
+			return
+		}
+		api := m.client.API()
+		if api == nil {
+			return
+		}
+		userID := m.self.ID
+		m.background.Add(1)
+		go func() {
+			defer m.background.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("uno: panic in update catch-up: %v", r)
+				}
+			}()
+			if err := m.updater.Run(ctx, api, userID, updates.AuthOptions{}); err != nil && ctx.Err() == nil {
+				log.Printf("uno: update catch-up stopped: %v", err)
+			}
+		}()
+	})
+
 	m.applyGhostOnline(ctx)
 	m.background.Add(1)
 	go func() {
@@ -418,6 +468,61 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		}
 		m.catchUp(sctx)
 	}()
+}
+
+// handleRawUpdates is the one door every update comes through. It keeps the
+// account check that a half-verified connection needs, and then hands the
+// update to the state manager, which is what knows whether it is the next one
+// in sequence, a duplicate, or the far side of a gap.
+func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
+	if m.verifyAccount != nil && !m.profileVerified.Load() {
+		return nil // An as-yet unverified connection must not write this cache.
+	}
+	if m.updater == nil {
+		return m.dispatcher.Handle(ctx, update)
+	}
+	return m.updater.Handle(ctx, update)
+}
+
+// catchUpFellBack is what the user is told when the replay is impossible and
+// the only honest answer is a reload. It is a quiet notice, not a dialog: the
+// point is that the gap is not silently pretended away.
+func (m *Manager) catchUpFellBack(reason string) {
+	log.Printf("uno: catch-up fell back to a reload: %s", reason)
+	m.hub.Publish(Event{Type: "notice", Data: map[string]string{
+		"kind": "catch-up-fallback",
+		"text": "Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.",
+	}})
+	reload := m.reloadForGap
+	ctx := m.runContext
+	if reload == nil || ctx == nil {
+		return
+	}
+	m.background.Add(1)
+	go func() {
+		defer m.background.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("uno: panic while reloading after a long gap: %v", r)
+			}
+		}()
+		rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		if err := reload(rctx); err != nil {
+			log.Printf("uno: reload after a long gap could not refresh chats: %v", err)
+		}
+	}()
+}
+
+// syncAndCatchUp is the reload itself: the chat list, then the recent history
+// of the chats it knows. It is a resync, not a replay, which is why the user is
+// told the gap was not replayed.
+func (m *Manager) syncAndCatchUp(ctx context.Context) error {
+	if err := m.SyncDialogs(ctx); err != nil {
+		return err
+	}
+	m.catchUp(ctx)
+	return nil
 }
 
 func (m *Manager) handleProfileUpdate(ctx context.Context, update tg.UpdatesClass) error {

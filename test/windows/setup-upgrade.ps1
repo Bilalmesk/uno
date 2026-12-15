@@ -104,8 +104,22 @@ foreach ($exe in @('uno.exe','uno-shell.exe')) {
 if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
     throw 'Previous and upgraded core unexpectedly have the same hash'
 }
-$entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-    ForEach-Object { Get-ItemProperty $_.PSPath } |
-    Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+# The bundle writes its own entry in the Uninstall list, and that write can land
+# a moment after the setup process exits. Reading once raced it three times in
+# half an hour. This waits for the entry, and still fails hard when it never
+# arrives: an empty list is a broken upgrade, not a slow one.
+$entry = @()
+$polls = 0
+$waited = [System.Diagnostics.Stopwatch]::StartNew()
+while ($waited.Elapsed.TotalSeconds -lt 30) {
+    $polls++
+    $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+        ForEach-Object { Get-ItemProperty $_.PSPath } |
+        Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+    if ($entry.Count -eq 1) { break }
+    Start-Sleep -Seconds 1
+}
+$waited.Stop()
+Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
 if ($entry.Count -ne 1) { throw "Expected one Uno entry after upgrade, found $($entry.Count)" }
 Write-Host 'Upgrade preserved the synthetic session, settings and download and installed both candidate binaries.'

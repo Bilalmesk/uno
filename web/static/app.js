@@ -74,6 +74,7 @@ const AR = {
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
   'Account settings': 'إعدادات الحساب',
+  'Saved Messages': 'الرسائل المحفوظة', 'Your personal chat': 'محادثتك الشخصية',
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
@@ -1362,7 +1363,7 @@ function bindChatRowMenu() {
 // seconds, so a long message does not spam the API.
 let lastTypingAt = 0;
 function maybeSendTyping() {
-  if (!state.active || state.editing) return;
+  if (!state.active || state.editing || state.active === savedMessagesKey()) return;
   const now = Date.now();
   if (now - lastTypingAt < 4000) return;
   lastTypingAt = now;
@@ -1438,7 +1439,8 @@ function insertAtCursor(box, text) {
 }
 
 function peerOf(key) {
-  return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
+  return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer ||
+    (key && key === savedMessagesKey() ? { key, kind: 'user', title: t('Saved Messages') } : null);
 }
 
 function statusLabel(peer) {
@@ -1473,9 +1475,11 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
-  $('#chat-avatar').outerHTML = avatarHTML(peer.key, peer.title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
-  $('#chat-title').textContent = peer.title || t('Unnamed');
-  $('#chat-sub').textContent = peerSubtitle(peer);
+  const saved = peer.key === savedMessagesKey();
+  const title = saved ? t('Saved Messages') : peer.title || t('Unnamed');
+  $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
+  $('#chat-title').textContent = title;
+  $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
 }
 
@@ -2873,6 +2877,11 @@ function signedInAccount() {
   return state.status?.state === 'ready' && id ? String(id) : '';
 }
 
+function savedMessagesKey() {
+  const id = signedInAccount();
+  return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
+}
+
 function openSettings() {
   const dialog = $('#settings');
   if (dialog.open) return;
@@ -4203,6 +4212,7 @@ function openAccountSwitcher(origin) {
   if (dialog.open) return;
   dialog.dataset.origin = origin;
   $('#account-switch-settings').hidden = origin !== 'rail' || !signedInAccount();
+  $('#account-switch-saved').hidden = origin !== 'rail' || !savedMessagesKey();
   $('#account-switch-status').textContent = '';
   renderAccountSwitcher();
   dialog.showModal();
@@ -4265,6 +4275,13 @@ function bindAccounts() {
     $('#btn-me').setAttribute('aria-label', t('Switch Telegram account'));
   }
   $('#account-switch-close').addEventListener('click', () => dialog.close());
+  $('#account-switch-saved').addEventListener('click', () => {
+    const key = savedMessagesKey();
+    if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !key) return;
+    saveDraft();
+    dialog.close();
+    void openPeer(key);
+  });
   $('#account-switch-settings').addEventListener('click', () => {
     if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !signedInAccount()) return;
     dialog.close();

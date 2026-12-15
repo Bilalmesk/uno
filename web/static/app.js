@@ -2146,7 +2146,7 @@ function messageMarkup(m, ctx) {
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
-        <div class="msg-actions">
+        ${m.media_kind ? '' : `<div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
           <button data-act="reply" title="Reply">↩</button>
@@ -2154,8 +2154,9 @@ function messageMarkup(m, ctx) {
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
           ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
-        </div>
+        </div>`}
       </div>
+      ${m.media_kind ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}">⋯</button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
@@ -4288,6 +4289,12 @@ function bindApp() {
     if (state.selectMode && !e.target.closest('.msg-actions')) {
       const row = e.target.closest('.msg');
       if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
+    }
+    if (e.target.closest('[data-act="menu"]')) {
+      const row = e.target.closest('.msg');
+      const box = e.target.getBoundingClientRect();
+      if (row && showMessageMenu(row, { x: box.left, y: box.bottom })) e.preventDefault();
+      return;
     }
     const btn = e.target.closest('.msg-actions button');
     if (!btn) return;

@@ -201,6 +201,10 @@ const AR = {
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
+  'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
+  'Drop a file to review': 'أفلِت ملفًا لمراجعته',
+  'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
@@ -2971,6 +2975,65 @@ function renderAttachmentFile(file) {
   preview.append(media);
 }
 
+// Clipboard screenshots use the same review and account binding as picked files.
+function reviewPastedImage(event) {
+  const targetElement = event.target;
+  const composer = $('#composer');
+  if (targetElement !== composer && !$('#messages').contains(targetElement)) return;
+  const target = attachmentTarget();
+  if (!target || !$('#app').classList.contains('reading') || pendingAttachment || !event.clipboardData) return;
+  const files = [...event.clipboardData.files];
+  if (!files.length) return; // ordinary text, emoji and URLs paste normally
+  const image = files[0];
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'].includes(image.type.toLowerCase())) return;
+  event.preventDefault();
+  if (files.length !== 1) {
+    toast(t('Paste one image at a time.'), true);
+    return;
+  }
+  if (!image.size) return;
+  reviewAttachment(image, target);
+}
+
+// WebView2 must not navigate to dropped files. Drop into the active
+// conversation to open the same review as the file picker.
+function bindAttachmentDrop() {
+  const pane = $('#chat-pane');
+  const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
+  const reset = () => pane.removeAttribute('data-file-drop');
+  const targetFor = event => {
+    if (!(event.target instanceof Element) || !pane.contains(event.target) ||
+        !event.target.closest('#messages, .composer') || pendingAttachment ||
+        !$('#app').classList.contains('reading')) return null;
+    return attachmentTarget();
+  };
+  window.addEventListener('dragover', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    const target = targetFor(event);
+    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
+    if (target) {
+      if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
+    } else reset();
+  });
+  window.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    reset();
+    const target = targetFor(event);
+    if (!target) return;
+    const files = event.dataTransfer.files;
+    if (files.length !== 1) {
+      if (files.length) toast(t('Drop one file at a time.'), true);
+      return;
+    }
+    reviewAttachment(files[0], target);
+  });
+  window.addEventListener('dragend', reset);
+  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
+  window.addEventListener('blur', reset);
+}
+
 function bindAttachmentPreview() {
   const picker = $('#attachment-replace-input');
   $('#attachment-choose').addEventListener('click', () => {
@@ -3019,6 +3082,7 @@ function isAttachmentTarget(target) {
 }
 
 function discardAttachment() {
+  $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
   pendingAttachment = null;
@@ -4261,6 +4325,8 @@ function bindApp() {
     e.target.value = '';
     if (f) reviewAttachment(f, target);
   });
+  $('#chat-pane').addEventListener('paste', reviewPastedImage);
+  bindAttachmentDrop();
   bindAttachmentPreview();
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {

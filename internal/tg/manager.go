@@ -362,6 +362,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
+	m.dispatcher.OnUser(m.onUserInfo)
 	m.folderUpdateHandlers()
 
 	m.profileVerified.Store(false)
@@ -617,6 +618,9 @@ func (m *Manager) handleProfileUpdate(ctx context.Context, update tg.UpdatesClas
 func (m *Manager) setSelf(u *tg.User) error {
 	if u == nil || u.ID == 0 {
 		return errors.New("Telegram did not identify the signed-in account")
+	}
+	if u.Deleted {
+		return errors.New("The signed-in Telegram account was deleted.")
 	}
 	if m.verifyAccount != nil {
 		if err := m.verifyAccount(u.ID); err != nil {

@@ -18,6 +18,8 @@ const (
 	KindUser    = "user"
 	KindChat    = "chat"
 	KindChannel = "channel"
+
+	DeletedAccountTitle = "Deleted Account"
 )
 
 // Peer is a user, group or channel Uno knows about.
@@ -34,6 +36,7 @@ type Peer struct {
 	Bot        bool   `json:"bot"`
 	Self       bool   `json:"self"`
 	Verified   bool   `json:"verified"`
+	Deleted    bool   `json:"deleted,omitempty"`
 	Contact    *bool  `json:"contact,omitempty"`
 	// Group marks a megagroup, which Telegram models as a channel but the
 	// interface must list with groups, not with broadcast channels.
@@ -106,6 +109,7 @@ CREATE TABLE IF NOT EXISTS peers (
   bot         INTEGER NOT NULL DEFAULT 0,
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
+  is_deleted  INTEGER NOT NULL DEFAULT 0,
   status      TEXT NOT NULL DEFAULT '',
   status_at   INTEGER NOT NULL DEFAULT 0,
   updated_at  INTEGER NOT NULL DEFAULT 0
@@ -234,6 +238,7 @@ func Open(path string) (*Store, error) {
 	}
 	for _, column := range []struct{ table, name, decl string }{
 		{"peers", "is_contact", "INTEGER"},
+		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
@@ -300,63 +305,107 @@ func Open(path string) (*Store, error) {
 // Close releases the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// EnsureUserPlaceholder makes an empty Telegram user addressable without
+// overwriting a full cached identity or an authoritative deletion.
+func (s *Store) EnsureUserPlaceholder(id int64) error {
+	if id <= 0 {
+		return fmt.Errorf("invalid user placeholder ID")
+	}
+	_, err := s.db.Exec(`
+INSERT INTO peers (key, kind, id, title, updated_at)
+VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+		fmt.Sprintf("user:%d", id), KindUser, id, fmt.Sprintf("User %d", id), time.Now().Unix())
+	return err
+}
+
 // UpsertPeer inserts or updates a peer, keeping the freshest title.
 func (s *Store) UpsertPeer(p Peer) error {
+	_, err := s.upsertPeer(p)
+	return err
+}
+
+// MarkUserDeleted returns whether a positive Telegram deletion changed the
+// cache. A partial or older response cannot restore the identity for this ID.
+func (s *Store) MarkUserDeleted(p Peer) (bool, error) {
+	if p.Kind != KindUser || !p.Deleted {
+		return false, fmt.Errorf("mark user deleted: expected a confirmed deleted user")
+	}
+	return s.upsertPeer(p)
+}
+
+func (s *Store) upsertPeer(p Peer) (bool, error) {
 	if p.Key == "" {
-		return fmt.Errorf("upsert peer: empty key")
+		return false, fmt.Errorf("upsert peer: empty key")
+	}
+	if p.Deleted {
+		if p.Kind != KindUser {
+			return false, fmt.Errorf("upsert peer: only a user can be marked deleted")
+		}
+		// Keep the peer key and access hash for this account's history, not
+		// the name, phone, photo, contact or presence of the former identity.
+		p = Peer{Key: p.Key, Kind: p.Kind, ID: p.ID, AccessHash: p.AccessHash, Title: DeletedAccountTitle, Deleted: true}
 	}
 	p.UpdatedAt = time.Now().Unix()
-	_, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := s.db.Exec(`
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
-  username    = CASE WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
-  phone       = CASE WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
+  username    = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
+  phone       = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
   photo_id    = excluded.photo_id,
   photo_dc    = excluded.photo_dc,
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,
   is_group    = excluded.is_group,
-  is_contact  = COALESCE(excluded.is_contact, peers.is_contact),
-  updated_at  = excluded.updated_at`,
+  is_contact  = CASE WHEN excluded.is_deleted = 1 THEN NULL ELSE COALESCE(excluded.is_contact, peers.is_contact) END,
+  status      = CASE WHEN excluded.is_deleted = 1 THEN '' ELSE peers.status END,
+  status_at   = CASE WHEN excluded.is_deleted = 1 THEN 0 ELSE peers.status_at END,
+  is_deleted  = excluded.is_deleted,
+  updated_at  = excluded.updated_at
+WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact)
-	return err
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted))
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows > 0, err
 }
 
 // GetPeer looks up one peer by key.
 func (s *Store) GetPeer(key string) (Peer, error) {
+	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
+}
+
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted"
+
+func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
-	var bot, self, verified, group int
-	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact
-FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact)
-	if err != nil {
+	var bot, self, verified, group, deleted int
+	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted); err != nil {
 		return Peer{}, err
 	}
-	p.Bot, p.Self, p.Verified, p.Group = bot == 1, self == 1, verified == 1, group == 1
+	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
 	return p, nil
 }
 
 // Peers returns every cached peer.
 func (s *Store) Peers() ([]Peer, error) {
-	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact FROM peers`)
+	rows, err := s.db.Query(`SELECT ` + peerColumns + ` FROM peers`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Peer
 	for rows.Next() {
-		var p Peer
-		var bot, self, verified, group int
-		if err := rows.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact); err != nil {
+		p, err := scanPeer(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.Bot, p.Self, p.Verified, p.Group = bot == 1, self == 1, verified == 1, group == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -529,7 +578,8 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKe
 // SearchHit is a message matched by full-text search.
 type SearchHit struct {
 	Message
-	Title string `json:"title"`
+	Title       string `json:"title"`
+	PeerDeleted bool   `json:"peer_deleted,omitempty"`
 }
 
 // Search runs a full-text query over cached messages.
@@ -544,7 +594,7 @@ func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error
 	}
 	q := `
 SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts,
-       COALESCE(p.title, '')
+       COALESCE(p.title, ''), COALESCE(p.is_deleted, 0)
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
 LEFT JOIN peers p ON p.key = m.peer_key
@@ -564,12 +614,12 @@ WHERE messages_fts MATCH ?`
 	var out []SearchHit
 	for rows.Next() {
 		var h SearchHit
-		var isOut int
+		var isOut, peerDeleted int
 		if err := rows.Scan(&h.PeerKey, &h.MsgID, &h.SenderKey, &h.TS, &h.Text, &h.MediaKind, &h.MediaJSON, &h.Entities,
-			&isOut, &h.ReplyTo, &h.EditTS, &h.Title); err != nil {
+			&isOut, &h.ReplyTo, &h.EditTS, &h.Title, &peerDeleted); err != nil {
 			return nil, err
 		}
-		h.Out = isOut == 1
+		h.Out, h.PeerDeleted = isOut == 1, peerDeleted == 1
 		out = append(out, h)
 	}
 	return out, rows.Err()

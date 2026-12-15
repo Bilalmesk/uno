@@ -22,26 +22,33 @@ def peer(kind, i, title, username="", verified=False, bot=False):
             "verified": verified, "updated_at": 0}
 
 P = {
-  "user:1": {**peer("user", 1, "Karim El Yaagoubi", "karimel"), "status": "online", "status_at": 0},
-  "channel:2": peer("channel", 2, "Bilal Meskine", "bilalmesk", True),
+  # The demo conversations the site shows are about real work: the main chat is
+  # Uno itself, and every other row is one of Bilal's own projects.
+  "user:1": {**peer("user", 1, "Bilal Meskine", "bilalmesk"), "status": "online", "status_at": 0},
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
-  "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
-  "channel:5": peer("channel", 5, "Hamza Amrani", "hamzaamrani", True),
+  "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
+  "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
+  "channel:2": peer("channel", 2, "Bilal Meskine", "bilalmesk", True),
+  "channel:5": peer("channel", 5, "Youssef Bouziani", "youssefb", True),
 }
 import time
 now = int(time.time())
 DIALOGS = [
-  {"peer": P["user:1"], "dialog": {"peer_key": "user:1", "pinned": True, "unread": 0, "top_message": 412, "folder": 0, "order_ts": now-120},
-   "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-120, "text": "send me the build when it finishes, I'll test it tonight", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
-  {"peer": P["chat:3"], "dialog": {"peer_key": "chat:3", "pinned": False, "unread": 4, "top_message": 88, "folder": 0, "order_ts": now-900},
-   "last": {"peer_key": "chat:3", "msg_id": 88, "sender_key": "user:4", "ts": now-900, "text": "The new palette is on the shared drive", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["user:1"], "dialog": {"peer_key": "user:1", "pinned": True, "unread": 0, "top_message": 412, "folder": 0, "order_ts": now-60},
+   "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-60, "text": "0.1.45 is on the releases page tonight, with the hashes", "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["chat:3"], "dialog": {"peer_key": "chat:3", "pinned": False, "unread": 4, "top_message": 88, "folder": 0, "order_ts": now-540},
+   "last": {"peer_key": "chat:3", "msg_id": 88, "sender_key": "user:2", "ts": now-540, "text": "streamcue: the queue skips files it has already converted", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["user:2"], "dialog": {"peer_key": "user:2", "pinned": False, "unread": 0, "top_message": 61, "folder": 0, "order_ts": now-1500},
+   "last": {"peer_key": "user:2", "msg_id": 61, "sender_key": "user:2", "ts": now-1500, "text": "mihon-extensions: the source list loads again after the update", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["user:6"], "dialog": {"peer_key": "user:6", "pinned": False, "unread": 0, "top_message": 51, "folder": 0, "order_ts": now-3600},
+   "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-3600, "text": "ffmpeg-batch-convert: hardware encoding is the default now", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
+   "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["channel:2"], "dialog": {"peer_key": "channel:2", "pinned": False, "unread": 0, "top_message": 990, "folder": 0, "order_ts": now-5400},
-   "last": {"peer_key": "channel:2", "msg_id": 990, "sender_key": "channel:2", "ts": now-5400, "text": "You can now schedule messages to send later", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
-  {"peer": P["user:6"], "dialog": {"peer_key": "user:6", "pinned": False, "unread": 0, "top_message": 51, "folder": 0, "order_ts": now-86400},
-   "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-86400, "text": "Photo", "media_kind": "photo", "media_json": "{}", "out": False, "reply_to": 0, "edit_ts": 0}},
-  {"peer": P["channel:5"], "dialog": {"peer_key": "channel:5", "pinned": False, "unread": 0, "top_message": 33, "folder": 0, "order_ts": now-172800},
-   "last": {"peer_key": "channel:5", "msg_id": 33, "sender_key": "channel:5", "ts": now-172800, "text": "48 hours left to submit", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+   "last": {"peer_key": "channel:2", "msg_id": 990, "sender_key": "channel:2", "ts": now-5400, "text": "session-recovery 0.4 restores the window layout too", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:5"], "dialog": {"peer_key": "channel:5", "pinned": False, "unread": 0, "top_message": 33, "folder": 0, "order_ts": now-86400},
+   "last": {"peer_key": "channel:5", "msg_id": 33, "sender_key": "channel:5", "ts": now-86400, "text": "oncf-stop-tracker: the timetable parser reads the new PDF", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,

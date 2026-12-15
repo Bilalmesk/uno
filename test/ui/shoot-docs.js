@@ -20,36 +20,32 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
   // exist to exercise hostile links, so this replaces them with an ordinary
   // exchange between the same four people, and leaves everything else alone.
   const people = {
-    'user:1': { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
+    'user:1': { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Bilal Meskine', username: 'bilalmesk', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
+    'user:2': { key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:6': { key: 'user:6', kind: 'user', id: 6, access_hash: 0, title: 'Hamza Amrani', username: 'hamzaamrani', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'user:4': { key: 'user:4', kind: 'user', id: 4, access_hash: 0, title: 'Youssef Bouziani', username: 'youssefb', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
     'channel:2': { key: 'channel:2', kind: 'channel', id: 2, access_hash: 0, title: 'Bilal Meskine', username: 'bilalmesk', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },
-    'channel:5': { key: 'channel:5', kind: 'channel', id: 5, access_hash: 0, title: 'Hamza Amrani', username: 'hamzaamrani', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },
+    'channel:5': { key: 'channel:5', kind: 'channel', id: 5, access_hash: 0, title: 'Youssef Bouziani', username: 'youssefb', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: true, updated_at: 0 },
     'chat:3': { key: 'chat:3', kind: 'chat', id: 3, access_hash: 0, title: 'Bilal, Karim & Hamza', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 },
   }
   const now = Math.floor(Date.now() / 1000)
-  const lines = [
-    [1, 'user:1', 'the new build is up, can you look at it tonight?', false],
-    [2, 'user:1', '', true],
-    [3, 'user:1', '', true],
-    [4, 'user:1', 'good. what about sending a photo?', false],
-    [5, 'user:1', '', true],
-    [6, 'user:1', 'nice. and scrolling back through the history?', false],
-    [7, 'user:1', '', true],
-    [8, 'user:1', 'perfect. ship it when you are happy with it', false],
+  // The picture shows the conversation Bilal actually has about Uno: his
+  // questions on the left, the work answering them on the right.
+  const exchange = [
+    ['the taskbar still shows the generic icon on my laptop after the update', false],
+    ['that one is the app identity, not the window: the taskbar reads the shortcut, so a stale icon cache can still show the old picture', true],
+    ['so what do I tell people?', false],
+    ['reinstall from the new setup exe. it writes the shortcut identity, and the mark comes with it', true],
+    ['fine. and video playback?', false],
+    ['video and voice notes are next, after the installer window', true],
+    ['send me the build when it is green', false],
+    ['0.1.45 goes up tonight, hashes with it', true],
   ]
-  const outgoing = [
-    'downloading it now',
-    'the chat list is quick, no stutter scrolling back',
-    'thumbnails first, the full size one when you open it',
-    '50 at a time as I scroll, cached after that',
-    'shipping it tonight',
-  ]
-  let sent = 0
-  const messages = lines.map(([id, peer, text, out], index) => ({
-    peer_key: peer, msg_id: 400 + id, sender_key: out ? 'user:1' : peer,
-    ts: now - (lines.length - index) * 90, text: out ? outgoing[sent++] : text,
-    media_kind: '', media_json: '', out, reply_to: 0, edit_ts: 0,
+  let step = 0
+  const messages = exchange.map(([text, out], index) => ({
+    peer_key: 'user:1', msg_id: 400 + index + 1, sender_key: 'user:1',
+    ts: now - (exchange.length - index) * 80, text, media_kind: '', media_json: '',
+    out, reply_to: 0, edit_ts: 0,
   }))
   await page.setRequestInterception(true)
   page.on('request', request => {
@@ -80,7 +76,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
   await sleep(1200)
   if (!(await page.$('.msg'))) {
     const row = await page.$$eval('.peer, .chat-row, [data-peer]', els => {
-      const hit = els.find(e => /Karim/.test(e.textContent))
+      const hit = els.find(e => /Bilal Meskine/.test(e.textContent))
       return hit ? (hit.getAttribute('data-peer') || hit.className) : null
     })
     if (row && !row.includes(' ')) {

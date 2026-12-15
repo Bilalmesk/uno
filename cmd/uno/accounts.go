@@ -33,9 +33,20 @@ func serveDesktop(root string) error {
 }
 
 func prepareAccount(paths accountset.Paths) (accountset.Instance, error) {
-	cfg, err := config.Load(paths.Dir)
+	// The api_id and api_hash identify the application, not the account, so an
+	// account that has never stored its own pair uses the set's. An account that
+	// does have one keeps working, and if it disagrees with the set's the set's
+	// value wins without the account's copy being deleted.
+	cfg, err := config.LoadWithShared(paths.Dir, paths.Root)
 	if err != nil {
 		return accountset.Instance{}, errors.New("the encrypted settings for that account could not be loaded")
+	}
+	// The first account to have a pair seeds the set's copy, so a second account
+	// added later is never asked for it again.
+	if paths.Root != "" && cfg.APIID != 0 && cfg.APIHash != "" {
+		if err := config.SeedShared(paths.Root, cfg.APIID, cfg.APIHash); err != nil {
+			return accountset.Instance{}, errors.New("the shared Telegram API credentials could not be stored")
+		}
 	}
 	st, err := store.Open(filepath.Join(paths.Dir, "uno.db"))
 	if err != nil {

@@ -123,6 +123,9 @@ func (r Registry) Save(root string) error {
 }
 
 type Paths struct {
+	// Root is the account set's own directory. Credentials that belong to the
+	// application rather than to one account are stored there.
+	Root          string
 	Dir           string
 	Session       string
 	LegacySession string
@@ -135,7 +138,7 @@ func ProfilePaths(root, id string) (Paths, error) {
 		return Paths{}, errors.New("invalid local account ID")
 	}
 	if id == Primary {
-		return Paths{Dir: root, Session: filepath.Join(root, "session.bin"), LegacySession: filepath.Join(root, "session.json")}, nil
+		return Paths{Root: root, Dir: root, Session: filepath.Join(root, "session.bin"), LegacySession: filepath.Join(root, "session.json")}, nil
 	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -160,5 +163,5 @@ func ProfilePaths(root, id string) (Paths, error) {
 			return Paths{}, errors.New("the local account directory is unavailable")
 		}
 	}
-	return Paths{Dir: dir, Session: filepath.Join(sessions, id+".bin")}, nil
+	return Paths{Root: filepath.Dir(accounts), Dir: dir, Session: filepath.Join(sessions, id+".bin")}, nil
 }

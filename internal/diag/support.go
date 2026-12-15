@@ -42,6 +42,13 @@ type SupportFailure struct {
 	Chat  string `json:"chat,omitempty"`
 	Bytes int64  `json:"bytes"`
 	Error string `json:"error,omitempty"`
+	// A refusal Telegram named gets its code and exact name next to the text,
+	// not instead of it. The pair is machine-readable, so a known refusal can
+	// be counted without parsing prose; the text stays because a failure the
+	// allowlist does not name still has to say what it was. Both fields are
+	// allowlisted here, so neither can carry server text or an argument.
+	RPCCode int    `json:"rpc_code,omitempty"`
+	RPCName string `json:"rpc_name,omitempty"`
 }
 
 type SupportSummary struct {
@@ -69,7 +76,7 @@ func (c *ProfileSupport) Generation() uint64 {
 	return c.generation
 }
 
-func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, chat string, bytes int64, elapsed time.Duration, errText string) {
+func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, chat string, bytes int64, elapsed time.Duration, errText string, rpcCode int, rpcName string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if generation != c.generation {
@@ -111,10 +118,12 @@ func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome 
 	case elapsed < 10*time.Second:
 		bucket = "1s_to_10s"
 	}
+	rpcCode, rpcName = supportRPC(rpcCode, rpcName)
 	summary.Failures = min(SupportLimit, summary.Failures+1)
 	summary.Last = &SupportFailure{
 		Category: outcome, Elapsed: bucket, Source: size,
 		Chat: chat, Bytes: bytes, Error: Redact(errText),
+		RPCCode: rpcCode, RPCName: rpcName,
 	}
 }
 
@@ -138,4 +147,25 @@ func (c *ProfileSupport) Clear() {
 	defer c.mu.Unlock()
 	c.generation++
 	c.value = SupportSnapshot{}
+}
+
+// supportRPC keeps a refusal only when both halves are on the allowlist: one of
+// Telegram's error codes and an exact name from api/errors, api/files,
+// upload.getFile or messages.sendMedia. gotd derives Type from the server's
+// text, so Type on its own is not an allowlist, and Argument is never kept.
+func supportRPC(code int, name string) (int, string) {
+	switch code {
+	case 303, 400, 401, 403, 404, 406, 420, 500:
+	default:
+		return 0, ""
+	}
+	switch name {
+	case "FILE_PART_INVALID", "FILE_PARTS_INVALID", "FILE_PART_LENGTH_INVALID", "FILE_PART_MISSING",
+		"FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID", "FILE_ID_INVALID", "MEDIA_INVALID",
+		"PHOTO_INVALID_DIMENSIONS", "CHAT_WRITE_FORBIDDEN", "PEER_ID_INVALID", "OFFSET_INVALID",
+		"LIMIT_INVALID", "LOCATION_INVALID", "FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "SLOWMODE_WAIT":
+		return code, name
+	default:
+		return code, ""
+	}
 }

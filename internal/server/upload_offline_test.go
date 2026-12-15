@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +65,38 @@ func TestUploadWithoutTelegramClient(t *testing.T) {
 			}
 			if rec.Code != http.StatusServiceUnavailable || result.Code != "upload_offline" || !result.NotSent {
 				t.Fatalf("expected explicit pre-send offline refusal, got %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestUploadReplyKeepsKnownAndUncertainDeliveryDistinct(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		err     error
+		status  int
+		code    string
+		notSent bool
+	}{
+		{"staging failed", fmt.Errorf("%w: %w", tg.ErrUploadNotSubmitted, errors.New("private synthetic staging path")),
+			http.StatusBadGateway, "upload_not_submitted", true},
+		{"final response lost", errors.New("synthetic upstream response lost"), http.StatusBadGateway, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			failUpload(rec, tt.err)
+			var result struct {
+				Code    string `json:"code"`
+				NotSent bool   `json:"not_sent"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if rec.Code != tt.status || result.Code != tt.code || result.NotSent != tt.notSent {
+				t.Fatalf("unexpected delivery metadata: status=%d result=%+v", rec.Code, result)
+			}
+			if strings.Contains(rec.Body.String(), "private synthetic staging path") {
+				t.Fatal("the pre-send message disclosed raw error details")
 			}
 		})
 	}

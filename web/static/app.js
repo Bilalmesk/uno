@@ -3657,6 +3657,24 @@ function savedMessagesKey() {
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
 }
 
+// Reveal the selection in its own strip. Global scrollIntoView can also
+// scroll the dialog or its panel when the window changes size.
+function revealSettingsTab(list, tab) {
+  if (!tab || !list.clientWidth || !list.clientHeight) return;
+  const strip = list.getBoundingClientRect();
+  const item = tab.getBoundingClientRect();
+  const focusInset = 4; // The 2px outline plus its 2px offset.
+  const left = strip.left + list.clientLeft + focusInset;
+  const top = strip.top + list.clientTop + focusInset;
+  const nearest = (min, max, start, size) => {
+    if (min < start) return min - start;
+    return Math.max(0, max - start - size);
+  };
+  const x = nearest(item.left, item.right, left, list.clientWidth - 2 * focusInset);
+  const y = nearest(item.top, item.bottom, top, list.clientHeight - 2 * focusInset);
+  if (x || y) list.scrollBy(x, y);
+}
+
 // Panels keep their existing controls mounted so a tab change never discards
 // an unsaved field. Native dialog close still returns focus to its launcher.
 function selectSettingsTab(id, focus = false) {
@@ -3671,7 +3689,7 @@ function selectSettingsTab(id, focus = false) {
   }
   $('#settings .settings-body').scrollTop = 0;
   if (focus) selected.focus({ preventScroll: true });
-  if ($('#settings').open) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
 }
 
 function bindSettingsTabs() {
@@ -3681,6 +3699,11 @@ function bindSettingsTabs() {
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
   compact.addEventListener('change', setOrientation);
+  // A narrower strip can hide the active tab without changing orientation.
+  // Do not change the tab, reset the panel's scroll, or move keyboard focus.
+  new ResizeObserver(() => {
+    if ($('#settings').open) revealSettingsTab(list, tabs.find(tab => tab.getAttribute('aria-selected') === 'true'));
+  }).observe(list);
   list.addEventListener('click', event => {
     const tab = event.target.closest('.settings-tab');
     if (tab) selectSettingsTab(tab.id, true);

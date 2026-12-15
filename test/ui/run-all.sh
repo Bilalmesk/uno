@@ -42,6 +42,10 @@ run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 kill $p7 2>/dev/null
 
+p8=$(start_stub 8908); sleep 1
+run node test/ui/chat-contrast.js http://127.0.0.1:8908/#peer=user:1
+kill $p8 2>/dev/null
+
 run node test/ui/contract.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

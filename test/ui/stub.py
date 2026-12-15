@@ -22,12 +22,12 @@ def peer(kind, i, title, username="", verified=False, bot=False):
             "verified": verified, "updated_at": 0}
 
 P = {
-  "user:1": {**peer("user", 1, "Amina Benali", "aminabn"), "status": "online", "status_at": 0},
-  "channel:2": peer("channel", 2, "Telegram Tips", "telegramtips", True),
-  "chat:3": peer("chat", 3, "Studio · Oujda"),
-  "user:4": peer("user", 4, "Youssef K.", "youssefk"),
-  "channel:5": peer("channel", 5, "Design Weekly", "designweekly", True),
-  "user:6": peer("user", 6, "Sara Idrissi", "saraid"),
+  "user:1": {**peer("user", 1, "Karim Elyaagoubi", "karimel"), "status": "online", "status_at": 0},
+  "channel:2": peer("channel", 2, "Bilal Meskine", "bilalmesk", True),
+  "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
+  "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
+  "channel:5": peer("channel", 5, "Hamza Amrani", "hamzaamrani", True),
+  "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
 }
 import time
 now = int(time.time())

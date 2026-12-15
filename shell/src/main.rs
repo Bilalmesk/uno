@@ -594,19 +594,12 @@ fn main() {
     }
     log_exe_icon();
     let window = builder.build(&event_loop).expect("window");
-    // The window ends up with a caption icon and no taskbar icon, and Windows
-    // draws the generic button when the large slot is empty. Both slots are
-    // filled on the window itself, after it exists.
-    #[cfg(windows)]
-    {
-        use tao::platform::windows::WindowExtWindows;
-        if let Some(icon) = icon_at(32) {
-            window.set_taskbar_icon(Some(icon));
-        }
-    }
-    // Set again through the window rather than the builder: the builder path
-    // left the taskbar slot empty and the button fell back to the generic
-    // glyph. The methods write straight to the window's two icon slots.
+    // The taskbar slot is deliberately left alone. A window's taskbar button
+    // takes its picture from the app identity Windows has for the process, not
+    // from the window: filling both icon slots with a solid red square, and
+    // then hiding and showing the window so its button was rebuilt, left the
+    // button drawn from Uno's own mark. The caption icon is still set below,
+    // because that slot does draw the title bar icon.
 
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();

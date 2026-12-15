@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -39,10 +40,17 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 
 	m := &Manager{st: st}
 	calls := 0
-	pages := [][]*tg.Message{
-		{videoMessage(5, "مسلسل الهيبة الحلقة 5"), videoMessage(4, "مسلسل الهيبة الحلقة 4"), videoMessage(3, "مسلسل الهيبة الحلقة 3")},
-		{videoMessage(2, "مسلسل الهيبة الحلقة 2"), videoMessage(1, "مسلسل الهيبة الحلقة 1")},
+	// A full page first, because a short page means the end of the history: the
+	// walk only asks for another page when it got a full one.
+	first := make([]*tg.Message, 0, scanPageSize)
+	for id := scanPageSize + 5; id > 5; id-- {
+		first = append(first, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
 	}
+	pages := [][]*tg.Message{
+		first,
+		{videoMessage(5, "مسلسل الهيبة الحلقة 5"), videoMessage(4, "مسلسل الهيبة الحلقة 4"), videoMessage(3, "مسلسل الهيبة الحلقة 3"), videoMessage(2, "مسلسل الهيبة الحلقة 2"), videoMessage(1, "مسلسل الهيبة الحلقة 1")},
+	}
+	want := scanPageSize + 5
 	fetch := func(ctx context.Context, offsetID, minID int) ([]*tg.Message, error) {
 		calls++
 		if calls == 2 {
@@ -62,11 +70,11 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 	}
 	// The retried page is processed again, so the counter counts it twice; what
 	// matters is that every post is recorded exactly once and the walk finished.
-	if scanned < 5 {
-		t.Fatalf("scanned %d posts, want at least 5", scanned)
+	if scanned != want {
+		t.Fatalf("scanned %d posts, want %d", scanned, want)
 	}
-	if calls < 4 {
-		t.Fatalf("the throttled page was not retried (calls=%d)", calls)
+	if calls != 3 {
+		t.Fatalf("the throttled page was not retried exactly once (calls=%d)", calls)
 	}
 	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
 		t.Fatalf("the scan did not wait at all (%s)", elapsed)
@@ -76,12 +84,12 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("items: %v", err)
 	}
-	if len(items) != 5 {
-		t.Fatalf("%d rows recorded, want 5", len(items))
+	if len(items) != want {
+		t.Fatalf("%d rows recorded, want %d", len(items), want)
 	}
 	state, _ := st.ScanStateOf("chat:9")
-	if state.WatermarkID != 5 || !state.Complete {
-		t.Fatalf("watermark is %+v, want 5 and complete", state)
+	if state.WatermarkID != want || !state.Complete {
+		t.Fatalf("watermark is %+v, want %d and complete", state, want)
 	}
 	// The pause was written down, so a restart does not start hammering again.
 	if _, ok := st.GetKV(floodKey); !ok {

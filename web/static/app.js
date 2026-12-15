@@ -87,6 +87,8 @@ const AR = {
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
+  'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
@@ -263,8 +265,9 @@ function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(new Error('could not read the file'));
-    reader.readAsDataURL(file);
+    const fail = () => reject(requestError('could not read the file', { code: 'file_read_failed' }));
+    reader.onerror = reader.onabort = fail;
+    try { reader.readAsDataURL(file); } catch (_) { fail(); }
   });
 }
 
@@ -273,7 +276,7 @@ function fileToBase64(file) {
 // spending a minute turning it into base64 first.
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
-async function api(path, options = {}) {
+async function api(path, { beforeUpload, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -289,6 +292,9 @@ async function api(path, options = {}) {
         mime: file && file.type,
         data_b64: file ? await fileToBase64(file) : '',
       };
+      // Reading bytes can finish after the reviewed conversation or profile
+      // has changed. Check again before the bridge chooses an account scope.
+      beforeUpload?.();
       return bridge.request('/api/upload-b64', 'POST', body);
     }
     if (typeof options.body === 'string') {
@@ -297,6 +303,7 @@ async function api(path, options = {}) {
     return bridge.request(path, method, body);
   }
 
+  if (options.body instanceof FormData) beforeUpload?.();
   const res = await fetch(path, {
     headers: options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
     ...options,
@@ -598,6 +605,7 @@ function renderLogin(status) {
 function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
+  if (typeof body?.code === 'string') err.code = body.code;
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
@@ -2154,14 +2162,14 @@ let pendingAttachment = null;
 
 function attachmentTarget() {
   const account = state.status?.self?.id;
-  if (state.status?.state !== 'ready' || !account || !state.active || state.searchTarget) return null;
-  return { peer: state.active, account: String(account), chatLoad: state.chatLoad };
+  if (accountView.changing || state.status?.state !== 'ready' || !account || !state.active || state.searchTarget) return null;
+  return { peer: state.active, account: String(account), scope: accountView.snapshot?.scope || '', chatLoad: state.chatLoad };
 }
 
 function isAttachmentTarget(target) {
   const current = attachmentTarget();
   return current && target && current.peer === target.peer &&
-    current.account === target.account && current.chatLoad === target.chatLoad;
+    current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
 
 function discardAttachment() {
@@ -2222,8 +2230,16 @@ async function sendAttachment() {
   setAttachmentBusy(true);
   $('#attachment-error').textContent = '';
   try {
-    const data = await api('/api/upload', { method: 'POST', body: form });
-    if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) return;
+    const data = await api('/api/upload', {
+      method: 'POST', body: form,
+      beforeUpload() {
+        if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) {
+          throw new Error('attachment review expired before upload');
+        }
+      },
+    });
+    if (pendingAttachment !== draft) return;
+    if (!isAttachmentTarget(draft.target)) { discardAttachment(); return; }
     if ($('#composer').value === draft.originalDraft) {
       $('#composer').value = '';
       saveDraft();
@@ -2231,11 +2247,18 @@ async function sendAttachment() {
     discardAttachment();
     if (data?.message) appendMessage(data.message);
   } catch (err) {
-    if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) return;
+    if (pendingAttachment !== draft) return;
+    if (!isAttachmentTarget(draft.target)) { discardAttachment(); return; }
     draft.sending = false;
     setAttachmentBusy(false);
-    // A disconnected request can still have sent. Never retry automatically.
-    $('#attachment-error').textContent = t('Could not confirm the upload. Check the chat before trying again.');
+    // Only a known pre-send failure permits a definitive message. An
+    // interrupted request may have reached Telegram; never retry by itself.
+    const message = err.code === 'upload_busy'
+      ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
+      : err.code === 'file_read_failed'
+        ? 'Uno couldn’t read this file. Select it again.'
+        : 'Could not confirm the upload. Check the chat before trying again.';
+    $('#attachment-error').textContent = t(message);
   }
 }
 

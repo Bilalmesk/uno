@@ -69,6 +69,55 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('conversation changed'));
     assert.equal(await page.$eval('#attachment-review', el => el.open), false);
     assert.equal(uploads.length, 2, 'file picked for a previous conversation cannot be sent');
+    const native = await page.evaluate(async () => {
+      const requests = [];
+      let finishRead = null;
+      const setReader = (controlled) => {
+        window.FileReader = class {
+          readAsDataURL() {
+            const finish = () => {
+              this.result = 'data:image/png;base64,c3ludGhldGlj';
+              this.onload();
+            };
+            if (controlled) finishRead = finish;
+            else queueMicrotask(finish);
+          }
+        };
+      };
+      window.ipc = {
+        postMessage(raw) {
+          const request = JSON.parse(raw);
+          if (request.path !== '/api/upload-b64') return;
+          requests.push(request);
+          queueMicrotask(() => __unoReply(request.id, 503, {
+            error: 'driver details',
+            code: 'upload_busy',
+          }, request.account_scope));
+        },
+      };
+      const file = new File(['synthetic'], 'sample.png', { type: 'image/png' });
+      setReader(false);
+      reviewAttachment(file, attachmentTarget());
+      await sendAttachment();
+      const busy = $('#attachment-error').textContent;
+      const before = requests.length;
+      setReader(true);
+      const rotating = sendAttachment();
+      accountView.snapshot = { scope: 'new-synthetic-scope' };
+      finishRead();
+      await rotating;
+      const afterScope = requests.length;
+      reviewAttachment(file, attachmentTarget());
+      const racing = sendAttachment();
+      void openPeer('user:1');
+      finishRead();
+      await racing;
+      return { busy, before, afterScope, after: requests.length };
+    });
+    assert.match(native.busy, /file wasn.t sent/i, 'a known pre-send refusal is not an ambiguous result');
+    assert.equal(native.before, 1);
+    assert.equal(native.afterScope, 1, 'new profile scope must not inherit a reviewed upload');
+    assert.equal(native.after, 1, 'switching conversations while reading a file must not post it');
     console.log('Attachment review: no automatic send, named recipient, retained caption, explicit retry, and chat-switch safety passed.');
   } finally {
     await browser.close();

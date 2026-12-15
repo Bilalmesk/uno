@@ -245,6 +245,7 @@ const AR = {
   'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
@@ -514,6 +515,9 @@ function toast(text, bad) {
 }
 
 function avatarHTML(key, title, cls = '') {
+  if (isDeletedPeer(peerOf(key))) {
+    return `<div class="avatar ${cls}" data-deleted-avatar aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></div>`;
+  }
   const name = esc(title || '?');
   return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
 }
@@ -1553,11 +1557,11 @@ function renderDialogs() {
     const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
-    const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
+    const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
-      ${avatarHTML(d.peer.key, d.peer.title)}
+      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(d.peer.title || t('Unnamed'))}</span>${verified}${pin}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
@@ -1660,7 +1664,7 @@ function showChatRowMenu(row, point) {
   chatMenuTarget = { peer, scope };
   row.setAttribute('aria-expanded', 'true');
   const menu = $('#chat-row-menu');
-  $('#chat-row-menu-title').textContent = dialog.peer.title || t('Unnamed');
+  $('#chat-row-menu-title').textContent = peerTitle(dialog.peer, t('Unnamed'));
   $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
     `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
@@ -2083,8 +2087,70 @@ function peerOf(key) {
     (key && key === savedMessagesKey() ? { key, kind: 'user', title: t('Saved Messages') } : null);
 }
 
+function isDeletedPeer(peer) {
+  return peer?.kind === 'user' && peer.deleted === true;
+}
+
+function peerTitle(peer, fallback = '') {
+  return isDeletedPeer(peer) ? t('Deleted Account') : (peer?.title || fallback);
+}
+
+function rememberPeer(peer) {
+  const known = state.peers[peer.key];
+  if (isDeletedPeer(known)) return known;
+  state.peers[peer.key] = peer;
+  return peer;
+}
+
+function rememberPeers(peers) {
+  for (const [key, peer] of Object.entries(peers)) {
+    if (peer?.key === key) rememberPeer(peer);
+  }
+}
+
+function showDeletedPeer(key, redrawDialogs = true) {
+  if (!/^user:[1-9]\d*$/.test(key) || state.status?.state !== 'ready' ||
+      accountView.changing || isDeletedPeer(state.peers[key])) return;
+  const peer = rememberPeer({ key, kind: 'user', deleted: true });
+  const title = peerTitle(peer);
+  const row = state.dialogs.find(d => d.peer.key === key);
+  if (row) {
+    row.peer = peer;
+    if (redrawDialogs) renderDialogs();
+  }
+  if (state.active === key) renderChatHead(peer);
+  if (chatMenuTarget?.peer === key) $('#chat-row-menu-title').textContent = title;
+  if (pendingAttachment?.target.peer === key) $('#attachment-destination').textContent = title;
+  avatarCache.delete(key);
+
+  // Change only the old identity in visible history. Replacing whole message
+  // rows would interrupt audio/video or move the reader's keyboard focus.
+  const messages = new Map(state.messages.map(m => [String(m.msg_id), m]));
+  const fromDeletedPeer = m => m && !m.out && m.sender_key === key;
+  for (const el of $$('#messages .msg')) {
+    const m = messages.get(el.dataset.id);
+    if (fromDeletedPeer(m)) {
+      const avatar = $('.avatar[data-avatar]', el);
+      if (avatar?.dataset.avatar === key) avatar.outerHTML = avatarHTML(key, title);
+      const sender = $('.sender', el);
+      if (sender) sender.textContent = title;
+    }
+    if (fromDeletedPeer(messages.get(String(m?.reply_to)))) {
+      const quote = $('.quote-name', el);
+      if (quote) quote.textContent = title;
+    }
+  }
+  const reply = messages.get(String(state.replyTo));
+  if (fromDeletedPeer(reply)) renderReplyText(reply);
+  for (const hit of $$('#palette-results .hit')) {
+    if (hit.dataset.peer !== key && hit.dataset.forwardTo !== key) continue;
+    const label = $('.hit-title', hit);
+    if (label) label.textContent = title;
+  }
+}
+
 function statusLabel(peer) {
-  if (!peer || peer.kind !== 'user') return '';
+  if (!peer || peer.kind !== 'user' || isDeletedPeer(peer)) return '';
   switch (peer.status) {
     case 'online': return 'online';
     case 'recently': return 'last seen recently';
@@ -2104,7 +2170,7 @@ function statusLabel(peer) {
 }
 
 function peerSubtitle(peer) {
-  if (!peer) return '';
+  if (!peer || isDeletedPeer(peer)) return '';
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
@@ -2115,8 +2181,8 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
-  const saved = peer.key === savedMessagesKey();
-  const title = saved ? t('Saved Messages') : peer.title || t('Unnamed');
+  const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
+  const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
@@ -2762,7 +2828,7 @@ function quoteHTML(m) {
   if (!m.reply_to) return '';
   const target = state.messages.find((x) => x.msg_id === m.reply_to);
   if (!target) return '<div class="quote"><span class="quote-name">Reply</span><span class="quote-text">message not in view</span></div>';
-  const who = target.out ? 'You' : (peerOf(target.sender_key)?.title || '');
+  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
   return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></div>`;
 }
 
@@ -2770,10 +2836,14 @@ function startReply(msgID) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target) return;
   state.replyTo = target.msg_id;
-  const who = target.out ? 'you' : (peerOf(target.sender_key)?.title || 'them');
-  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  renderReplyText(target);
   $('#reply-bar').hidden = false;
   $('#composer').focus();
+}
+
+function renderReplyText(target) {
+  const who = target.out ? 'you' : peerTitle(peerOf(target.sender_key), 'them');
+  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
 }
 
 function startForward(msgID) {
@@ -2786,7 +2856,7 @@ function startForward(msgID) {
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
-        <div class="hit-title">${esc(d.peer.title || t('Unnamed'))}</div>
+        <div class="hit-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>
         <div class="hit-text">${esc(d.peer.kind)}</div>
       </button>`).join('');
   $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
@@ -2801,7 +2871,7 @@ async function doForward(toKey) {
   try {
     await api('/api/forward', { method: 'POST', body: JSON.stringify({ from: state.active, to: toKey, ids: [id] }) });
     const row = state.dialogs.find((d) => d.peer.key === toKey);
-    toast(t('Forwarded') + (row ? ' to ' + row.peer.title : ''));
+    toast(t('Forwarded') + (row ? ' to ' + peerTitle(row.peer, t('Unnamed')) : ''));
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -3043,11 +3113,11 @@ function messageMarkup(m, ctx) {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
-    const senderName = isGroup && sender ? sender.title : '';
+    const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
     html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
-      ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
+      ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
@@ -3445,11 +3515,15 @@ function applyHistory(key, data, changes) {
   const peers = data.peers || {};
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readOutbox !== outbox ||
-    Object.keys(peers).some((id) => JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
+    Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
+      JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
   state.readInbox = inbox;
-  Object.assign(state.peers, peers);
+  for (const [key, peer] of Object.entries(peers)) {
+    if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
+  }
+  rememberPeers(peers);
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
   if (changed || wasEmpty) renderMessages();
@@ -3600,7 +3674,11 @@ async function loadOlder() {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
     if (load !== state.chatLoad) return;
     const older = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
-    Object.assign(state.peers, data.peers || {});
+    const peers = data.peers || {};
+    for (const [key, peer] of Object.entries(peers)) {
+      if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
+    }
+    rememberPeers(peers);
     if (!older.length) {
       state.hasMore = false;
     } else {
@@ -4109,7 +4187,7 @@ function reviewAttachment(file, target) {
   pendingAttachment = { target, file, originalDraft, sending: false };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
-  $('#attachment-destination').textContent = peerOf(target.peer)?.title || target.peer;
+  $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
   $('#attachment-error').textContent = '';
   $('#attachment-review').showModal();
   setAttachmentBusy(false);
@@ -4222,7 +4300,7 @@ async function runSearch(q) {
     const hits = data.hits || [];
     if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
     box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.title || h.peer_key)}</div>
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
     $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
@@ -4900,7 +4978,7 @@ function handleEvent(name, payload) {
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
-        if (wasReady) resetConversation();
+        if (wasReady) { state.peers = {}; resetConversation(); }
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
@@ -4983,9 +5061,13 @@ function handleEvent(name, payload) {
       }
       if (payload && payload.text) toast(payload.text, true);
       break;
+    case 'peer_deleted':
+      showDeletedPeer(payload?.peer_key || '');
+      break;
     case 'reset':
       pendingDialogSnapshot = null;
       state.dialogs = [];
+      state.peers = {};
       state.folder = 'all';
       state.folderAccount = null;
       applyChatFolders(null);
@@ -5018,7 +5100,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'typing': {
-      if (!payload || !state.active || payload.user_key !== state.active) break;
+      if (!payload || !state.active || payload.user_key !== state.active || isDeletedPeer(peerOf(state.active))) break;
       const label = typingLabel(payload.action);
       const sub = $('#chat-sub');
       if (!label) {
@@ -5037,7 +5119,7 @@ function handleEvent(name, payload) {
     case 'status': {
       if (!payload) break;
       const peer = state.peers[payload.peer_key];
-      if (peer) { peer.status = payload.status; peer.status_at = payload.status_at; }
+      if (peer && !isDeletedPeer(peer)) { peer.status = payload.status; peer.status_at = payload.status_at; }
       if (state.active === payload.peer_key) {
         const p = peerOf(state.active);
         if (p) $('#chat-sub').textContent = peerSubtitle(p);
@@ -5052,7 +5134,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -5103,12 +5185,17 @@ function applyDialogMessage({ msg, edited, unread }) {
 }
 
 function applyDialogs(data, changes = []) {
-  state.dialogs = data.dialogs || [];
+  const dialogs = data.dialogs || [];
+  // The snapshot can arrive before the matching live event. Patch any
+  // visible identity before caching the tombstone and redrawing the list.
+  for (const { peer } of dialogs) {
+    if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
+  }
+  state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
-  state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
   renderDialogs();
 }
 
@@ -5257,7 +5344,10 @@ async function openLink(raw) {
   }
   if (result?.kind === 'telegram') {
     if (result.peer) {
-      if (result.peer_details?.key === result.peer) state.peers[result.peer] = result.peer_details;
+      if (result.peer_details?.key === result.peer) {
+        if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
+        rememberPeer(result.peer_details);
+      }
       const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
       await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
         : { botAttempt: result.bot_attempt });

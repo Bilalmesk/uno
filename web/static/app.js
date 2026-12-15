@@ -78,7 +78,7 @@ const AR = {
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'ألوان النافذة كاملة.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
-  'Give long messages more room on this device. On by default.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. مفعّل افتراضيًا.',
+  'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',

@@ -27,6 +27,19 @@ $files = @{
 foreach ($name in $files.Keys) { Set-Content -LiteralPath (Join-Path $state $name) -Value $files[$name] -NoNewline }
 $downloads = (New-Item -ItemType Directory -Force (Join-Path $state 'downloads')).FullName
 Set-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Value 'synthetic download' -NoNewline
+$acct = 'ab1234567890abcdef1234567890abcd'
+$sessions = (New-Item -ItemType Directory -Force (Join-Path $state 'account-sessions')).FullName
+$account = (New-Item -ItemType Directory -Force (Join-Path $state "accounts/$acct")).FullName
+$profileFiles = @(
+    (Join-Path $sessions "$acct.bin"),
+    (Join-Path $sessions "$acct.bin.tmp"),
+    (Join-Path $sessions "$acct.json"),
+    (Join-Path $sessions "$acct.json.tmp"),
+    (Join-Path $state 'session.bin.tmp'),
+    (Join-Path $account 'uno.db'),
+    (Join-Path $account 'config.json')
+)
+foreach ($file in $profileFiles) { Set-Content -LiteralPath $file -Value 'synthetic' -NoNewline }
 $before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
 
 Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
@@ -39,6 +52,11 @@ if ((Get-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Raw) -ne 'synth
     throw 'Upgrade changed or removed a downloaded file'
 }
 
+foreach ($file in $profileFiles) {
+    if ((Get-Content -LiteralPath $file -Raw) -ne 'synthetic') {
+        throw 'Upgrade changed or removed a synthetic account file'
+    }
+}
 foreach ($exe in @('uno.exe','uno-shell.exe')) {
     $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
     $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash

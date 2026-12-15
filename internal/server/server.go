@@ -870,6 +870,16 @@ var probeClip []byte
 // probeEnabled says whether this build was started to check playback.
 func probeEnabled() bool { return os.Getenv("UNO_MEDIA_PROBE") == "1" }
 
+// IsSyntheticPlaybackProbe identifies the embedded clip and its report route.
+// It is never true for a user's media, even when the test flag is enabled.
+func IsSyntheticPlaybackProbe(r *http.Request) bool {
+	if !probeEnabled() {
+		return false
+	}
+	return (r.Method == http.MethodGet && r.URL.Path == "/api/play" && r.URL.Query().Get("probe") == "1") ||
+		(r.Method == http.MethodPost && r.URL.Path == "/api/probe-result")
+}
+
 // handlePlay gives the window a URL it can actually play from.
 //
 // The page cannot play media over uno:// at all: the web view refuses to load

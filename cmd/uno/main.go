@@ -18,7 +18,6 @@ import (
 
 	"uno/internal/config"
 	"uno/internal/devguard"
-	"uno/internal/ipc"
 	"uno/internal/server"
 	"uno/internal/store"
 	"uno/internal/stream"
@@ -41,6 +40,15 @@ func main() {
 		log.SetOutput(logFile)
 	}
 	log.Printf("uno: starting, data in %s", dir)
+
+	// The installed desktop uses one active Telegram profile at a time.
+	// Standalone HTTP stays a primary-profile developer convenience.
+	if *ipcMode {
+		if err := serveDesktop(dir); err != nil {
+			log.Fatalf("uno: desktop accounts could not start: %v", err)
+		}
+		return
+	}
 
 	cfg, err := config.Load(dir)
 	if err != nil {
@@ -99,15 +107,6 @@ func main() {
 		log.Printf("uno: playback is unavailable: %v", err)
 	} else {
 		defer media.Close()
-	}
-
-	if *ipcMode {
-		// No socket at all: the shell owns the window and talks over stdio.
-		srv := server.New(cfg, dir, st, mgr, hub, media)
-		if err := ipc.Serve(srv.Handler(), hub, os.Stdin, os.Stdout); err != nil {
-			log.Printf("uno: ipc closed: %v", err)
-		}
-		return
 	}
 
 	// A dev server that answers the whole network is not a dev server. The

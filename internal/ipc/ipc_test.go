@@ -182,3 +182,13 @@ func TestServeAnswersUnservedPathWithPlainTextBody(t *testing.T) {
 		t.Fatalf("body %q is not valid JSON, so the page could not read it", string(replies[0].Body))
 	}
 }
+
+func TestScopeOnOversizedLine(t *testing.T) {
+	got := scopeFromHead([]byte(`{"id":3,"account_scope":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","body":"truncated`))
+	if got != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("scope from oversized upload = %q", got)
+	}
+	if got := scopeFromHead([]byte(`{"id":3,"body":"not scoped`)); got != "" {
+		t.Fatalf("invented scope %q", got)
+	}
+}

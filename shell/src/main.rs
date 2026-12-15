@@ -526,13 +526,16 @@ fn main() {
                         } else {
                             format!("{{\"error\":\"{}\"}}", json_escape(error))
                         };
-                        format!("window.__unoReply({id}, {status}, {payload});")
+                        let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
+                        format!("window.__unoReply({id}, {status}, {payload}, \"{}\");", json_escape(scope))
                     } else if let Some(name) = value.get("event").and_then(|v| v.as_str()) {
                         let data = value.get("data").cloned().unwrap_or(serde_json::Value::Null);
+                        let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
                         format!(
-                            "window.__unoEvent(\"{}\", {});",
+                            "window.__unoEvent(\"{}\", {}, \"{}\");",
                             json_escape(name),
-                            data.to_string()
+                            data.to_string(),
+                            json_escape(scope)
                         )
                     } else {
                         continue;
@@ -609,7 +612,7 @@ fn main() {
             static FIRST_REQUEST: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(true);
             if FIRST_REQUEST.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                log_line(&format!("page: first request {}", request.uri()));
+                log_line(&format!("page: first request {path}"));
             }
             match asset(&path) {
                 Some((mime, body)) => wry::http::Response::builder()

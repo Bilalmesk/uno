@@ -107,6 +107,7 @@
       </div>
 
       <p id="login-error" class="error" hidden></p>
+      <button type="button" class="link-btn login-accounts" id="login-accounts" aria-haspopup="dialog" hidden>Switch accounts</button>
       <p class="fineprint">Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.</p>
     </div>
   </section>
@@ -394,6 +395,18 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <dialog id="account-switcher" class="account-switcher" aria-labelledby="account-switch-title">
+    <header class="account-switch-head">
+      <h2 id="account-switch-title">Telegram accounts</h2>
+      <button class="icon-btn" type="button" id="account-switch-close" title="Close" aria-label="Close">×</button>
+    </header>
+    <div id="account-switch-rows" class="account-switch-rows"></div>
+    <button class="secondary account-switch-add" type="button" id="account-switch-add">
+      <span aria-hidden="true">＋</span> <span>Add account</span>
+    </button>
+    <p id="account-switch-status" class="account-switch-status" role="status" tabindex="-1"></p>
+  </dialog>
+
   <div id="toasts" class="toasts"></div>
 
   <!-- A photo opened at full size. The list shows the thumbnail; this shows the

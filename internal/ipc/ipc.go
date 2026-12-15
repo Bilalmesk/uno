@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ type Request struct {
 	Path   string          `json:"path"`
 	Method string          `json:"method,omitempty"`
 	Body   json.RawMessage `json:"body,omitempty"`
+	Scope  string          `json:"account_scope,omitempty"`
 }
 
 // Response is one line back to the shell.
@@ -38,12 +40,14 @@ type Response struct {
 	Status int             `json:"status"`
 	Body   json.RawMessage `json:"body,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	Scope  string          `json:"account_scope,omitempty"`
 }
 
 // Event is a pushed update, shaped like the old server-sent events.
 type Event struct {
 	Event string `json:"event"`
 	Data  any    `json:"data"`
+	Scope string `json:"account_scope,omitempty"`
 }
 
 // MaxFileSize is the largest file the interface hands to the core in one
@@ -115,6 +119,21 @@ func idFromHead(head []byte) int64 {
 	return id
 }
 
+// scopeFromHead retains the originating profile even if the upload line is
+// rejected before the rest of its JSON could be parsed.
+func scopeFromHead(head []byte) string {
+	const key = `"account_scope":`
+	i := bytes.Index(head, []byte(key))
+	if i < 0 {
+		return ""
+	}
+	var scope string
+	if json.NewDecoder(bytes.NewReader(head[i+len(key):])).Decode(&scope) != nil || len(scope) > 64 {
+		return ""
+	}
+	return scope
+}
+
 // humanSize is a size a person can read.
 func humanSize(n int) string {
 	if n >= 1<<20 {
@@ -152,7 +171,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 	defer cancel()
 	go func() {
 		for ev := range ch {
-			_ = write(Event{Event: ev.Type, Data: ev.Data})
+			_ = write(Event{Event: ev.Type, Data: ev.Data, Scope: ev.Scope})
 		}
 	}()
 
@@ -167,9 +186,10 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 	handle := func(req Request) {
 		defer wg.Done()
 		started := time.Now()
-		log.Printf("ipc: request id=%d %s %s", req.ID, methodOf(req), req.Path)
+		route, _, _ := strings.Cut(req.Path, "?")
+		log.Printf("ipc: request id=%d %s %s", req.ID, methodOf(req), route)
 		defer func() {
-			log.Printf("ipc: reply   id=%d %s %s in %s", req.ID, methodOf(req), req.Path, time.Since(started).Round(time.Millisecond))
+			log.Printf("ipc: reply   id=%d %s %s in %s", req.ID, methodOf(req), route, time.Since(started).Round(time.Millisecond))
 		}()
 		method := methodOf(req)
 		var body io.Reader
@@ -178,17 +198,18 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		}
 		httpReq, err := http.NewRequest(method, "http://ipc"+req.Path, body)
 		if err != nil {
-			_ = write(Response{ID: req.ID, Status: 400, Error: err.Error()})
+			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 400, Error: "invalid request path"})
 			return
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("X-Uno-Account-Scope", req.Scope)
 		rec := httptest.NewRecorder()
 		// One bad request must not take the whole app down: a panic here used
 		// to escape and kill the core, which the user saw as a dead window.
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("uno: panic handling %s: %v", req.Path, r)
+					log.Printf("uno: panic handling %s: %v", route, r)
 					rec = httptest.NewRecorder()
 					rec.Code = http.StatusInternalServerError
 					payload, _ := json.Marshal(map[string]string{"error": "Uno hit an internal error handling that request."})
@@ -210,7 +231,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 				payload = []byte(`""`)
 			}
 		}
-		resp := Response{ID: req.ID, Status: rec.Code, Body: json.RawMessage(payload)}
+		resp := Response{ID: req.ID, Scope: req.Scope, Status: rec.Code, Body: json.RawMessage(payload)}
 		if rec.Code >= 400 {
 			var payload struct {
 				Error string `json:"error"`
@@ -229,7 +250,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			// One oversized request is answered and dropped. It used to stop the
 			// reader, which ended Serve and with it the core process: sending a
 			// photo past about 6 MB killed the app.
-			_ = write(Response{ID: idFromHead(line), Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
+			_ = write(Response{ID: idFromHead(line), Scope: scopeFromHead(line), Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
 			continue
 		}
 		if err == io.EOF {
@@ -247,7 +268,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			_ = write(Response{Status: 400, Error: "malformed request: " + err.Error()})
 			continue
 		}
-		if req.Path == "/api/state" {
+		if req.Path == "/api/state" || req.Path == "/api/accounts/bootstrap" {
 			wg.Add(1)
 			go handle(req)
 			continue
@@ -260,8 +281,9 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 				handle(req)
 			}(req)
 		default:
-			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, req.Path)
-			_ = write(Response{ID: req.ID, Status: 503, Error: "Uno is busy with something else; try again in a moment."})
+			route, _, _ := strings.Cut(req.Path, "?")
+			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, route)
+			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 503, Error: "Uno is busy with something else; try again in a moment."})
 		}
 	}
 }

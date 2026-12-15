@@ -852,6 +852,24 @@ body { padding-top: 34px; }
 .premium-chip { position: absolute; inset-block-end: -2px; inset-inline-start: 50%; transform: translateX(-50%); font-size: 8.5px; letter-spacing: .04em; text-transform: uppercase; padding: 1px 4px; border-radius: 6px; background: #b39ddb; color: #1b1b22; }
 .rail-avatar { position: relative; }
 
+/* A small native modal isolates keyboard focus until the account is selected. */
+.login-accounts { margin-block-start: 14px; }
+.account-switcher { position: fixed; inset: auto; inset-inline-start: 70px; inset-block-end: 16px; margin: 0; width: min(340px, calc(100vw - 90px)); max-height: min(450px, calc(100vh - 42px)); padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.account-switcher[data-origin="login"] { inset: 0; width: min(340px, calc(100vw - 32px)); margin: auto; }
+.account-switcher::backdrop { background: rgba(0, 0, 0, .34); }
+.account-switch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 8px; }
+.account-switch-head h2 { margin: 0; font-size: 16px; }
+.account-switch-rows { display: grid; gap: 4px; overflow: auto; max-height: min(260px, calc(100vh - 184px)); }
+.account-switch-row { display: flex; align-items: center; gap: 10px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 9px; min-width: 0; padding: 7px 9px; text-align: start; }
+.account-switch-row:hover { background: var(--bg-2); }
+.account-switch-row[aria-current="true"] { border-color: var(--line); background: var(--accent-soft); }
+.account-switch-row .account-switch-avatar { flex: 0 0 32px; width: 32px; height: 32px; font-size: 12px; }
+.account-switch-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.account-switch-current { color: var(--text-2); font-size: 12px; }
+.account-switch-add { display: block; width: 100%; margin-block-start: 10px; text-align: start; }
+.account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
+.account-switch-status:empty { display: none; }
+
 /* A settings workspace: fixed chrome, a quick section index, and one scroll pane. */
 .settings-dialog {
   inline-size: min(820px, calc(100vw - 32px));

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -81,8 +82,9 @@ type Status struct {
 
 // Event is one push to connected UIs.
 type Event struct {
-	Type string `json:"type"`
-	Data any    `json:"data"`
+	Type  string `json:"type"`
+	Data  any    `json:"data"`
+	Scope string `json:"-"`
 }
 
 // Hub fan-outs events to every connected UI.
@@ -158,27 +160,42 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
-	client      *telegram.Client
-	dispatcher  *tg.UpdateDispatcher
-	cancel      context.CancelFunc
-	runDone     chan struct{}
-	connected   chan struct{}
-	connectOnce sync.Once
+	client            *telegram.Client
+	dispatcher        *tg.UpdateDispatcher
+	cancel            context.CancelFunc
+	runContext        context.Context
+	runDone           chan struct{}
+	connected         chan struct{}
+	connectOnce       sync.Once
+	sessionPath       string
+	legacySessionPath string
+	verifyAccount     func(int64) error
+	profileVerified   atomic.Bool
+	background        sync.WaitGroup
 }
 
 // New builds a manager. Call Start to connect.
 func New(dir string, cfg config.Config, st *store.Store, hub *Hub) *Manager {
 	d := tg.NewUpdateDispatcher()
 	return &Manager{
-		cfg:        cfg,
-		dir:        dir,
-		st:         st,
-		hub:        hub,
-		state:      StateUnconfigured,
-		dispatcher: &d,
-		connected:  make(chan struct{}),
-		runDone:    make(chan struct{}),
+		cfg:               cfg,
+		dir:               dir,
+		st:                st,
+		hub:               hub,
+		state:             StateUnconfigured,
+		dispatcher:        &d,
+		connected:         make(chan struct{}),
+		runDone:           make(chan struct{}),
+		sessionPath:       filepath.Join(dir, "session.bin"),
+		legacySessionPath: filepath.Join(dir, "session.json"),
 	}
+}
+
+// SetAccountStorage configures an isolated profile before Start. The verifier
+// runs before any newly authenticated Telegram identity is allowed to use
+// this profile's existing cache.
+func (m *Manager) SetAccountStorage(path, legacy string, verify func(int64) error) {
+	m.sessionPath, m.legacySessionPath, m.verifyAccount = path, legacy, verify
 }
 
 // Status returns the current login state.
@@ -253,6 +270,7 @@ func (m *Manager) Start() {
 	m.runDone = runDone
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
+	m.runContext = ctx
 	m.mu.Unlock()
 
 	// The any-chat handlers, not the private-chat ones: a channel message, an
@@ -267,9 +285,10 @@ func (m *Manager) Start() {
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 	m.folderUpdateHandlers()
 
+	m.profileVerified.Store(false)
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
-		SessionStorage: secret.NewSessionStorage(filepath.Join(m.dir, "session.bin"), filepath.Join(m.dir, "session.json")),
-		UpdateHandler:  m.dispatcher,
+		SessionStorage: secret.NewSessionStorage(m.sessionPath, m.legacySessionPath),
+		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleProfileUpdate),
 		Logger:         gotdLogger{},
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
@@ -280,6 +299,7 @@ func (m *Manager) Start() {
 		},
 		OnSelfError: func(ctx context.Context, err error) error { return nil },
 		OnAuthLost: func(ctx context.Context, err error) error {
+			m.profileVerified.Store(false)
 			m.setState(StateNeedPhone, "session ended from another device")
 			return nil
 		},
@@ -290,6 +310,7 @@ func (m *Manager) Start() {
 
 	m.setState(StateConnecting, "")
 	go func() {
+		defer close(runDone)
 		// A crash in this goroutine would take the whole core down and leave the
 		// window waiting on a process that is gone, so it is contained.
 		defer func() {
@@ -305,7 +326,6 @@ func (m *Manager) Start() {
 			<-ctx.Done()
 			return nil
 		})
-		close(runDone)
 		if err != nil && ctx.Err() == nil {
 			m.setState(StateError, err.Error())
 		}
@@ -328,10 +348,15 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		}
 		return
 	}
-	m.setSelf(st.User)
+	if err := m.setSelf(st.User); err != nil {
+		m.setState(StateError, err.Error())
+		return
+	}
 	m.setState(StateReady, "")
 	m.applyGhostOnline(ctx)
+	m.background.Add(1)
 	go func() {
+		defer m.background.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("uno: panic while loading chats: %v", r)
@@ -340,7 +365,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 				}})
 			}
 		}()
-		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 		if err := m.SyncDialogs(sctx); err != nil {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
@@ -349,7 +374,24 @@ func (m *Manager) afterConnect(ctx context.Context) {
 	}()
 }
 
-func (m *Manager) setSelf(u *tg.User) {
+func (m *Manager) handleProfileUpdate(ctx context.Context, update tg.UpdatesClass) error {
+	if m.verifyAccount != nil && !m.profileVerified.Load() {
+		return nil // An as-yet unverified connection must not write this cache.
+	}
+	return m.dispatcher.Handle(ctx, update)
+}
+
+func (m *Manager) setSelf(u *tg.User) error {
+	if u == nil || u.ID == 0 {
+		return errors.New("Telegram did not identify the signed-in account")
+	}
+	if m.verifyAccount != nil {
+		if err := m.verifyAccount(u.ID); err != nil {
+			m.profileVerified.Store(false)
+			return err
+		}
+	}
+	m.profileVerified.Store(true)
 	self := &Self{
 		ID:        u.ID,
 		FirstName: u.FirstName,
@@ -366,25 +408,51 @@ func (m *Manager) setSelf(u *tg.User) {
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
 	}
+	return nil
 }
 
 // Stop closes the client connection. It is safe to call twice, and a Start
 // after it gets a fresh run rather than the remains of the last one.
 func (m *Manager) Stop() {
+	m.stop(false)
+}
+
+// StopForAccount drains all Telegram work before its profile database can
+// close. The desktop router has already canceled and joined the IPC routes,
+// media reads and download queue, so nothing else can start a job here.
+func (m *Manager) StopForAccount() {
+	m.stop(true)
+}
+
+func (m *Manager) stop(wait bool) {
+	m.profileVerified.Store(false)
 	m.mu.Lock()
 	cancel := m.cancel
 	done := m.runDone
-	m.cancel = nil
-	m.client = nil
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			log.Printf("uno: the Telegram loop did not stop within five seconds")
+		if wait {
+			<-done
+		} else {
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				log.Printf("uno: the Telegram loop did not stop within five seconds")
+				return // Don't nil a client that still has a live callback.
+			}
 		}
 	}
+	if wait {
+		m.background.Wait()
+	}
+	m.mu.Lock()
+	if m.runDone == done {
+		m.cancel = nil
+		m.client = nil
+		m.runContext = nil
+	}
+	m.mu.Unlock()
 }
 
 // waitConnected waits for the connection, but never forever: a handler that
@@ -439,12 +507,9 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 		return nil
 	case *tg.AuthSentCodeSuccess:
 		if authz, ok := v.Authorization.(*tg.AuthAuthorization); ok {
-			if u, ok := authz.User.(*tg.User); ok {
-				m.setSelf(u)
-			}
+			return m.finishLogin(ctx, authz)
 		}
-		m.setState(StateReady, "")
-		return nil
+		return errors.New("Telegram did not identify the signed-in account")
 	default:
 		return fmt.Errorf("unexpected code response: %T", sent)
 	}
@@ -615,18 +680,28 @@ func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
 }
 
 func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
-	if u, ok := authz.User.(*tg.User); ok {
-		m.setSelf(u)
+	u, _ := authz.User.(*tg.User)
+	if err := m.setSelf(u); err != nil {
+		m.setState(StateError, err.Error())
+		return err
 	}
 	m.setState(StateReady, "")
 	m.applyGhostOnline(ctx)
+	m.mu.Lock()
+	run := m.runContext
+	m.mu.Unlock()
+	if run == nil {
+		return nil
+	}
+	m.background.Add(1)
 	go func() {
+		defer m.background.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("uno: panic while loading chats: %v", r)
 			}
 		}()
-		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		sctx, cancel := context.WithTimeout(run, 90*time.Second)
 		defer cancel()
 		_ = m.SyncDialogs(sctx)
 	}()

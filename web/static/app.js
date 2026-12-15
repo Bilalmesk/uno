@@ -3,6 +3,15 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+const accountView = { snapshot: null, negotiated: false, changing: false };
+
+// Preserve every original preference/draft key for the first profile. Other
+// profiles cannot restore a draft or preference even with the same peer ID.
+function profileKey(key) {
+  const profile = accountView.snapshot?.active;
+  return profile && profile !== 'primary' ? 'uno-profile:' + profile + ':' + key : key;
+}
+
 const state = {
   status: null,
   dialogs: [],
@@ -62,6 +71,10 @@ const AR = {
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
+  'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
+  'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
+  'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
+  'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
   'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات',
   'Chat folders': 'مجلدات المحادثات', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
@@ -159,11 +172,11 @@ const AR = {
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 function pickLang() {
   let saved = '';
-  try { saved = localStorage.getItem('uno-lang') || ''; } catch (e) { /* ignore */ }
+  try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
   if (LANGS[saved]) return saved;
   return /^ar\b/i.test(navigator.language || '') ? 'ar' : 'en';
 }
-const LANG = pickLang();
+let LANG = pickLang();
 function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
 function dateLocale() { return MONTH_LOCALE[LANG]; }
 
@@ -203,14 +216,16 @@ function applyLocale() {
 const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 
 const bridge = {
-  seq: 0,
+  seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
   request(path, method, body) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject });
+      const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
+        ? accountView.snapshot?.scope || '' : '';
+      this.pending.set(id, { resolve, reject, scope, path });
       try {
-        window.ipc.postMessage(JSON.stringify({ id, path, method, body, token: BRIDGE_TOKEN }));
+        window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
         this.pending.delete(id);
         reject(new Error('the app shell is not reachable'));
@@ -223,15 +238,22 @@ function useBridge() {
   return typeof window.ipc !== 'undefined' && window.ipc && typeof window.ipc.postMessage === 'function';
 }
 
-window.__unoReply = (id, status, body) => {
+window.__unoReply = (id, status, body, scope = '') => {
   const pending = bridge.pending.get(id);
-  if (!pending) return;
+  if (!pending || pending.scope !== scope) return;
   bridge.pending.delete(id);
+  if (pending.scope && accountView.changing && pending.path !== '/api/accounts/select') {
+    pending.reject(requestError('Uno is switching accounts.', null, 409));
+    return;
+  }
   if (status >= 400) pending.reject(requestError((body && body.error) || 'request failed', body, status));
   else pending.resolve(body);
 };
 
-window.__unoEvent = (name, data) => handleEvent(name, data);
+window.__unoEvent = (name, data, scope = '') => {
+  if (name !== 'core_exit' && (accountView.changing || scope !== (accountView.snapshot?.scope || ''))) return;
+  handleEvent(name, data);
+};
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -1062,7 +1084,7 @@ function typingLabel(action) {
 }
 
 function draftKey() {
-  return 'uno-draft:' + (state.active || '');
+  return profileKey('uno-draft:' + (state.active || ''));
 }
 
 function saveDraft() {
@@ -3344,7 +3366,6 @@ function bindApp() {
     loadPremium();
   };
   $('#btn-settings').addEventListener('click', openSettingsAndExtras);
-  $('#btn-me').addEventListener('click', openSettingsAndExtras);
   [['#ghost-online', 'hide_online'], ['#ghost-read', 'hide_read'], ['#ghost-typing', 'hide_typing']].forEach(([sel]) => {
     $(sel).addEventListener('change', saveGhost);
   });
@@ -3373,35 +3394,35 @@ function bindApp() {
   if (langSel) {
     langSel.value = LANG;
     langSel.addEventListener('change', (e) => {
-      try { localStorage.setItem('uno-lang', e.target.value); } catch (err) { /* ignore */ }
+      try { localStorage.setItem(profileKey('uno-lang'), e.target.value); } catch (err) { /* ignore */ }
       location.reload();
     });
   }
 
-  const savedTheme = localStorage.getItem('uno-theme') || 'telegram-dark';
+  const savedTheme = localStorage.getItem(profileKey('uno-theme')) || 'telegram-dark';
   document.documentElement.dataset.theme = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {
     document.documentElement.dataset.theme = e.target.value;
-    localStorage.setItem('uno-theme', e.target.value);
+    localStorage.setItem(profileKey('uno-theme'), e.target.value);
   });
 
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.
   let wide = false;
-  try { wide = localStorage.getItem('uno-wide-messages') === '1'; } catch (e) { /* default off */ }
+  try { wide = localStorage.getItem(profileKey('uno-wide-messages')) === '1'; } catch (e) { /* default off */ }
   wideMessages.checked = wide;
   document.documentElement.toggleAttribute('data-wide-messages', wide);
   wideMessages.addEventListener('change', () => {
     document.documentElement.toggleAttribute('data-wide-messages', wideMessages.checked);
     try {
-      localStorage.setItem('uno-wide-messages', wideMessages.checked ? '1' : '0');
+      localStorage.setItem(profileKey('uno-wide-messages'), wideMessages.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open) return;
+    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -3428,6 +3449,127 @@ function withTimeout(promise, ms, message) {
       (err) => { clearTimeout(timer); reject(err); },
     );
   });
+}
+
+function validAccountSnapshot(data) {
+  return data && /^[a-f0-9]{32}$/.test(data.scope) &&
+    /^(primary|[a-f0-9]{32})$/.test(data.active) && Array.isArray(data.profiles) &&
+    data.profiles.some((p) => p?.id === data.active);
+}
+
+function renderAccountSwitcher() {
+  const list = $('#account-switch-rows');
+  const items = (accountView.snapshot?.profiles || []).filter((p) => /^(primary|[a-f0-9]{32})$/.test(p?.id || ''));
+  list.replaceChildren(...items.map((profile, i) => {
+    const active = profile.id === accountView.snapshot.active;
+    const self = active && state.status?.self;
+    const name = (self ? [self.first_name, self.last_name].filter(Boolean).join(' ') : profile.label)
+      || t('Account') + ' ' + (i + 1);
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'account-switch-row';
+    row.dataset.profile = profile.id;
+    if (active) row.setAttribute('aria-current', 'true');
+    const icon = document.createElement('span');
+    icon.className = 'avatar account-switch-avatar';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.style.cssText = avatarStyle(profile.id);
+    icon.textContent = initials(name);
+    if (self) icon.dataset.avatar = 'user:' + self.id;
+    const label = document.createElement('span');
+    label.className = 'account-switch-label';
+    label.dir = 'auto';
+    label.textContent = name;
+    row.append(icon, label);
+    if (active) {
+      const current = document.createElement('span');
+      current.className = 'account-switch-current';
+      current.textContent = t('Current');
+      row.append(current);
+    }
+    return row;
+  }));
+  hydrateAvatars(list);
+}
+
+function openAccountSwitcher(origin) {
+  if (!accountView.snapshot) {
+    if (origin === 'rail') $('#btn-settings').click();
+    return;
+  }
+  const dialog = $('#account-switcher');
+  if (dialog.open) return;
+  dialog.dataset.origin = origin;
+  $('#account-switch-status').textContent = '';
+  renderAccountSwitcher();
+  dialog.showModal();
+  ($('[aria-current="true"]', dialog) || $('#account-switch-add')).focus();
+  const scope = accountView.snapshot.scope;
+  api('/api/accounts/bootstrap').then((data) => {
+    if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
+    if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
+    const focused = document.activeElement?.dataset.profile;
+    accountView.snapshot = data;
+    renderAccountSwitcher();
+    if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
+  }).catch(() => {}); // A local refresh failure never empties the usable list.
+}
+
+function setAccountSwitchBusy(busy) {
+  accountView.changing = busy;
+  const dialog = $('#account-switcher');
+  dialog.setAttribute('aria-busy', String(busy));
+  for (const button of $$('button', dialog)) button.disabled = busy;
+  if (busy) $('#account-switch-status').focus();
+}
+
+async function chooseAccount(id) {
+  if (!accountView.snapshot || accountView.changing || id === accountView.snapshot.active) return;
+  const status = $('#account-switch-status');
+  status.textContent = t(id ? 'Switching account…' : 'Preparing a new account…');
+  setAccountSwitchBusy(true);
+  saveDraft(); // The exact old profile still owns this document and draft.
+  for (const media of $$('#chat audio, #chat video')) media.pause();
+  try {
+    const result = await api('/api/accounts/select', {
+      method: 'POST',
+      body: JSON.stringify(id ? { id } : { add: true }),
+    });
+    if (result.reload) {
+      // A fresh document drops old HTML, reply targets, in-flight requests,
+      // search/results, and avatars. Don't open the old account's deep link.
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      location.reload();
+      return;
+    }
+    setAccountSwitchBusy(false);
+    $('#account-switcher').close();
+  } catch (err) {
+    // It is possible for the first request to have completed before the
+    // transport failed. Reopen the view rather than automatically repeating it.
+    setAccountSwitchBusy(false);
+    status.textContent = err.message || t('Could not change accounts.');
+  }
+}
+
+function bindAccounts() {
+  const dialog = $('#account-switcher');
+  $('#btn-me').addEventListener('click', () => openAccountSwitcher('rail'));
+  $('#login-accounts').addEventListener('click', () => openAccountSwitcher('login'));
+  $('#login-accounts').hidden = !accountView.snapshot;
+  if (accountView.snapshot) {
+    $('#btn-me').setAttribute('aria-haspopup', 'dialog');
+    $('#btn-me').setAttribute('aria-label', t('Switch Telegram account'));
+  }
+  $('#account-switch-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', (event) => {
+    if (accountView.changing) event.preventDefault();
+  });
+  $('#account-switch-rows').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-profile]');
+    if (row) chooseAccount(row.dataset.profile);
+  });
+  $('#account-switch-add').addEventListener('click', () => chooseAccount(null));
 }
 
 function setBootStep(text) {
@@ -3485,10 +3627,6 @@ async function copyDiagnostics(button) {
 }
 
 async function boot() {
-  bindLogin();
-  bindApp();
-  bindChatList();
-  bindLinks();
   bindTitlebar();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
@@ -3501,8 +3639,31 @@ async function boot() {
   connectEvents();
   setBootStep('Starting the core…');
   let lastErr = null;
+  let bound = false;
   for (let attempt = 1; attempt <= 8; attempt++) {
     try {
+      if (!accountView.negotiated) {
+        if (useBridge()) {
+          try {
+            const data = await withTimeout(api('/api/accounts/bootstrap'), 4000, 'Uno could not read the selected account.');
+            if (validAccountSnapshot(data)) accountView.snapshot = data;
+            else if (data?.active || data?.scope) throw new Error('Uno received an invalid account profile.');
+          } catch (err) {
+            if (err.status !== 404) throw err; // An older shell-test core has no account API.
+          }
+        }
+        accountView.negotiated = true;
+      }
+      if (!bound) {
+        LANG = pickLang();
+        applyLocale();
+        bindLogin();
+        bindApp();
+        bindChatList();
+        bindLinks();
+        bindAccounts();
+        bound = true;
+      }
       state.status = await withTimeout(api('/api/state'), 8000,
         'The Uno core did not answer. It may have failed to start or stopped. Nothing is lost; try again.');
       lastErr = null;
@@ -3534,5 +3695,4 @@ async function boot() {
   $('#boot').hidden = true;
 }
 
-applyLocale();
 boot();

@@ -15,3 +15,6 @@ config.json
 .idea/
 .vscode/
 node_modules/
+
+# Python bytecode from the interface stub
+__pycache__/

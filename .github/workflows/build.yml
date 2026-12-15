@@ -710,7 +710,9 @@ jobs:
           $log = Join-Path $env:APPDATA "uno\uno.log"
           Remove-Item $log -Force -ErrorAction SilentlyContinue
           $env:UNO_TEST_ICON = "red"
-          $env:UNO_TEST_ICON_DELAY = "12"
+          # The icon changes after the liveness check below, so that the first
+          # picture still shows the button as the app first drew it.
+          $env:UNO_TEST_ICON_DELAY = "90"
           $proc = Start-Process -FilePath $probe -PassThru
           for ($i = 0; $i -lt 45; $i++) {
             Start-Sleep -Seconds 1
@@ -721,56 +723,34 @@ jobs:
           New-Item -ItemType Directory -Force -Path shots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          # A screen capture can come back as a stale frame when the desktop
-          # stops compositing, and a stale frame is indistinguishable from an
-          # icon that did not change. So each shot also renders the taskbar
-          # window directly and prints the hash of both pictures: identical
-          # hashes across the three stages mean the capture lied, not the icon.
-          # The C# below names System.Drawing types, so it has to be compiled
-          # against the assembly that is already loaded rather than the default
-          # set, or the type is only "forwarded" and will not compile.
-          $drawing = [System.Drawing.Bitmap].Assembly.Location
-          Add-Type -ReferencedAssemblies $drawing -TypeDefinition @"
-          using System;
-          using System.Drawing;
-          using System.Runtime.InteropServices;
-          public class Cap {
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
-            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
-            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-            public struct RECT { public int Left, Top, Right, Bottom; }
-            public static Bitmap Grab(IntPtr hwnd) {
-              RECT r;
-              if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out r)) return null;
-              int w = Math.Max(1, r.Right - r.Left), hh = Math.Max(1, r.Bottom - r.Top);
-              var bmp = new Bitmap(w, hh);
-              using (var g = Graphics.FromImage(bmp)) {
-                IntPtr hdc = g.GetHdc();
-                PrintWindow(hwnd, hdc, 2);
-                g.ReleaseHdc(hdc);
-              }
-              return bmp;
-            }
-          }
-          "@
+          # Every picture prints its hash, so the log alone shows whether two
+          # stages produced the same pixels.
           function Shot($name) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
             $bmp.Save("$PWD\shots\$name")
-            $screen = (Get-FileHash "$PWD\shots\$name" -Algorithm SHA256).Hash
-            $tray = [Cap]::Grab([Cap]::FindWindow("Shell_TrayWnd", $null))
-            $bar = "no taskbar window"
-            if ($tray) {
-              $tray.Save("$PWD\shots\bar-$name")
-              $bar = (Get-FileHash "$PWD\shots\bar-$name" -Algorithm SHA256).Hash
-            }
-            Write-Host "saved shots/$name screen=$($screen.Substring(0,12)) taskbar=$($bar.Substring(0,[Math]::Min(12,$bar.Length)))"
+            $hash = (Get-FileHash "$PWD\shots\$name" -Algorithm SHA256).Hash.Substring(0, 12)
+            Write-Host "saved shots/$name hash=$hash"
+            return $hash
+          }
+          # A screen capture can come back as a stale frame when the desktop
+          # stops compositing, and a stale frame looks exactly like an icon that
+          # did not change. The taskbar clock changes every minute, so two
+          # pictures a minute apart say whether the capture is live at all.
+          Shot "live-1.png" | Out-Null
+          Start-Sleep -Seconds 65
+          $live = Shot "live-2.png"
+          $first = (Get-FileHash "$PWD\shots\live-1.png" -Algorithm SHA256).Hash.Substring(0, 12)
+          if ($first -eq $live) {
+            Write-Host "CAPTURE IS STALE: two pictures a minute apart are identical, so the screen is not being redrawn"
+          } else {
+            Write-Host "capture is live: the two pictures differ, so the screen is being redrawn"
           }
           # The button exists and still carries whatever icon it had.
           Start-Sleep -Seconds 3
-          Shot "probe-0-button.png"
+          Shot "probe-0-button.png" | Out-Null
           # Wait for the icon to be replaced, then photograph at once.
           for ($i = 0; $i -lt 60; $i++) {
             $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
@@ -778,7 +758,7 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Start-Sleep -Seconds 2
-          Shot "probe-1-red.png"
+          Shot "probe-1-red.png" | Out-Null
           # Wait for the window to be hidden and shown again.
           for ($i = 0; $i -lt 60; $i++) {
             $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
@@ -786,7 +766,7 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Start-Sleep -Seconds 4
-          Shot "probe-2-after-show.png"
+          Shot "probe-2-after-show.png" | Out-Null
           Write-Host "--- probe log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 30 }
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

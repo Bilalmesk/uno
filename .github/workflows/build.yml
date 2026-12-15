@@ -393,7 +393,8 @@ jobs:
             $proc = Start-Process -FilePath $lnk.FullName -PassThru
           } else {
             Write-Host "no shortcut was installed; starting the exe directly"
-            $proc = Start-Process -FilePath $exe -PassThru
+            $env:UNO_RANGE_PROBE = "1"
+          $proc = Start-Process -FilePath $exe -PassThru
           }
           $hwnd = [IntPtr]::Zero
           for ($i = 0; $i -lt 90; $i++) {
@@ -667,6 +668,11 @@ jobs:
           if ($text -notmatch "bridge: page token accepted") { Write-Error "the page never reached the shell with its token"; $ok = $false }
           if ($text -match "without the page token") { Write-Error "the page talked to the shell without its token"; $ok = $false }
           if ($text -notmatch "bridge: core replied") { Write-Error "the core never answered the page"; $ok = $false }
+          # Does a WebView ask for byte ranges on uno://? Everything about video
+          # playback depends on the answer, so it is a gate, not a note.
+          if ($text -notmatch "range probe: result seeked to") {
+            Write-Error "a video would not seek over uno:// (no 'range probe: result seeked to' line)"; $ok = $false
+          }
           # The identity the process gives Windows has to be the same string the
           # shortcut carries, so both are checked against the same literal.
           if ($text -notmatch 'identity: this process is Bilal\.Uno\.Client') {

@@ -444,6 +444,13 @@
         <button type="button" class="ghost" id="attachment-choose">Replace file</button>
         <button type="button" class="ghost" id="attachment-remove">Remove file</button>
       </div>
+      <label id="attachment-original-option" class="attachment-original" hidden>
+        <input type="checkbox" id="attachment-original" aria-describedby="attachment-original-note">
+        <span>
+          <strong>Send original as a file</strong>
+          <small id="attachment-original-note">Send the original image bytes instead of a Telegram photo.</small>
+        </span>
+      </label>
       <label class="attachment-caption-label" for="attachment-caption">Caption (optional)</label>
       <textarea id="attachment-caption" rows="3" dir="auto" autofocus></textarea>
       <p id="attachment-error" role="status"></p>

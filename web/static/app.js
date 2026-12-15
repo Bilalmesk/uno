@@ -83,6 +83,8 @@ const AR = {
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Send original as a file': 'إرسال الصورة الأصلية كملف',
+  'Send the original image bytes instead of a Telegram photo.': 'أرسل الصورة الأصلية دون إعادة معالجتها كصورة تيليجرام.',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
@@ -286,6 +288,7 @@ async function api(path, options = {}) {
         throw new Error(`That file is ${Math.round(file.size / (1024 * 1024))} MB. Uno sends up to 64 MB at a time.`);
       }
       body = {
+        ...(options.body.get('send_as_document') === '1' ? { send_as_document: true } : {}),
         peer: options.body.get('peer'),
         caption: options.body.get('caption') || '',
         filename: file && file.name,
@@ -2163,8 +2166,21 @@ function clearAttachmentPreview() {
   attachmentPreviewURL = '';
 }
 
+// Match the core's existing default photo path. GIFs already send as files.
+function isAttachmentPhoto(file) {
+  return file?.type.startsWith('image/') && file.type !== 'image/gif';
+}
+
+function updateAttachmentOriginal(file, reset = false) {
+  const isPhoto = isAttachmentPhoto(file);
+  const toggle = $('#attachment-original');
+  $('#attachment-original-option').hidden = !isPhoto;
+  if (!isPhoto || reset) toggle.checked = false;
+}
+
 function renderAttachmentFile(file) {
   clearAttachmentPreview();
+  updateAttachmentOriginal(file);
   const preview = $('#attachment-preview');
   $('#attachment-choose').textContent = t(file ? 'Replace file' : 'Add file');
   $('#attachment-filename').textContent = file?.name || t('No file selected');
@@ -2262,6 +2278,7 @@ function discardAttachment() {
   attachmentPicker = null;
   attachmentReplacement = null;
   pendingAttachment = null;
+  updateAttachmentOriginal(null);
   clearAttachmentPreview();
   $('#attachment-details').textContent = '';
   const dialog = $('#attachment-review');
@@ -2285,6 +2302,7 @@ function reviewAttachment(file, target) {
   const originalDraft = $('#composer').value;
   pendingAttachment = { target, file, originalDraft, sending: false };
   $('#attachment-caption').value = originalDraft;
+  updateAttachmentOriginal(file, true);
   renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerOf(target.peer)?.title || target.peer;
   $('#attachment-error').textContent = '';
@@ -2297,6 +2315,7 @@ function setAttachmentBusy(sending) {
   $('#attachment-cancel').disabled = sending;
   $('#attachment-choose').disabled = sending;
   $('#attachment-remove').disabled = sending;
+  $('#attachment-original').disabled = sending;
   const submit = $('#attachment-send');
   submit.disabled = sending || !pendingAttachment?.file;
   submit.textContent = t(sending ? 'Sending file…' : 'Send file');
@@ -2314,6 +2333,9 @@ async function sendAttachment() {
   form.append('peer', draft.target.peer);
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
+  if (isAttachmentPhoto(draft.file) && $('#attachment-original').checked) {
+    form.append('send_as_document', '1');
+  }
   draft.sending = true;
   setAttachmentBusy(true);
   $('#attachment-error').textContent = '';

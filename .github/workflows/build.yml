@@ -660,6 +660,69 @@ jobs:
           if (-not $ok) { exit 1 }
           Write-Host "the window opened, the page carried its token, and the core answered"
 
+      # Does the taskbar read this window's icon at all? The app is started
+      # from a path Explorer has never seen, so no cached picture can stand in
+      # for the icon, and then, with the button already on screen, both icon
+      # slots are replaced by a solid red square drawn in memory. Photographed
+      # before the change, after it, and after the window is hidden and shown
+      # again (which rebuilds the button). Red at the first picture means the
+      # button reads the window's icon live and only the ordering was wrong.
+      # Red only at the third means the button reads the icon when it is
+      # created. Never red means the button never reads this window's icon and
+      # the icon has to come from the shortcut or the exe.
+      - name: Change the icon live to a red square and photograph the taskbar
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          Get-Process -Name "uno-*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          $probe = Join-Path $dir "uno-probe.exe"
+          Copy-Item (Join-Path $dir "uno-shell.exe") $probe -Force
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          $env:UNO_TEST_ICON = "red"
+          $env:UNO_TEST_ICON_DELAY = "12"
+          $proc = Start-Process -FilePath $probe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the probe never showed a window"; exit 1 }
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\shots\$name")
+            Write-Host "saved shots/$name"
+          }
+          # The button exists and still carries whatever icon it had.
+          Start-Sleep -Seconds 3
+          Shot "probe-0-button.png"
+          # Wait for the icon to be replaced, then photograph at once.
+          for ($i = 0; $i -lt 60; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "both icon slots are a solid red square") { break }
+            Start-Sleep -Seconds 1
+          }
+          Start-Sleep -Seconds 2
+          Shot "probe-1-red.png"
+          # Wait for the window to be hidden and shown again.
+          for ($i = 0; $i -lt 60; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "the window was hidden and shown again") { break }
+            Start-Sleep -Seconds 1
+          }
+          Start-Sleep -Seconds 4
+          Shot "probe-2-after-show.png"
+          Write-Host "--- probe log ---"
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 30 }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
       # The taskbar caches icons by path, so a copy at a new path is a new
       # cache entry. If the copy shows the mark, the cache was hiding it all
       # along and the icon must not depend on a path rewritten in place.

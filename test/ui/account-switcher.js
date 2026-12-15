@@ -49,7 +49,10 @@ const puppeteer = require('puppeteer-core');
           if (key() === pending) return reply(200, { state: 'unconfigured', configured: false });
           // A completion from a previous profile must not win this request.
           reply(200, { state: 'unconfigured', configured: false }, '0'.repeat(32));
-          return reply(200, { state: 'ready', configured: true, self: { id: 30, first_name: profile() } });
+          return reply(200, {
+            state: 'ready', configured: true, device_name: 'Fixture desktop',
+            self: { id: 30, first_name: profile(), username: key() === 'primary' ? 'first_fixture' : 'second_fixture' },
+          });
         }
         if (path === '/api/dialogs') return reply(200, { dialogs: chats() });
         if (path.startsWith('/api/messages')) {
@@ -74,6 +77,20 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), 'primary');
     await page.keyboard.press('Escape');
     assert.equal(await page.$$('#account-switcher[open]').then((els) => els.length), 0);
+    assert.equal(await page.$eval('#btn-settings', (el) => el.textContent.trim()), 'Settings');
+    await page.click('#btn-me');
+    assert.equal(await page.$eval('#account-switch-settings span:last-child', (el) => el.textContent.trim()), 'Account settings');
+    await page.focus('#account-switch-settings');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#settings[open]');
+    assert.equal(await page.$$('#account-switcher[open]').then((els) => els.length), 0);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-account');
+    const accountText = () => page.$eval('#account', (el) => el.textContent.replace(/\s+/g, ' ').trim());
+    assert.match(await accountText(), /Username\s*@first_fixture/);
+    assert.match(await accountText(), /Device name\s*Fixture desktop/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-me');
+    assert.equal(await page.$eval('#composer', (el) => el.value), 'Draft only for first account');
     await page.click('#btn-me');
     assert.equal(await page.$eval('[data-profile="' + extra + '"] .account-switch-label', (el) => el.textContent), 'Second <Account>');
     await Promise.all([
@@ -82,6 +99,12 @@ const puppeteer = require('puppeteer-core');
     ]);
     await page.waitForSelector('#chatlist [data-peer="user:7"]');
     assert.equal(await title(), 'Private in Second');
+    await page.click('#btn-me');
+    await page.click('#account-switch-settings');
+    await page.waitForSelector('#settings[open]');
+    assert.match(await accountText(), /Username\s*@second_fixture/);
+    assert.doesNotMatch(await accountText(), /first_fixture/);
+    await page.keyboard.press('Escape');
     assert.equal(await page.$$eval('.msg', (els) => els.length), 0, 'old chat history survived a switch');
     await page.evaluate(() => {
       window.__unoEvent('state', { state: 'need_phone' }, 'a'.repeat(32));
@@ -103,6 +126,15 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$$('#chatlist [data-peer]').then((els) => els.length), 0);
     await page.click('#login-accounts');
     assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), pending);
+    assert.match(await page.$eval('[data-profile="' + pending + '"]', (el) => el.textContent), /Finish signing in/);
+    assert.equal(await page.$eval('#account-switch-settings', (el) => el.hidden), true);
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle2' }),
+      page.click('[data-profile="' + extra + '"]'),
+    ]);
+    await page.waitForSelector('#chatlist [data-peer="user:7"]');
+    await page.click('#btn-me');
+    assert.match(await page.$eval('[data-profile="' + pending + '"]', (el) => el.textContent), /No saved name/);
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'networkidle2' }),
       page.click('[data-profile="primary"]'),
@@ -112,7 +144,7 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => document.querySelector('#composer').value === 'Draft only for first account');
     assert.equal(await page.evaluate((id) => localStorage.getItem('uno-profile:' + id + ':uno-draft:user:7'), extra), 'Draft only for second account');
     assert.deepEqual(errors, []);
-    console.log('Desktop profiles switch cleanly, block obsolete replies and events, isolate drafts and allow return from onboarding.');
+    console.log('Desktop profiles switch cleanly, block obsolete replies and events, isolate drafts, expose current account settings and distinguish onboarding.');
   } finally {
     await browser.close();
   }

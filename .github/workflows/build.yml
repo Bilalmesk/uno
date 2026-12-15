@@ -12,10 +12,12 @@ on:
   workflow_dispatch:
 
 # One run per pull request at a time. A new push cancels the run it superseded
-# instead of queueing a second full matrix behind it.
+# instead of queueing a second full matrix behind it. Only a pull request may be
+# cancelled: two tag pushes close together must both build, because a release
+# build that cancels itself is a release that never happened.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The setup window is its own .NET program. It is built on its own so a

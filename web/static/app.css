@@ -240,6 +240,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .row { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; min-height: 72px; padding: 12px; border-radius: 12px; cursor: pointer; transition: background .14s; position: relative; }
 .row:hover { background: var(--panel); }
+.row[data-peer]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row.active { background: var(--panel-2); }
 .row.active::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 99px; background: var(--accent); }
 .row-main { min-width: 0; }

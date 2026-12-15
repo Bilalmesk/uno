@@ -14,6 +14,7 @@ const state = {
   readOutbox: 0,
   readInbox: 0,
   folder: 'all',
+  chatFocus: null,
   replyTo: null,
   about: null,
   selectMode: false,
@@ -623,17 +624,21 @@ function renderSkeletons(count = 9) {
 
 function renderDialogs() {
   const list = $('#chatlist');
+  const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   const rows = state.dialogs.filter(matchesFolder);
   if (!rows.length) {
     list.innerHTML = `<div class="hit-empty">No chats here yet.</div>`;
     return;
   }
+  const available = (key) => rows.some((d) => d.peer.key === key);
+  const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
   list.innerHTML = rows.map((d) => {
-    const active = state.active === d.peer.key ? ' active' : '';
+    const active = state.active === d.peer.key;
+    const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = d.dialog.pinned ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
-    return `<div class="row${active}" data-peer="${esc(d.peer.key)}">
+    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}"${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, d.peer.title)}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(d.peer.title || 'Unnamed')}</span>${verified}${pin}</div>
@@ -643,8 +648,43 @@ function renderDialogs() {
     </div>`;
   }).join('');
   hydrateAvatars(list);
-  $$('.row', list).forEach((row) => {
-    row.addEventListener('click', () => openPeer(row.dataset.peer));
+  if (focused) list.querySelector('[data-peer][tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function bindChatList() {
+  const list = $('#chatlist');
+  const rowOf = (target) => target.closest('.row[data-peer]');
+  list.addEventListener('click', (event) => {
+    const row = rowOf(event.target);
+    if (row) openPeer(row.dataset.peer);
+  });
+  list.addEventListener('focusin', (event) => {
+    const row = rowOf(event.target);
+    if (!row) return;
+    state.chatFocus = row.dataset.peer;
+    list.querySelector('[data-peer][tabindex="0"]')?.setAttribute('tabindex', '-1');
+    row.tabIndex = 0;
+  });
+  list.addEventListener('keydown', (event) => {
+    const row = rowOf(event.target);
+    if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) openPeer(row.dataset.peer);
+      return;
+    }
+    const rows = $$('.row[data-peer]', list);
+    const i = rows.indexOf(row);
+    let next;
+    switch (event.key) {
+      case 'ArrowUp': next = Math.max(0, i - 1); break;
+      case 'ArrowDown': next = Math.min(rows.length - 1, i + 1); break;
+      case 'Home': next = 0; break;
+      case 'End': next = rows.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    rows[next].focus();
   });
 }
 
@@ -1990,6 +2030,7 @@ async function copyDiagnostics(button) {
 async function boot() {
   bindLogin();
   bindApp();
+  bindChatList();
   bindLinks();
   bindTitlebar();
   const retry = $('#boot-retry');

@@ -79,6 +79,10 @@ const AR = {
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
   'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
+  'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي. أعد المحاولة قبل إعادة التشغيل أو تبديل الحساب.',
+  'Retry local sign-out cleanup': 'إعادة محاولة إكمال تسجيل الخروج على هذا الجهاز',
+  'This device may still have the saved sign-in. Please retry.': 'قد يظل تسجيل الدخول محفوظًا على هذا الجهاز. يُرجى إعادة المحاولة.',
+  'Telegram could not be told, so the session may still be listed on your account.': 'تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.',
   'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
   'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
   'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
@@ -678,16 +682,28 @@ function unconfirmedSignOut(status) {
 }
 
 function renderLogoutCleanup(status) {
-  $('#logout-cleanup').hidden = !pendingLogoutCleanup(status);
+  const pending = pendingLogoutCleanup(status);
+  const savedSignInPending = pending && status.logout_session_cleanup_pending === true;
+  $('#logout-cleanup').hidden = !pending;
+  $('#logout-cleanup-copy').textContent = t(savedSignInPending
+    ? 'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.'
+    : 'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.');
+  $('#logout-cleanup-retry').textContent = t(savedSignInPending ? 'Retry local sign-out cleanup' : 'Retry cache cleanup');
   $('#logout-cleanup-retry').disabled = !!cleanupRetry;
-  if (!pendingLogoutCleanup(status)) $('#logout-cleanup-error').textContent = '';
-  // Telegram was never told, because there was no connection. The local copy
-  // is gone, which is what was asked for, and this says the rest plainly.
+  if (!pending) $('#logout-cleanup-error').textContent = '';
   const unconfirmed = unconfirmedSignOut(status);
   if (unconfirmed) {
-    $('#logout-unconfirmed').textContent = t('Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
+    $('#logout-unconfirmed').textContent = t(savedSignInPending
+      ? 'Telegram could not be told, so the session may still be listed on your account.'
+      : 'Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
   }
   $('#logout-unconfirmed').hidden = !unconfirmed;
+}
+
+function logoutCleanupError(status) {
+  return t(status?.logout_session_cleanup_pending === true
+    ? 'This device may still have the saved sign-in. Please retry.'
+    : 'Local cleanup did not finish. You are still signed out.');
 }
 
 async function retryLogoutCleanup() {
@@ -704,9 +720,9 @@ async function retryLogoutCleanup() {
     if (!current()) return;
     state.status = status;
     renderLogin(status);
-    if (pendingLogoutCleanup(status)) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+    if (pendingLogoutCleanup(status)) error.textContent = logoutCleanupError(status);
   } catch (_) {
-    if (current()) error.textContent = t('Local cleanup did not finish. You are still signed out.');
+    if (current()) error.textContent = logoutCleanupError(state.status);
   } finally {
     if (cleanupRetry === intent) {
       cleanupRetry = null;

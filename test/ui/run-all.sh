@@ -53,6 +53,7 @@ p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
 kill $p7 2>/dev/null
 
 p8=$(start_stub 8908); sleep 1

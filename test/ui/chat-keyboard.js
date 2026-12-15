@@ -43,6 +43,50 @@ const puppeteer = require('puppeteer-core');
     await page.keyboard.press('Space');
     assert.equal(await page.$eval('#composer', (el) => el.value), ' ');
     assert.equal(await active(), rows.at(-2));
+    await page.waitForFunction(() => state.pendingHistory === null);
+    await page.setViewport({ width: 680, height: 650 });
+    assert.equal(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
+    assert.equal(await page.$('[data-nav="search"]'), null);
+    const beforeBack = readRequests.length;
+    await page.click('[data-nav="chats"]');
+    assert.notEqual(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
+    assert.equal(await focused(), rows.at(-2));
+    assert.equal(await active(), rows.at(-2));
+    assert.equal(await page.$eval('#composer', (el) => el.value), ' ');
+    assert.equal(readRequests.length, beforeBack, 'returning to the list cannot mark another chat read');
+    await page.click('#search');
+    await page.waitForFunction(() => document.activeElement.id === 'palette-input');
+    await page.keyboard.press('Escape');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    await page.keyboard.press('Escape');
+    const delayedReads = await page.evaluate(async () => {
+      const originalFetch = window.fetch;
+      let releaseHistory;
+      let reads = 0;
+      window.fetch = (url, options) => {
+        const path = new URL(url, location.href);
+        if (path.pathname === '/api/read') {
+          reads++;
+          return Promise.resolve(Response.json({}));
+        }
+        if (path.pathname !== '/api/messages') return originalFetch(url, options);
+        if (path.searchParams.has('cached')) return Promise.resolve(Response.json({ messages: [] }));
+        return new Promise((resolve) => { releaseHistory = () => resolve(Response.json({
+          messages: [{ peer_key: 'user:1', msg_id: 777, text: 'Synthetic late history', ts: 1700000000 }],
+        })); });
+      };
+      try {
+        const pending = openPeer('user:1');
+        document.querySelector('[data-nav="chats"]').click();
+        releaseHistory();
+        await pending;
+        return reads;
+      } finally { window.fetch = originalFetch; }
+    });
+    assert.equal(delayedReads, 0, 'chat history arriving after Back cannot send a read receipt');
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');
   } finally {
     await browser.close();

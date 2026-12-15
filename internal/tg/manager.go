@@ -60,9 +60,11 @@ type Status struct {
 	HasAPIID   bool   `json:"has_api_id"`
 	Configured bool   `json:"configured"`
 	DeviceName string `json:"device_name"`
-	// A confirmed sign-out could not finish removing local cached data.
+	// A sign-out could not finish removing local data.
 	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
-	// The local copy of the account was cleared but Telegram was never told,
+	// The saved sign-in may remain available on disk until cleanup succeeds.
+	LogoutSessionCleanupPending bool `json:"logout_session_cleanup_pending,omitempty"`
+	// Telegram was never told about the local sign-out,
 	// because the core had no connection. The session may still be listed on
 	// the account.
 	SignOutUnconfirmed bool `json:"sign_out_unconfirmed,omitempty"`
@@ -186,6 +188,7 @@ type Manager struct {
 	runDone            chan struct{}
 	connected          chan struct{}
 	connectOnce        sync.Once
+	sessionIO          sync.Mutex
 	sessionPath        string
 	legacySessionPath  string
 	verifyAccount      func(int64) error
@@ -238,23 +241,24 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:                m.state,
-		Error:                m.err,
-		Self:                 m.self,
-		HasAPIID:             m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:           m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:           m.cfg.DeviceName,
-		ProtectedAtRest:      secret.Protected(),
-		LogoutCleanupPending: m.state == StateNeedPhone && m.logoutCleanup != 0,
-		SignOutUnconfirmed:   m.signOutUnconfirmed.Load(),
-		CodeChannel:          m.codeChannel,
-		CodeLength:           m.codeLength,
-		CanCall:              m.canCall,
-		PasswordHint:         m.passwordHint,
-		Phone:                m.phone,
-		LastSyncAt:           m.lastSyncAt,
-		LastSyncError:        m.lastSyncErr,
-		SkippedEntities:      m.skippedEntities,
+		State:                       m.state,
+		Error:                       m.err,
+		Self:                        m.self,
+		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:                  m.cfg.DeviceName,
+		ProtectedAtRest:             secret.Protected(),
+		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
+		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,
+		SignOutUnconfirmed:          m.signOutUnconfirmed.Load(),
+		CodeChannel:                 m.codeChannel,
+		CodeLength:                  m.codeLength,
+		CanCall:                     m.canCall,
+		PasswordHint:                m.passwordHint,
+		Phone:                       m.phone,
+		LastSyncAt:                  m.lastSyncAt,
+		LastSyncError:               m.lastSyncErr,
+		SkippedEntities:             m.skippedEntities,
 	}
 }
 
@@ -296,6 +300,12 @@ func (m *Manager) SetCredentials(id int, hash string) error {
 
 func (m *Manager) setState(s State, errMsg string) {
 	m.mu.Lock()
+	// Late Telegram callbacks from the retiring run cannot restore login or
+	// discard a retry before that run finishes and its saved key is removed.
+	if s != StateNeedPhone && m.runContext != nil && m.logoutCleanup&wipeLogoutSession != 0 {
+		m.mu.Unlock()
+		return
+	}
 	m.state = s
 	m.err = errMsg
 	if s != StateNeedPhone {
@@ -303,11 +313,12 @@ func (m *Manager) setState(s State, errMsg string) {
 	}
 	status := Status{
 		State: s, Error: errMsg, Self: m.self,
-		HasAPIID:             m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:           m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:           m.cfg.DeviceName,
-		LogoutCleanupPending: m.logoutCleanup != 0,
-		SignOutUnconfirmed:   m.signOutUnconfirmed.Load(),
+		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:                  m.cfg.DeviceName,
+		LogoutCleanupPending:        m.logoutCleanup != 0,
+		LogoutSessionCleanupPending: m.logoutCleanup&wipeLogoutSession != 0,
+		SignOutUnconfirmed:          m.signOutUnconfirmed.Load(),
 	}
 	m.mu.Unlock()
 	m.hub.Publish(Event{Type: "state", Data: status})
@@ -316,14 +327,14 @@ func (m *Manager) setState(s State, errMsg string) {
 // Start connects, or reports that credentials are still missing.
 func (m *Manager) Start() {
 	m.mu.Lock()
+	if m.cancel != nil || m.logoutCleanup&wipeLogoutSession != 0 {
+		m.mu.Unlock()
+		return
+	}
 	cfg := m.cfg
 	if cfg.APIID == 0 || cfg.APIHash == "" {
 		m.mu.Unlock()
 		m.setState(StateUnconfigured, "")
-		return
-	}
-	if m.cancel != nil {
-		m.mu.Unlock()
 		return
 	}
 	// The per-run channels belong to this run. Reusing the process-wide ones
@@ -353,7 +364,7 @@ func (m *Manager) Start() {
 	m.profileVerified.Store(false)
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
 		Resolver:       m.resolver,
-		SessionStorage: secret.NewSessionStorage(m.sessionPath, m.legacySessionPath),
+		SessionStorage: m.sessionStorage(ctx),
 		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleRawUpdates),
 		Logger:         gotdLogger{},
 		Device: telegram.DeviceConfig{
@@ -610,7 +621,6 @@ func (m *Manager) setSelf(u *tg.User) error {
 			return err
 		}
 	}
-	m.profileVerified.Store(true)
 	self := &Self{
 		ID:        u.ID,
 		FirstName: u.FirstName,
@@ -622,6 +632,11 @@ func (m *Manager) setSelf(u *tg.User) error {
 		self.PhotoID = p.PhotoID
 	}
 	m.mu.Lock()
+	if m.logoutCleanup&wipeLogoutSession != 0 {
+		m.mu.Unlock()
+		return context.Canceled
+	}
+	m.profileVerified.Store(true)
 	m.self = self
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
@@ -643,7 +658,7 @@ func (m *Manager) StopForAccount() {
 	m.stop(true)
 }
 
-func (m *Manager) stop(wait bool) {
+func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
 	cancel := m.cancel
@@ -658,7 +673,7 @@ func (m *Manager) stop(wait bool) {
 			case <-done:
 			case <-time.After(5 * time.Second):
 				log.Printf("uno: the Telegram loop did not stop within five seconds")
-				return // Don't nil a client that still has a live callback.
+				return false // Don't nil a client that still has a live callback.
 			}
 		}
 	}
@@ -666,12 +681,14 @@ func (m *Manager) stop(wait bool) {
 		m.background.Wait()
 	}
 	m.mu.Lock()
-	if m.runDone == done {
+	stopped := m.runDone == done
+	if stopped {
 		m.cancel = nil
 		m.client = nil
 		m.runContext = nil
 	}
 	m.mu.Unlock()
+	return stopped
 }
 
 // waitConnected waits for the connection, but never forever: a handler that

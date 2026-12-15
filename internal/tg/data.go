@@ -15,9 +15,9 @@ import (
 	"time"
 
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
-	"github.com/gotd/td/tgerr"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )

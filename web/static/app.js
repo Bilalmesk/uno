@@ -9,6 +9,9 @@ const state = {
   peers: {},
   active: null,
   chatLoad: 0,
+  searchPeer: null,
+  searchRequest: 0,
+  searchTarget: 0,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -1010,6 +1013,7 @@ function startReply(msgID) {
 }
 
 function startForward(msgID) {
+  state.searchRequest++;
   state.forwardIDs = Array.isArray(msgID) ? msgID : [msgID];
   state.forwardID = state.forwardIDs[0];
   $('#overlay').hidden = false;
@@ -1124,7 +1128,7 @@ function renderMessages() {
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup && sender ? sender.title : '';
-    html += `<div class="msg${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
@@ -1169,7 +1173,18 @@ function scrollToLatest() {
   box.scrollTop = box.scrollHeight;
 }
 
+function setSearchContext(id) {
+  state.searchTarget = id;
+  $('#chat-pane').classList.toggle('search-context', id > 0);
+  $('#search-context').hidden = !id;
+}
+
 function resetConversation() {
+  closeOverlays();
+  state.searchPeer = null;
+  $('#palette-input').value = '';
+  $('#palette-results').replaceChildren();
+  setSearchContext(0);
   state.chatLoad++;
   state.active = null;
   state.messages = [];
@@ -1185,7 +1200,9 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
-async function openPeer(key) {
+async function openPeer(key, around = 0) {
+  setSearchContext(around);
+  if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
   state.active = key;
   state.loadingOlder = false;
@@ -1208,7 +1225,9 @@ async function openPeer(key) {
   box.innerHTML = `<div class="hit-empty">Loading…</div>`;
 
   try {
-    const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
+    const params = new URLSearchParams({ peer: key, limit: '50' });
+    if (around) params.set('around', String(around));
+    const data = await api('/api/messages?' + params);
     if (load !== state.chatLoad) return false;
     // The chat reads oldest at the top. The core returns newest first, so the
     // list is put in message-id order here, once. Everything downstream
@@ -1218,8 +1237,17 @@ async function openPeer(key) {
     updateReadOutbox(key, data.read_outbox);
     state.readInbox = data.read_inbox || 0;
     Object.assign(state.peers, data.peers || {});
-    state.hasMore = state.messages.length >= 50;
+    state.hasMore = !around && state.messages.length >= 50;
     renderMessages();
+    if (around) {
+      const hit = box.querySelector(`.msg[data-id="${around}"]`);
+      if (hit) {
+        hit.scrollIntoView({ block: 'center' });
+        hit.tabIndex = -1;
+        hit.focus({ preventScroll: true });
+      }
+      return !!hit;
+    }
     const maxID = state.messages.length ? state.messages[state.messages.length - 1].msg_id : 0;
     if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
@@ -1232,7 +1260,7 @@ async function openPeer(key) {
 }
 
 async function loadOlder() {
-  if (state.loadingOlder || !state.hasMore || !state.active || !state.messages.length) return;
+  if (state.searchTarget || state.loadingOlder || !state.hasMore || !state.active || !state.messages.length) return;
   const load = state.chatLoad;
   const key = state.active;
   state.loadingOlder = true;
@@ -1265,7 +1293,7 @@ async function loadOlder() {
 }
 
 function appendMessage(msg) {
-  if (!state.active || msg.peer_key !== state.active) return;
+  if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
   if (state.messages.some((m) => m.msg_id === msg.msg_id)) {
     state.messages = state.messages.map((m) => (m.msg_id === msg.msg_id ? msg : m));
   } else {
@@ -1390,27 +1418,47 @@ async function uploadFile(file) {
 
 /* ---------- search ---------- */
 
+function openSearch(peer = null) {
+  state.searchPeer = peer;
+  state.forwardID = null;
+  $('#overlay').hidden = false;
+  const input = $('#palette-input');
+  const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
+  input.placeholder = label;
+  input.setAttribute('aria-label', label);
+  input.focus();
+  input.select();
+  runSearch(input.value);
+}
+
 async function runSearch(q) {
+  const request = ++state.searchRequest;
   const box = $('#palette-results');
   if (!q.trim()) { box.innerHTML = ''; return; }
+  const params = new URLSearchParams({ q });
+  if (state.searchPeer) params.set('peer', state.searchPeer);
   try {
-    const data = await api('/api/search?q=' + encodeURIComponent(q));
+    const data = await api('/api/search?' + params);
+    if (request !== state.searchRequest) return;
     const hits = data.hits || [];
     if (!hits.length) { box.innerHTML = `<div class="hit-empty">Nothing cached matches that.</div>`; return; }
-    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}">
+    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
       <div class="hit-title">${esc(h.title || h.peer_key)}</div>
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
     $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
+      const id = Number(b.dataset.message);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
       closeOverlays();
-      openPeer(b.dataset.peer);
+      openPeer(b.dataset.peer, id);
     }));
   } catch (err) {
-    box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (request === state.searchRequest) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
   }
 }
 
 function closeOverlays() {
+  state.searchRequest++;
   $('#overlay').hidden = true;
   $('#settings').hidden = true;
   if (state.forwardID) {
@@ -1862,6 +1910,7 @@ function bindApp() {
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('click', (e) => {
+    if (state.searchTarget) return;
     const chip = e.target.closest('.reaction');
     if (chip) {
       const row = chip.closest('.msg');
@@ -1893,6 +1942,7 @@ function bindApp() {
   });
 
   $('#messages').addEventListener('scroll', () => {
+    if (state.searchTarget) { $('#jump').hidden = true; return; }
     const box = $('#messages');
     if (box.scrollTop < 120) loadOlder();
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
@@ -1902,20 +1952,22 @@ function bindApp() {
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   });
 
-  $('#search').addEventListener('focus', () => {
-    $('#overlay').hidden = false;
-    $('#palette-input').focus();
-    $('#search').blur();
-  });
+  $('#search').addEventListener('focus', () => openSearch());
+  $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
+  $('#search-latest').addEventListener('click', () => { if (state.active) openPeer(state.active); });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
 
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
+    if (state.forwardID) return;
     clearTimeout(searchTimer);
     const q = e.target.value;
-    searchTimer = setTimeout(() => runSearch(q), 180);
+    const inputRequest = ++state.searchRequest;
+    searchTimer = setTimeout(() => {
+      if (inputRequest === state.searchRequest) runSearch(q);
+    }, 180);
   });
 
   $('#btn-settings').addEventListener('click', async () => {
@@ -1949,9 +2001,11 @@ function bindApp() {
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      $('#overlay').hidden = false;
-      $('#palette-input').focus();
-      $('#palette-input').select();
+      openSearch();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && state.active && !$('#app').hidden) {
+      e.preventDefault();
+      openSearch(state.active);
     }
     if (e.key === 'Escape') {
       $('#emoji-pop').hidden = true;

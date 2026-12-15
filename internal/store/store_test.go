@@ -247,3 +247,40 @@ func TestWipeAccountRemovesEverythingAboutTheAccount(t *testing.T) {
 		t.Fatalf("after the wipe the store returned %d messages, want 1", len(msgs))
 	}
 }
+
+func TestSearchPeerFiltersBeforeApplyingLimit(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 101, "sample amber")
+	putMessage(t, st, "user:2", 102, "sample amber")
+	hits, err := st.SearchPeer("amber", "user:1", 1)
+	if err != nil || len(hits) != 1 || hits[0].PeerKey != "user:1" || hits[0].MsgID != 101 {
+		t.Fatalf("scoped search: %+v, %v", hits, err)
+	}
+	all, err := st.Search("amber", 10)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("global search: %+v, %v", all, err)
+	}
+}
+
+func TestMessagesAroundIsBoundedAndRequiresAnExactPeerMatch(t *testing.T) {
+	st := openTest(t)
+	for _, id := range []int{10, 20, 30, 40, 50, 60, 70} {
+		putMessage(t, st, "user:1", id, "cached context")
+	}
+	putMessage(t, st, "user:2", 39, "the other chat")
+	putMessage(t, st, "user:2", 41, "not in the first chat")
+	window, err := st.MessagesAround("user:1", 40, 2)
+	want := []int{20, 30, 40, 50, 60}
+	if err != nil || len(window) != len(want) {
+		t.Fatalf("window: %+v, %v", window, err)
+	}
+	for i, m := range window {
+		if m.MsgID != want[i] || m.PeerKey != "user:1" {
+			t.Fatalf("row %d: %+v, want user:1/%d", i, m, want[i])
+		}
+	}
+	missing, err := st.MessagesAround("user:1", 41, 2)
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("absent target returned context: %+v, %v", missing, err)
+	}
+}

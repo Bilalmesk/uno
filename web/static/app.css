@@ -636,3 +636,9 @@ body { padding-top: 34px; }
   object-fit: none;
 }
 .bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }
+
+
+.search-context-bar { display: flex; justify-content: space-between; padding: 6px 16px; color: var(--text-2); background: var(--panel); }
+.chat-pane.search-context .composer,
+.chat-pane.search-context .jump,
+.chat-pane.search-context .msg-actions { display: none; }

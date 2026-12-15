@@ -124,10 +124,10 @@ Last updated: 14 December 2026, v0.1.0.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
-| Search inside one chat | part | Global search opens the chat; no in-chat filter yet |
+| Search inside one chat | done | Ctrl/Cmd+F or chat search button filters the local cache |
 | Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
 | Search filters (from, media type, date) | missing | |
-| Jump to the matched message | missing | Opens the chat at the newest page |
+| Jump to the matched message | done | Opens a bounded cached window and highlights the exact result |
 
 ## 9. AyuGram's feature set
 

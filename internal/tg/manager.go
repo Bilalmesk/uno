@@ -149,6 +149,8 @@ type Manager struct {
 	lastSyncAt      int64
 	lastSyncErr     string
 	skippedEntities int
+	folderSync      sync.Mutex
+	folderRefresh   *telegram.Client
 
 	// gate is the one pause shared by every request that talks to Telegram for
 	// bulk data: downloads and channel scans. Telegram throttles per method on
@@ -263,6 +265,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
+	m.folderUpdateHandlers()
 
 	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
 		SessionStorage: secret.NewSessionStorage(filepath.Join(m.dir, "session.bin"), filepath.Join(m.dir, "session.json")),

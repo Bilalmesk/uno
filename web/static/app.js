@@ -6,6 +6,8 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const state = {
   status: null,
   dialogs: [],
+  chatFolders: { filters: [] },
+  folderAccount: null,
   peers: {},
   active: null,
   chatLoad: 0,
@@ -60,7 +62,8 @@ const AR = {
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
-  'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات', 'Retry': 'إعادة المحاولة',
+  'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات',
+  'Chat folders': 'مجلدات المحادثات', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
@@ -613,11 +616,107 @@ function bindLogin() {
 
 /* ---------- chat list ---------- */
 
-function matchesFolder(d) {
-  if (state.folder === 'unread') return d.dialog.unread > 0;
-  if (state.folder === 'groups') return d.peer.kind === 'chat' || !!d.peer.group;
-  if (state.folder === 'channels') return d.peer.kind === 'channel' && !d.peer.group;
-  return true;
+const builtinFolders = [['all', 'All'], ['unread', 'Unread'], ['groups', 'Groups'], ['channels', 'Channels']];
+
+function activeTelegramFolder() {
+  return state.chatFolders.filters.find((f) => f.id > 0 && 'telegram:' + f.id === state.folder);
+}
+
+function folderCategory(peer) {
+  if (peer.kind === 'chat' || peer.group) return 'group';
+  if (peer.kind === 'channel') return 'channel';
+  return 'user';
+}
+
+function dialogUnread(d) {
+  return d.unread > 0 || d.unread_mark || d.unread_mentions > 0;
+}
+
+function matchesFolder(d, folder, now) {
+  const archived = d.dialog.folder === 1;
+  const category = folderCategory(d.peer);
+  if (!folder) {
+    if (state.folder === 'archive') return archived;
+    if (archived) return false;
+    if (state.folder === 'unread') return dialogUnread(d.dialog);
+    if (state.folder === 'groups') return category === 'group';
+    if (state.folder === 'channels') return category === 'channel';
+    return true;
+  }
+  const key = d.peer.key;
+  if (folder.exclude?.includes(key)) return false;
+  if (folder.include?.includes(key) || folder.pinned?.includes(key)) return true;
+  if (folder.exclude_archived && archived) return false;
+  if (folder.exclude_read && !dialogUnread(d.dialog)) return false;
+  const until = d.dialog.mute_until ?? state.chatFolders.mute_default?.[category];
+  if (folder.exclude_muted && until > now && !(d.dialog.unread_mentions > 0 && !archived)) return false;
+  if (category === 'group') return !!folder.groups;
+  if (category === 'channel') return !!folder.broadcasts;
+  if (d.peer.bot) return !!folder.bots;
+  // An unresolved or legacy peer hasn't been confirmed as a non-contact yet.
+  return (folder.contacts && folder.non_contacts)
+    || (d.peer.contact === true ? !!folder.contacts : d.peer.contact === false && !!folder.non_contacts);
+}
+
+function renderFolderChips() {
+  const bar = $('#folders');
+  if (!bar) return;
+  // Telegram may place All Chats after a custom folder. Preserve that order.
+  const synced = state.chatFolders.filters;
+  let tabs;
+  if (synced.some((f) => f.id > 0)) {
+    tabs = synced.map((f) => f.id === 0
+      ? ['all', t('All')]
+      : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
+    if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
+  } else {
+    tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
+  }
+  if (state.folder === 'archive' || state.dialogs.some((d) => d.dialog.folder === 1)) {
+    tabs.push(['archive', t('Archive')]);
+  }
+  if (!tabs.some(([id]) => id === state.folder)) state.folder = 'all';
+
+  const layout = JSON.stringify(tabs);
+  if (bar.dataset.layout !== layout) {
+    const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
+    const scroll = bar.scrollLeft;
+    bar.replaceChildren(...tabs.map(([id, title, icon]) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.dataset.folder = id;
+      chip.dir = 'auto';
+      chip.textContent = title; // Telegram titles are text, never markup.
+      chip.title = title;
+      if (icon && /\p{Extended_Pictographic}/u.test(icon)) {
+        const glyph = document.createElement('span');
+        glyph.setAttribute('aria-hidden', 'true');
+        glyph.textContent = icon + ' ';
+        chip.prepend(glyph);
+      }
+      return chip;
+    }));
+    bar.dataset.layout = layout;
+    bar.scrollLeft = scroll;
+    if (focused) {
+      const chips = $$('.chip', bar);
+      (chips.find((chip) => chip.dataset.folder === focused)
+        || chips.find((chip) => chip.dataset.folder === state.folder))?.focus({ preventScroll: true });
+    }
+  }
+  for (const chip of $$('.chip', bar)) {
+    const active = chip.dataset.folder === state.folder;
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function applyChatFolders(snapshot) {
+  state.chatFolders = {
+    filters: Array.isArray(snapshot?.filters) ? snapshot.filters.filter((f) => f && Number.isSafeInteger(f.id) && f.id >= 0) : [],
+    mute_default: snapshot?.mute_default,
+  };
 }
 
 // Reaction chips under a bubble, and the eight the picker offers.
@@ -741,7 +840,16 @@ function renderSkeletons(count = 9) {
 function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
-  const rows = state.dialogs.filter(matchesFolder);
+  renderFolderChips();
+  const folder = activeTelegramFolder();
+  const now = Date.now() / 1000;
+  const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
+  const rows = state.dialogs.filter((d) => matchesFolder(d, folder, now));
+  if (folder) {
+    const rank = (d) => pins.get(d.peer.key) ?? Infinity;
+    // Folder pin order comes from Telegram; pins in All don't carry over.
+    rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
+  }
   if (!rows.length) {
     list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
     return;
@@ -752,7 +860,7 @@ function renderDialogs() {
     const active = state.active === d.peer.key;
     const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
-    const pin = d.dialog.pinned ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
+    const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}"${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, d.peer.title)}
@@ -2162,6 +2270,27 @@ function handleEvent(name, payload) {
     case 'dialogs':
       refreshDialogs();
       break;
+    case 'folders': {
+      const session = state.status?.self?.id;
+      api('/api/dialogs').then((data) => {
+        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (Object.hasOwn(data, 'chat_folders')) {
+          applyChatFolders(data.chat_folders);
+          renderDialogs();
+        }
+      }).catch(() => {}); // Keep the usable cached tabs on a transient error.
+      break;
+    }
+    case 'dialog_meta': {
+      const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
+      if (!d) break;
+      if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
+      for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
+        if (Object.hasOwn(payload, name)) d[name] = payload[name];
+      }
+      renderDialogs();
+      break;
+    }
     case 'message': {
       const msg = payload && payload.message;
       if (!msg) break;
@@ -2202,6 +2331,9 @@ function handleEvent(name, payload) {
       break;
     case 'reset':
       state.dialogs = [];
+      state.folder = 'all';
+      state.folderAccount = null;
+      applyChatFolders(null);
       resetConversation();
       renderDialogs();
       break;
@@ -2264,7 +2396,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'message', 'message_gone', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -2290,6 +2422,7 @@ function hideListBanner() {
 
 function applyDialogs(data) {
   state.dialogs = data.dialogs || [];
+  if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
   state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
   renderDialogs();
 }
@@ -2331,6 +2464,12 @@ async function loadChats(attempt = 1) {
 }
 
 async function enterApp() {
+  const account = state.status?.self?.id ?? null;
+  if (state.folderAccount !== account) {
+    state.folderAccount = account;
+    state.folder = 'all';
+    applyChatFolders(null);
+  }
   $('#boot').hidden = true;
   $('#login').hidden = true;
   $('#app').hidden = false;
@@ -2821,12 +2960,13 @@ function bindApp() {
       if (m) openViewer(m);
     });
   }
-  $$('#folders .chip').forEach((chip) => chip.addEventListener('click', () => {
-    $$('#folders .chip').forEach((c) => c.classList.remove('active'));
-    chip.classList.add('active');
+  $('#folders').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip[data-folder]');
+    if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-  }));
+    chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 
   const composer = $('#composer');
   let draftTimer = null;

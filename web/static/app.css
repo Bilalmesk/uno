@@ -239,6 +239,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .folders { display: flex; gap: 6px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
 .folders::-webkit-scrollbar { display: none; }
+.folders .chip { flex: 0 0 auto; max-inline-size: 13rem; overflow: hidden; text-overflow: ellipsis; }
 .chip { padding: 6px 12px; border-radius: 99px; font-size: 12.5px; color: var(--text-2); background: transparent; border: 1px solid transparent; transition: background .16s, color .16s; white-space: nowrap; }
 .chip:hover { background: var(--panel); }
 .chip.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(91, 140, 255, .3); }

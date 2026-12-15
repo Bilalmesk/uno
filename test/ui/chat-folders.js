@@ -1,0 +1,89 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    defaultViewport: { width: 1120, height: 820 },
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    const page = await browser.newPage();
+    const future = Math.floor(Date.now() / 1000) + 86400;
+    const dialog = (key, title, order, extra = {}, peerExtra = {}) => ({
+      peer: { key, title, kind: key.split(':')[0], ...peerExtra },
+      dialog: { peer_key: key, order_ts: order, folder: 0, unread: 0, ...extra },
+    });
+    const dialogs = [
+      dialog('user:1', 'Family (excluded)', 100, { unread: 4 }, { contact: true }),
+      dialog('user:2', 'Global pin but not in folder', 90, { pinned: true }, { contact: true }),
+      dialog('user:3', 'Muted contact without mention', 80, { unread: 2 }, { contact: true }),
+      dialog('user:4', 'Explicit unmute', 70, { unread_mark: true, mute_until: 0 }, { contact: true }),
+      dialog('channel:5', 'Muted group with mention', 60, { mute_until: future, unread_mentions: 1 }, { group: true }),
+      dialog('chat:6', 'Archived group with mention', 50, { mute_until: future, unread_mentions: 1, folder: 1 }),
+      dialog('channel:7', 'Pinned folder channel', 40, { folder: 1, mute_until: future }),
+      dialog('chat:8', 'Explicit included archival chat', 30, { folder: 1 }),
+      dialog('user:9', 'Group includes a second pin', 20, {}, { bot: true }),
+      dialog('user:10', 'Known noncontact', 10, { unread: 1 }, { contact: false }),
+      dialog('user:11', 'Unknown from offline legacy cache', 9),
+    ];
+    let filters = [
+      { id: 12, title: 'العائلة <script>', emoticon: '🏠', contacts: true, groups: true,
+        exclude_muted: true, exclude_read: true, exclude_archived: true,
+        exclude: ['user:1'], pinned: ['user:9', 'channel:7'], include: ['chat:8'] },
+      { id: 0 },
+      { id: 40, title: 'Shared', include: ['user:3', 'chat:6'] },
+      { id: 15, title: 'Strangers', non_contacts: true },
+    ];
+    const readRequests = [];
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const path = new URL(req.url()).pathname;
+      if (path === '/api/read') readRequests.push(req.postData());
+      if (path !== '/api/dialogs') return req.continue();
+      return req.respond({
+        contentType: 'application/json',
+        body: JSON.stringify({ dialogs, chat_folders: { filters, mute_default: { user: future } } }),
+      });
+    });
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8901/', { waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folders [data-folder="telegram:12"]');
+    const order = () => page.$$eval('#folders [data-folder]', (els) => els.map((el) => el.dataset.folder));
+    const rows = () => page.$$eval('#chatlist [data-peer]', (els) => els.map((el) => el.dataset.peer));
+    assert.deepEqual(await order(), ['telegram:12', 'all', 'telegram:40', 'telegram:15', 'archive']);
+    assert.equal(await page.$eval('[data-folder="telegram:12"]', (el) => el.title), 'العائلة <script>');
+    assert.equal(await page.$$('#folders script').then((els) => els.length), 0);
+    assert.ok(!(await rows()).includes('chat:6'), 'archived chats leaked into All');
+
+    await page.focus('[data-folder="telegram:12"]');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.$eval('[data-folder="telegram:12"]', (el) => el.getAttribute('aria-pressed')), 'true');
+    assert.deepEqual(await rows(), ['user:9', 'channel:7', 'user:4', 'channel:5', 'chat:8']);
+    const pins = await page.$$eval('#chatlist .pin', (els) => els.map((el) => el.closest('[data-peer]').dataset.peer));
+    assert.deepEqual(pins, ['user:9', 'channel:7']);
+
+    await page.evaluate(() => handleEvent('dialog_meta', { peer_key: 'user:4', unread_mark: false }));
+    assert.ok(!(await rows()).includes('user:4'), 'unread rule did not update');
+    await page.click('[data-folder="telegram:40"]');
+    assert.deepEqual(await rows(), ['user:3', 'chat:6']);
+    await page.click('[data-folder="telegram:15"]');
+    assert.deepEqual(await rows(), ['user:10']);
+    await page.click('[data-folder="archive"]');
+    assert.deepEqual(await rows(), ['chat:6', 'channel:7', 'chat:8']);
+
+    await page.click('[data-folder="telegram:40"]');
+    filters = [{ id: 0 }, filters[0]];
+    await page.evaluate(() => handleEvent('folders', null));
+    await page.waitForFunction(() => !document.querySelector('[data-folder="telegram:40"]'));
+    assert.equal(await page.$eval('[data-folder="all"]', (el) => el.getAttribute('aria-pressed')), 'true');
+    assert.equal(await page.$eval('#folders :focus', (el) => el.dataset.folder), 'all');
+    assert.equal(readRequests.length, 0, 'choosing a folder marked a chat read');
+    assert.deepEqual(errors, []);
+    console.log('Synced folder order, sharing, rules, independent pins, live changes and keyboard behavior passed.');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

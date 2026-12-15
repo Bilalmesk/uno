@@ -356,7 +356,13 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, view)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dialogs": out, "unresolved_peers": unresolved})
+	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
+	if folders, err := s.st.ChatFolders(); err != nil {
+		log.Printf("uno: could not read cached Telegram folders: %v", err)
+	} else {
+		payload["chat_folders"] = folders
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // handleSync pulls the chat list now and returns it, so a caller can show the

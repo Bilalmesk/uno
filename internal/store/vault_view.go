@@ -10,6 +10,7 @@ type VaultEpisode struct {
 	Episode    int    `json:"episode"`
 	EpisodeEnd int    `json:"episode_end"`
 	MsgID      int    `json:"msg_id"`
+	FileID     int64  `json:"file_id"`
 	Quality    string `json:"quality"`
 	Source     string `json:"source"`
 	HDR        bool   `json:"hdr"`
@@ -73,7 +74,7 @@ func (s *Store) VaultSeriesOf(peerKey string) ([]VaultSeries, error) {
 			acc.seasons[it.Season] = season
 		}
 		season.Episodes = append(season.Episodes, VaultEpisode{
-			Episode: it.Episode, EpisodeEnd: it.EpisodeEnd, MsgID: it.MsgID,
+			Episode: it.Episode, EpisodeEnd: it.EpisodeEnd, MsgID: it.MsgID, FileID: it.FileID,
 			Quality: it.Quality, Source: it.Source, HDR: it.HDR, Size: it.Size,
 		})
 		if it.Quality != "" && !hasString(season.Qualities, it.Quality) {

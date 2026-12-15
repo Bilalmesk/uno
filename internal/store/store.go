@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS downloads (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   media_id   TEXT NOT NULL,
   variant    TEXT NOT NULL DEFAULT '',
+  file_id    INTEGER NOT NULL DEFAULT 0,
   peer_key   TEXT NOT NULL DEFAULT '',
   msg_id     INTEGER NOT NULL DEFAULT 0,
   size       INTEGER NOT NULL DEFAULT 0,
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS vault_items (
   hdr         INTEGER NOT NULL DEFAULT 0,
   size        INTEGER NOT NULL DEFAULT 0,
   label       TEXT NOT NULL DEFAULT '',
+  file_id     INTEGER NOT NULL DEFAULT 0,
   confidence  REAL NOT NULL DEFAULT 0,
   parsed_at   INTEGER NOT NULL DEFAULT 0,
   UNIQUE(peer_key, msg_id, quality)

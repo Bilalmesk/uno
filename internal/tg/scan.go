@@ -78,11 +78,11 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 			if msg.ID < lastID || lastID == 0 {
 				lastID = msg.ID
 			}
-			name, size, hasFile := messageFile(msg)
+			name, size, fileID, hasFile := messageFile(msg)
 			if !hasFile {
 				continue
 			}
-			item, ok := catalog.Parse(msg.Message, name).VaultItem(peerKey, msg.ID, size, msg.Message)
+			item, ok := catalog.Parse(msg.Message, name).VaultItemWithFile(peerKey, msg.ID, size, msg.Message, fileID)
 			if !ok {
 				continue
 			}
@@ -123,22 +123,22 @@ func historyMessages(res tg.MessagesMessagesClass) []tg.MessageClass {
 
 // messageFile pulls the file name and size out of a message's document, which
 // is what the parser needs beside the caption.
-func messageFile(msg *tg.Message) (name string, size int64, ok bool) {
+func messageFile(msg *tg.Message) (name string, size int64, fileID int64, ok bool) {
 	if msg == nil || msg.Media == nil {
-		return "", 0, false
+		return "", 0, 0, false
 	}
 	media, isDoc := msg.Media.(*tg.MessageMediaDocument)
 	if !isDoc {
-		return "", 0, false
+		return "", 0, 0, false
 	}
 	doc, isFile := media.Document.(*tg.Document)
 	if !isFile {
-		return "", 0, false
+		return "", 0, 0, false
 	}
 	for _, attr := range doc.Attributes {
 		if fn, isName := attr.(*tg.DocumentAttributeFilename); isName {
 			name = fn.FileName
 		}
 	}
-	return name, doc.Size, true
+	return name, doc.Size, doc.ID, true
 }

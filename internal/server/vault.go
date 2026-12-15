@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"uno/internal/download"
 	"uno/internal/store"
 )
 
@@ -75,6 +75,7 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		Variant string `json:"variant"`
 		Size    int64  `json:"size"`
 		Name    string `json:"name"`
+		FileID  int64  `json:"file_id"`
 	}
 	if err := decode(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -89,16 +90,23 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	name := safeFileName(body.Name)
+	name := download.SafeName(body.Name)
 	if name == "" {
 		name = fmt.Sprintf("%d", body.MsgID)
 	}
-	variant := safeFileName(body.Variant)
-	target := filepath.Join(dir, name+partSuffix(variant))
+	// The directory is the file's identity, so two posts with the same caption
+	// are two files rather than two jobs writing one. The document id is the
+	// identity when we have it: a message id changes when a channel re-posts.
+	target := download.Path(dir, MediaID(body.Peer, body.MsgID), body.FileID, name, body.Variant)
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 
 	id, err := s.st.EnqueueDownload(store.Download{
 		MediaID:  MediaID(body.Peer, body.MsgID),
 		Variant:  body.Variant,
+		FileID:   body.FileID,
 		PeerKey:  body.Peer,
 		MsgID:    body.MsgID,
 		Size:     body.Size,
@@ -191,31 +199,4 @@ func (s *Server) handleVaultMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	match, _, _ := s.st.MatchOf(body.SeriesKey)
 	writeJSON(w, http.StatusOK, map[string]any{"match": match})
-}
-
-// partSuffix is what marks a file as still being written, so a half-downloaded
-// episode is never mistaken for a finished one.
-func partSuffix(variant string) string {
-	if variant == "" {
-		return ".part"
-	}
-	return "." + variant + ".part"
-}
-
-// safeFileName keeps a name that came from a caption out of the filesystem's
-// syntax: no separators, no leading dots, nothing that resolves upwards.
-func safeFileName(name string) string {
-	name = strings.TrimSpace(name)
-	name = strings.Map(func(r rune) rune {
-		switch r {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0:
-			return '-'
-		}
-		return r
-	}, name)
-	name = strings.TrimLeft(name, ".- ")
-	if len(name) > 120 {
-		name = name[:120]
-	}
-	return name
 }

@@ -18,6 +18,13 @@ const LabelChars = 120
 // credits-only post would otherwise fill the vault with entries nobody can use,
 // and the person would have to clean them out by hand.
 func (it Item) VaultItem(peerKey string, msgID int, size int64, label string) (store.VaultItem, bool) {
+	return it.VaultItemWithFile(peerKey, msgID, size, label, 0)
+}
+
+// VaultItemWithFile is the same row with the Telegram file id, which is what
+// names the file on disk: a message id changes when a channel re-posts, the
+// document behind it does not.
+func (it Item) VaultItemWithFile(peerKey string, msgID int, size int64, label string, fileID int64) (store.VaultItem, bool) {
 	key := SeriesKey(it.Title)
 	if it.Kind == KindUnknown || key == "" {
 		return store.VaultItem{}, false
@@ -36,6 +43,7 @@ func (it Item) VaultItem(peerKey string, msgID int, size int64, label string) (s
 		HDR:        it.HDR,
 		Size:       size,
 		Label:      Shorten(label, LabelChars),
+		FileID:     fileID,
 		Confidence: it.Confidence,
 	}, true
 }

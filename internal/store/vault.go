@@ -24,6 +24,7 @@ type VaultItem struct {
 	HDR        bool    `json:"hdr"`
 	Size       int64   `json:"size"`
 	Label      string  `json:"label"`
+	FileID     int64   `json:"file_id"`
 	Confidence float64 `json:"confidence"`
 	ParsedAt   int64   `json:"parsed_at"`
 }
@@ -92,15 +93,16 @@ func (s *Store) PutVaultItem(it VaultItem) error {
 		it.ParsedAt = time.Now().Unix()
 	}
 	_, err := s.db.Exec(`
-INSERT INTO vault_items (peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, confidence, parsed_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vault_items (peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, file_id, confidence, parsed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET
   series_key = excluded.series_key, title = excluded.title, year = excluded.year,
   season = excluded.season, episode = excluded.episode, episode_end = excluded.episode_end,
   source = excluded.source, hdr = excluded.hdr, size = excluded.size,
-  label = excluded.label, confidence = excluded.confidence, parsed_at = excluded.parsed_at`,
+  label = excluded.label, file_id = excluded.file_id,
+  confidence = excluded.confidence, parsed_at = excluded.parsed_at`,
 		it.PeerKey, it.MsgID, it.SeriesKey, it.Title, it.Year, it.Season, it.Episode, it.EpisodeEnd,
-		it.Quality, it.Source, it.HDR, it.Size, it.Label, it.Confidence, it.ParsedAt)
+		it.Quality, it.Source, it.HDR, it.Size, it.Label, it.FileID, it.Confidence, it.ParsedAt)
 	if err != nil {
 		return fmt.Errorf("put vault item: %w", err)
 	}
@@ -110,7 +112,7 @@ ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET
 // VaultItems returns everything parsed for a channel, in watch order.
 func (s *Store) VaultItems(peerKey string) ([]VaultItem, error) {
 	rows, err := s.db.Query(`
-SELECT id, peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, confidence, parsed_at
+SELECT id, peer_key, msg_id, series_key, title, year, season, episode, episode_end, quality, source, hdr, size, label, file_id, confidence, parsed_at
 FROM vault_items WHERE peer_key = ? ORDER BY series_key, season, episode, quality`, peerKey)
 	if err != nil {
 		return nil, err
@@ -119,7 +121,7 @@ FROM vault_items WHERE peer_key = ? ORDER BY series_key, season, episode, qualit
 	var out []VaultItem
 	for rows.Next() {
 		var it VaultItem
-		if err := rows.Scan(&it.ID, &it.PeerKey, &it.MsgID, &it.SeriesKey, &it.Title, &it.Year, &it.Season, &it.Episode, &it.EpisodeEnd, &it.Quality, &it.Source, &it.HDR, &it.Size, &it.Label, &it.Confidence, &it.ParsedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.PeerKey, &it.MsgID, &it.SeriesKey, &it.Title, &it.Year, &it.Season, &it.Episode, &it.EpisodeEnd, &it.Quality, &it.Source, &it.HDR, &it.Size, &it.Label, &it.FileID, &it.Confidence, &it.ParsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

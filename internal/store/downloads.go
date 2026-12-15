@@ -28,6 +28,7 @@ type Download struct {
 	ID        int64  `json:"id"`
 	MediaID   string `json:"media_id"`
 	Variant   string `json:"variant"`
+	FileID    int64  `json:"file_id"`
 	PeerKey   string `json:"peer_key"`
 	MsgID     int    `json:"msg_id"`
 	Size      int64  `json:"size"`
@@ -54,19 +55,20 @@ func (s *Store) EnqueueDownload(d Download) (int64, error) {
 		d.State = DownloadQueued
 	}
 	_, err := s.db.Exec(`
-INSERT INTO downloads (media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO downloads (media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(media_id, variant) DO UPDATE SET
   priority   = excluded.priority,
   path       = CASE WHEN downloads.path = '' THEN excluded.path ELSE downloads.path END,
   file_name  = CASE WHEN downloads.file_name = '' THEN excluded.file_name ELSE downloads.file_name END,
+  file_id    = CASE WHEN excluded.file_id > 0 THEN excluded.file_id ELSE downloads.file_id END,
   size       = CASE WHEN excluded.size > 0 THEN excluded.size ELSE downloads.size END,
   state      = CASE WHEN downloads.state IN ('done', 'running') THEN downloads.state ELSE excluded.state END,
   attempts   = CASE WHEN downloads.state = 'failed' THEN 0 ELSE downloads.attempts END,
   retry_at   = 0,
   last_error = CASE WHEN downloads.state IN ('done', 'running') THEN downloads.last_error ELSE '' END,
   updated_at = excluded.updated_at`,
-		d.MediaID, d.Variant, d.PeerKey, d.MsgID, d.Size, d.FileName, d.Path, d.State, d.Priority, d.Offset, d.Attempts, d.LastError, d.RetryAt, now, now)
+		d.MediaID, d.Variant, d.FileID, d.PeerKey, d.MsgID, d.Size, d.FileName, d.Path, d.State, d.Priority, d.Offset, d.Attempts, d.LastError, d.RetryAt, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue download: %w", err)
 	}
@@ -93,11 +95,11 @@ func (s *Store) ClaimNextDownload(now int64) (Download, bool, error) {
 
 	var d Download
 	err = tx.QueryRow(`
-SELECT id, media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
+SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
 FROM downloads
 WHERE state = 'queued' OR (state = 'failed' AND retry_at > 0 AND retry_at <= ?)
 ORDER BY priority DESC, id ASC
-LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
+LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Download{}, false, nil
 	}
@@ -151,7 +153,7 @@ func (s *Store) SetDownloadState(id int64, state, lastError string, retryAt int6
 // Downloads returns the queue, most important first.
 func (s *Store) Downloads() ([]Download, error) {
 	rows, err := s.db.Query(`
-SELECT id, media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
+SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
 FROM downloads ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -160,7 +162,7 @@ FROM downloads ORDER BY priority DESC, id ASC`)
 	var out []Download
 	for rows.Next() {
 		var d Download
-		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -172,8 +174,8 @@ FROM downloads ORDER BY priority DESC, id ASC`)
 func (s *Store) GetDownload(id int64) (Download, bool, error) {
 	var d Download
 	err := s.db.QueryRow(`
-SELECT id, media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
-FROM downloads WHERE id = ?`, id).Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
+SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
+FROM downloads WHERE id = ?`, id).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return Download{}, false, nil
 	}

@@ -10,8 +10,8 @@
     <!-- Both processes are closed before an upgrade or an uninstall touches the
          files: the shell owns the window and starts the core, and a locked exe
          is what turns an uninstall into a half-finished one. -->
-    <util:CloseApplication Id="CloseUnoShell" Target="uno-shell.exe" CloseMessage="no" RebootPrompt="no" />
-    <util:CloseApplication Id="CloseUnoCore" Target="uno.exe" CloseMessage="no" RebootPrompt="no" />
+    <util:CloseApplication Id="CloseUnoShell" Target="uno-shell.exe" CloseMessage="no" RebootPrompt="no" TerminateProcess="1" />
+    <util:CloseApplication Id="CloseUnoCore" Target="uno.exe" CloseMessage="no" RebootPrompt="no" TerminateProcess="1" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

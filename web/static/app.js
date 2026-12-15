@@ -90,6 +90,8 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
+  'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -1636,8 +1638,11 @@ async function playMedia(btn) {
   if (btn.dataset.busy) return;
   btn.dataset.busy = '1';
   const sub = btn.querySelector('.play-sub');
-  const original = sub ? sub.textContent : '';
-  if (sub) sub.textContent = 'Preparing…';
+  const status = btn.parentElement.querySelector(':scope > .video-status');
+  if (status) {
+    status.textContent = t('Preparing video…');
+    btn.setAttribute('aria-disabled', 'true');
+  } else if (sub) sub.textContent = 'Preparing…';
   try {
     const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
     const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
@@ -1646,12 +1651,16 @@ async function playMedia(btn) {
     player.autoplay = true;
     if (btn.dataset.kind !== 'voice') player.playsInline = true;
     player.src = info.url;
+    const focused = document.activeElement === btn;
     btn.replaceWith(player);
+    status?.remove();
+    if (focused) player.focus();
   } catch (err) {
     delete btn.dataset.busy;
-    if (sub) sub.textContent = err.message || 'That media could not be played.';
-    else btn.title = err.message || '';
-    if (!sub) console.warn('play failed', original);
+    if (status) {
+      status.textContent = t('Video could not be played. Try again.');
+      btn.removeAttribute('aria-disabled');
+    } else if (sub) sub.textContent = err.message || 'That media could not be played.';
   }
 }
 
@@ -1726,10 +1735,11 @@ function videoPoster(m, info, icon, length, size) {
   const src = thumbnail
     ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
     : '';
+  const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
     ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
     <span class="play-ico">${icon}</span>
-    <span class="poster-dur">${esc([length, size].filter(Boolean).join(' · '))}</span>
+    ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
 }
 
@@ -1770,9 +1780,7 @@ function bubbleContent(m) {
     const size = info.size ? bytes(info.size) : '';
     const length = mediaDuration(info.duration);
     const sub = [size, length].filter(Boolean).join(' · ');
-    const ico = m.media_kind === 'video'
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
+    const ico = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
     // A voice note and an audio file are the same card: a play control and a
     // shape. The bars are derived from the message id and the duration, so they
     // stay the same between redraws.
@@ -1786,14 +1794,13 @@ function bubbleContent(m) {
         <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
       </button>`;
     } else {
-      // A round video message is a video card: a poster with its length.
-      const title = m.media_kind === 'round' ? t('Video message') : t('Video');
-      // The poster already carries the length and the size, so the row under it
-      // is the title alone: a size printed twice on one card is noise.
-      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-        ${videoPoster(m, info, ico, length, size)}
-        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${length || size ? '' : `<span class="play-sub">${esc(t('Play'))}</span>`}</span>
-      </button>`;
+      const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
+      html += `<div class="video-surface">
+        <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
+          ${videoPoster(m, info, ico, length, size)}
+        </button>
+        <span class="video-status" role="status"></span>
+      </div>`;
     }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
@@ -2130,6 +2137,7 @@ function messageMarkup(m, ctx) {
     ctx.lastSender = '';
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  const video = m.media_kind === 'video' || m.media_kind === 'round';
   const keyboard = inlineKeyboardHTML(m);
   {
     const peer = peerOf(m.peer_key);
@@ -2138,7 +2146,7 @@ function messageMarkup(m, ctx) {
     const senderName = isGroup && sender ? sender.title : '';
     html += `<div class="msg${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
-      <div class="bubble${m.media_kind ? ' media' : ''}">
+      <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}

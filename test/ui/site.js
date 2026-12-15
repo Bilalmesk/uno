@@ -27,9 +27,9 @@ const body = '<b>Plain text, not markup</b>';
         });
       });
       await page.goto(base, { waitUntil: 'networkidle0' });
-      await page.waitForSelector('.portrait-illustrated .raylan');
-      assert.match(await page.$eval('.cast', el => el.textContent), /Raylan Givens\s*Justified/);
-      assert.doesNotMatch(await page.$eval('.cast', el => el.textContent), /Punisher|Frank Castle/);
+      assert.equal(await page.$('.cast'), null, 'portraits belong in the demo instead of a cast section');
+      assert.match(await page.$eval('#walkthrough .section-title', el => el.textContent), /fictional sample chats and illustrated profile pictures/);
+      assert.doesNotMatch(await page.$eval('#walkthrough', el => el.textContent), /Meet the demo contacts/);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await page.$eval('.hero-shot img', el => el.naturalWidth), 1440);
       for (const [view, image] of [['vault', 'vault'], ['arabic', 'arabic'], ['chats', 'chat']]) {

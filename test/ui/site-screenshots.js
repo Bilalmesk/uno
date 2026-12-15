@@ -4,16 +4,14 @@ const path = require('node:path');
 const puppeteer = require('puppeteer-core');
 const root = path.resolve(__dirname, '../../docs/assets');
 const base = process.argv[2] || 'http://127.0.0.1:8665/';
-const portrait = 'data:image/webp;base64,' + fs.readFileSync(path.join(root, 'demo-portraits.webp')).toString('base64');
-const positions = ['left center', 'center center', 'right center'];
+const portrait = 'data:image/webp;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', 'demo-portraits.webp')).toString('base64');
+// The sprite is Patrick Jane, Raylan Givens, then Harvey Specter.
+const positions = { 'user:1': 'center center', 'user:2': 'left center', 'user:3': 'right center' };
 const demos = [
   { id: 1, title: 'Bilal Meskine', preview: 'The next Uno demo is ready to preview.' },
   { id: 2, title: 'Karim El Yaagoubi', preview: 'Can we test it on a narrow window?' },
   { id: 3, title: 'Hamza Amrani', preview: 'The Arabic layout looks good.' },
   { id: 4, title: 'Youssef Bouziani', preview: 'I found the episode in the Vault.' },
-  { id: 5, title: 'Patrick Jane', preview: 'The small details are worth a second look.' },
-  { id: 6, title: 'Raylan Givens', preview: 'See you back at the office.' },
-  { id: 7, title: 'Harvey Specter', preview: 'I sent the revised draft.' },
 ];
 const story = [
   ['Karim El Yaagoubi', 'Can you share the steps for the demo?'],
@@ -81,17 +79,22 @@ const seed = 1731589200;
       await p.waitForSelector('.msg[data-id="206"]');
       const names = await p.$eval('#chatlist', el => el.textContent);
       for (const n of demos) if (!names.includes(n.title)) throw new Error('Missing fixture contact: ' + n.title);
+      await addPortraits(p);
+      return p;
+    }
+    async function addPortraits(p) {
       await p.evaluate(async (portrait, positions) => {
         const image = new Image();
         image.src = portrait;
         await image.decode();
-        positions.forEach((position, i) => {
-          const avatar = document.querySelector('#chatlist [data-avatar="user:' + (i + 5) + '"]');
-          if (!avatar) throw new Error('Missing fixture avatar ' + i);
-          Object.assign(avatar.style, { backgroundImage: 'url(' + portrait + ')', backgroundSize:'300% auto', backgroundRepeat:'no-repeat', backgroundPosition:position, color:'transparent' });
-        });
+        for (const [peer, position] of Object.entries(positions)) {
+          const avatars = document.querySelectorAll(`[data-avatar="${peer}"]`);
+          if (!document.querySelector(`#chatlist [data-avatar="${peer}"]`)) throw new Error('Missing fixture contact avatar ' + peer);
+          for (const avatar of avatars) {
+            Object.assign(avatar.style, { backgroundImage: 'url(' + portrait + ')', backgroundSize:'300% auto', backgroundRepeat:'no-repeat', backgroundPosition:position, color:'transparent' });
+          }
+        }
       }, portrait, positions);
-      return p;
     }
     const en = await demo('en');
     await en.screenshot({path:path.join(root, 'demo-chat.webp'),type:'webp',quality:90});
@@ -99,6 +102,7 @@ const seed = 1731589200;
     await en.waitForSelector('.msg');
     await en.click('#btn-vault');
     await en.waitForSelector('.vault-series');
+    await addPortraits(en);
     await en.screenshot({path:path.join(root, 'demo-vault.webp'),type:'webp',quality:92});
     const ar = await demo('ar');
     if (await ar.$eval('html', el => el.dir) !== 'rtl') throw new Error('Arabic preview is not RTL');

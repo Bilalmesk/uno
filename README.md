@@ -6,7 +6,7 @@
 
 ![Uno’s actual chat interface with fictional sample conversations involving Bilal, Karim, Hamza, and Youssef](docs/assets/demo-chat.webp)
 
-*The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault, Arabic layout, and illustrated TV characters.*
+*The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault and Arabic layout. The illustrated profile pictures are only part of the demo.*
 
 ## Start here
 

@@ -32,10 +32,6 @@ controls.addEventListener('click', (event) => {
   caption.textContent = choice.caption;
 });
 
-const portraits = new Image();
-portraits.onload = () => document.querySelector('.cast').classList.add('portrait-illustrated');
-portraits.src = 'assets/demo-portraits.webp';
-
 async function showPublishedRelease() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4500);

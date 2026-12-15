@@ -62,25 +62,6 @@ p, h1, h2, h3, h4, figure { margin: 0; }
 .tour-controls button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 10px; padding: .58rem .9rem; min-height: 44px; }
 .tour-controls button[aria-pressed=true] { border-color: var(--lilac); color: var(--ink); background: var(--lilac); font-weight: 700; }
 .tour-frame { max-inline-size: 980px; }
-.cast { padding: clamp(1rem, 3vw, 1.6rem); border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); }
-.cast h3 { font-size: 1.18rem; margin-block-end: .25rem; }
-.cast p, .cast small { color: var(--muted); }
-.cast-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .65rem; margin-block: 1.15rem .65rem; }
-.cast-grid article { padding: .75rem; background: var(--surface-strong); display: flex; align-items: center; gap: .8rem; border-radius: 12px; }
-.cast-grid h4 { font-size: 1rem; }
-.cast-grid p { font-size: .8rem; }
-.portrait { flex: 0 0 52px; inline-size: 52px; block-size: 52px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; color: #141024; background-color: var(--lilac); }
-.portrait.jane { background-color: #9cdecd; }
-.portrait.raylan { background-color: #ebb49f; }
-.portrait.harvey { background-color: #c4bdff; }
-.portrait.jane::after { content: "PJ"; }
-.portrait.raylan::after { content: "RG"; }
-.portrait.harvey::after { content: "HS"; }
-.portrait-illustrated .portrait { background-image: url("assets/demo-portraits.webp"); background-repeat: no-repeat; background-size: 300% auto; }
-.portrait-illustrated .portrait::after { content: none; }
-.portrait-illustrated .jane { background-position: left center; }
-.portrait-illustrated .raylan { background-position: center center; }
-.portrait-illustrated .harvey { background-position: right center; }
 .vault-section { background: #1a1631; }
 .vault-grid, .download-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: clamp(1.5rem, 5vw, 4rem); }
 .timeline { list-style: none; padding: 0; margin: 1.3rem 0; counter-reset: step; }

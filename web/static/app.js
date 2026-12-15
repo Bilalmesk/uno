@@ -150,7 +150,21 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copy diagnostics': 'نسخ معلومات التشخيص',
+  'Copy diagnostics': 'نسخ معلومات التشخيص',
+  'Preview support report': 'معاينة تقرير الدعم',
+  'Copy support report': 'نسخ تقرير الدعم',
+  'Support reports include app versions and summary counts. They do not include chats, files, account details, or logs.': 'تتضمن تقارير الدعم إصدار التطبيق وأعدادًا موجزة، ولا تتضمن الرسائل أو الملفات أو بيانات الحساب أو السجلات.',
+  'Uno support report': 'تقرير دعم Uno',
+  'Startup: the core did not answer.': 'بدء التشغيل: لم يستجب المحرك.',
+  'Version': 'الإصدار', 'Build': 'البناء', 'Platform': 'المنصة',
+  'Connection': 'الاتصال', 'Local logging': 'التسجيل المحلي',
+  'Cached': 'في الذاكرة المحلية', 'Cache counts unavailable.': 'أعداد البيانات المحلية غير متاحة.',
+  'Uploads': 'عمليات الرفع', 'Thumbnails': 'الصور المصغّرة',
+  'succeeded': 'ناجحة', 'failed': 'فاشلة', 'last': 'الأخيرة',
+  'chats': 'محادثات', 'peers': 'جهات',
+  'Support report unavailable.': 'تقرير الدعم غير متاح.',
+  'Could not copy. Select the report above.': 'تعذّر النسخ. حدّد التقرير أعلاه.',
+  'Selected below': 'تم التحديد أدناه',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -3683,77 +3697,82 @@ function renderSettings() {
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <button type="button" class="link-btn" id="copy-diagnostics">${esc(t('Copy diagnostics'))}</button>
-      <span class="diag-note">${esc(t('A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.'))}</span>
-      <pre id="diagnostics" hidden></pre>`;
-    $('#copy-diagnostics').addEventListener('click', async () => {
-      const box = $('#diagnostics');
+      <button type="button" class="link-btn" id="preview-diagnostics" aria-describedby="support-note">${esc(t('Preview support report'))}</button>
+      <span class="diag-note" id="support-note">${esc(t('Support reports include app versions and summary counts. They do not include chats, files, account details, or logs.'))}</span>
+      <pre id="diagnostics" hidden></pre>
+      <button type="button" class="link-btn" id="copy-diagnostics" hidden>${esc(t('Copy support report'))}</button>
+      <span id="support-status" role="status"></span>`;
+    const preview = $('#preview-diagnostics');
+    const copy = $('#copy-diagnostics');
+    const box = $('#diagnostics');
+    const result = $('#support-status');
+    let report = null;
+    let reportScope = null;
+    const current = (scope) => preview.isConnected && $('#settings').open &&
+      !accountView.changing && scope === chatMenuScope();
+    preview.addEventListener('click', async () => {
+      const scope = chatMenuScope();
+      if (!current(scope)) return;
+      preview.disabled = true;
+      copy.hidden = true;
+      box.hidden = true;
+      report = null;
+      result.textContent = '';
       try {
         const info = await api('/api/diagnostics');
-        let tail = [];
-        try { tail = (await api('/api/log')).lines || []; } catch (e) { tail = []; }
-        const text = diagnosticsText(info, tail);
+        if (!current(scope)) return;
+        report = diagnosticsText(info);
+        reportScope = scope;
+        box.textContent = report;
         box.hidden = false;
-        box.textContent = text;
-        try { await navigator.clipboard.writeText(text); } catch (e) { /* shown above */ }
-      } catch (err) {
-        box.hidden = false;
-        box.textContent = 'Could not read diagnostics: ' + err.message;
+        copy.hidden = false;
+      } catch {
+        if (current(scope)) result.textContent = t('Support report unavailable.');
+      } finally {
+        preview.disabled = false;
+      }
+    });
+    copy.addEventListener('click', async () => {
+      if (!report || !current(reportScope)) return;
+      try {
+        await navigator.clipboard.writeText(report);
+        if (current(reportScope)) result.textContent = t('Copied');
+      } catch {
+        if (current(reportScope)) result.textContent = t('Could not copy. Select the report above.');
       }
     });
   }
 }
 
 
-// diagnosticsText builds the paste that goes to a person, not to a log file.
-// What broke comes first: the last refused upload, the last failed thumbnail,
-// then the warnings and errors the core kept. A paste that opens with a
-// message sample is scrolled past, and the failure is what it was copied for.
-// redactForPaste masks what must not travel: a media URL carries an access
-// hash, and a file reference or a session string is a credential too. The core
-// redacts at the point it keeps a failure; this is the same rule applied to
-// whatever arrives, so the paste cannot carry a URL even if a field is added
-// later.
-function redactForPaste(text) {
-  return String(text == null ? '' : text)
-    .replace(/\b(?:https?|tg):\/\/[^\s"'<>]+/gi, (u) => {
-      const i = u.indexOf('://');
-      const rest = u.slice(i + 3);
-      const host = rest.split(/[/?#]/)[0];
-      return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
-    })
-    .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
-    .replace(/\b\d{12,}\b/g, '<redacted id>');
-}
-
-function diagnosticsText(info, logLines) {
-  info = info || {};
-  const lines = [];
-  const failures = info.failures || [];
-  lines.push('--- last failures ---');
-  if (!failures.length) lines.push('none');
-  for (const f of failures) {
-    lines.push([
-      f.op || 'operation',
-      'peer ' + (f.peer || 'unknown'),
-      (f.size || 0) + ' bytes',
-      f.mime || 'unknown type',
-      'request ' + (f.request_id || 'none'),
-      'at ' + (f.at || 'unknown'),
-    ].join(', ') + ': ' + redactForPaste(f.error || 'no error text'));
-  }
-  const errors = info.errors || [];
-  lines.push('--- last ' + errors.length + ' warnings and errors (of the last 50 kept) ---');
-  if (!errors.length) lines.push('none');
-  for (const e of errors) {
-    lines.push([e.at || 'unknown time', String(e.level || '').toUpperCase(), e.op || 'core',
-      e.peer ? 'peer=' + e.peer : '', redactForPaste(e.msg || '')].filter(Boolean).join(' '));
-  }
-  lines.push('--- diagnostics ---');
-  lines.push(redactForPaste(JSON.stringify(info, null, 2)));
-  lines.push('--- log ---');
-  lines.push((logLines || []).join('\n'));
-  return lines.join('\n');
+// Format a support DTO explicitly. Do not dump a response or a raw error,
+// including if an older core returns the previous diagnostics shape.
+function diagnosticsText(info) {
+  if (info?.schema !== 1) return t('Uno support report') + '\n' + t('Support report unavailable.');
+  const allowed = (value, choices) => choices.includes(value) ? value : 'unknown';
+  const matches = (value, pattern) => typeof value === 'string' && value.length <= 40 &&
+    pattern.test(value) ? value : 'unknown';
+  const count = (n) => Number.isInteger(n) && n >= 0 && n <= 1000 ?
+    (n === 1000 ? '1000+' : String(n)) : 'unknown';
+  const summarize = (label, record) => {
+    const last = allowed(record?.last_failure,
+      ['offline', 'timeout', 'rate_limited', 'expired_reference', 'refused', 'unknown']);
+    const summary = t(label) + ': ' + count(record?.successes) + ' ' + t('succeeded') + ', ' +
+      count(record?.failures) + ' ' + t('failed');
+    return record?.failures > 0 ? summary + ' (' + t('last') + ': ' + last + ')' : summary;
+  };
+  return [
+    t('Uno support report'),
+    t('Version') + ': ' + matches(info.version, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/),
+    t('Build') + ': ' + matches(info.commit, /^[0-9a-f]{7,40}$/),
+    t('Platform') + ': ' + allowed(info.platform, ['windows', 'linux', 'darwin']),
+    t('Connection') + ': ' + allowed(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
+    t('Local logging') + ': ' + allowed(info.log_level, ['error', 'warn', 'info', 'debug']),
+    info.counts_ready === true ? t('Cached') + ': ' + count(info.dialogs) + ' ' + t('chats') + ', ' +
+      count(info.peers) + ' ' + t('peers') : t('Cache counts unavailable.'),
+    summarize('Uploads', info.operations?.upload),
+    summarize('Thumbnails', info.operations?.thumbnail),
+  ].join('\n');
 }
 
 /* ---------- privacy extras (ghost mode) ---------- */
@@ -5143,22 +5162,10 @@ function bootFailed(err) {
 
 async function copyDiagnostics(button) {
   const box = $('#boot-diagnostics-text');
-  let text = '';
-  // The shell can answer this even when the core is dead, which is exactly when
-  // it is needed.
+  let text = t('Uno support report') + '\n' + t('Startup: the core did not answer.');
   try {
-    const info = await withTimeout(api('/__shell/info'), 4000, 'the shell did not answer');
-    const head = 'core: ' + info.core_path + (info.core_exists ? ' (present)' : ' (MISSING)') + '\nlog: ' + info.log_path;
-    text = head + '\n\n--- log ---\n' + (info.lines || []).join('\n');
-    state.logPath = info.log_path;
-  } catch (err) {
-    try {
-      const info = await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer');
-      text = JSON.stringify(info, null, 2);
-    } catch (err2) {
-      text = 'Neither the shell nor the core answered.';
-    }
-  }
+    text = diagnosticsText(await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer'));
+  } catch { /* Fixed startup summary; never fall back to paths or raw logs. */ }
   if (box) {
     box.hidden = false;
     box.textContent = text;
@@ -5172,9 +5179,9 @@ async function copyDiagnostics(button) {
   }
   try {
     await navigator.clipboard.writeText(text);
-    if (button) button.textContent = 'Copied';
+    if (button) button.textContent = t('Copied');
   } catch (e) {
-    if (button) button.textContent = 'Selected below';
+    if (button) button.textContent = t('Selected below');
   }
 }
 

@@ -19,24 +19,19 @@ STATE_2FA_HINT = dict(STATE_2FA, password_hint="the one with the cat")
 # What a core that has just refused an upload and lost a thumbnail reports.
 # The paste has to open with these, not with the message sample below them.
 DIAGNOSTICS = {
-    "failures": [
-        {"op": "upload", "peer": "user:1", "size": 4194304, "mime": "image/png",
-         "request_id": "up-1750000000", "error": "FILE_PART_INVALID: part 2 of 4 was refused at https://cdn.example/file/AQAD1234567890abcdefg/photo.png",
-         "at": "2026-12-15T09:58:11Z"},
-        {"op": "thumbnail", "peer": "user:2", "size": 0, "mime": "",
-         "request_id": "thumb-user:2-411", "error": "FILE_REFERENCE_EXPIRED",
-         "at": "2026-12-15T09:59:02Z"},
-    ],
-    "errors": [
-        {"at": "2026-12-15T09:58:11Z", "level": "error", "op": "upload", "peer": "user:1",
-         "msg": "refused: FILE_PART_INVALID: part 2 of 4 was refused"},
-        {"at": "2026-12-15T09:59:02Z", "level": "error", "op": "thumbnail", "peer": "user:2",
-         "msg": "message 411: FILE_REFERENCE_EXPIRED"},
-    ],
-    "log_level": "warn",
-    "version": "0.1.55", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
-    "dialogs": 2, "peers": 2, "status": STATE_READY,
-    "sample": [{"msg_id": 405, "peer": "user:1", "text": "a sample message", "media": "https://cdn.example/file/AQAD1234567890abcdefg/photo.png"}],
+    "schema": 1, "version": "0.1.55", "commit": "1234abcd", "platform": "windows",
+    "connection": "ready", "log_level": "warn", "counts_ready": True, "dialogs": 2,
+    "peers": 5, "operations": {
+        "upload": {"successes": 1, "failures": 2, "last_failure": "refused",
+                   "message": "PRIVATE_SENTINEL process error"},
+        "thumbnail": {"successes": 4, "failures": 1,
+                      "last_failure": "PRIVATE_SENTINEL unknown reason"}
+    },
+    "data_dir": "PRIVATE_SENTINEL pathname",
+    "status": {"self": {"phone": "PRIVATE_SENTINEL phone"}},
+    "sample_messages": [{"peer": "PRIVATE_SENTINEL peer", "text": "PRIVATE_SENTINEL message"}],
+    "errors": ["PRIVATE_SENTINEL error"], "request_id": "PRIVATE_SENTINEL request",
+    "mime": "PRIVATE_SENTINEL mime"
 }
 
 def peer(kind, i, title, username="", verified=False, bot=False):
@@ -184,7 +179,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
-        if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
+        if p in ('/api/log', '/__shell/info', '/__shell/log'): return self._json({"lines": ["PRIVATE_SENTINEL raw log"], "log_path": "PRIVATE_SENTINEL log path"})
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)

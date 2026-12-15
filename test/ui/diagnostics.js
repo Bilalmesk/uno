@@ -1,11 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// Copy diagnostics exists so one paste can explain a failure. The paste has to
-// open with what broke: the last refused upload and the last failed thumbnail,
-// then the warnings and errors, and only then the message sample and the log.
-// A paste that opens with a sample is scrolled past, and the failure that it
-// was copied for is at the bottom where nobody reads it.
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -14,72 +9,131 @@ const puppeteer = require('puppeteer-core');
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1100, height: 800 });
+    await page.evaluateOnNewDocument(() => {
+      window.supportClipboard = [];
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async text => { window.supportClipboard.push(text); },
+      }});
+    });
+    const paths = [];
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
+    let mode = 'safe';
+    let heldRequest;
+    const delayed = new Promise(resolve => { heldRequest = resolve; });
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      paths.push(path);
+      if (path === '/api/diagnostics' && mode === 'delayed') {
+        heldRequest(req);
+        return; // Test releases this response after close/scope change.
+      }
+      if (path === '/api/diagnostics' && mode === 'failed') {
+        return req.respond({ status: 503, contentType: 'application/json',
+          body: '{"error":"PRIVATE_SENTINEL unavailable"}' });
+      }
+      if (path === '/api/diagnostics' && mode === 'old') {
+        return req.respond({ status: 200, contentType: 'application/json',
+          body: '{"sample_messages":[{"text":"PRIVATE_SENTINEL legacy"}]}' });
+      }
+      return req.continue();
+    });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
     await page.waitForFunction(() => state.status?.state === 'ready');
-
-    const info = await page.evaluate(() => api('/api/diagnostics'));
-    const tail = await page.evaluate(() => api('/api/log'));
-    const text = await page.evaluate((i, t) => diagnosticsText(i, t.lines), info, tail);
-
-    assert.match(text, /^--- last failures ---\n/,
-      'the paste does not open with the failures');
-    const uploadAt = text.indexOf('request up-1750000000');
-    const thumbAt = text.indexOf('request thumb-user:2-411');
-    const errorsAt = text.indexOf('--- last 2 warnings and errors');
-    const sampleAt = text.indexOf('a sample message');
-    const logAt = text.indexOf('--- log ---');
-    assert.ok(uploadAt > 0, 'the refused upload is missing from the paste');
-    assert.ok(thumbAt > 0, 'the failed thumbnail is missing from the paste');
-    assert.ok(uploadAt < thumbAt, 'the upload does not come before the thumbnail');
-    assert.ok(thumbAt < errorsAt, 'the failures do not come before the errors');
-    assert.ok(errorsAt < sampleAt, 'the errors do not come before the message sample');
-    assert.ok(sampleAt < logAt, 'the log does not come last');
-    assert.match(text, /peer user:1, 4194304 bytes, image\/png/,
-      'the upload entry does not carry the peer, size and type');
-    assert.match(text, /FILE_PART_INVALID: part 2 of 4 was refused/,
-      'the server’s own words about the refusal are missing');
-    assert.match(text, /ERROR upload peer=user:1 refused/,
-      'the kept error line is missing or lost its level and operation');
-    assert.match(text, /log level is|"log_level": "warn"/,
-      'the paste does not say which log level produced it');
-    assert.equal(text.includes('AQAD1234567890abcdefg'), false,
-      'an access hash from a media URL reached the paste');
-    assert.match(text, /https:\/\/cdn\.example\/<redacted>/,
-      'the media URL was not masked down to its host');
-
-    // The person pasting it is told what is in it, so it is a decision. The
-    // button lives in Updates and about, so open that panel first.
     await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
-    await page.waitForSelector('#copy-diagnostics', { visible: true });
-    const note = await page.$('.diag-note');
-    assert.ok(note, 'the diagnostics panel does not say what a paste contains');
-    const noteText = await page.evaluate(el => el.textContent, note);
-    assert.match(noteText, /masked/i, 'the note does not say that links are masked');
-    assert.match(noteText, /sample of your messages/i, 'the note does not say a message sample is included');
+    assert.match(await page.$eval('#support-note', el => el.textContent),
+      /do not include chats, files, account details, or logs/);
+    await page.click('#preview-diagnostics');
+    await page.waitForSelector('#diagnostics', { visible: true });
+    const report = await page.$eval('#diagnostics', el => el.textContent);
+    assert.match(report, /^Uno support report\nVersion: 0\.1\.55/);
+    assert.match(report, /Cached: 2 chats, 5 peers/);
+    assert.match(report, /Uploads: 1 succeeded, 2 failed \(last: refused\)/);
+    assert.match(report, /Thumbnails: 4 succeeded, 1 failed \(last: unknown\)/);
+    assert.doesNotMatch(report, /PRIVATE_SENTINEL/);
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), [], 'preview copied without permission');
+    await page.click('#copy-diagnostics');
+    await page.waitForFunction(() => window.supportClipboard.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), [report]);
 
-    // The same text is what the button puts on the clipboard, so the two paths
-    // cannot drift apart.
-    const same = await page.evaluate((i, t) => {
-      const built = diagnosticsText(i, t.lines);
-      return built === diagnosticsText(i, t.lines);
-    }, info, tail);
-    assert.equal(same, true);
+    // Stale settings events cannot copy a previous scope's preview.
+    await page.evaluate(() => {
+      accountView.snapshot = { scope: 'synthetic-next-scope' };
+      document.querySelector('#copy-diagnostics').click();
+      accountView.snapshot = null;
+      document.querySelector('#settings').close();
+      document.querySelector('#copy-diagnostics').click();
+    });
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), [report]);
 
-    // A core that has nothing to report still says so in the same shape, so an
-    // empty section reads as "nothing failed" and not as a broken paste.
-    const empty = await page.evaluate(() => diagnosticsText({ failures: [], errors: [] }, []));
-    assert.match(empty, /^--- last failures ---\nnone\n/);
-    assert.match(empty, /--- last 0 warnings and errors[^\n]*---\nnone\n/);
+    // Resolve an old response after both close and scope change, with no
+    // data or account action outside this browser fixture.
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
+    mode = 'delayed';
+    await page.click('#preview-diagnostics');
+    const pending = await delayed;
+    await page.evaluate(() => {
+      document.querySelector('#settings').close();
+      accountView.snapshot = { scope: 'synthetic-next-scope' };
+    });
+    await pending.respond({
+      status: 200, contentType: 'application/json',
+      body: '{"schema":1,"version":"9.9.9","connection":"ready"}',
+    });
+    await page.waitForFunction(() => !document.querySelector('#preview-diagnostics').disabled);
+    assert.equal(await page.$eval('#diagnostics', el => el.hidden), true);
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), [report]);
+    await page.evaluate(() => { accountView.snapshot = null; });
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
 
-    assert.deepEqual(errors, [], 'the page raised an error while building the paste');
-    console.log('PASS diagnostics paste: the last refused upload and failed thumbnail come first, then the kept errors, then the sample and the log.');
+    mode = 'old';
+    await page.click('#preview-diagnostics');
+    await page.waitForFunction(() => document.querySelector('#diagnostics').textContent.includes('Support report unavailable.'));
+    await page.click('#copy-diagnostics');
+    await page.waitForFunction(() => window.supportClipboard.length === 2);
+    assert.equal((await page.evaluate(() => window.supportClipboard))[1],
+      'Uno support report\nSupport report unavailable.');
+
+    mode = 'failed';
+    await page.evaluate(() => {
+      document.querySelector('#settings').close();
+      bootFailed(new Error('Synthetic core startup failure'));
+    });
+    await page.click('#boot-diagnostics');
+    await page.waitForFunction(() => window.supportClipboard.length === 3);
+    const startupReport = 'Uno support report\nStartup: the core did not answer.';
+    assert.equal((await page.evaluate(() => window.supportClipboard))[2], startupReport);
+    assert.equal(await page.$eval('#boot-diagnostics-text', el => el.textContent), startupReport);
+    mode = 'safe';
+    await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    assert.equal(await page.$eval('html', el => el.dir), 'rtl');
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
+    assert.match(await page.$eval('#support-note', el => el.textContent),
+      /لا تتضمن الرسائل أو الملفات أو بيانات الحساب أو السجلات/);
+    await page.click('#preview-diagnostics');
+    await page.waitForSelector('#diagnostics', { visible: true });
+    const ar = await page.$eval('#diagnostics', el => el.textContent);
+    assert.match(ar, /^تقرير دعم Uno\nالإصدار: 0\.1\.55/);
+    assert.doesNotMatch(ar, /PRIVATE_SENTINEL/);
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), []);
+    await page.click('#copy-diagnostics');
+    await page.waitForFunction(() => window.supportClipboard.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.supportClipboard), [ar]);
+    assert.equal(paths.filter(p => p === '/api/diagnostics').length, 5);
+    assert.ok(!paths.some(p => ['/api/log', '/__shell/info', '/__shell/log'].includes(p)), 'support copy requested raw logs');
+    assert.deepEqual(errors, []);
+    console.log('PASS support report: allowlisted preview and clipboard, no raw startup fallback.');
   } finally {
     await browser.close();
   }
 })().catch((err) => {
-  console.error('FAIL diagnostics paste:', err && err.message ? err.message : err);
+  console.error('FAIL support report:', err && err.message ? err.message : err);
   process.exit(1);
 });

@@ -73,7 +73,6 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/dialog/action", s.handleDialogAction)
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
-	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
@@ -447,80 +446,6 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleLog returns the tail of the core's own log, so a screenshot is not the
-// only evidence of what happened.
-func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, "uno.log"))
-	if err != nil && !os.IsNotExist(err) {
-		fail(w, http.StatusInternalServerError, err)
-		return
-	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	if len(lines) > 200 {
-		lines = lines[len(lines)-200:]
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
-}
-
-// handleDiagnostics reports what the core actually holds, so an empty screen
-// can be told apart from an empty store.
-func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	dialogs, dialogErr := s.st.Dialogs()
-	peers, peerErr := s.st.Peers()
-	out := map[string]any{
-		// The failures come first in the paste, so they are first here too:
-		// what broke, what was sent, and what the server said about it.
-		"failures":  diag.Failures(),
-		"errors":    diag.Entries(),
-		"log_level": diag.Current().String(),
-		"version":   Version,
-		"commit":    Commit,
-		"transport": "ipc",
-		"data_dir":  s.dir,
-		"dialogs":   len(dialogs),
-		"peers":     len(peers),
-		"status":    s.mgr.Status(),
-	}
-	// A sample of what messages actually look like, so a rendering problem can
-	// be diagnosed from a diagnostics paste instead of a screenshot.
-	if ds, err := s.st.Dialogs(); err == nil {
-		sample := []map[string]any{}
-		for _, d := range ds {
-			msgs, err := s.st.Messages(d.PeerKey, 0, 3)
-			if err != nil {
-				continue
-			}
-			for _, m := range msgs {
-				// Cut on rune boundaries and say how much was dropped, so a
-				// half-shown Arabic or emoji message reads as cut rather than as
-				// the message that was actually sent.
-				text, textDropped := cutRunes(diag.Redact(m.Text), 60)
-				media, mediaDropped := cutRunes(diag.Redact(m.MediaJSON), 120)
-				sample = append(sample, map[string]any{
-					"peer": m.PeerKey, "id": m.MsgID, "text": text,
-					"text_dropped": textDropped,
-					"media_kind":   m.MediaKind, "media": media,
-					"media_dropped": mediaDropped,
-				})
-				if len(sample) >= 12 {
-					break
-				}
-			}
-			if len(sample) >= 12 {
-				break
-			}
-		}
-		out["sample_messages"] = sample
-	}
-	if dialogErr != nil {
-		out["dialogs_error"] = dialogErr.Error()
-	}
-	if peerErr != nil {
-		out["peers_error"] = peerErr.Error()
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	if peer == "" {
@@ -859,12 +784,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
+	s.mgr.RecordSupport(diag.Upload, err)
 	if err != nil {
-		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
 		return
 	}
-	diag.Clear(diag.OpUpload)
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
 }
 
@@ -923,50 +847,12 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+	s.mgr.RecordSupport(diag.Upload, err)
 	if err != nil {
-		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)
 		return
 	}
-	diag.Clear(diag.OpUpload)
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
-}
-
-// cutRunes shortens text to at most n characters on a rune boundary, and says
-// how many characters were dropped. A paste that shows half an Arabic word
-// with no note reads as a rendering fault rather than as a cut sample.
-func cutRunes(text string, n int) (string, int) {
-	r := []rune(text)
-	if len(r) <= n {
-		return text, 0
-	}
-	return string(r[:n]), len(r) - n
-}
-
-// recordUploadFailure keeps the last refused upload with the facts that tell
-// "the file was refused" apart from "the connection went away": which peer,
-// how big, what type, which attempt, and what the server said. It stays until
-// an upload succeeds, so one paste after a failure still carries it.
-func (s *Server) recordUploadFailure(r *http.Request, peer string, size int64, mime string, err error) {
-	diag.Fail(diag.Failure{
-		Op:        diag.OpUpload,
-		Peer:      peer,
-		Size:      size,
-		Mime:      mime,
-		RequestID: uploadRequestID(r),
-		Err:       err.Error(),
-	})
-	diag.Errorf("upload", peer, "refused: %v", err)
-}
-
-// uploadRequestID names one upload attempt. A request that already carries an
-// id keeps it, so the same attempt can be found in the log; otherwise one is
-// minted here.
-func uploadRequestID(r *http.Request) string {
-	if id := strings.TrimSpace(r.Header.Get("X-Request-Id")); id != "" {
-		return id
-	}
-	return fmt.Sprintf("up-%d", time.Now().UnixNano())
 }
 
 func mimeOf(h *multipart.FileHeader) string {

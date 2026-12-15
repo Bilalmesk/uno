@@ -22,6 +22,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
+	"uno/internal/diag"
 	"uno/internal/download"
 	"uno/internal/secret"
 	"uno/internal/store"
@@ -130,14 +131,15 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mu    sync.Mutex
-	cfg   config.Config
-	dir   string
-	st    *store.Store
-	hub   *Hub
-	state State
-	err   string
-	self  *Self
+	mu      sync.Mutex
+	cfg     config.Config
+	dir     string
+	st      *store.Store
+	hub     *Hub
+	state   State
+	err     string
+	self    *Self
+	support diag.Collector // one per live profile manager; never the process log
 
 	credentialsMu   sync.Mutex // serialize developer setup and its client restart
 	credentialsRoot string     // account set root; empty for local-only setup
@@ -777,6 +779,7 @@ func (m *Manager) Logout(ctx context.Context) error {
 	if err := os.RemoveAll(filepath.Join(m.dir, "media")); err != nil {
 		log.Printf("uno: could not clear cached media on logout: %v", err)
 	}
+	m.support.Clear()
 	m.setState(StateNeedPhone, "")
 	m.hub.Publish(Event{Type: "reset", Data: nil})
 	return nil

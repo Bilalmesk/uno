@@ -36,7 +36,7 @@
   <String Id="ProgressCancelButton" Value="&amp;Cancel" />
   <String Id="ModifyHeader" Value="Manage Uno" />
   <String Id="ModifyStep" Value="STEP 1 OF 3  /  REVIEW" />
-  <String Id="ModifyText" Value="Repair reinstalls the program files. Uninstall closes Uno and removes the program, shortcuts and this device’s saved Telegram session. Your settings, cached chats and downloads stay on this device." />
+  <String Id="ModifyText" Value="Repair reinstalls the program files. Before uninstalling, save your work and close Uno, or confirm when Setup asks. Uninstall removes the app, shortcuts and this device’s saved Telegram session. It keeps your settings, cached chats and downloads." />
   <String Id="ModifyRepairButton" Value="&amp;Repair" />
   <String Id="ModifyUninstallButton" Value="&amp;Uninstall" />
   <String Id="ModifyCancelButton" Value="&amp;Cancel" />
@@ -69,7 +69,7 @@
   <String Id="FailureRestartButton" Value="&amp;Restart" />
   <String Id="FailureCloseButton" Value="&amp;Close" />
   <String Id="FilesInUseTitle" Value="Files In Use" />
-  <String Id="FilesInUseLabel" Value="The following applications are using files that need to be updated:" />
+  <String Id="FilesInUseLabel" Value="Save your work before Setup closes the applications listed below." />
   <String Id="FilesInUseNetfxCloseRadioButton" Value="Close the &amp;applications." />
   <String Id="FilesInUseCloseRadioButton" Value="Close the &amp;applications and attempt to restart them." />
   <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Do not close applications. A reboot will be required." />

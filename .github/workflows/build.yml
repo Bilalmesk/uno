@@ -345,6 +345,7 @@ jobs:
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
             [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint command);
             [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
             [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
@@ -415,6 +416,19 @@ jobs:
               mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
               mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
               return true;
+            }
+
+            public static IntPtr FindOwnedDialog(IntPtr owner, string title) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows(delegate(IntPtr h, IntPtr l) {
+                // GW_OWNER ties this system prompt to the exact Uno Setup
+                // window that started removal.
+                if (!IsWindowVisible(h) || GetWindow(h, 4) != owner) return true;
+                if (!String.Equals(Title(h), title, StringComparison.OrdinalIgnoreCase)) return true;
+                found = h;
+                return false;
+              }, IntPtr.Zero);
+              return found;
             }
 
             public static string Title(IntPtr h) {
@@ -595,8 +609,20 @@ jobs:
           $roots = @($program, $core, $session, $sessionJSON, $entryPath, $desktop, $startMenu)
           $removed = $false
           $loggedResult = $false
+          $confirmedClose = $false
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Seconds 1
+            if (-not $confirmedClose) {
+              $prompt = [Win]::FindOwnedDialog($uninstall, "Files In Use")
+              if ($prompt -ne [IntPtr]::Zero -and (Button $prompt "^&?OK$")) {
+                # The running synthetic Uno instance intentionally holds open
+                # its executables. Burn's Restart Manager prompt defaults to
+                # closing applications. Verify the prompt and confirm it like
+                # a user, rather than killing or skipping the app in the test.
+                Shot "setup-files-in-use"
+                $confirmedClose = Press $prompt "^&?OK$"
+              }
+            }
             $hwnd = [Win]::Find("Uno Setup")
             $remaining = @($roots | Where-Object { Test-Path -LiteralPath $_ })
             $running = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
@@ -622,7 +648,7 @@ jobs:
               (Get-Content -LiteralPath $kept -Raw).Trim() -ne "synthetic user data") {
             Shot "uninstall-state"
             Write-Host "remaining paths: $($remaining -join ', '); running Uno processes: $($running.Count)"
-            Write-Host "setup handle: $hwnd; successful Burn Apply: $loggedResult"
+            Write-Host "setup handle: $hwnd; files-in-use confirmed: $confirmedClose; successful Burn Apply: $loggedResult"
             if ($maintenance.HasExited) { Write-Host "maintenance launcher exit: $($maintenance.ExitCode)" }
             if (Test-Path -LiteralPath $burnLog) { Get-Content -LiteralPath $burnLog -Tail 70 }
             throw "Interactive uninstall did not finish and preserve user data"

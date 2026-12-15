@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -145,42 +146,65 @@ func TestACorruptStateRowStartsFreshInsteadOfFailing(t *testing.T) {
 	}
 }
 
-// When the replay is impossible, the user is told and the chats are reloaded.
-// Silence here is the failure that matters: a gap that is pretended away is a
-// client that quietly loses messages.
-func TestALongGapReloadsAndSaysSo(t *testing.T) {
-	k, st := newStateStore(t)
-	_ = k
-	hub := NewHub()
-	events, cancel := hub.Subscribe()
-	defer cancel()
-	m := &Manager{st: st, hub: hub, runContext: context.Background()}
-	reloaded := make(chan struct{}, 1)
-	m.reloadForGap = func(context.Context) error {
-		reloaded <- struct{}{}
-		return nil
-	}
-	m.catchUpFellBack("too many updates were missed to replay them")
+func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
+	for _, outcome := range []string{"refreshed", "failed", "retired"} {
+		t.Run(outcome, func(t *testing.T) {
+			hub := NewHub()
+			events, unsubscribe := hub.Subscribe()
+			defer unsubscribe()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
-	select {
-	case ev := <-events:
-		if ev.Type != "notice" {
-			t.Fatalf("event type is %q, want notice", ev.Type)
-		}
-		data, _ := ev.Data.(map[string]string)
-		if data["kind"] != "catch-up-fallback" {
-			t.Fatalf("the notice is not marked as a catch-up fallback: %+v", data)
-		}
-		if data["text"] == "" {
-			t.Fatal("the notice says nothing")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("a long gap published no notice, so the user is never told the replay failed")
-	}
-	select {
-	case <-reloaded:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a long gap did not reload the chats")
+			started := make(chan struct{})
+			done := make(chan struct{})
+			var release sync.Once
+			unblock := func() { release.Do(func() { close(done) }) }
+			m := &Manager{hub: hub, runContext: ctx}
+			defer func() { unblock(); m.background.Wait() }()
+			m.reloadForGap = func(context.Context) error {
+				close(started)
+				<-done
+				if outcome == "failed" {
+					return errors.New("synthetic refresh failure")
+				}
+				return nil
+			}
+
+			m.catchUpFellBack("too many updates were missed to replay them")
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("did not attempt to refresh chats")
+			}
+			select {
+			case ev := <-events:
+				t.Fatalf("announced the outcome while the reload was still pending: %+v", ev)
+			default:
+			}
+			if outcome == "retired" {
+				cancel()
+			}
+			unblock()
+			m.background.Wait()
+
+			select {
+			case ev := <-events:
+				data, _ := ev.Data.(map[string]string)
+				if outcome == "retired" || ev.Type != "notice" || data["kind"] != "catch-up-fallback" ||
+					data["outcome"] != outcome || data["text"] == "" {
+					t.Fatalf("unexpected notice for %s: %+v", outcome, ev)
+				}
+			default:
+				if outcome != "retired" {
+					t.Fatalf("did not report completed reload outcome %s", outcome)
+				}
+			}
+			select {
+			case ev := <-events:
+				t.Fatalf("duplicate notice: %+v", ev)
+			default:
+			}
+		})
 	}
 }
 

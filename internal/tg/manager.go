@@ -540,33 +540,45 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 	}()
 }
 
-// catchUpFellBack is what the user is told when the replay is impossible and
-// the only honest answer is a reload. It is a quiet notice, not a dialog: the
-// point is that the gap is not silently pretended away.
+// catchUpFellBack attempts a local chat-list refresh when Telegram cannot
+// replay a gap. Only report a result after the refresh has returned.
 func (m *Manager) catchUpFellBack(reason string) {
 	log.Printf("uno: catch-up fell back to a reload: %s", reason)
-	m.hub.Publish(Event{Type: "notice", Data: map[string]string{
-		"kind": "catch-up-fallback",
-		"text": "Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.",
-	}})
-	reload := m.reloadForGap
-	ctx := m.runContext
-	if reload == nil || ctx == nil {
+	m.mu.Lock()
+	reload, ctx := m.reloadForGap, m.runContext
+	m.mu.Unlock()
+	if reload == nil || ctx == nil || ctx.Err() != nil {
 		return
 	}
 	m.background.Add(1)
 	go func() {
 		defer m.background.Done()
+		outcome := "failed"
+		text := "Uno couldn’t finish refreshing your chat list. Some updates could not be replayed."
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("uno: panic while reloading after a long gap: %v", r)
 			}
+			if ctx.Err() == nil {
+				m.hub.Publish(Event{Type: "notice", Data: map[string]string{
+					"kind": "catch-up-fallback", "outcome": outcome, "text": text,
+				}})
+			}
 		}()
 		rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		if err := reload(rctx); err != nil {
-			log.Printf("uno: reload after a long gap could not refresh chats: %v", err)
+		err := reload(rctx)
+		if err == nil {
+			err = rctx.Err()
 		}
+		if err != nil {
+			log.Printf("uno: reload after a long gap could not finish: %v", err)
+			return
+		}
+		// This describes the dialog list, not a complete or proven catch-up
+		// of every message; recent history is still refreshed best-effort.
+		outcome = "refreshed"
+		text = "Uno refreshed your chat list, but some updates could not be replayed."
 	}()
 }
 

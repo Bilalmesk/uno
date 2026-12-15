@@ -53,7 +53,12 @@ const puppeteer = require('puppeteer-core');
       assert.equal(chrome.actions, false, `${lang} ${width}: a photo still carries the action row inside its bubble`);
       assert.equal(chrome.more, true, `${lang} ${width}: a photo has no menu button`);
       assert.equal(chrome.overlap, false, `${lang} ${width}: the menu button sits on the picture`);
-      if (width === 1280) await (await page.$('.msg[data-id="411"]')).screenshot({ path: `/tmp/shots/photo-menu-${lang}.png` });
+      if (width === 1280) {
+        // The picture is kept for a human to look at, so make sure the folder
+        // exists on a bare runner before writing into it.
+        require('node:fs').mkdirSync('/tmp/shots', { recursive: true });
+        await (await page.$('.msg[data-id="411"]')).screenshot({ path: `/tmp/shots/photo-menu-${lang}.png` });
+      }
 
       const voice = await page.evaluate(() => {
         const m = document.querySelector('.msg[data-id="413"]');

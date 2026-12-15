@@ -25,6 +25,7 @@ import (
 
 	"uno/internal/catalog/tmdb"
 	"uno/internal/config"
+	"uno/internal/nativeexport"
 	"uno/internal/store"
 	"uno/internal/stream"
 	"uno/internal/tg"
@@ -96,6 +97,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST "+nativeexport.Path, s.handleVideoSave)
 	s.mux.HandleFunc("GET /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("PUT /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("DELETE /api/vault/tmdb", s.handleTMDBSettings)

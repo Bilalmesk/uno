@@ -90,6 +90,10 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
+  'Save video…': 'حفظ الفيديو…', 'Saving video…': 'جارٍ حفظ الفيديو…',
+  'Video saved.': 'تم حفظ الفيديو.',
+  'Uno could not confirm that the video was saved.': 'لم يتمكن Uno من تأكيد حفظ الفيديو.',
+  'The video could not be saved.': 'تعذر حفظ الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -1752,6 +1756,44 @@ function inlineImage(m, kind) {
   </div>`;
 }
 
+const videoSaves = new Set();
+
+function videoSaveControl(m) {
+  if (!useBridge() || m.media_kind !== 'video' || m.msg_id <= 0 || m.ttl || m.deleted) return '';
+  const info = mediaInfoOf(m);
+  const format = typeof info.name === 'string' && /.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
+  return `<button type="button" class="ghost save-video" data-video-save data-peer="${esc(m.peer_key)}"
+    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}">${esc(t('Save video…'))}</button>`;
+}
+
+async function saveVideo(button) {
+  const peer = button.dataset.peer;
+  const msgID = Number(button.dataset.msgId);
+  const scope = accountView.snapshot?.scope || '';
+  const key = `${scope}|${peer}|${msgID}`;
+  if (!scope || accountView.changing || state.selectMode || peer !== state.active ||
+      !Number.isSafeInteger(msgID) || msgID <= 0 || videoSaves.size) return;
+  videoSaves.add(key);
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = t('Saving video…');
+  const current = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  try {
+    const result = await api('/api/video/save', {
+      method: 'POST', body: JSON.stringify({peer, msg_id:msgID, format:button.dataset.format}),
+    });
+    if (current() && result?.ok) toast(t('Video saved.'));
+    else if (current() && !result?.cancelled) toast(t('Uno could not confirm that the video was saved.'), true);
+  } catch (err) {
+    if (current()) toast(err.message || t('The video could not be saved.'), true);
+  } finally {
+    videoSaves.delete(key);
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    button.textContent = t('Save video…');
+  }
+}
+
 function bubbleTime(m) {
   const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
   return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
@@ -1811,6 +1853,7 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
+  html += videoSaveControl(m);
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
@@ -4242,6 +4285,13 @@ function bindApp() {
       playMedia(btn);
     });
   }
+  $('#messages')?.addEventListener('click', ev => {
+    const button = ev.target.closest('[data-video-save]');
+    if (!button || state.selectMode) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    void saveVideo(button);
+  });
   // Photos open at full size; Escape and a click on the dimmed area close them.
   const viewer = $('#viewer');
   if (viewer) {

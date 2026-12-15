@@ -138,8 +138,44 @@ const puppeteer = require('puppeteer-core');
     await page.select('#folder-position', 'top');
     await page.keyboard.press('Escape');
     assert.equal((await positions()).host, 'folder-header');
+    const selected = '#folders [data-folder="telegram:65"]';
+    const selectionShown = () => page.$eval(selected, chip => {
+      const bar = chip.parentElement;
+      const c = chip.getBoundingClientRect(), b = bar.getBoundingClientRect();
+      const x = b.left + bar.clientLeft, y = b.top + bar.clientTop;
+      return chip.getAttribute('aria-pressed') === 'true' &&
+        c.left >= x - 1 && c.right <= x + bar.clientWidth + 1 &&
+        c.top >= y - 1 && c.bottom <= y + bar.clientHeight + 1;
+    });
+    assert.equal(await selectionShown(), true, 'the selected folder remains visible after a compact RTL side-to-top move');
+    await page.click('#btn-settings');
+    await page.select('#folder-position', 'side');
+    await page.keyboard.press('Escape');
+    assert.equal((await positions()).host, 'folder-rail');
+    assert.equal(await selectionShown(), true, 'the selected folder remains visible after a compact RTL top-to-side move');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings',
+      'revealing the folder does not take focus from the Settings launcher');
+    await page.evaluate(() => document.querySelector('#app').classList.add('reading'));
+    await page.click('#btn-settings');
+    await page.select('#folder-position', 'top');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval('#folders', el => el.getClientRects().length), 0);
+    await page.click('[data-nav="chats"]');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await selectionShown(), true, 'returning to Chats reveals the selected folder if it was hidden while relocated');
+
+    await page.evaluate(() => localStorage.setItem('uno-lang', 'en'));
+    await page.reload({ waitUntil: 'networkidle2' });
+    assert.equal(await page.$eval('html', el => el.dir), 'ltr');
+    await page.waitForSelector(selected, { visible: true });
+    await page.focus(selected);
+    await page.keyboard.press('Enter');
+    await page.click('#btn-settings');
+    await page.select('#folder-position', 'side');
+    await page.keyboard.press('Escape');
+    assert.equal(await selectionShown(), true, 'English LTR top-to-side placement also reveals the selected folder');
     assert.equal(await page.$$('#folders').then((els) => els.length), 1);
-    assert.equal(readRequests.length, 0, 'choosing a folder marked a chat read');
+    assert.equal(readRequests.length, 0, 'choosing or moving a folder must not mark a chat read');
     assert.deepEqual(errors, []);
     console.log('Synced folder order, sharing, rules, independent pins, live changes and keyboard behavior passed.');
   } finally {

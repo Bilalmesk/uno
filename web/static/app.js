@@ -1011,6 +1011,27 @@ function matchesFolder(d, folder, now, tab = state.folder) {
     || (d.peer.contact === true ? !!folder.contacts : d.peer.contact === false && !!folder.non_contacts);
 }
 
+// Reveal an item without scrolling its ancestors or moving focus.
+function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
+  if (!item || !strip.clientWidth || !strip.clientHeight) return;
+  const bounds = strip.getBoundingClientRect();
+  const selected = item.getBoundingClientRect();
+  const nearest = (start, end, viewStart, size) =>
+    start < viewStart ? start - viewStart : Math.max(0, end - viewStart - size);
+  const left = bounds.left + strip.clientLeft + inset;
+  const top = bounds.top + strip.clientTop + inset;
+  const x = axis === 'vertical' ? 0 : nearest(selected.left, selected.right, left, strip.clientWidth - 2 * inset);
+  const y = axis === 'horizontal' ? 0 : nearest(selected.top, selected.bottom, top, strip.clientHeight - 2 * inset);
+  if (x || y) strip.scrollBy(x, y);
+}
+
+// Moving or showing the strip must not hide the currently applied filter.
+function revealSelectedFolder(bar) {
+  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+  const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
+  revealStripItem(bar, chip, { axis });
+}
+
 function setFolderPosition(position) {
   const side = position === 'side';
   const rail = $('#folder-rail');
@@ -1023,6 +1044,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
+  revealSelectedFolder(folders);
 }
 
 function renderFolderChips() {
@@ -3702,19 +3724,7 @@ function savedMessagesKey() {
 // Reveal the selection in its own strip. Global scrollIntoView can also
 // scroll the dialog or its panel when the window changes size.
 function revealSettingsTab(list, tab) {
-  if (!tab || !list.clientWidth || !list.clientHeight) return;
-  const strip = list.getBoundingClientRect();
-  const item = tab.getBoundingClientRect();
-  const focusInset = 4; // The 2px outline plus its 2px offset.
-  const left = strip.left + list.clientLeft + focusInset;
-  const top = strip.top + list.clientTop + focusInset;
-  const nearest = (min, max, start, size) => {
-    if (min < start) return min - start;
-    return Math.max(0, max - start - size);
-  };
-  const x = nearest(item.left, item.right, left, list.clientWidth - 2 * focusInset);
-  const y = nearest(item.top, item.bottom, top, list.clientHeight - 2 * focusInset);
-  if (x || y) list.scrollBy(x, y);
+  revealStripItem(list, tab, { inset: 4 }); // The 2px outline plus its 2px offset.
 }
 
 // Panels keep their existing controls mounted so a tab change never discards
@@ -4895,12 +4905,16 @@ function bindApp() {
       if (m) openViewer(m);
     });
   }
-  $('#folders').addEventListener('click', (e) => {
+  const folders = $('#folders');
+  // A narrow open chat can temporarily hide the folder strip. Reveal the
+  // selected folder when the chat list returns, without moving focus.
+  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    revealSelectedFolder(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {

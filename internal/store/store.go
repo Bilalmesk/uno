@@ -402,33 +402,44 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 	return out, rows.Err()
 }
 
-// UpsertMessage stores one message and refreshes the full-text index.
+// UpsertMessage stores one cached message and indexes the same text atomically.
+// An older history or dialog snapshot may still carry fresh reaction counts,
+// but it cannot undo an edit to the text, entities, media or keyboard. Telegram
+// supplies edits in seconds; an equal timestamp is not evidence of staleness.
 func (s *Store) UpsertMessage(m Message) error {
-	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(peer_key, msg_id) DO UPDATE SET
-  text = excluded.text,
-  media_kind = excluded.media_kind,
-  media_json = excluded.media_json,
-  entities = excluded.entities,
-  edit_ts = excluded.edit_ts,
-  reactions = excluded.reactions,
-  inline_buttons = excluded.inline_buttons,
-  -- A message that came back without media keeps the timer it already had.
-  ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+	defer tx.Rollback()
+	var text string
+	err = tx.QueryRow(`
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(peer_key, msg_id) DO UPDATE SET
+  text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text ELSE excluded.text END,
+  media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind ELSE excluded.media_kind END,
+  media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json ELSE excluded.media_json END,
+  entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities ELSE excluded.entities END,
+  edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
+  reactions = excluded.reactions,
+  inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons ELSE excluded.inline_buttons END,
+  -- A message that came back without media keeps the timer it already had.
+  ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END
+RETURNING text`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons).Scan(&text)
+	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(m.Text) == "" {
-		return nil
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, m.Text, m.PeerKey, m.MsgID)
-	return err
+	if strings.TrimSpace(text) != "" {
+		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, text, m.PeerKey, m.MsgID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Messages returns up to limit cached messages for a peer, oldest first, using

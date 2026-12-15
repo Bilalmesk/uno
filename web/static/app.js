@@ -173,7 +173,8 @@ const AR = {
   'Uno does not send the typing action. Nothing else about sending changes.':
     'لا يرسل Uno حالة الكتابة. ولا يتغيّر أي شيء آخر في الإرسال.',
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
-  'Ends the session on this device. Your chats stay cached locally.': 'ينهي الجلسة على هذا الجهاز. تبقى محادثاتك محفوظة محليًا.',
+  "Signs out on this device and clears this profile's cached chats and media. It does not delete Telegram messages or files you saved separately.": 'يسجّل خروجك من هذا الجهاز ويمسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب. لا يحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
+  "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
 
@@ -2199,13 +2200,16 @@ function renderText(m) {
   return out;
 }
 
+function quoteText(m) {
+  return (m.text || m.media_kind || '').slice(0, 120);
+}
+
 function quoteHTML(m) {
   if (!m.reply_to) return '';
   const target = state.messages.find((x) => x.msg_id === m.reply_to);
   if (!target) return '<div class="quote"><span class="quote-name">Reply</span><span class="quote-text">message not in view</span></div>';
   const who = target.out ? 'You' : (peerOf(target.sender_key)?.title || '');
-  const text = target.text || (target.media_kind ? target.media_kind : '');
-  return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(text.slice(0, 120))}</span></div>`;
+  return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></div>`;
 }
 
 function startReply(msgID) {
@@ -2278,18 +2282,17 @@ async function saveEdit() {
   const box = $('#composer');
   const text = box.value.trim();
   const id = state.editing;
-  if (!text || !id) return;
+  const peer = state.active;
+  const load = state.chatLoad;
+  if (!text || !id || !peer) return;
   try {
-    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer: state.active, id, text }) });
-    if (data.message) {
-      state.messages = state.messages.map((m) => (m.msg_id === id ? data.message : m));
-    } else {
-      const t = state.messages.find((m) => m.msg_id === id);
-      if (t) t.text = text;
-    }
+    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text }) });
+    if (state.active !== peer || state.chatLoad !== load) return;
+    const previous = state.messages.find(m => m.msg_id === id);
+    const edited = data.message || (previous && { ...previous, text });
+    if (edited) state.messages = state.messages.map(m => m.msg_id === id ? edited : m);
     cancelEdit();
-    const edited = state.messages.find((m) => m.msg_id === id);
-    if (edited) replaceRow(edited);
+    if (edited && previous) replaceRow(edited, previous);
     else renderMessages();
     toast(t('Edited'));
   } catch (err) {
@@ -2665,11 +2668,63 @@ function prependWindow(from, to) {
   if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
 }
 
-// replaceRow redraws one bubble in place. It only does that when the bubble is
-// the last one in the window, where nothing below depends on its markup.
-function replaceRow(msg) {
-  const idx = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+// If the date, sender, ordering key and unread contribution are unchanged,
+// the edited row cannot affect adjoining groups/dividers. Keep all other
+// bubbles attached, including any video/audio and their current focus.
+function canReplaceMessageRow(previous, msg) {
+  return previous && previous.peer_key === state.active && previous.peer_key === msg.peer_key &&
+    previous.msg_id === msg.msg_id && previous.sender_key === msg.sender_key &&
+    previous.ts === msg.ts && !!previous.out === !!msg.out;
+}
+
+function replaceStableMessageRow(box, idx, msg, previous) {
+  const rowFor = id => $(`.msg[data-id="${CSS.escape(String(id))}"]`, box);
+  const row = rowFor(msg.msg_id);
+  const focus = document.activeElement;
+  const wasFocused = row?.contains(focus);
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  if (row) {
+    // Keep the existing dividers, but never transplant a player from the old
+    // bubble, whose attachment may have been replaced even at the same ID.
+    const revised = $('.msg', nodesFromHTML(messageMarkup(msg, ctxBefore(idx))));
+    if (!revised) { renderMessages(); return; }
+    row.replaceWith(revised);
+    if (wasFocused) {
+      const check = focus.matches('.select-check') && $('.select-check', revised);
+      revised.tabIndex = -1;
+      (check || revised).focus({ preventScroll: true });
+    }
+  }
+  if (state.selectMode && !selectableMessage(msg) && state.selection.delete(msg.msg_id)) renderSelection();
+  const text = quoteText(msg);
+  if (text !== quoteText(previous)) {
+    // A reply is the only other rendered bubble whose content depends on
+    // this message. Update its preview without replacing the reply's DOM.
+    for (let i = state.memFrom; i < state.memTo; i++) {
+      const reply = state.messages[i];
+      if (reply?.reply_to !== msg.msg_id) continue;
+      const replyRow = rowFor(reply.msg_id);
+      const preview = replyRow && $('.quote > .quote-text', replyRow);
+      if (preview) preview.textContent = text;
+    }
+  }
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function replaceRow(msg, previous) {
+  const idx = state.messages.findIndex(m => m.msg_id === msg.msg_id);
   const box = $('#messages');
+  if (videoIntent?.peer === msg.peer_key && videoIntent.id === String(msg.msg_id) &&
+      (!previous || previous.media_kind !== msg.media_kind || previous.media_json !== msg.media_json ||
+        previous.deleted !== msg.deleted || previous.ttl !== msg.ttl)) stopVideoWait(videoIntent);
+  if (idx >= 0 && canReplaceMessageRow(previous, msg)) {
+    replaceStableMessageRow(box, idx, msg, previous);
+    return;
+  }
+  // A known topology change can also move date/unread dividers for the
+  // tail row. Rebuild it from the current snapshot instead of assuming one
+  // adjacent divider. The old tail optimization remains for pending sends.
+  if (previous) { renderMessages(); return; }
   const last = box.lastElementChild;
   if (idx < 0 || !last || !last.classList.contains('msg') || last.dataset.id !== String(msg.msg_id)) {
     renderMessages();
@@ -2944,8 +2999,9 @@ function appendMessage(msg) {
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
+    const previous = state.messages[known];
     state.messages[known] = msg;
-    replaceRow(msg);
+    replaceRow(msg, previous);
   } else {
     // A copy of a message this machine already showed locally takes that
     // bubble's place instead of appearing a second time under it.
@@ -4892,7 +4948,7 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm('Sign out of this account on this device?')) return;
+    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;

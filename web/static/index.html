@@ -122,6 +122,7 @@
       <button class="rail-btn" data-nav="search" title="Search (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       </button>
+      <div id="folder-rail" class="folder-rail" hidden></div>
       <div class="rail-spacer"></div>
       <button class="rail-btn" id="btn-settings" title="Settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
@@ -140,7 +141,7 @@
           <input dir="auto" id="search" placeholder="Search chats and messages" autocomplete="off" />
           <kbd>Ctrl K</kbd>
         </div>
-        <div class="folders" id="folders" role="group" aria-label="Chat folders"></div>
+        <div id="folder-header"><div class="folders" id="folders" role="group" aria-label="Chat folders"></div></div>
       </header>
       <div class="list-banner" id="list-banner" hidden>
         <span id="list-banner-text"></span>
@@ -276,6 +277,16 @@
           </div>
           <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
         </div>
+          <div class="setting-row">
+            <div>
+              <label for="folder-position"><strong>Chat folder position</strong></label>
+              <p id="folder-position-note">Show folders above the chat list or in the side rail on this device.</p>
+            </div>
+            <select id="folder-position" aria-describedby="folder-position-note">
+              <option value="top">Above chats</option>
+              <option value="side">Side rail</option>
+            </select>
+          </div>
         </section>
         <section class="settings-card" aria-labelledby="settings-account">
           <h4 class="settings-card-title" id="settings-account" tabindex="-1">Account and device</h4>

@@ -80,6 +80,53 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => !document.querySelector('[data-folder="telegram:40"]'));
     assert.equal(await page.$eval('[data-folder="all"]', (el) => el.getAttribute('aria-pressed')), 'true');
     assert.equal(await page.$eval('#folders :focus', (el) => el.dataset.folder), 'all');
+    assert.equal(await page.$eval('#folders', (el) => el.parentElement.id), 'folder-header');
+    await page.click('#btn-settings');
+    await page.select('#folder-position', 'side');
+    await page.keyboard.press('Escape');
+    const positions = () => page.evaluate(() => {
+      const bar = document.querySelector('#folders');
+      const chips = [...bar.querySelectorAll('.chip')].slice(0, 2).map((el) => el.getBoundingClientRect().y);
+      const rail = document.querySelector('.rail').getBoundingClientRect();
+      const list = document.querySelector('.list').getBoundingClientRect();
+      return { host: bar.parentElement.id, vertical: chips[1] > chips[0], onLeft: rail.right <= list.left + 1,
+        onRight: list.right <= rail.left + 1, scrollWidth: document.documentElement.scrollWidth, width: innerWidth };
+    });
+    const inRail = await positions();
+    assert.equal(inRail.host, 'folder-rail');
+    assert.ok(inRail.onLeft && inRail.vertical, 'folders should stack in the left rail');
+    await page.focus('#folders [data-folder="telegram:12"]');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.$eval('#folders [data-folder="telegram:12"]', (el) => el.getAttribute('aria-pressed')), 'true');
+
+    await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
+    await page.setViewport({ width: 380, height: 520 });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folder-rail #folders .chip', { visible: true });
+    const compact = await positions();
+    assert.ok(compact.vertical && compact.onRight, 'the compact Arabic list should mirror the side rail');
+    assert.equal(compact.scrollWidth, compact.width);
+    assert.equal(await page.$eval('#folder-position', (el) => el.value), 'side');
+    assert.equal(await page.$eval('label[for="folder-position"]', (el) => el.textContent.trim()), 'موضع مجلدات المحادثات');
+    filters.push(...Array.from({ length: 16 }, (_, i) => ({
+      id: 50 + i, title: 'Synthetic long folder title ' + i, include: ['user:1'],
+    })));
+    await page.evaluate(() => handleEvent('folders', null));
+    await page.waitForSelector('#folder-rail [data-folder="telegram:65"]');
+    const canScroll = await page.$eval('#folders', (el) => el.scrollHeight > el.clientHeight);
+    assert.ok(canScroll, 'a tall folder list should scroll without pushing account controls below the window');
+    await page.focus('#folder-rail [data-folder="telegram:65"]');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.$eval('#folder-rail [data-folder="telegram:65"]', (el) => el.getAttribute('aria-pressed')), 'true');
+    assert.ok(await page.$eval('#btn-me', (el) => el.getBoundingClientRect().bottom <= innerHeight));
+    await page.evaluate(() => document.querySelector('#app').classList.add('reading'));
+    assert.equal(await page.$eval('#folder-rail', (el) => getComputedStyle(el).display), 'none');
+    await page.evaluate(() => document.querySelector('#app').classList.remove('reading'));
+    await page.click('#btn-settings');
+    await page.select('#folder-position', 'top');
+    await page.keyboard.press('Escape');
+    assert.equal((await positions()).host, 'folder-header');
+    assert.equal(await page.$$('#folders').then((els) => els.length), 1);
     assert.equal(readRequests.length, 0, 'choosing a folder marked a chat read');
     assert.deepEqual(errors, []);
     console.log('Synced folder order, sharing, rules, independent pins, live changes and keyboard behavior passed.');

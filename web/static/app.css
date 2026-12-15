@@ -361,6 +361,27 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .chip:hover { background: var(--panel); }
 .chip.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(91, 140, 255, .3); }
 
+/* One set of folder buttons, whichever side of the chat list hosts it. */
+.app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
+.app[data-folder-position="side"] .rail { min-block-size: 0; }
+.folder-rail { display: flex; inline-size: 100%; min-block-size: 0; flex: 0 1 auto; padding-inline: 6px; }
+.folder-rail .folders {
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  min-block-size: 0;
+  max-block-size: min(44vh, 480px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  overscroll-behavior: contain;
+}
+.folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
+.folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+.folder-rail .chip { min-block-size: 34px; padding-inline: 7px; border-radius: 8px; text-align: start; }
+.folders .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 .chatlist { flex: 1; overflow-y: auto; padding: 4px 8px 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .chatlist::-webkit-scrollbar { width: 8px; }
 .chatlist::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
@@ -557,9 +578,16 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 @media (max-width: 900px) {
   .app { grid-template-columns: 60px 1fr; }
+  .app[data-folder-position="side"] { grid-template-columns: 112px minmax(0, 1fr); }
+  .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
+  .app.reading .folder-rail { display: none; }
+  .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
   .chat { display: none; }
   .app.reading .list { display: none; }
   .app.reading .chat { display: flex; }
+}
+@media (max-width: 460px) {
+  .app[data-folder-position="side"] .search-field kbd { display: none; }
 }
 
 /* message actions, formatting and quotes */

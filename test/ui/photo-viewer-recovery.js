@@ -43,7 +43,8 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       });
       await page.goto(url, { waitUntil: 'networkidle2' });
       await page.waitForFunction(() => state.active === 'user:1' && state.messages.length > 0);
-      const caption = lang === 'ar' ? 'هذه صورة للاختبار وتبقى عبارتها قابلة للقراءة. '.repeat(8) :
+      // Ensure the compact caption actually overflows even with a narrow Arabic font.
+      const caption = lang === 'ar' ? 'هذه صورة للاختبار وتبقى عبارتها قابلة للقراءة. '.repeat(24) :
         'A longer caption stays readable in the viewer; the status never replaces it. '.repeat(5);
       await page.evaluate(caption => {
         const message = (msg_id, text, extra = {}) => ({
@@ -88,16 +89,28 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         ? 'الصورة بالحجم الكامل غير متاحة' : 'Full image unavailable');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), caption);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
-      assert.equal(await page.$eval('#viewer', (el, dir) => {
+      const geometry = await page.$eval('#viewer', el => {
         const caption = el.querySelector('#viewer-name');
         const button = el.querySelector('#viewer-retry');
-        const within = item => {
-          const r = item.getBoundingClientRect();
-          return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.height > 0;
+        return {
+          caption: caption.getBoundingClientRect().toJSON(),
+          retry: button.getBoundingClientRect().toJSON(),
+          direction: getComputedStyle(el).direction, width: innerWidth, height: innerHeight,
+          rootWidth: document.documentElement.scrollWidth,
+          captionScroll: caption.scrollHeight, captionClient: caption.clientHeight,
         };
-        return getComputedStyle(el).direction === dir && within(caption) && within(button) &&
-          (dir !== 'rtl' || caption.scrollHeight > caption.clientHeight) && document.documentElement.scrollWidth === innerWidth;
-      }, lang === 'ar' ? 'rtl' : 'ltr'), true);
+      });
+      assert.equal(geometry.direction, lang === 'ar' ? 'rtl' : 'ltr');
+      for (const item of ['caption', 'retry']) {
+        const r = geometry[item];
+        assert.ok(r.left >= 0 && r.right <= geometry.width && r.top >= 0 &&
+          r.bottom <= geometry.height && r.height > 0, item + ' is outside the viewport: ' + JSON.stringify(r));
+      }
+      if (lang === 'ar') {
+        assert.ok(geometry.captionScroll > geometry.captionClient,
+          'compact RTL caption must scroll: ' + JSON.stringify(geometry));
+      }
+      assert.equal(geometry.rootWidth, geometry.width, 'viewer must not widen the page');
       await page.$eval('#viewer-retry', el => el.click());
       assert.deepEqual(full, [901], 'untrusted or automatic retries must not fire');
       await page.keyboard.press('Tab');

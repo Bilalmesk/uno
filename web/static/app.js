@@ -3179,25 +3179,60 @@ function savedMessagesKey() {
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
 }
 
-function openSettings() {
+// Panels keep their existing controls mounted so a tab change never discards
+// an unsaved field. Native dialog close still returns focus to its launcher.
+function selectSettingsTab(id, focus = false) {
+  const tabs = $$('.settings-tab', $('#settings'));
+  const selected = tabs.find(tab => tab.id === id);
+  if (!selected) return;
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  $('#settings .settings-body').scrollTop = 0;
+  if (focus) selected.focus({ preventScroll: true });
+  if ($('#settings').open) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function bindSettingsTabs() {
+  const list = $('#settings [role="tablist"]');
+  const tabs = $$('.settings-tab', list);
+  const compact = window.matchMedia('(max-width: 620px)');
+  const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
+  setOrientation();
+  compact.addEventListener('change', setOrientation);
+  list.addEventListener('click', event => {
+    const tab = event.target.closest('.settings-tab');
+    if (tab) selectSettingsTab(tab.id, true);
+  });
+  list.addEventListener('keydown', event => {
+    const index = tabs.indexOf(event.target);
+    if (index === -1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next;
+    const rtl = document.documentElement.dir === 'rtl';
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else if (!compact.matches && event.key === 'ArrowUp') next = index - 1;
+    else if (!compact.matches && event.key === 'ArrowDown') next = index + 1;
+    else if (compact.matches && event.key === 'ArrowLeft') next = index + (rtl ? 1 : -1);
+    else if (compact.matches && event.key === 'ArrowRight') next = index + (rtl ? -1 : 1);
+    else return;
+    event.preventDefault();
+    selectSettingsTab(tabs[(next + tabs.length) % tabs.length].id, true);
+  });
+}
+
+function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
   renderSettings();
+  selectSettingsTab(tab);
   dialog.showModal();
+  selectSettingsTab(tab, tab !== 'settings-tab-appearance');
   loadReadTimePrivacy();
   loadTMDBSettings();
-}
-
-function focusSettingsSection(id) {
-  const heading = document.getElementById(id);
-  if (!heading || !$('#settings').contains(heading)) return;
-  heading.focus({ preventScroll: true });
-  heading.scrollIntoView({ block: 'start', inline: 'nearest' });
-}
-
-function openSettingsAndExtras(section = '') {
-  openSettings();
-  if (section) focusSettingsSection(section);
   loadGhost();
   loadKeep();
   loadPremium();
@@ -4343,9 +4378,7 @@ function bindApp() {
   });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
-  $('#settings').querySelectorAll('.settings-jump').forEach((button) => {
-    button.addEventListener('click', () => focusSettingsSection(button.dataset.settingsTarget));
-  });
+  bindSettingsTabs();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
@@ -4598,7 +4631,7 @@ function bindAccounts() {
     // Settings' normal Escape/close path should return to the rail launcher,
     // not a button inside the account switcher that is now hidden.
     $('#btn-me').focus({ preventScroll: true });
-    openSettingsAndExtras('settings-account');
+    openSettingsAndExtras('settings-tab-account');
   });
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();

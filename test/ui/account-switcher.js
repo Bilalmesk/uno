@@ -88,7 +88,7 @@ const puppeteer = require('puppeteer-core');
     await page.keyboard.press('Enter');
     await page.waitForSelector('#settings[open]');
     assert.equal(await page.$$('#account-switcher[open]').then((els) => els.length), 0);
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-account');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-account');
     const accountText = () => page.$eval('#account', (el) => el.textContent.replace(/\s+/g, ' ').trim());
     assert.match(await accountText(), /Username\s*@first_fixture/);
     assert.match(await accountText(), /Device name\s*Fixture desktop/);

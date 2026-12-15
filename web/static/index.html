@@ -122,7 +122,7 @@
       <div id="folder-rail" class="folder-rail" hidden></div>
       <div class="rail-spacer"></div>
       <button class="rail-btn rail-settings" id="btn-settings" type="button" title="Settings" aria-haspopup="dialog" aria-controls="settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="rail-settings-label">Settings</span>
       </button>
       <button class="rail-avatar" id="btn-me" title="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
@@ -257,16 +257,16 @@
       <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
     </header>
     <div class="settings-layout">
-      <nav class="settings-nav" aria-label="Settings sections">
-        <button type="button" class="settings-jump" data-settings-target="settings-appearance"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
-        <button type="button" class="settings-jump" data-settings-target="settings-account"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
-        <button type="button" class="settings-jump" data-settings-target="settings-privacy"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
-        <button type="button" class="settings-jump" data-settings-target="tmdb-heading"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
-        <button type="button" class="settings-jump" data-settings-target="settings-updates"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
-      </nav>
+      <div class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
+      </div>
       <div class="modal-body settings-body">
-        <section class="settings-card" aria-labelledby="settings-appearance">
-          <h4 class="settings-card-title" id="settings-appearance" tabindex="-1">Appearance</h4>
+        <section class="settings-card" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0">
+          <h4 class="settings-card-title" id="settings-appearance">Appearance</h4>
           <div class="setting-row">
           <div><label for="theme"><strong>Theme</strong></label><p>Colour scheme for the whole window.</p></div>
           <select id="theme">
@@ -304,8 +304,8 @@
             </select>
           </div>
         </section>
-        <section class="settings-card" aria-labelledby="settings-account">
-          <h4 class="settings-card-title" id="settings-account" tabindex="-1">Account and device</h4>
+        <section class="settings-card" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-account">Account and device</h4>
           <div class="account" id="account"></div>
           <div class="setting-row">
           <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
@@ -316,8 +316,8 @@
           <button class="ghost danger" id="btn-logout">Sign out</button>
         </div>
         </section>
-        <section class="settings-card" aria-labelledby="settings-privacy">
-          <h4 class="settings-card-title" id="settings-privacy" tabindex="-1">Privacy</h4>
+        <section class="settings-card" id="settings-panel-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-privacy">Privacy</h4>
           <div class="setting-row">
           <div>
             <label for="read-time-privacy"><strong>Exact read time</strong></label>
@@ -373,8 +373,8 @@
           </label>
         </section>
         </section>
-        <section class="settings-card" aria-labelledby="tmdb-heading">
-          <h4 class="settings-card-title" id="tmdb-heading" tabindex="-1">Media Vault metadata (optional)</h4>
+        <section class="settings-card" id="settings-panel-vault" role="tabpanel" aria-labelledby="settings-tab-vault" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="tmdb-heading">Media Vault metadata (optional)</h4>
           <p>Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.</p>
           <label for="tmdb-credential">TMDB API key or Read Access Token</label>
           <div class="tmdb-actions">
@@ -386,8 +386,8 @@
           <button type="button" class="ghost" id="tmdb-get-key">Open TMDB API settings</button>
           <p class="tmdb-credit"><img src="tmdb-logo.svg" width="54" alt="TMDB"> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
         </section>
-        <section class="settings-card" aria-labelledby="settings-updates">
-          <h4 class="settings-card-title" id="settings-updates" tabindex="-1">Updates and about</h4>
+        <section class="settings-card" id="settings-panel-updates" role="tabpanel" aria-labelledby="settings-tab-updates" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-updates">Updates and about</h4>
           <div class="setting-row">
           <div>
             <strong>Updates</strong>

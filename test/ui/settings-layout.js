@@ -40,19 +40,55 @@ const puppeteer = require('puppeteer-core');
       }
       assert.equal(await page.$eval('#settings input#wide-messages', node => node.checked), false);
       const hash = new URL(page.url()).hash;
-      for (const id of ['settings-privacy', 'tmdb-heading', 'settings-updates', 'settings-appearance']) {
-        await page.focus(`[data-settings-target="${id}"]`);
-        await page.keyboard.press('Enter');
-        assert.equal(await page.evaluate(() => document.activeElement.id), id);
+      const stateOf = () => page.evaluate(() => ({
+        visible: [...document.querySelectorAll('#settings [role="tabpanel"]:not([hidden])')].map(panel => panel.id),
+        selected: [...document.querySelectorAll('#settings [role="tab"][aria-selected="true"]')].map(tab => tab.id),
+        tabbable: [...document.querySelectorAll('#settings [role="tab"][tabindex="0"]')].map(tab => tab.id),
+      }));
+      const expectTab = async (key) => {
+        assert.deepEqual(await stateOf(), {
+          visible: ['settings-panel-' + key], selected: ['settings-tab-' + key], tabbable: ['settings-tab-' + key],
+        });
         assert.equal(new URL(page.url()).hash, hash);
         assert.equal(await page.$eval('#settings .settings-body', node => node.scrollWidth <= node.clientWidth), true);
+      };
+      assert.equal(await page.$eval('#btn-settings', el => el.textContent.trim()), lang === 'ar' ? 'الإعدادات' : 'Settings');
+      assert.equal(await page.$eval('#settings [role="tablist"]', el => el.getAttribute('aria-orientation')), width < 620 ? 'horizontal' : 'vertical');
+      await expectTab('appearance');
+      await page.focus('#settings-tab-appearance');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
+      await expectTab('account');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-account');
+      await page.keyboard.press('End');
+      await expectTab('updates');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
+      await expectTab('appearance');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowRight' : 'ArrowUp');
+      await expectTab('updates');
+      await page.keyboard.press('Home');
+      await expectTab('appearance');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-panel-appearance');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'theme');
+      for (const key of ['privacy', 'vault', 'updates', 'appearance']) {
+        await page.click('#settings-tab-' + key);
+        await expectTab(key);
       }
+      await page.click('#settings-tab-vault');
+      await page.type('#tmdb-credential', 'synthetic test credential');
+      await page.click('#settings-tab-appearance');
+      assert.equal(await page.$eval('#tmdb-credential', el => el.getClientRects().length), 0);
+      await page.click('#settings-tab-vault');
+      assert.equal(await page.$eval('#tmdb-credential', el => el.value), 'synthetic test credential');
+      await page.click('#settings-tab-appearance');
       if (process.env.UNO_SETTINGS_SHOTS) {
         await page.screenshot({ path: `${process.env.UNO_SETTINGS_SHOTS}/uno-settings-${lang}.png` });
       }
       await page.keyboard.press('Escape');
       await page.waitForSelector('#settings[open]', { hidden: true });
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
+      assert.equal(await page.$eval('#tmdb-credential', el => el.value), '');
       await page.close();
     }
     console.log('Settings layout passed at desktop and compact widths, including RTL and section keyboard navigation.');

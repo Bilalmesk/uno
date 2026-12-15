@@ -330,10 +330,10 @@ a { color: var(--accent); }
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
 .rail-btn { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); transition: background .16s, color .16s; }
-#btn-settings { color: var(--control-text, var(--text-2)); }
-#btn-settings:hover { color: var(--text); }
-.rail-settings { grid-template-rows: 20px auto; align-content: center; gap: 2px; min-block-size: 44px; inline-size: min(100%, 56px); }
-.rail-settings-label { color: var(--text-2); font-size: 10px; line-height: 1.2; }
+#btn-settings { color: var(--text); background: var(--panel); border: 1px solid var(--line); }
+#btn-settings:hover { color: var(--text); background: var(--panel-2); border-color: var(--control-focus, var(--accent)); }
+.rail-settings { grid-template-rows: 20px auto; align-content: center; gap: 2px; min-block-size: 46px; inline-size: min(calc(100% - 8px), 56px); padding-inline: 3px; }
+.rail-settings-label { color: var(--text); font-size: 10px; font-weight: 650; line-height: 1.2; text-align: center; }
 .rail-btn:hover { background: var(--panel); color: var(--text); }
 .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
 .rail-spacer { flex: 1; }
@@ -1079,7 +1079,7 @@ body { padding-top: 34px; }
 .account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
 .account-switch-status:empty { display: none; }
 
-/* A settings workspace: fixed chrome, a quick section index, and one scroll pane. */
+/* Settings tabs share one content area; inactive panels stay hidden. */
 .settings-dialog {
   inline-size: min(820px, calc(100vw - 32px));
   max-block-size: calc(100vh - 32px);
@@ -1099,7 +1099,7 @@ body { padding-top: 34px; }
 .settings-dialog .settings-heading h3 { font-size: 20px; line-height: 1.2; }
 .settings-heading p { margin: 3px 0 0; color: var(--settings-copy); font-size: 13px; }
 .settings-dialog #settings-close { flex: none; border: 1px solid var(--line); background: var(--panel-2); }
-.settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); }
+.settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); block-size: min(476px, calc(100vh - 150px)); }
 .settings-nav {
   display: flex;
   flex-direction: column;
@@ -1109,8 +1109,9 @@ body { padding-top: 34px; }
   min-inline-size: 0;
   border-inline-end: 1px solid var(--line);
   background: var(--bg-2);
+  overflow: auto;
 }
-.settings-jump {
+.settings-tab {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1122,7 +1123,8 @@ body { padding-top: 34px; }
   font: inherit;
   font-size: 13px;
 }
-.settings-jump:hover { background: var(--panel-2); border-color: var(--line); }
+.settings-tab:hover { background: var(--panel-2); border-color: var(--line); }
+.settings-tab[aria-selected="true"] { background: var(--accent-soft); border-color: var(--control-focus, var(--accent)); font-weight: 650; }
 .settings-nav-icon {
   display: grid;
   place-items: center;
@@ -1133,14 +1135,14 @@ body { padding-top: 34px; }
   background: var(--accent-soft);
   color: var(--text);
 }
-.settings-dialog :is(button, select, input, [tabindex="-1"]):focus-visible {
+.settings-dialog :is(button, select, input, [role="tabpanel"]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .settings-dialog .settings-body {
   display: block;
   padding: 14px;
-  max-block-size: calc(100vh - 150px);
+  max-block-size: none;
   min-inline-size: 0;
   min-block-size: 0;
   scroll-padding: 16px;
@@ -1181,16 +1183,16 @@ body { padding-top: 34px; }
 @media (max-width: 620px) {
   .settings-dialog { inline-size: calc(100vw - 16px); margin-block-start: 8px; max-block-size: calc(100vh - 16px); }
   .settings-dialog .settings-header { padding: 10px 12px; }
-  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); block-size: calc(100vh - 100px); }
   .settings-nav {
-    display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
+    flex-direction: row;
     padding: 6px 10px;
     border-inline-end: none;
     border-block-end: 1px solid var(--line);
     gap: 3px;
   }
-  .settings-dialog .settings-body { max-block-size: calc(100vh - 218px); padding: 10px; }
+  .settings-tab { flex: 0 0 auto; white-space: nowrap; }
+  .settings-dialog .settings-body { padding: 10px; }
 }
 @media (max-width: 420px) {
   .settings-card { padding: 10px; }

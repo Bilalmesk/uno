@@ -63,8 +63,8 @@ func (q *Queue) Run(ctx context.Context) {
 		if !q.m.gate.Wait(func() bool { return ctx.Err() != nil }) {
 			return
 		}
-		if q.m.connectedClient() == nil {
-			// Nothing to download with yet. Claiming now would only mark a file
+		if q.m.Status().State != StateReady || q.m.connectedClient() == nil {
+			// Nothing verified to download with yet. Claiming now would only mark a file
 			// running that cannot start.
 			continue
 		}

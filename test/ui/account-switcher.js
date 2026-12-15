@@ -1,0 +1,119 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    defaultViewport: { width: 1100, height: 780 },
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const extra = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const pending = 'cccccccccccccccccccccccccccccccc';
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.evaluateOnNewDocument((extra, pending) => {
+      const key = () => sessionStorage.fixtureActive || 'primary';
+      const scope = () => key() === 'primary' ? 'a'.repeat(32) : key() === extra ? 'b'.repeat(32) : 'c'.repeat(32);
+      const profile = () => key() === 'primary' ? 'First Account' : 'Second <Account>';
+      const chats = () => [{
+        peer: { key: 'user:7', kind: 'user', title: key() === 'primary' ? 'Private in First' : 'Private in Second' },
+        dialog: { peer_key: 'user:7', order_ts: 4, unread: 0 },
+      }];
+      const readRequests = [];
+      window.fixtureReads = readRequests;
+      window.ipc = { postMessage(raw) {
+        const req = JSON.parse(raw);
+        const { id, path, account_scope: view } = req;
+        const reply = (status, body, scopeForReply = view) => {
+          queueMicrotask(() => window.__unoReply(id, status, body, scopeForReply));
+        };
+        if (path === '/api/accounts/bootstrap') {
+          return reply(200, {
+            active: key(), scope: scope(),
+            profiles: [
+              { id: 'primary', label: 'First Account' }, { id: extra, label: 'Second <Account>' },
+              ...(sessionStorage.fixtureAdded ? [{ id: pending }] : []),
+            ],
+          });
+        }
+        if (view !== scope()) return reply(409, { error: 'stale profile' });
+        if (path === '/api/accounts/select') {
+          if (req.body.add) sessionStorage.fixtureAdded = '1';
+          sessionStorage.fixtureActive = req.body.add ? pending : req.body.id;
+          return reply(200, { reload: true });
+        }
+        if (path === '/api/state') {
+          if (key() === pending) return reply(200, { state: 'unconfigured', configured: false });
+          // A completion from a previous profile must not win this request.
+          reply(200, { state: 'unconfigured', configured: false }, '0'.repeat(32));
+          return reply(200, { state: 'ready', configured: true, self: { id: 30, first_name: profile() } });
+        }
+        if (path === '/api/dialogs') return reply(200, { dialogs: chats() });
+        if (path.startsWith('/api/messages')) {
+          return reply(200, { messages: [{ peer_key: 'user:7', msg_id: 1, ts: 10, text: 'message for ' + profile() }] });
+        }
+        if (path === '/api/read') readRequests.push(req.body);
+        if (path.startsWith('/api/avatar')) return reply(404, { error: 'no fixture photo' });
+        return reply(200, {});
+      } };
+    }, extra, pending);
+
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8901/', { waitUntil: 'networkidle2' });
+    await page.waitForSelector('#chatlist [data-peer="user:7"]');
+    const title = () => page.$eval('.row-name', (el) => el.textContent);
+    assert.equal(await title(), 'Private in First');
+
+    await page.click('#chatlist [data-peer="user:7"]');
+    await page.waitForSelector('.msg');
+    await page.type('#composer', 'Draft only for first account');
+    await page.click('#btn-me');
+    await page.waitForSelector('#account-switcher[open]');
+    assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), 'primary');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$$('#account-switcher[open]').then((els) => els.length), 0);
+    await page.click('#btn-me');
+    assert.equal(await page.$eval('[data-profile="' + extra + '"] .account-switch-label', (el) => el.textContent), 'Second <Account>');
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle2' }),
+      page.click('[data-profile="' + extra + '"]'),
+    ]);
+    await page.waitForSelector('#chatlist [data-peer="user:7"]');
+    assert.equal(await title(), 'Private in Second');
+    assert.equal(await page.$$eval('.msg', (els) => els.length), 0, 'old chat history survived a switch');
+    await page.evaluate(() => {
+      window.__unoEvent('state', { state: 'need_phone' }, 'a'.repeat(32));
+      window.__unoEvent('message', { peer_key: 'user:7', message: { text: 'stale event' } }, 'a'.repeat(32));
+    });
+    assert.equal(await page.$eval('#app', (el) => el.hidden), false, 'old account state hid the selected profile');
+    assert.equal(await page.$eval('.row-preview', (el) => el.textContent).then((s) => s.includes('stale event')), false);
+    await page.click('#chatlist [data-peer="user:7"]');
+    await page.waitForSelector('.msg');
+    assert.equal(await page.$eval('#composer', (el) => el.value), '', 'draft from first profile leaked');
+    await page.type('#composer', 'Draft only for second account');
+
+    await page.click('#btn-me');
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle2' }),
+      page.click('#account-switch-add'),
+    ]);
+    await page.waitForFunction(() => !document.querySelector('#login-accounts').hidden && !document.querySelector('#login').hidden);
+    assert.equal(await page.$$('#chatlist [data-peer]').then((els) => els.length), 0);
+    await page.click('#login-accounts');
+    assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), pending);
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle2' }),
+      page.click('[data-profile="primary"]'),
+    ]);
+    await page.waitForSelector('#chatlist [data-peer="user:7"]');
+    await page.click('#chatlist [data-peer="user:7"]');
+    await page.waitForFunction(() => document.querySelector('#composer').value === 'Draft only for first account');
+    assert.equal(await page.evaluate((id) => localStorage.getItem('uno-profile:' + id + ':uno-draft:user:7'), extra), 'Draft only for second account');
+    assert.deepEqual(errors, []);
+    console.log('Desktop profiles switch cleanly, block obsolete replies and events, isolate drafts and allow return from onboarding.');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

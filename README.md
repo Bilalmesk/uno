@@ -16,6 +16,7 @@
 
 | If you want to… | Use this |
 |---|---|
+| Switch Telegram accounts | Open the account portrait at the bottom of the Windows sidebar to add or switch accounts without signing out. |
 | Find a cached message | Search by chat or across the local cache, then jump to the message. |
 | Check a file before sending | Review its destination, filename, and caption before uploading. |
 | Organize a media channel | Open the [Vault](#the-vault) for series, seasons, episodes, qualities, and gaps. |
@@ -75,6 +76,10 @@ The player needs a real HTTP origin, because the window refuses to load media ov
 ## The installer
 
 Run `Uno-Setup-<version>.exe` and confirm the install. Setup shows progress and offers **Open Uno** when it finishes. The bundle installs for the current Windows account, with Start Menu and desktop shortcuts; it includes the MSI and does not need a separate download.
+
+### Multiple Telegram accounts
+
+Click your account portrait, then **Add account**. Sign into the new profile using the normal Telegram setup. Your first account remains in place, and Uno remembers which profile was active. Its session, drafts, settings, cache and download queue are separate from the other accounts. Only the selected account connects; switching stops that account's background work until you return. Use the **Switch accounts** button on the sign-in screen to return without finishing a new login.
 
 To repair or remove Uno, rerun Setup or find Uno in Windows **Settings → Apps → Installed apps**. Uninstall closes Uno and removes the installed program, shortcuts, and the saved Telegram session for this device. Settings, credentials protected by Windows, cached data, and downloads are kept. For a shared computer, sign out in Uno before uninstalling to clear cached chats and media. Uninstall does not sign you out of Telegram on other devices.
 

@@ -79,21 +79,23 @@ func muteUntil(settings tg.PeerNotifySettings) *int64 {
 // prevents a late response from repopulating a signed-out account's cache.
 func (m *Manager) requestFolderRefresh() {
 	m.mu.Lock()
-	client := m.client
-	if m.state != StateReady || m.self == nil || client == nil || m.folderRefresh == client {
+	client, run := m.client, m.runContext
+	if m.state != StateReady || m.self == nil || client == nil || run == nil || run.Err() != nil || m.folderRefresh == client {
 		m.mu.Unlock()
 		return
 	}
 	self := m.self.ID
 	m.folderRefresh = client
+	m.background.Add(1)
 	m.mu.Unlock()
 	time.AfterFunc(100*time.Millisecond, func() {
+		defer m.background.Done()
 		m.mu.Lock()
 		if m.folderRefresh == client {
 			m.folderRefresh = nil
 		}
 		m.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(run, 15*time.Second)
 		defer cancel()
 		if err := m.syncChatFolders(ctx, client, self); err != nil && ctx.Err() == nil {
 			log.Printf("uno: could not refresh Telegram folders: %v", err)

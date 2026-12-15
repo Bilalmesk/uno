@@ -18,6 +18,17 @@
     <util:CloseApplication Id="CloseUnoCore" Target="uno.exe" CloseMessage="no" RebootPrompt="no" TerminateProcess="1" />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- A major upgrade removes the old MSI with REMOVE=ALL as well. The
+         commit-only action must run just for a real uninstall, never upgrade,
+         repair, or rollback. The embedded helper is not an installed file. -->
+    <Binary Id="UnoSessionCleanupBinary" SourceFile="dist\uno-session-cleanup.exe" />
+    <CustomAction Id="RemoveUnoAccountSessions" BinaryRef="UnoSessionCleanupBinary"
+                  ExeCommand="" Execute="commit" Impersonate="yes" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
+              Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+
     <!-- A real wizard: welcome, licence, setup type, the folder to install
          into, then a summary before anything is written. Someone who just
          presses Next gets a normal install. -->

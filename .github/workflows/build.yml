@@ -35,6 +35,12 @@ jobs:
           go-version: '1.26.12'
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      - name: Verify and build the uninstall cleanup helper
+        shell: pwsh
+        run: |
+          go test ./cmd/uno-session-cleanup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/uno-session-cleanup.exe ./cmd/uno-session-cleanup
       # The installer ships the shell as the program a user runs, so it has to
       # be in dist/ before WiX runs.
       - uses: actions/download-artifact@v4
@@ -251,6 +257,21 @@ jobs:
           $marker = Join-Path $downloads.FullName "keep-me.txt"
           Set-Content -Path $marker -Value "synthetic download"
 
+          $accountID = 'ab1234567890abcdef1234567890abcd'
+          $other = 'bb1234567890abcdef1234567890abcd'
+          $sessions = (New-Item -ItemType Directory -Force -Path (Join-Path $state "account-sessions")).FullName
+          $account = (New-Item -ItemType Directory -Force -Path (Join-Path $state "accounts/$accountID")).FullName
+          $keep = @((Join-Path $sessions "keep.bin"), (Join-Path $account "uno.db"), (Join-Path $account "config.json"))
+          $purge = @(
+            (Join-Path $sessions "$accountID.bin"),
+            (Join-Path $sessions "$accountID.bin.tmp"),
+            (Join-Path $sessions "$other.json"),
+            (Join-Path $sessions "$other.json.tmp"),
+            (Join-Path $state "session.bin.tmp"),
+            (Join-Path $state "session.json.tmp")
+          )
+          foreach ($file in $keep + $purge) { Set-Content -LiteralPath $file -Value 'synthetic' }
+
           # Both processes running, so the uninstall has to close them itself.
           $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
           Start-Sleep -Seconds 8
@@ -278,6 +299,12 @@ jobs:
           if (Test-Path (Join-Path $state "session.bin")) { Write-Error "the session survived the uninstall: that is account access left on the machine"; $ok = $false }
           if (Test-Path (Join-Path $state "session.json")) { Write-Error "the session index survived the uninstall"; $ok = $false }
           if (-not (Test-Path (Join-Path $state "config.json"))) { Write-Error "the settings were deleted by the uninstall"; $ok = $false }
+          foreach ($file in $purge) {
+            if (Test-Path -LiteralPath $file) { throw "an account session artifact survived uninstall" }
+          }
+          foreach ($file in $keep) {
+            if ((Get-Content -LiteralPath $file -Raw).Trim() -ne 'synthetic') { throw "uninstall changed unrelated account data" }
+          }
           $left = Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue
           if ($left) { Write-Error "an Uno process is still running after the uninstall: $($left.Name -join ', ')"; $ok = $false }
           if (-not $ok) { exit 1 }

@@ -154,7 +154,7 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Copy diagnostics': 'نسخ معلومات التشخيص',
+  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Copy diagnostics': 'نسخ معلومات التشخيص',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -669,10 +669,21 @@ function pendingLogoutCleanup(status) {
   return status?.state === 'need_phone' && status.logout_cleanup_pending === true;
 }
 
+function unconfirmedSignOut(status) {
+  return status?.state === 'need_phone' && status.sign_out_unconfirmed === true;
+}
+
 function renderLogoutCleanup(status) {
   $('#logout-cleanup').hidden = !pendingLogoutCleanup(status);
   $('#logout-cleanup-retry').disabled = !!cleanupRetry;
   if (!pendingLogoutCleanup(status)) $('#logout-cleanup-error').textContent = '';
+  // Telegram was never told, because there was no connection. The local copy
+  // is gone, which is what was asked for, and this says the rest plainly.
+  const unconfirmed = unconfirmedSignOut(status);
+  if (unconfirmed) {
+    $('#logout-unconfirmed').textContent = t('Signed out on this device. Telegram could not be told, so the session may still be listed on your account.');
+  }
+  $('#logout-unconfirmed').hidden = !unconfirmed;
 }
 
 async function retryLogoutCleanup() {

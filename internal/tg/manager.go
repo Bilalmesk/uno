@@ -62,6 +62,10 @@ type Status struct {
 	DeviceName string `json:"device_name"`
 	// A confirmed sign-out could not finish removing local cached data.
 	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
+	// The local copy of the account was cleared but Telegram was never told,
+	// because the core had no connection. The session may still be listed on
+	// the account.
+	SignOutUnconfirmed bool `json:"sign_out_unconfirmed,omitempty"`
 	// ProtectedAtRest reports whether the API hash and the session are
 	// encrypted with the platform's user-bound key store.
 	ProtectedAtRest bool `json:"protected_at_rest"`
@@ -170,23 +174,24 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
-	updaterMu         sync.Mutex
-	updater           updateApplier
-	newUpdater        func() updateApplier
-	reloadForGap      func(context.Context) error
-	client            *telegram.Client
-	inlineButtonKey   [32]byte
-	dispatcher        *tg.UpdateDispatcher
-	cancel            context.CancelFunc
-	runContext        context.Context
-	runDone           chan struct{}
-	connected         chan struct{}
-	connectOnce       sync.Once
-	sessionPath       string
-	legacySessionPath string
-	verifyAccount     func(int64) error
-	profileVerified   atomic.Bool
-	background        sync.WaitGroup
+	updaterMu          sync.Mutex
+	updater            updateApplier
+	newUpdater         func() updateApplier
+	reloadForGap       func(context.Context) error
+	client             *telegram.Client
+	inlineButtonKey    [32]byte
+	dispatcher         *tg.UpdateDispatcher
+	cancel             context.CancelFunc
+	runContext         context.Context
+	runDone            chan struct{}
+	connected          chan struct{}
+	connectOnce        sync.Once
+	sessionPath        string
+	legacySessionPath  string
+	verifyAccount      func(int64) error
+	profileVerified    atomic.Bool
+	signOutUnconfirmed atomic.Bool
+	background         sync.WaitGroup
 }
 
 // New builds a manager. Call Start to connect.
@@ -241,6 +246,7 @@ func (m *Manager) Status() Status {
 		DeviceName:           m.cfg.DeviceName,
 		ProtectedAtRest:      secret.Protected(),
 		LogoutCleanupPending: m.state == StateNeedPhone && m.logoutCleanup != 0,
+		SignOutUnconfirmed:   m.signOutUnconfirmed.Load(),
 		CodeChannel:          m.codeChannel,
 		CodeLength:           m.codeLength,
 		CanCall:              m.canCall,
@@ -301,6 +307,7 @@ func (m *Manager) setState(s State, errMsg string) {
 		Configured:           m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:           m.cfg.DeviceName,
 		LogoutCleanupPending: m.logoutCleanup != 0,
+		SignOutUnconfirmed:   m.signOutUnconfirmed.Load(),
 	}
 	m.mu.Unlock()
 	m.hub.Publish(Event{Type: "state", Data: status})

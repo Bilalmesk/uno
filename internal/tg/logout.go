@@ -47,14 +47,24 @@ func (c logoutCache) run(tasks logoutCleanupTasks) logoutCleanupTasks {
 	return tasks
 }
 
-// Logout ends the Telegram session and attempts the usual local cache cleanup.
-// An error means Telegram sign-out was not confirmed and no cleanup was begun.
-// After confirmed sign-out, Status reports any incomplete local cleanup.
+// errTelegramUnreachable means the core has no connection to tell. It is not a
+// failure to sign out: the local sign-out still happens.
+var errTelegramUnreachable = errors.New("Telegram could not be reached")
+
+// Logout ends the session and clears the local copy of it. When Telegram cannot
+// be told, which is what an offline core looks like, the local sign-out still
+// happens and succeeds: a user who cannot delete their own cached chats because
+// their connection is down is a worse failure than an unconfirmed logout.
+// Status says plainly that Telegram was not told.
+//
+// An error means the account was not signed in, or Telegram answered and
+// refused, in which case nothing local was cleared and the sign-out can be
+// retried.
 func (m *Manager) Logout(ctx context.Context) error {
 	return m.logout(ctx, func(ctx context.Context) error {
 		client := m.connectedClient()
 		if client == nil {
-			return errors.New("Telegram is not connected")
+			return errTelegramUnreachable
 		}
 		_, err := client.API().AuthLogOut(ctx)
 		return err
@@ -73,9 +83,17 @@ func (m *Manager) logout(ctx context.Context, endSession func(context.Context) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	confirmed := true
 	if err := endSession(ctx); err != nil {
-		return err
+		if !errors.Is(err, errTelegramUnreachable) {
+			return err
+		}
+		// Offline. The session on Telegram's side stays, and the user is told;
+		// the copy on this machine goes regardless, because that is what they
+		// asked for.
+		confirmed = false
 	}
+	m.signOutUnconfirmed.Store(!confirmed)
 
 	m.mu.Lock()
 	m.self = nil

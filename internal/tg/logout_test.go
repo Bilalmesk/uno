@@ -109,3 +109,64 @@ func TestLogoutCleanupCannotCarryIntoAnotherLogin(t *testing.T) {
 		t.Fatalf("a separate signed-out profile inherited cleanup authority: %v", err)
 	}
 }
+
+// Signing out with no connection must still clear the local copy. Refusing
+// because Telegram cannot be reached leaves a user's cached chats on disk when
+// they asked for them to be gone, which is the worse failure of the two.
+func TestOfflineSignOutStillClearsTheLocalCopy(t *testing.T) {
+	m := &Manager{hub: NewHub(), state: StateReady, self: &Self{ID: 42}, phone: "fixture", codeHash: "fixture"}
+	events, closeEvents := m.hub.Subscribe()
+	defer closeEvents()
+	rows, files := 0, 0
+	cache := logoutCache{
+		wipeRows:  func() error { rows++; return nil },
+		wipeMedia: func() error { files++; return nil },
+	}
+	// What Logout does when the core has no client: it cannot tell Telegram.
+	if err := m.logout(t.Context(), func(context.Context) error { return errTelegramUnreachable }, cache); err != nil {
+		t.Fatalf("an offline sign-out failed instead of clearing locally: %v", err)
+	}
+	s := m.Status()
+	if s.State != StateNeedPhone || s.Self != nil || s.Phone != "" || m.codeHash != "" {
+		t.Fatalf("the account was not signed out locally: %+v", s)
+	}
+	if rows != 1 || files != 1 {
+		t.Fatalf("the local copy was not cleared: rows=%d files=%d", rows, files)
+	}
+	if !s.SignOutUnconfirmed {
+		t.Fatal("the status does not say that Telegram was never told")
+	}
+	if s.LogoutCleanupPending {
+		t.Fatal("an offline sign-out left a cleanup retry pending when the cleanup succeeded")
+	}
+	select {
+	case ev := <-events:
+		if ev.Type != "reset" {
+			t.Fatalf("the window was told %q, want a reset", ev.Type)
+		}
+	default:
+		t.Fatal("the window was not told the account was signed out")
+	}
+}
+
+// A refusal Telegram actually answered is different: nothing local is touched,
+// and the sign-out can be tried again.
+func TestAnAnsweredRefusalStillLeavesEverythingInPlace(t *testing.T) {
+	m := &Manager{hub: NewHub(), state: StateReady, self: &Self{ID: 42}, phone: "fixture", codeHash: "fixture"}
+	rows, files := 0, 0
+	cache := logoutCache{
+		wipeRows:  func() error { rows++; return nil },
+		wipeMedia: func() error { files++; return nil },
+	}
+	refusal := errors.New("AUTH_TOKEN_EXPIRED")
+	if err := m.logout(t.Context(), func(context.Context) error { return refusal }, cache); !errors.Is(err, refusal) {
+		t.Fatalf("expected the refusal, got %v", err)
+	}
+	s := m.Status()
+	if s.State != StateReady || s.Self == nil || rows+files != 0 {
+		t.Fatalf("a refusal changed the local profile: %+v", s)
+	}
+	if s.SignOutUnconfirmed {
+		t.Fatal("a refusal was reported as an unconfirmed sign-out")
+	}
+}

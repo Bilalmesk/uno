@@ -78,6 +78,12 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("GET /api/vault", s.handleVault)
+	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
+	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)
+	s.mux.HandleFunc("POST /api/vault/match", s.handleVaultMatch)
+	s.mux.HandleFunc("GET /api/downloads", s.handleDownloads)
+	s.mux.HandleFunc("POST /api/downloads/action", s.handleDownloadAction)
 	s.mux.HandleFunc("POST /api/probe-result", s.handleProbeResult)
 	s.mux.HandleFunc("GET /api/avatar", s.handleAvatar)
 	// The window talks to the core over a pipe that carries JSON, not bytes,

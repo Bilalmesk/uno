@@ -174,7 +174,7 @@ window.__unoReply = (id, status, body) => {
   const pending = bridge.pending.get(id);
   if (!pending) return;
   bridge.pending.delete(id);
-  if (status >= 400) pending.reject(requestError((body && body.error) || 'request failed', body));
+  if (status >= 400) pending.reject(requestError((body && body.error) || 'request failed', body, status));
   else pending.resolve(body);
 };
 
@@ -226,7 +226,7 @@ async function api(path, options = {}) {
   try { data = await res.json(); } catch (e) { data = null; }
   if (!res.ok) {
     const msg = (data && data.error) || res.statusText || 'request failed';
-    throw requestError(msg, data);
+    throw requestError(msg, data, res.status);
   }
   return data;
 }
@@ -335,18 +335,92 @@ function hydrateImages(root) {
   });
 }
 
-// Replace initials with the real photo once it loads.
-function hydrateAvatars(root) {
-  $$('[data-avatar]', root).forEach(async (el) => {
-    const key = el.dataset.avatar;
-    if (!key || el.dataset.loaded) return;
-    el.dataset.loaded = '1';
-    const src = await mediaSrc('/api/avatar-b64?peer=' + encodeURIComponent(key));
-    if (!src) return;
-    const img = new Image();
-    img.onload = () => { el.innerHTML = ''; el.appendChild(img); };
-    img.src = src;
+// A full chat list can have hundreds of avatars while the Windows pipe only
+// accepts eight simultaneous requests. Give the account and open chat first
+// chance and leave room for chat, message, and Settings requests.
+const AVATAR_CONCURRENCY = 4;
+const AVATAR_MISS_TTL = 30000;
+const avatarCache = new Map();
+const avatarQueue = [];
+let avatarRequests = 0;
+let avatarAccount = '';
+const avatarLoads = new WeakMap();
+
+function drainAvatarQueue() {
+  while (avatarRequests < AVATAR_CONCURRENCY && avatarQueue.length) {
+    const { key, entry, resolve } = avatarQueue.shift();
+    if (avatarCache.get(key) !== entry) {
+      resolve(null);
+      continue;
+    }
+    avatarRequests++;
+    avatarPicture(key).then((picture) => {
+      entry.until = picture ? Infinity : Date.now() + AVATAR_MISS_TTL;
+      resolve(picture);
+    }).finally(() => {
+      avatarRequests--;
+      drainAvatarQueue();
+    });
+  }
+}
+
+async function avatarPicture(key) {
+  const path = '/api/avatar-b64?peer=' + encodeURIComponent(key);
+  for (const delay of [0, 250, 750]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const reply = await api(path);
+      if (!reply?.data) return null;
+      const img = new Image();
+      img.alt = '';
+      img.src = 'data:' + (reply.mime || 'image/jpeg') + ';base64,' + reply.data;
+      await img.decode();
+      return img;
+    } catch (err) {
+      // A missing or invalid image keeps its initials. Retry temporary IPC
+      // pressure/timeouts, but never trap a genuine no-photo result in a loop.
+      if (!(err.status >= 500 || err.status === 408)) return null;
+    }
+  }
+  return null;
+}
+
+function avatarFor(key, priority) {
+  let entry = avatarCache.get(key);
+  if (entry && entry.until > Date.now()) {
+    if (priority && entry.pending) {
+      const pos = avatarQueue.findIndex((item) => item.entry === entry);
+      if (pos > 0) avatarQueue.unshift(avatarQueue.splice(pos, 1)[0]);
+    }
+    return entry.promise;
+  }
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  entry = { promise, until: Infinity, pending: true };
+  promise.then(() => { entry.pending = false; });
+  avatarCache.set(key, entry);
+  const job = { key, entry, resolve };
+  if (priority) avatarQueue.unshift(job);
+  else avatarQueue.push(job);
+  drainAvatarQueue();
+  return promise;
+}
+
+function hydrateAvatar(el, priority = false) {
+  const key = el?.dataset.avatar;
+  if (!key || (avatarLoads.get(el) === key) || (el.dataset.avatarShown === key)) return;
+  const account = avatarAccount;
+  avatarLoads.set(el, key);
+  avatarFor(key, priority).then((picture) => {
+    if (avatarLoads.get(el) === key) avatarLoads.delete(el);
+    if (!picture || !el.isConnected || key !== el.dataset.avatar || account !== avatarAccount) return;
+    el.replaceChildren(picture.cloneNode());
+    el.dataset.avatarShown = key;
   });
+}
+
+function hydrateAvatars(root) {
+  $$('[data-avatar]', root).forEach((el) => hydrateAvatar(el));
 }
 
 /* ---------- login ---------- */
@@ -442,8 +516,9 @@ function renderLogin(status) {
 
 // A rate limit comes back with a wait attached, so the screen counts down and
 // the button comes back on its own instead of leaving a dead end.
-function requestError(message, body) {
+function requestError(message, body, status) {
   const err = new Error(message);
+  if (status) err.status = status;
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
@@ -924,7 +999,7 @@ function renderChatHead(peer) {
   $('#chat-avatar').outerHTML = avatarHTML(peer.key, peer.title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
   $('#chat-title').textContent = peer.title || t('Unnamed');
   $('#chat-sub').textContent = peerSubtitle(peer);
-  hydrateAvatars($('#chat'));
+  hydrateAvatar($('#chat-avatar'), true);
 }
 
 // playMedia asks the core for a URL it can play from, then puts a real player
@@ -2112,8 +2187,6 @@ function applyPremiumChip(on) {
   if (!el) return;
   let chip = $('#premium-chip');
   if (!chip) {
-    // The rail avatar's text is rewritten when the account loads, which removes
-    // any child, so the chip is created again when it is missing.
     chip = document.createElement('span');
     chip.className = 'premium-chip';
     chip.id = 'premium-chip';
@@ -2339,8 +2412,22 @@ async function enterApp() {
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
     const el = $('#btn-me');
-    el.textContent = initials(name);
-    el.style.background = avatarStyle('user:' + state.status.self.id);
+    const key = 'user:' + state.status.self.id;
+    if (avatarAccount !== key) {
+      avatarAccount = key;
+      avatarCache.clear();
+    }
+    let face = el.querySelector('.rail-avatar-face');
+    if (!face) {
+      face = document.createElement('span');
+      face.className = 'rail-avatar-face';
+      face.setAttribute('aria-hidden', 'true');
+      el.prepend(face);
+    }
+    face.dataset.avatar = key;
+    if (face.dataset.avatarShown !== key) face.textContent = initials(name);
+    el.style.cssText = avatarStyle(key);
+    hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
   await refreshDialogs();

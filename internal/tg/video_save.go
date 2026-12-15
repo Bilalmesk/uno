@@ -1,0 +1,175 @@
+package tg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+
+	"github.com/gotd/td/tg"
+
+	"uno/internal/download"
+	"uno/internal/nativeexport"
+)
+
+var (
+	ErrVideoSaveUnavailable = errors.New("That video is no longer available to save.")
+	ErrVideoSaveProtected   = errors.New("Telegram does not allow saving this video.")
+	ErrVideoSaveOffline     = errors.New("Connect to Telegram to verify that this video can be saved.")
+)
+
+type videoSaveRPC interface {
+	ChannelsGetMessages(context.Context, *tg.ChannelsGetMessagesRequest) (tg.MessagesMessagesClass, error)
+	MessagesGetMessages(context.Context, []tg.InputMessageClass) (tg.MessagesMessagesClass, error)
+	MessagesGetChats(context.Context, []int64) (tg.MessagesChatsClass, error)
+	ChannelsGetChannels(context.Context, []tg.InputChannelClass) (tg.MessagesChatsClass, error)
+}
+
+func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path string) error {
+	cached, err := m.st.GetMessage(peerKey, id)
+	var prior MediaInfo
+	if err != nil || cached.Deleted || cached.TTL > 0 || cached.MediaKind != "video" ||
+		json.Unmarshal([]byte(cached.MediaJSON), &prior) != nil || prior.DocID <= 0 {
+		return ErrVideoSaveUnavailable
+	}
+	peer, err := m.inputPeer(peerKey)
+	if err != nil || folderPeerKey(peer, 0) != peerKey {
+		return ErrVideoSaveUnavailable
+	}
+	m.mu.Lock()
+	client, self, ready := m.client, m.self, m.state == StateReady && m.self != nil
+	m.mu.Unlock()
+	if client == nil || !ready {
+		return ErrVideoSaveOffline
+	}
+	info, err := exactSavableVideo(ctx, client.API(), peer, peerKey, id, prior.DocID)
+	if err != nil {
+		return err
+	}
+	location, err := fileLocation(info, false)
+	if err != nil {
+		return ErrVideoSaveUnavailable
+	}
+	stillCurrent := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && m.client == client && m.self == self && m.state == StateReady
+	}
+	if !stillCurrent() {
+		return ErrVideoSaveOffline
+	}
+	return nativeexport.WriteVideo(ctx, path, info.Size, func(ctx context.Context, out *os.File) error {
+		_, err := client.Download(location).WithSize(info.Size).
+			WithThreads(download.Parallel(info.Size, download.MaxParallel)).Parallel(ctx, out)
+		if err != nil {
+			return errors.New("Uno could not finish downloading this video. No file was saved.")
+		}
+		if !stillCurrent() {
+			return ErrVideoSaveOffline
+		}
+		return nil
+	})
+}
+
+func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, key string, id int, documentID int64) (MediaInfo, error) {
+	ids := []tg.InputMessageClass{&tg.InputMessageID{ID: id}}
+	var reply tg.MessagesMessagesClass
+	var err error
+	switch p := peer.(type) {
+	case *tg.InputPeerChannel:
+		reply, err = api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}, ID: ids,
+		})
+	default:
+		reply, err = api.MessagesGetMessages(ctx, ids)
+	}
+	if err != nil {
+		return MediaInfo{}, humanError(err)
+	}
+	messages, _, chats := unpackMessages(reply)
+	for _, msg := range messages {
+		actual, ok := PeerKey(msg.PeerID)
+		if !ok || actual != key || msg.ID != id {
+			continue
+		}
+		if msg.Noforwards || msg.TTLPeriod != 0 {
+			return MediaInfo{}, ErrVideoSaveProtected
+		}
+		media, ok := msg.Media.(*tg.MessageMediaDocument)
+		if !ok || media == nil {
+			return MediaInfo{}, ErrVideoSaveUnavailable
+		}
+		if media.TTLSeconds != 0 {
+			return MediaInfo{}, ErrVideoSaveProtected
+		}
+		kind, info := mediaFromTG(msg.Media)
+		if kind != "video" || info.Size <= 0 || documentID != info.DocID {
+			return MediaInfo{}, ErrVideoSaveUnavailable
+		}
+		if err := verifyVideoChat(ctx, api, peer, chats); err != nil {
+			return MediaInfo{}, err
+		}
+		return info, nil
+	}
+	return MediaInfo{}, ErrVideoSaveUnavailable
+}
+
+func verifyVideoChat(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, recent []tg.ChatClass) error {
+	var chatID int64
+	var group bool
+	var channel tg.InputChannelClass
+	switch p := peer.(type) {
+	case *tg.InputPeerUser:
+		return nil // Individual message flags capture a user's protection.
+	case *tg.InputPeerChat:
+		chatID, group = p.ChatID, true
+	case *tg.InputPeerChannel:
+		chatID, channel = p.ChannelID, &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}
+	default:
+		return ErrVideoSaveUnavailable
+	}
+	check := func(chats []tg.ChatClass) (bool, error) {
+		for _, raw := range chats {
+			switch c := raw.(type) {
+			case *tg.Chat:
+				if !group || c.ID != chatID {
+					continue
+				}
+				if c.Noforwards {
+					return true, ErrVideoSaveProtected
+				}
+				return true, nil
+			case *tg.Channel:
+				if group || c.ID != chatID {
+					continue
+				}
+				if c.Noforwards {
+					return true, ErrVideoSaveProtected
+				}
+				if !c.Min {
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	}
+	if found, err := check(recent); found {
+		return err
+	}
+	var reply tg.MessagesChatsClass
+	var err error
+	if group {
+		reply, err = api.MessagesGetChats(ctx, []int64{chatID})
+	} else {
+		reply, err = api.ChannelsGetChannels(ctx, []tg.InputChannelClass{channel})
+	}
+	if err != nil {
+		return humanError(err)
+	}
+	if reply != nil {
+		if found, err := check(reply.GetChats()); found {
+			return err
+		}
+	}
+	return ErrVideoSaveUnavailable
+}

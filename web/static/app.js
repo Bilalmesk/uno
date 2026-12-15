@@ -1735,6 +1735,7 @@ function closeOverlays() {
   state.searchRequest++;
   $('#overlay').hidden = true;
   $('#settings').hidden = true;
+  readTimeSettings.request++;
   if (state.forwardID) {
     state.forwardID = null;
     $('#palette-input').placeholder = 'Search every message you have cached';
@@ -1742,6 +1743,77 @@ function closeOverlays() {
 }
 
 /* ---------- settings ---------- */
+
+const readTimeSettings = { request: 0, account: '', saved: null };
+
+function signedInAccount() {
+  const id = state.status?.self?.id;
+  return state.status?.state === 'ready' && id ? String(id) : '';
+}
+
+function openSettings() {
+  renderSettings();
+  $('#settings').hidden = false;
+  loadReadTimePrivacy();
+}
+
+async function loadReadTimePrivacy() {
+  const request = ++readTimeSettings.request;
+  const account = signedInAccount();
+  const choice = $('#read-time-privacy');
+  const status = $('#read-time-status');
+  readTimeSettings.account = account;
+  readTimeSettings.saved = null;
+  choice.selectedIndex = -1;
+  choice.disabled = true;
+  $('#read-time-save').disabled = true;
+  status.textContent = account ? 'Reading the current Telegram setting…' : 'Sign in to manage this setting.';
+  if (!account) return;
+  const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
+  try {
+    const data = await api('/api/privacy/read-time');
+    if (!isCurrent()) return;
+    if (data.account_id !== account || typeof data.hide_read_time !== 'boolean') throw new Error('Settings changed. Reopen this panel.');
+    readTimeSettings.saved = data.hide_read_time;
+    choice.value = data.hide_read_time ? 'hide' : 'show';
+    choice.disabled = false;
+    status.textContent = '';
+  } catch (err) {
+    if (isCurrent()) status.textContent = err.message || 'Could not load the Telegram setting.';
+  }
+}
+
+async function saveReadTimePrivacy() {
+  const choice = $('#read-time-privacy');
+  const save = $('#read-time-save');
+  const status = $('#read-time-status');
+  const { request, account, saved } = readTimeSettings;
+  if (save.disabled || !account || saved === null || signedInAccount() !== account) return;
+  const hide = choice.value === 'hide';
+  choice.disabled = true;
+  save.disabled = true;
+  status.textContent = 'Saving to your Telegram account…';
+  const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
+  try {
+    const data = await api('/api/privacy/read-time', {
+      method: 'PUT', body: JSON.stringify({ account_id: account, hide_read_time: hide }),
+    });
+    if (!isCurrent()) return;
+    if (data.account_id !== account || typeof data.hide_read_time !== 'boolean') throw new Error('Telegram did not confirm the change.');
+    readTimeSettings.saved = data.hide_read_time;
+    choice.value = data.hide_read_time ? 'hide' : 'show';
+    choice.disabled = false;
+    status.textContent = data.hide_read_time === hide ? 'Saved to your Telegram account.' : 'Telegram did not apply that choice.';
+  } catch (err) {
+    if (isCurrent()) {
+      // A connection error can happen after the server changes the setting.
+      // Don’t show the old value as confirmed or offer an automatic retry.
+      readTimeSettings.saved = null;
+      choice.selectedIndex = -1;
+      status.textContent = (err.message || 'Could not confirm the change.') + ' Reopen Settings to check the current value.';
+    }
+  }
+}
 
 function renderSettings() {
   const self = state.status?.self;
@@ -2438,14 +2510,13 @@ function bindApp() {
     }, 180);
   });
 
-  $('#btn-settings').addEventListener('click', async () => {
-    renderSettings();
-    $('#settings').hidden = false;
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-me').addEventListener('click', openSettings);
+  $('#read-time-privacy').addEventListener('change', (e) => {
+    const { saved, account } = readTimeSettings;
+    $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
-  $('#btn-me').addEventListener('click', async () => {
-    renderSettings();
-    $('#settings').hidden = false;
-  });
+  $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
     if (!confirm('Sign out of this account on this device?')) return;
     try {

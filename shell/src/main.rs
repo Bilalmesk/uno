@@ -95,6 +95,49 @@ impl CloseAction {
     }
 }
 
+/// What a close request does once the preference and the answer are known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ClosePlan {
+    /// Keep the process alive with the window hidden.
+    Hide,
+    /// End the process.
+    Exit,
+}
+
+/// The decision, separate from the window and the dialog so it can be tested.
+/// The prompt exists to ask, not to veto a close: anything but a clear yes ends
+/// the process. A dialog that was dismissed, an answer that never arrived and a
+/// preference of "quit" all land in the same place.
+fn close_plan(action: CloseAction, answer: Option<bool>) -> ClosePlan {
+    match action {
+        CloseAction::Quit => ClosePlan::Exit,
+        CloseAction::Tray => ClosePlan::Hide,
+        CloseAction::Ask => match answer {
+            Some(true) => ClosePlan::Hide,
+            _ => ClosePlan::Exit,
+        },
+    }
+}
+
+/// The answer to "keep Uno running in the tray?". A person answers it. A build
+/// that has to check the close path without a person sets UNO_CLOSE_ANSWER to
+/// "yes" or "no", which is how the process lifecycle is tested end to end.
+fn ask_keep_running() -> bool {
+    match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
+        Some("yes") => return true,
+        Some("no") => return false,
+        _ => {}
+    }
+    let answer = rfd::MessageDialog::new()
+        .set_title("Close Uno")
+        .set_description(
+            "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
+        )
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    matches!(answer, rfd::MessageDialogResult::Yes)
+}
+
 // One Uno at a time. A second copy would start a second core against the same
 // database, and the loser sits on a lock until it gives up, which looks like a
 // window that never loads.
@@ -939,33 +982,33 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                let keep_running = match action {
-                    CloseAction::Quit => false,
-                    CloseAction::Tray => true,
-                    CloseAction::Ask => {
-                        let answer = rfd::MessageDialog::new()
-                            .set_title("Close Uno")
-                            .set_description(
-                                "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
-                            )
-                            .set_buttons(rfd::MessageButtons::YesNo)
-                            .show();
-                        if matches!(answer, rfd::MessageDialogResult::Yes) {
+                let answer = if action == CloseAction::Ask {
+                    Some(ask_keep_running())
+                } else {
+                    None
+                };
+                match close_plan(action, answer) {
+                    ClosePlan::Hide => {
+                        if action == CloseAction::Ask {
                             action = CloseAction::Tray;
                             save_close_action(action);
                             header.set_text(close_label(action));
-                            true
-                        } else {
-                            false
                         }
+                        log_line("close: hiding to the tray");
+                        window.set_visible(false);
                     }
-                };
-                if keep_running {
-                    window.set_visible(false);
-                } else {
-                    stop_core(&mut child);
-                    tray = None;
-                    *control_flow = ControlFlow::Exit;
+                    ClosePlan::Exit => {
+                        log_line("close: quitting");
+                        stop_core(&mut child);
+                        tray = None;
+                        *control_flow = ControlFlow::Exit;
+                        // Setting ControlFlow::Exit ends the loop, and the
+                        // tray's thread and the webview can still hold the
+                        // process open after that. A close that leaves a
+                        // windowless process running is the bug this exists to
+                        // prevent, so the exit is not left to chance.
+                        std::process::exit(0);
+                    }
                 }
             }
             _ => {}
@@ -992,6 +1035,20 @@ fn close_label(action: CloseAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The close button is the only way most people leave. Choosing "no" to the
+    // tray prompt has to end the process; hiding it instead leaves an app that
+    // looks closed and is not.
+    #[test]
+    fn closing_quits_unless_the_answer_is_a_clear_yes() {
+        assert_eq!(close_plan(CloseAction::Ask, Some(false)), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Ask, Some(true)), ClosePlan::Hide);
+        assert_eq!(close_plan(CloseAction::Ask, None), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Quit, Some(true)), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Quit, None), ClosePlan::Exit);
+        assert_eq!(close_plan(CloseAction::Tray, Some(false)), ClosePlan::Hide);
+        assert_eq!(close_plan(CloseAction::Tray, None), ClosePlan::Hide);
+    }
 
     #[test]
     fn core_reply_keeps_structured_error_fields() {

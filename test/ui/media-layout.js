@@ -1,0 +1,76 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// How media looks, not just that it is there: a photo runs to the bubble edge with
+// its time on the picture, a voice note has a shape, a video has a poster and a
+// length, and none of them show a content type to a person.
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'],
+  });
+  try {
+    for (const [width, lang] of [[1280, 'en'], [1280, 'ar'], [870, 'en']]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width, height: 900 });
+      await page.evaluateOnNewDocument(l => localStorage.setItem('uno-lang', l), lang);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg[data-id="411"]');
+      await new Promise(r => setTimeout(r, 700));
+
+      const photo = await page.evaluate(() => {
+        const m = document.querySelector('.msg[data-id="411"]');
+        const bubble = m.querySelector('.bubble');
+        const img = m.querySelector('img');
+        const meta = m.querySelector('.meta');
+        const bb = bubble.getBoundingClientRect(), ib = img.getBoundingClientRect(), mb = meta.getBoundingClientRect();
+        return {
+          padLeft: Math.round(ib.left - bb.left), padRight: Math.round(bb.right - ib.right),
+          strip: Math.round(bb.bottom - ib.bottom),
+          metaOnImage: mb.top >= ib.top && mb.bottom <= ib.bottom,
+          ratio: Math.round((ib.width / ib.height) * 100) / 100,
+        };
+      });
+      // The bubble's own 1px border is the only thing between the picture and the
+      // edge; anything more is padding that makes a photo look framed.
+      assert.ok(photo.padLeft <= 1 && photo.padRight <= 1, `${lang} ${width}: the photo is inset ${photo.padLeft}/${photo.padRight}px inside the bubble`);
+      assert.ok(photo.strip <= 2, `${lang} ${width}: a ${photo.strip}px strip sits under the photo`);
+      assert.equal(photo.metaOnImage, true, `${lang} ${width}: the time is not on the picture`);
+      assert.ok(Math.abs(photo.ratio - 1.6) < 0.05, `${lang} ${width}: aspect ratio changed to ${photo.ratio}`);
+
+      const voice = await page.evaluate(() => {
+        const m = document.querySelector('.msg[data-id="413"]');
+        return {
+          bars: m.querySelectorAll('.wave i').length,
+          sub: m.querySelector('.play-sub')?.textContent || '',
+          subDir: getComputedStyle(m.querySelector('.play-sub')).direction,
+          icoSvg: !!m.querySelector('.play-ico svg'),
+        };
+      });
+      assert.ok(voice.bars >= 12, `${lang} ${width}: a voice note has no shape (${voice.bars} bars)`);
+      assert.equal(voice.icoSvg, true, `${lang} ${width}: the voice play control is not drawn as a shape`);
+      assert.ok(!/audio\//.test(voice.sub), `${lang} ${width}: a voice note shows a content type: ${voice.sub}`);
+      assert.equal(voice.subDir, 'ltr', `${lang} ${width}: a size and a length must not be reordered by the Arabic layout`);
+
+      const video = await page.evaluate(() => {
+        const m = document.querySelector('.msg[data-id="412"]');
+        return {
+          poster: !!m.querySelector('.poster'),
+          dur: m.querySelector('.poster-dur')?.textContent || '',
+          sub: m.querySelector('.play-sub')?.textContent || '',
+          metaDir: getComputedStyle(m.querySelector('.meta')).direction,
+        };
+      });
+      assert.equal(video.poster, true, `${lang} ${width}: a video has no poster`);
+      assert.ok(/2s/.test(video.dur), `${lang} ${width}: a video has no length on the media: "${video.dur}"`);
+      assert.ok(!/video\//.test(video.sub), `${lang} ${width}: a video shows a content type: ${video.sub}`);
+      assert.equal(video.metaDir, 'ltr', `${lang} ${width}: a time must keep its digits first`);
+
+      assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+      await page.close();
+    }
+    console.log('Media layout: photos edge to edge with the time on them, a voice shape, a video poster and length, no content types, times in order in Arabic, nothing overflowing.');
+  } finally {
+    await browser.close();
+  }
+})();

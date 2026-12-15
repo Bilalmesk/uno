@@ -1239,15 +1239,39 @@ async function runMediaProbe() {
   }
 }
 
+function tickFor(m) {
+  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
+  return `${tick}${timeOf(m.ts)}`;
+}
+
+// A stable shape for a voice note, derived from its id and length so it does not
+// change between redraws. It is a drawing, not an analysis of the audio.
+function waveform(seed, seconds) {
+  let x = (seed * 2654435761) % 4294967296;
+  const bars = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
+  let out = '';
+  for (let i = 0; i < bars; i++) {
+    x = (x * 1103515245 + 12345) % 4294967296;
+    const h = 20 + Math.round((x / 4294967296) * 80);
+    out += `<i style="height:${h}%"></i>`;
+  }
+  return out;
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
     html += '<span class="deleted-mark" title="The other person deleted this message. Uno kept its own copy.">deleted</span>';
   }
+  let timeOverlaid = false;
   if (m.media_kind === 'photo') {
     const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
-    // No link wrapper: clicking a photo must not navigate anywhere.
-    html += `<img data-media="${src}" data-alt="photo" alt="photo" loading="lazy" />`;
+    // No link wrapper: clicking a photo must not navigate anywhere. The time sits
+    // on the picture the way Telegram draws it, so the bubble has no strip under
+    // the image and no padding around it.
+    html += `<div class="shot"><img data-media="${src}" data-alt="photo" alt="photo" loading="lazy" />`;
+    html += `<span class="meta shot-time">${tickFor(m)}</span></div>`;
+    timeOverlaid = true;
   } else if (m.media_kind === 'sticker') {
     const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
     html += `<img data-media="${src}" data-alt="sticker" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
@@ -1256,12 +1280,27 @@ function bubbleContent(m) {
     // videos must not start pulling every one of them.
     let info = {};
     try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
-    const title = m.media_kind === 'video' ? 'Video' : 'Voice message';
-    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
-    html += `<button class="play" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-      <span class="play-ico">${m.media_kind === 'video' ? '▶' : '♪'}</span>
-      <span class="play-text"><span class="play-title">${esc(title)}</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
-    </button>`;
+    // A person wants a size and a length, not a content type.
+    const sub = [info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+    const ico = m.media_kind === 'video'
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
+    if (m.media_kind === 'voice') {
+      // A voice note looks like a voice note: a play control and a shape, even
+      // when the file has not been fetched yet. The bars are derived from the
+      // message id and the duration, so they are stable across redraws.
+      const bars = waveform(m.msg_id, info.duration || 0);
+      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="voice">
+        <span class="play-ico">${ico}</span>
+        <span class="wave" aria-hidden="true">${bars}</span>
+        <span class="play-sub">${esc(sub || 'voice message')}</span>
+      </button>`;
+    } else {
+      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="video">
+        <span class="poster"><span class="play-ico">${ico}</span><span class="poster-dur">${esc(info.duration ? info.duration + 's' : '')}</span></span>
+        <span class="play-text"><span class="play-title">Video</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
+      </button>`;
+    }
   } else if (m.media_kind) {
     let info = {};
     try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
@@ -1281,7 +1320,7 @@ function bubbleContent(m) {
     html += '<span class="body missing-text">This message could not be shown.</span>';
   }
   const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  if (!timeOverlaid) html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
   return html;
 }
 

@@ -1,91 +1,77 @@
 # Uno
 
-An unofficial Telegram client for the desktop, written in Go with a Rust
-toolchain for the parts that need it. Built to feel like Telegram and then keep
-going: a real chat list, real message history, real media, and a UI that does
-not look like a form.
+Uno is an unofficial Telegram client for Windows: a real desktop application, not a web page in a window. It speaks MTProto itself, keeps its own local cache, plays video and voice, and adds something Telegram does not have, a view of a channel that is full of series and films, grouped into seasons, episodes and quality, with the episodes that are missing named as missing.
 
-> Uno is not affiliated with Telegram. It uses the Telegram API and is part of
-> the Telegram ecosystem.
+> Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.
 
-**Author:** Bilal ([@Bilalmesk](https://github.com/Bilalmesk))
-**Licence:** GPL-3.0
+**Author:** Bilal ([@Bilalmesk](https://github.com/Bilalmesk)) · **Licence:** GPL-3.0
 
 ---
 
 ## What it is
 
-Uno is a desktop application, not a web page in a window. Two programs ship
-together:
+Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (tao + wry) that owns the window, the icon, the Start Menu entry and the tray, and serves the interface from inside its own binary. `uno.exe` is the core: it speaks MTProto 2.0 through [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a local SQLite database, and talks to the shell over a pipe, one JSON message per line. There is no browser and no listening port in the packaged app. The interface is hand-written CSS and vanilla JavaScript, with no framework and no build step. Your API credentials and session are encrypted with Windows DPAPI, tied to your Windows account.
 
-- **`uno-shell.exe`** is what you launch. A Rust program (tao + wry) that owns
-  the window, the icon, the Start Menu entry and the tray, and serves the
-  interface from inside its own binary over a private `uno://` protocol.
-- **`uno.exe`** is the core. It speaks MTProto 2.0 through
-  [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a
-  local SQLite database, and talks to the shell over a pipe, one JSON message
-  per line.
+## Downloading
 
-There is no local web server, no listening port and no browser. Closing the
-window ends the core; the tray can keep it running if you ask it to. The
-interface is hand-written CSS and vanilla JavaScript: no build step, no
-framework, no bundler. Your API credentials and session are stored encrypted
-with Windows DPAPI, tied to your Windows user account.
+A download is a job in a durable queue, not a progress bar in a function. Each job is keyed by the file itself rather than by the message, so two episodes that a channel captioned identically cannot write one file, and a re-post of the same document resolves to the download that already exists instead of a second copy.
 
-## What works today
+- Which parts of a file are on disk is a bitmap, not a byte count. That is what lets a resumed download keep its parallel streams instead of quietly dropping to one.
+- Every read is aligned to Telegram's rules: offsets and lengths to 4 KB, never across a 1 MB boundary.
+- When Telegram rate limits, every stream pauses together and the pause is written down, so restarting the app does not start hammering again. Anything else climbs a short retry ladder and then stops rather than retrying for ever.
+- Pause and resume are decisions: a paused file is not picked up again until you resume it.
+- Parallelism lives inside a file, not across files. Telegram throttles the account, and a queue of half-finished files is worse than one finished file at a time.
 
-- Signing in: phone, the code and where it went, resend, call-me when offered,
-  the two-step password with its hint, and sign-up for a new number.
-- Chat list, message history with paging, unread counts, drafts per chat.
-- Sending text, photos and files.
-- Reply, edit, delete for me and for everyone, forward, copy, select several.
-- Reactions with a picker.
-- Formatting, read ticks, typing, online status, unread divider, emoji picker.
-- Telegram links open inside the app, web links open in the browser.
-- Frameless window with its own title bar, close-to-tray, themes, diagnostics.
+## The vault
 
-Not built yet: media rendering, avatars, profile editing, creating groups and
-channels, voice notes, notifications, account folders, QR login, auto-update,
-and a themed installer.
+Open a channel and press the series button in its header. Uno reads the channel's captions and file names and groups what it finds: series, seasons, episodes, quality, and the holes.
+
+![The series view: seasons, episodes with their quality, and a missing episode named](docs/assets/vault.png)
+
+The Arabic side is the reason this exists, because the tools in this space read Latin scene names and stop there. Uno reads الحلقة and الحلقه, tatweel inside the word, Arabic-Indic digits, season ordinals written as words, and captions that carry two episodes at once. "الحلقة 7 - 1080p" reads as episode 7 at 1080p, not as a range from 7 to 1080. A season with episode 5 absent says so.
+
+What a channel posts is a guess and stays a guess: the parse is stored as a row with a confidence, and when you confirm what a series actually is, that decision is recorded once and never recomputed over.
+
+Pressing an episode queues it at that quality; the download list at the bottom of the panel shows the queue, with pause and resume.
+
+## Playback
+
+Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.
+
+The player needs a real HTTP origin, because the window refuses to load media over Uno's own `uno://` scheme at all. So the core runs a small media server on loopback, and it is built to be a boring door: it binds `127.0.0.1` on a port the system picks, every request needs a random token minted for exactly one item in this session, a wrong token or a foreign host name is refused, signing out invalidates every token minted before it, and the server never logs a path, a URL or a media id.
+
+## The installer
+
+`Uno-Setup-<version>.exe` is a WiX bundle with its own dark window, not the stock wizard: a logo, a sentence about what it installs, and three buttons. It carries the `.msi` inside it, so one file is enough. Uninstalling removes the session and the cached data and ends both processes; settings are kept.
+
+## Keyboard and accessibility
+
+The chat list takes the keyboard: arrows to move, Home and End to the ends, Enter or Space to open. Ctrl+K searches, Esc closes what is open. Message timestamps and read ticks were raised to a contrast ratio above 4.5:1 on every theme, and a test fails if a theme change drops below it.
 
 ## Themes
 
-The default pair are Telegram's own palettes, dark and light, so the app looks
-like the client people already know. Uno's own blue-purple is kept as a third
-theme, and the graphite theme is still there. The theme is picked in Settings
-and remembered.
+Four, picked in Settings and remembered: Telegram Dark, Telegram Light, Uno's own blue-purple, and Graphite.
 
-## Status
+## How it is built and released
 
-Early. It signs in and shows real chats against the live Telegram API. Treat it
-as unfinished software and expect missing features rather than wrong ones.
-
-## Running it
-
-You need your own Telegram API credentials. Every third-party client does, and
-Telegram's terms require it:
-
-1. Sign in at <https://my.telegram.org/apps>.
-2. Create an application (any name; the title may not use the word "Telegram"
-   unless it starts with "Unofficial").
-3. Copy the **api_id** and **api_hash**.
-
-Then:
+The core is Go, the shell is Rust, and the interface is plain files. CI builds the Linux core, the Windows core, the MSI, the setup `.exe` and the shell, then exercises the interface against a stub core in `test/ui/` and photographs the installed app on a real Windows runner.
 
 ```bash
-go run ./cmd/uno
+go vet ./... && go test ./...
+bash test/ui/run-all.sh
 ```
 
-Uno opens at <http://127.0.0.1:8787>. Paste the api_id and api_hash, enter your
-phone number in international format, then the login code Telegram sends you,
-and your two-step password if you have one.
+A release is built by dispatching the workflow by hand, downloading its artifacts, creating the release, and verifying both hashes against the assets API, so the files on the release page are the files that built.
 
-Flags:
+## What is proven, and what is not
 
-```
--addr 127.0.0.1:9000   listen somewhere else
--no-open               do not open a browser
-```
+This section matters more than any badge.
+
+**Proven by the gates.** The Go and Rust code compiles on Windows. The interface is driven end to end against a stub core: messages, replies, edits, forwards, deletes, links, the send path (a bubble appears before the server answers and settles in place), photos, video and voice playback through a real player, the series panel, keyboard navigation and cached search. The installed app is started on a clean Windows runner and must open a window, answer its core, play a clip and seek in it, and write the log lines the gates read. The installer installs, launches, and uninstalls without leaving a session behind.
+
+**Not proven, because it needs a real account.** No Telegram account has ever been signed in from the machine that builds this. So a real sign-in, real sends, a real channel scan and a real file download are unproven by the gates: their logic is covered by tests, and the first person to use them is the first real evidence. If something misbehaves there, the log says which part.
+
+**Not proven, because it needs a real desktop.** The taskbar icon goes both ways on identical code, which is documented rather than hidden. Anything about how the app feels on a specific machine, its speed on a large channel, or how Windows itself renders it, comes from people running it, not from this repository.
 
 ## Where your data lives
 
@@ -93,64 +79,30 @@ Flags:
 | --- | --- |
 | Config (api_id, theme) | `<config dir>/uno/config.json` |
 | Login session | `<config dir>/uno/session.json` |
-| Message cache | `<config dir>/uno/uno.db` |
-| Media and avatars | `<config dir>/uno/media`, `<config dir>/uno/avatars` |
+| Message cache and queue | `<config dir>/uno/uno.db` |
+| Media, avatars, downloads | `<config dir>/uno/media`, `avatars`, `downloads` |
 
-`<config dir>` is `~/.config` on Linux, `~/Library/Application Support` on
-macOS and `%AppData%` on Windows. The session file is as sensitive as a password:
-whoever has it can talk to Telegram as you.
+`<config dir>` is `%AppData%` on Windows. The session file is as sensitive as a password: whoever has it can talk to Telegram as you. Signing out deletes the cache and the downloaded media, and keeps your settings.
 
 ## Layout
 
 ```
-cmd/uno            entry point: flags, lifecycle, opens the window
-internal/tg        MTProto client, login state machine, cache-on-read, updates
-internal/store     SQLite cache: peers, dialogs, messages, media, full-text index
+cmd/uno            entry point: flags, lifecycle, the queue worker
+internal/tg        MTProto client, login, cache-on-read, updates, scan, download
+internal/store     SQLite cache: peers, dialogs, messages, media, queue, vault
+internal/download  part grid, alignment rules, the shared flood gate, paths
+internal/catalog   what a caption says: titles, seasons, episodes, quality
+internal/stream    the loopback media server that playback needs
 internal/server    the router both transports drive: IPC in the app, HTTP in dev
 web/static         the interface: index.html, app.css, app.js
-docs/PARITY.md     every Telegram Desktop feature, marked done or not
+test/ui            the harnesses that drive the interface against a stub core
+docs/PARITY.md     every Telegram Desktop feature, marked done, part or missing
 ```
 
-## Building for Windows
-
-```bash
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/uno.exe ./cmd/uno
-```
-
-An `.msi` needs Windows (WiX) or the CI workflow in `.github/workflows/build.yml`,
-which builds the core, the shell, the `.msi` and the setup `.exe` on a Windows runner.
-The setup `.exe` (`Uno-Setup-<version>.exe`) carries the `.msi` inside it and is the
-file to hand someone; the `.msi` is attached beside it for direct installs.
-
-## Status
-
-Version 0.1.22, released. CI builds the Linux core, the Windows core, the MSI,
-the setup `.exe` and the Rust shell, all green on the tagged commit, and the
-release carries the setup `.exe` and the MSI with hashes that match the run's
-artifacts.
-
-What has actually been run: the UI is driven end to end against a stub core in
-`test/ui/` (messages, replies, edits, forwards, deletes, links, sign-in screens,
-and the send path: a bubble appears before the server answers, settles in place
-without a duplicate, and a real failure stays on the bubble with a retry). The
-Go core compiles on Windows in CI. No Telegram account has been signed in from
-the machine that builds this, so a real sign-in, real sends and real media are
-proven only by the people running it on Windows.
-
-What that does and does not prove: the code compiles, links, packages and the
-interface renders. Nobody has signed in to Telegram with it yet, so the login
-flow, history, sending and media are unproven against a real account. Try it,
-expect rough edges, and read `docs/PARITY.md` before assuming a feature exists.
-
-Built: phone login with code and two-step password, chat list with folders and
-unread counts, history paging, sending text and files, photo and sticker
-rendering, media download with a local cache, full-text search, live updates
-over SSE, three themes, About panel with the build commit.
+The demo chats in the screenshots are Karim El Yaagoubi, Hamza Amrani, Bilal Meskine and Youssef Bouziani.
 
 ## Legal
 
 GPL-3.0. Copyright (C) 2026 Bilal.
 
-Uno implements the Telegram API Terms of Service: it uses its own api_id, it
-does not pretend to be another client, and it deliberately leaves out features
-those terms forbid (see `docs/PARITY.md` for which ones and why).
+Uno implements the Telegram API Terms of Service: it uses its own api_id, it does not pretend to be another client, and it deliberately leaves out features those terms forbid (see `docs/PARITY.md` for which ones and why).

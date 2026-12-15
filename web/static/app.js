@@ -1494,28 +1494,38 @@ function closeMessageMenu(restore = false) {
   const menu = $('#message-menu');
   menu.hidden = true;
   menu.replaceChildren();
-  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope()) {
-    const row = target.row;
-    if (row.isConnected) {
-      row.tabIndex = -1;
-      row.focus({ preventScroll: true });
+  target.trigger?.setAttribute('aria-expanded', 'false');
+  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
+    const history = $('#messages');
+    const row = target.row.isConnected ? target.row :
+      target.trigger && $(`.msg[data-id="${target.id}"]`, history);
+    if (row && messageMenuMessage(row)) {
+      // A refresh can replace the trigger while the open menu still refers
+      // to the same message. Restore focus, never execute the stale action.
+      const trigger = target.trigger && $('.msg-more', row);
+      if (trigger) trigger.focus({ preventScroll: true });
+      else {
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }
     } else {
-      $('#messages').focus({ preventScroll: true });
+      history.focus({ preventScroll: true });
     }
   }
 }
 
-function showMessageMenu(row, point) {
+function showMessageMenu(row, point, trigger = null) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
+  messageMenuTarget = { row, trigger, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
   const actions = ['reply', 'react', 'select'];
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
-  const bounds = row.querySelector('.bubble').getBoundingClientRect();
+  trigger?.setAttribute('aria-expanded', 'true');
+  const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
@@ -1551,11 +1561,12 @@ function bindMessageMenu() {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    const trigger = request && event.target.matches('.msg-more') ? event.target : null;
     const row = event.target === history ? visibleTarget() :
-      event.target.matches('.msg') ? event.target : null;
+      trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
-      if (showMessageMenu(row)) event.preventDefault();
+      if (showMessageMenu(row, null, trigger)) event.preventDefault();
     } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       const index = rows.indexOf(row);
@@ -2446,7 +2457,7 @@ function messageMarkup(m, ctx) {
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
         </div>`}
       </div>
-      ${m.media_kind ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}">⋯</button>` : ''}
+      ${m.media_kind ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false">⋯</button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
@@ -4790,10 +4801,9 @@ function bindApp() {
       const row = e.target.closest('.msg');
       if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
     }
-    if (e.target.closest('[data-act="menu"]')) {
-      const row = e.target.closest('.msg');
-      const box = e.target.getBoundingClientRect();
-      if (row && showMessageMenu(row, { x: box.left, y: box.bottom })) e.preventDefault();
+    const menuButton = e.target.closest('[data-act="menu"]');
+    if (menuButton) {
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');

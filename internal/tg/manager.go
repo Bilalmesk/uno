@@ -23,6 +23,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
+	"uno/internal/diag"
 	"uno/internal/download"
 	"uno/internal/secret"
 	"uno/internal/store"
@@ -131,6 +132,8 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
+	support diag.ProfileSupport
+
 	mu    sync.Mutex
 	cfg   config.Config
 	dir   string
@@ -878,6 +881,7 @@ func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) 
 		m.setState(StateError, err.Error())
 		return err
 	}
+	m.support.Clear() // A new authorization must not reuse the old session report.
 	m.setState(StateReady, "")
 	m.applyGhostOnline(ctx)
 	m.mu.Lock()

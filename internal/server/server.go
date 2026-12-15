@@ -72,7 +72,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
 	s.mux.HandleFunc("POST /api/dialog/action", s.handleDialogAction)
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
-	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
+	s.mux.HandleFunc("GET /api/support-report", s.handleSupportReport)
+	s.mux.HandleFunc("GET /api/diagnostics", s.handleSupportReport) // compatibility: still only typed data
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
@@ -462,28 +463,6 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 
-// handleDiagnostics reports what the core actually holds, so an empty screen
-// can be told apart from an empty store.
-func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	dialogs, _ := s.st.Dialogs()
-	peers, _ := s.st.Peers()
-	out := map[string]any{
-		// The failures come first in the paste, so they are first here too:
-		// what broke, what was sent, and what the server said about it.
-		"failures":  diag.Failures(),
-		"errors":    diag.Entries(),
-		"log_level": diag.Current().String(),
-		"version":   Version,
-		"commit":    Commit,
-		"transport": "ipc",
-		"data_dir":  s.dir,
-		"dialogs":   len(dialogs),
-		"peers":     len(peers),
-		"status":    s.mgr.Status(),
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	if peer == "" {
@@ -821,7 +800,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
+	started, generation := time.Now(), s.mgr.SupportGeneration()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
+	s.mgr.RecordSupport(generation, diag.SupportUpload, header.Size, time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
@@ -885,7 +866,9 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
+	started, generation := time.Now(), s.mgr.SupportGeneration()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+	s.mgr.RecordSupport(generation, diag.SupportUpload, int64(len(raw)), time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)

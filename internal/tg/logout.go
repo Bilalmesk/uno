@@ -42,15 +42,18 @@ func (m *Manager) logoutCache() logoutCache {
 	}
 }
 
-// Remove only the configured session files, never the app credentials or an
-// account directory. Check both because the loader falls back to the legacy
-// file when the protected file is missing.
+// Remove only the configured session files and their exact staging siblings,
+// never the app credentials or an account directory. A failed atomic replacement
+// can leave the staging file behind even when the loader ignores it.
 func removeLogoutSession(path, legacy string) error {
-	var result error
+	var names []string
 	for _, name := range []string{path, legacy} {
-		if name == "" {
-			continue
+		if name != "" {
+			names = append(names, name, name+".tmp")
 		}
+	}
+	var result error
+	for _, name := range names {
 		info, err := os.Lstat(name)
 		if err == nil {
 			if info.IsDir() {

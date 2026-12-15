@@ -201,6 +201,8 @@ const AR = {
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
   'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
   'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
+  'Drop a file to review': 'أفلِت ملفًا لمراجعته',
+  'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
@@ -2789,6 +2791,45 @@ function reviewPastedImage(event) {
   reviewAttachment(image, target);
 }
 
+// WebView2 must not navigate to dropped files. Drop into the active
+// conversation to open the same review as the file picker.
+function bindAttachmentDrop() {
+  const pane = $('#chat-pane');
+  const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
+  const reset = () => pane.removeAttribute('data-file-drop');
+  const targetFor = event => {
+    if (!(event.target instanceof Element) || !pane.contains(event.target) ||
+        !event.target.closest('#messages, .composer') || pendingAttachment ||
+        !$('#app').classList.contains('reading')) return null;
+    return attachmentTarget();
+  };
+  window.addEventListener('dragover', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    const target = targetFor(event);
+    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
+    if (target) {
+      if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
+    } else reset();
+  });
+  window.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    reset();
+    const target = targetFor(event);
+    if (!target) return;
+    const files = event.dataTransfer.files;
+    if (files.length !== 1) {
+      if (files.length) toast(t('Drop one file at a time.'), true);
+      return;
+    }
+    reviewAttachment(files[0], target);
+  });
+  window.addEventListener('dragend', reset);
+  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
+  window.addEventListener('blur', reset);
+}
+
 function bindAttachmentPreview() {
   const picker = $('#attachment-replace-input');
   $('#attachment-choose').addEventListener('click', () => {
@@ -2837,6 +2878,7 @@ function isAttachmentTarget(target) {
 }
 
 function discardAttachment() {
+  $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
   pendingAttachment = null;
@@ -4047,6 +4089,7 @@ function bindApp() {
     if (f) reviewAttachment(f, target);
   });
   $('#chat-pane').addEventListener('paste', reviewPastedImage);
+  bindAttachmentDrop();
   bindAttachmentPreview();
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {

@@ -465,6 +465,20 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 /* The list scrolls to the newest message, so the top edge cuts whatever was
    above it. A short fade makes that edge deliberate instead of a sliced bubble
    and a half-drawn avatar. */
+.chat-pane[data-file-drop]::after {
+  content: attr(data-file-drop);
+  position: absolute;
+  inset: 8px;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 650;
+  pointer-events: none;
+}
 .chat-pane::before {
   content: ""; position: absolute; inset-inline: 0 8px; top: 56px; height: 18px;
   background: linear-gradient(to bottom, var(--chat-bg, var(--bg)), transparent);

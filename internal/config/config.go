@@ -5,8 +5,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"uno/internal/secret"
 )
@@ -63,15 +65,39 @@ func LoadShared(root string) (int, string, bool, error) {
 	return c.APIID, c.APIHash, true, nil
 }
 
-// SeedShared writes the pair for the whole account set if the set has none. An
-// existing shared pair is never overwritten: it is the one every account signs
-// in with, and an account that disagrees is the one that is wrong.
+var (
+	sharedCredentialsMu sync.Mutex
+	// ErrDifferentSharedCredentials never includes either app pair.
+	ErrDifferentSharedCredentials = errors.New("Uno already uses a different Telegram API ID and hash.")
+)
+
+// SeedShared migrates a profile's existing pair only if the set has none.
+// During migration an existing shared pair always wins.
 func SeedShared(root string, id int, hash string) error {
 	if id == 0 || hash == "" {
 		return nil
 	}
-	if _, _, ok, err := LoadShared(root); err != nil || ok {
+	err := SetShared(root, id, hash)
+	if errors.Is(err, ErrDifferentSharedCredentials) {
+		return nil
+	}
+	return err
+}
+
+// SetShared persists the first explicitly configured app pair. A competing
+// setup can confirm the same pair, but cannot silently replace it.
+func SetShared(root string, id int, hash string) error {
+	sharedCredentialsMu.Lock()
+	defer sharedCredentialsMu.Unlock()
+	currentID, currentHash, ok, err := LoadShared(root)
+	if err != nil {
 		return err
+	}
+	if ok {
+		if currentID != id || currentHash != hash {
+			return ErrDifferentSharedCredentials
+		}
+		return nil
 	}
 	raw, err := json.Marshal(credentials{APIID: id, APIHash: hash})
 	if err != nil {

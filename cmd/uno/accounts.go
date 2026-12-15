@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/gotd/td/telegram/dcs"
+
 	"uno/internal/accountset"
 	"uno/internal/config"
 	"uno/internal/ipc"
@@ -33,6 +35,10 @@ func serveDesktop(root string) error {
 }
 
 func prepareAccount(paths accountset.Paths) (accountset.Instance, error) {
+	return prepareAccountWithResolver(paths, nil)
+}
+
+func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (accountset.Instance, error) {
 	// The api_id and api_hash identify the application, not the account, so an
 	// account that has never stored its own pair uses the set's. An account that
 	// does have one keeps working, and if it disagrees with the set's the set's
@@ -53,7 +59,8 @@ func prepareAccount(paths accountset.Paths) (accountset.Instance, error) {
 		return accountset.Instance{}, errors.New("the local database for that account could not be opened")
 	}
 	hub := tg.NewHub()
-	mgr := tg.New(paths.Dir, cfg, st, hub)
+	mgr := tg.NewWithResolver(paths.Dir, cfg, st, hub, resolver)
+	mgr.SetSharedCredentialRoot(paths.Root)
 	var blocked atomic.Bool
 	mgr.SetAccountStorage(paths.Session, paths.LegacySession, func(id int64) error {
 		ok, err := st.ClaimTelegramOwner(id)

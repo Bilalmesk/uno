@@ -17,6 +17,7 @@ import (
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
@@ -137,6 +138,11 @@ type Manager struct {
 	state State
 	err   string
 	self  *Self
+
+	credentialsMu   sync.Mutex // serialize developer setup and its client restart
+	credentialsRoot string     // account set root; empty for local-only setup
+	resolver        dcs.Resolver
+
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
 	synthMu   sync.Mutex
@@ -178,12 +184,19 @@ type Manager struct {
 
 // New builds a manager. Call Start to connect.
 func New(dir string, cfg config.Config, st *store.Store, hub *Hub) *Manager {
+	return NewWithResolver(dir, cfg, st, hub, nil)
+}
+
+// NewWithResolver allows the caller to select the Telegram transport resolver.
+// A nil resolver keeps the default network behavior.
+func NewWithResolver(dir string, cfg config.Config, st *store.Store, hub *Hub, resolver dcs.Resolver) *Manager {
 	d := tg.NewUpdateDispatcher()
 	return &Manager{
 		cfg:               cfg,
 		dir:               dir,
 		st:                st,
 		hub:               hub,
+		resolver:          resolver,
 		state:             StateUnconfigured,
 		dispatcher:        &d,
 		connected:         make(chan struct{}),
@@ -198,6 +211,12 @@ func New(dir string, cfg config.Config, st *store.Store, hub *Hub) *Manager {
 // this profile's existing cache.
 func (m *Manager) SetAccountStorage(path, legacy string, verify func(int64) error) {
 	m.sessionPath, m.legacySessionPath, m.verifyAccount = path, legacy, verify
+}
+
+// SetSharedCredentialRoot selects desktop credential storage before Start.
+// Telegram sessions still use the separate per-profile paths set above.
+func (m *Manager) SetSharedCredentialRoot(root string) {
+	m.credentialsRoot = root
 }
 
 // Status returns the current login state.
@@ -225,15 +244,36 @@ func (m *Manager) Status() Status {
 
 // SetCredentials stores the developer API id and hash, then reconnects.
 func (m *Manager) SetCredentials(id int, hash string) error {
-	if id == 0 || hash == "" {
+	if id <= 0 || hash == "" {
 		return errors.New("api_id and api_hash are both required")
 	}
-	m.cfg.APIID = id
-	m.cfg.APIHash = hash
-	if err := m.cfg.Save(m.dir); err != nil {
+	m.credentialsMu.Lock()
+	defer m.credentialsMu.Unlock()
+
+	m.mu.Lock()
+	cfg := m.cfg
+	m.mu.Unlock()
+	samePair := cfg.APIID == id && cfg.APIHash == hash
+	cfg.APIID, cfg.APIHash = id, hash
+	if m.credentialsRoot != "" {
+		if err := config.SetShared(m.credentialsRoot, id, hash); err != nil {
+			if errors.Is(err, config.ErrDifferentSharedCredentials) {
+				return config.ErrDifferentSharedCredentials
+			}
+			return errors.New("Could not save the shared Telegram API credentials. Try again.")
+		}
+		if samePair {
+			return nil // Do not restart an already configured account.
+		}
+	} else if err := cfg.Save(m.dir); err != nil {
 		return fmt.Errorf("save config: %w", err)
 	}
+
+	// A failed protected-storage write must not mark the manager configured.
 	m.Stop()
+	m.mu.Lock()
+	m.cfg = cfg
+	m.mu.Unlock()
 	m.Start()
 	return nil
 }
@@ -242,23 +282,25 @@ func (m *Manager) setState(s State, errMsg string) {
 	m.mu.Lock()
 	m.state = s
 	m.err = errMsg
-	self := m.self
-	m.mu.Unlock()
-	m.hub.Publish(Event{Type: "state", Data: Status{
-		State: s, Error: errMsg, Self: self,
+	status := Status{
+		State: s, Error: errMsg, Self: m.self,
 		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName: m.cfg.DeviceName,
-	}})
+	}
+	m.mu.Unlock()
+	m.hub.Publish(Event{Type: "state", Data: status})
 }
 
 // Start connects, or reports that credentials are still missing.
 func (m *Manager) Start() {
-	if m.cfg.APIID == 0 || m.cfg.APIHash == "" {
+	m.mu.Lock()
+	cfg := m.cfg
+	if cfg.APIID == 0 || cfg.APIHash == "" {
+		m.mu.Unlock()
 		m.setState(StateUnconfigured, "")
 		return
 	}
-	m.mu.Lock()
 	if m.cancel != nil {
 		m.mu.Unlock()
 		return
@@ -288,12 +330,13 @@ func (m *Manager) Start() {
 	m.folderUpdateHandlers()
 
 	m.profileVerified.Store(false)
-	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, telegram.Options{
+	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
+		Resolver:       m.resolver,
 		SessionStorage: secret.NewSessionStorage(m.sessionPath, m.legacySessionPath),
 		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleProfileUpdate),
 		Logger:         gotdLogger{},
 		Device: telegram.DeviceConfig{
-			DeviceModel:    m.cfg.DeviceName,
+			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
 			AppVersion:     "0.1.54",
 			LangCode:       "en",

@@ -65,6 +65,14 @@ func main() {
 			log.Printf("uno: cannot save config: %v", err)
 		}
 	}
+	// The standalone primary profile can also use a pair saved by desktop
+	// setup, without writing that pair back over its profile-local settings.
+	sharedID, sharedHash, hasShared, err := config.LoadShared(dir)
+	if err != nil {
+		log.Print("uno: shared Telegram API credentials were unreadable")
+	} else if hasShared {
+		cfg.APIID, cfg.APIHash = sharedID, sharedHash
+	}
 
 	// Another Uno may still hold the database (an older build left running, or
 	// a second launch). Wait for it rather than dying on the lock.
@@ -84,6 +92,9 @@ func main() {
 
 	hub := tg.NewHub()
 	mgr := tg.New(dir, cfg, st, hub)
+	if hasShared {
+		mgr.SetSharedCredentialRoot(dir)
+	}
 	mgr.Start()
 	defer mgr.Stop()
 

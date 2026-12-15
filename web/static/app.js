@@ -907,7 +907,7 @@ function bubbleContent(m) {
       <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
   }
   if (m.text) {
-    html += `<span class="body">${renderText(m)}</span>`;
+    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
   } else if (!m.media_kind) {
     // Nothing arrived for this message: an empty bubble reads as a glitch, so
     // it says what it is instead.

@@ -1149,7 +1149,7 @@ jobs:
             Invoke-WebRequest -Uri "https://github.com/Bilalmesk/uno/releases/download/v$v/Uno-Setup-$v.exe" -OutFile "probe\Uno-Setup-$v.exe"
           }
           Add-Type -AssemblyName System.Drawing
-          Add-Type @"
+          Add-Type -ReferencedAssemblies System.Drawing @"
           using System;
           using System.Collections.Generic;
           public class Mask {

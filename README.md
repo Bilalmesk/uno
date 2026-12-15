@@ -1,5 +1,7 @@
 # Uno
 
+<img src="docs/assets/uno-64.png" width="64" height="64" alt="Uno app icon">
+
 **Chats and media, at home on Windows.** Uno is an unofficial Telegram desktop client with cached chat search, attachment review, English and Arabic interfaces, and a Vault for organizing a channel’s media.
 
 [Download for Windows](https://github.com/Bilalmesk/uno/releases/latest) · [Product walkthrough](https://bilalmesk.github.io/uno/) · [Feature status](docs/PARITY.md)

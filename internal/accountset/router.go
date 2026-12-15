@@ -193,6 +193,14 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/accounts/select":
 		r.selectAccount(w, req, scope)
 		return
+	case "/api/setup":
+		if req.Method == http.MethodPost {
+			// Do not prepare the next profile before setup has published
+			// the shared credentials. Take this lock before acquiring a
+			// lease so selection can still drain old in-flight routes.
+			r.change.Lock()
+			defer r.change.Unlock()
+		}
 	}
 
 	r.mu.Lock()

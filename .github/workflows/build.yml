@@ -566,7 +566,8 @@ jobs:
           $kept = Join-Path $state "uninstall-keep.txt"
           Set-Content -LiteralPath $session -Value "synthetic sign-in"
           Set-Content -LiteralPath $kept -Value "synthetic user data"
-          Start-Process -FilePath $exe | Out-Null
+          $burnLog = Join-Path $PWD "shots\maintenance.log"
+          $maintenance = Start-Process -FilePath $exe -ArgumentList @('/log', ('"{0}"' -f $burnLog)) -PassThru
           $uninstall = [IntPtr]::Zero
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
@@ -579,36 +580,62 @@ jobs:
           if ($uninstall -eq [IntPtr]::Zero -or -not (Button $uninstall "^&?Repair$")) {
             throw "Repair and Uninstall were not visible on the maintenance page"
           }
+          $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+            ForEach-Object { Get-ItemProperty $_.PSPath } |
+            Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+          if ($entry.Count -ne 1) { throw "Expected one visible Uno bundle before interactive removal" }
+          $entryPath = $entry[0].PSPath
+
           Shot "setup-maintenance"
           if (-not (Press $uninstall "^&?Uninstall$")) { throw "Uninstall could not be started" }
+          $core = Join-Path $dir "uno.exe"
+          $sessionJSON = Join-Path $state "session.json"
+          $desktop = Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "Uno.lnk"
+          $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Uno\Uno.lnk"
+          $roots = @($program, $core, $session, $sessionJSON, $entryPath, $desktop, $startMenu)
           $removed = $false
+          $loggedResult = $false
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Seconds 1
             $hwnd = [Win]::Find("Uno Setup")
-            if (-not (Test-Path -LiteralPath $program) -and $hwnd -ne [IntPtr]::Zero -and (Button $hwnd "^&?Close$")) {
-              $removed = $true
-              break
+            $remaining = @($roots | Where-Object { Test-Path -LiteralPath $_ })
+            $running = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if ($remaining.Count -eq 0 -and $running.Count -eq 0) {
+              # Some Burn display paths close after applying removal, while
+              # others leave a Finish page. Require the same real outcome and
+              # a successful Burn Apply result in both paths.
+              if ($hwnd -ne [IntPtr]::Zero -and (Button $hwnd "^&?Close$")) {
+                Shot "setup-uninstalled"
+                [void](Press $hwnd "^&?Close$")
+                continue
+              }
+              if ($hwnd -eq [IntPtr]::Zero) {
+                $loggedResult = (Test-Path -LiteralPath $burnLog) -and
+                  (Select-String -LiteralPath $burnLog -Pattern 'Apply complete, result: 0x0(?:,|$)' -Quiet)
+                if ($loggedResult) { $removed = $true; break }
+              }
             }
           }
-          if (-not $removed -or (Test-Path -LiteralPath $session) -or -not (Test-Path -LiteralPath $kept)) {
-            throw "Interactive uninstall did not remove the app and session while retaining user data"
+          $maintenance.Refresh()
+          if (-not $removed -or ($maintenance.HasExited -and $maintenance.ExitCode -ne 0) -or
+              -not (Test-Path -LiteralPath $kept) -or
+              (Get-Content -LiteralPath $kept -Raw).Trim() -ne "synthetic user data") {
+            Shot "uninstall-state"
+            Write-Host "remaining paths: $($remaining -join ', '); running Uno processes: $($running.Count)"
+            Write-Host "setup handle: $hwnd; successful Burn Apply: $loggedResult"
+            if ($maintenance.HasExited) { Write-Host "maintenance launcher exit: $($maintenance.ExitCode)" }
+            if (Test-Path -LiteralPath $burnLog) { Get-Content -LiteralPath $burnLog -Tail 70 }
+            throw "Interactive uninstall did not finish and preserve user data"
           }
-          Shot "setup-uninstalled"
-          [void](Press $hwnd "^&?Close$")
-          foreach ($p in (Get-Process -Name "Uno-Setup*" -ErrorAction SilentlyContinue)) {
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          }
-          if (-not $installed) {
-            Write-Error "the wizard never finished installing the app"
-            exit 1
-          }
-          Write-Host "the wizard installed the app"
+          Shot "setup-removed"
+          Write-Host "Interactive setup installed and opened Uno, then removed the app and local sign-in while keeping user data."
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: setup-screenshots
           path: |
             shots/*.png
+            shots/*.log
           retention-days: 7
           if-no-files-found: error
 

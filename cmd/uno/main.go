@@ -78,6 +78,12 @@ func main() {
 	mgr.Start()
 	defer mgr.Stop()
 
+	// The download queue works in the background: it claims one file at a time,
+	// fetches it with resume, and records the outcome. It stops with the app.
+	downloadCtx, stopDownloads := context.WithCancel(context.Background())
+	defer stopDownloads()
+	go tg.NewQueue(mgr).Run(downloadCtx)
+
 	// Playback needs a real HTTP origin: the window will not play media over
 	// uno:// at all. This listener is loopback-only, on a port the system picks,
 	// and every request needs a token minted for one item in this session.

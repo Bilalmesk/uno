@@ -114,8 +114,12 @@ func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, pro
 		return 0, fmt.Errorf("that download has no file to write to")
 	}
 
+	client := m.connectedClient()
+	if client == nil {
+		return start, fmt.Errorf("not connected to Telegram")
+	}
 	threads := download.Parallel(size-start, download.MaxParallel)
-	n, err := transfer(ctx, m.client.Download, loc, target, size, start, threads, func(written int64) {
+	n, err := transfer(ctx, client.Download, loc, target, size, start, threads, func(written int64) {
 		if progress != nil {
 			progress(written, size)
 		}

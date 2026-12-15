@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestLogoutCleanupRetriesOnlyFailedLocalWork(t *testing.T) {
@@ -139,13 +140,18 @@ func TestOfflineSignOutStillClearsTheLocalCopy(t *testing.T) {
 	if s.LogoutCleanupPending {
 		t.Fatal("an offline sign-out left a cleanup retry pending when the cleanup succeeded")
 	}
-	select {
-	case ev := <-events:
-		if ev.Type != "reset" {
-			t.Fatalf("the window was told %q, want a reset", ev.Type)
+	// The state change is published too, so the reset is looked for rather than
+	// assumed to be the first thing on the wire.
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == "reset" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the window was never told the account was signed out")
 		}
-	default:
-		t.Fatal("the window was not told the account was signed out")
 	}
 }
 

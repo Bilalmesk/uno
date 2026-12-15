@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 
@@ -275,14 +276,49 @@ func (m *Manager) SyncDialogs(ctx context.Context) error {
 }
 
 func (m *Manager) syncDialogs(ctx context.Context) error {
-	res, err := m.client.API().MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
-		OffsetPeer: &tg.InputPeerEmpty{},
-		Limit:      100,
+	return m.syncDialogPages(ctx, dialogquery.NewQueryBuilder(m.client.API()).GetDialogs())
+}
+
+func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) error {
+	pages := 0
+	publish := func() { m.hub.Publish(Event{Type: "dialogs", Data: nil}) }
+	defer func() {
+		// Keep the first page usable before the remaining requests finish.
+		// If a later request fails, the already-cached pages still belong on screen.
+		if pages > 1 {
+			publish()
+		}
+	}()
+	cachePage := dialogquery.QueryFunc(func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		res, err := query.Query(ctx, req)
+		if err != nil {
+			log.Printf("uno: getDialogs page %d failed: %v", pages+1, err)
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := m.cacheDialogsPage(res); err != nil {
+			return nil, err
+		}
+		pages++
+		if pages == 1 {
+			publish()
+		}
+		return res, nil
 	})
-	if err != nil {
-		log.Printf("uno: getDialogs failed: %v", err)
-		return err
+	iter := dialogquery.NewIterator(cachePage, 100)
+	for iter.Next(ctx) {
+		// The query wrapper caches each raw page (including forbidden/empty
+		// peers). The iterator is responsible only for Telegram's offsets.
 	}
+	return iter.Err()
+}
+
+func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {
 	var dialogs []tg.DialogClass
 	var messages []tg.MessageClass
 	var chats []tg.ChatClass
@@ -341,7 +377,6 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 	for key, msg := range latest {
 		m.cacheMessage(key, msg)
 	}
-	m.hub.Publish(Event{Type: "dialogs", Data: nil})
 	return nil
 }
 

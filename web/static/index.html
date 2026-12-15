@@ -125,7 +125,7 @@
       <button class="rail-btn" id="btn-settings" title="Settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
       </button>
-      <button class="rail-avatar" id="btn-me" title="Account"></button>
+      <button class="rail-avatar" id="btn-me" title="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
     <aside class="list">
@@ -274,6 +274,11 @@
             <input type="checkbox" id="keep-deleted" />
             <span><strong>Keep messages the other person deletes</strong>
               <em>Uno keeps its own copy and shows the message marked as deleted, with any media it had already downloaded. This is local: the other person still sees it gone, and messages with a self-destruct timer are never kept, because the timer is their choice and Telegram's terms name defeating it.</em></span>
+          </label>
+          <label class="extra-row" for="premium-look">
+            <input type="checkbox" id="premium-look" />
+            <span><strong>Premium look, on this device only</strong>
+              <em>Draws a premium badge beside your own name. It does not make the account premium: nothing is sent to Telegram, no limit moves, a larger upload still fails on the server, and premium media and stickers still come back as what your account may see. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.</em></span>
           </label>
           <label class="extra-row" for="keep-edits">
             <input type="checkbox" id="keep-edits" />

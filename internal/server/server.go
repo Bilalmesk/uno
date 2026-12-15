@@ -86,6 +86,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
 	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
 	s.mux.HandleFunc("POST /api/keep", s.handleKeepSet)
+	s.mux.HandleFunc("GET /api/premium", s.handlePremiumGet)
+	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
@@ -1111,4 +1113,25 @@ func (s *Server) handleKeepSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Keep())
+}
+
+// handlePremiumGet reports the local premium look. It changes nothing on the
+// account and is off until it is turned on.
+func (s *Server) handlePremiumGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.Premium())
+}
+
+func (s *Server) handlePremiumSet(w http.ResponseWriter, r *http.Request) {
+	var req tg.PremiumSettings
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.mgr.SetPremium(ctx, req); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Premium())
 }

@@ -177,7 +177,7 @@ something.
 | Deleted-mark styling | Marks a message as deleted instead of dropping it | local | built, off by default | Fine |
 | Expire button for self-destructing media | Re-opens TTL media before it burns | server-visible in effect | deliberately not built | Forbidden, ToS 1.4. A message with a TTL is deleted here too, never kept |
 | Screenshots in secret chats | Allows screen capture in E2E chats | server-visible in effect | not built | Forbidden: breaks the secret-chat guarantee |
-| Local Telegram Premium | Draws premium UI without paying | local, but limits still apply server-side | not built | Forbidden: misrepresents a paid state |
+| Local Telegram Premium | Draws a premium badge on this device only; no limit moves and nothing is sent | local only | built, off by default | Misrepresents a paid state if it did more, so it does nothing else |
 | No copy/download restriction bypass | Ignores `noforwards` on protected content | server-visible in effect | not built | Forbidden: defeats content protection |
 | Forward from restricted channels | Forwards posts whose channel disabled forwarding | server-visible in effect | not built | Forbidden |
 | Message filters (hide ads, hide blocked users) | Filters what you see | local | not built | Fine: it changes your view only |

@@ -2101,6 +2101,49 @@ async function saveKeep() {
   }
 }
 
+
+/* ---------- local premium look ---------- */
+
+// The badge is the whole feature. Nothing here talks to Telegram, and the
+// switch says so in its own words.
+function applyPremiumChip(on) {
+  state.premiumOn = !!on;
+  const el = $('#btn-me');
+  if (!el) return;
+  let chip = $('#premium-chip');
+  if (!chip) {
+    // The rail avatar's text is rewritten when the account loads, which removes
+    // any child, so the chip is created again when it is missing.
+    chip = document.createElement('span');
+    chip.className = 'premium-chip';
+    chip.id = 'premium-chip';
+    chip.textContent = 'Premium';
+    el.appendChild(chip);
+  }
+  chip.hidden = !on;
+}
+
+async function loadPremium() {
+  try {
+    const p = await api('/api/premium');
+    $('#premium-look').checked = !!p.enabled;
+    applyPremiumChip(!!p.enabled);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function savePremium() {
+  const enabled = $('#premium-look').checked;
+  try {
+    await api('/api/premium', { method: 'POST', body: JSON.stringify({ enabled }) });
+    applyPremiumChip(enabled);
+  } catch (err) {
+    toast(err.message, true);
+    loadPremium();
+  }
+}
+
 /* ---------- live events ---------- */
 
 // One place where a pushed update is applied, whether it arrived over the
@@ -2298,10 +2341,14 @@ async function enterApp() {
     const el = $('#btn-me');
     el.textContent = initials(name);
     el.style.background = avatarStyle('user:' + state.status.self.id);
+    applyPremiumChip(!!state.premiumOn);
   }
   await refreshDialogs();
   try { state.about = await api('/api/about'); } catch (e) {}
   unoUpdates.start(state.about?.version);
+  // The local premium badge is drawn from the stored choice at startup, not only
+  // when Settings is opened.
+  loadPremium();
 }
 
 /* ---------- links ---------- */
@@ -2939,6 +2986,7 @@ function bindApp() {
     openSettings();
     loadGhost();
     loadKeep();
+    loadPremium();
   };
   $('#btn-settings').addEventListener('click', openSettingsAndExtras);
   $('#btn-me').addEventListener('click', openSettingsAndExtras);
@@ -2948,6 +2996,7 @@ function bindApp() {
   [['#keep-deleted', 'keep_deleted'], ['#keep-edits', 'keep_edits']].forEach(([sel]) => {
     $(sel).addEventListener('change', saveKeep);
   });
+  $('#premium-look').addEventListener('change', savePremium);
   $('#read-time-privacy').addEventListener('change', (e) => {
     const { saved, account } = readTimeSettings;
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;

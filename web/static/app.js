@@ -199,6 +199,8 @@ const AR = {
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
+  'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
@@ -2767,6 +2769,26 @@ function renderAttachmentFile(file) {
   preview.append(media);
 }
 
+// Clipboard screenshots use the same review and account binding as picked files.
+function reviewPastedImage(event) {
+  const targetElement = event.target;
+  const composer = $('#composer');
+  if (targetElement !== composer && !$('#messages').contains(targetElement)) return;
+  const target = attachmentTarget();
+  if (!target || !$('#app').classList.contains('reading') || pendingAttachment || !event.clipboardData) return;
+  const files = [...event.clipboardData.files];
+  if (!files.length) return; // ordinary text, emoji and URLs paste normally
+  const image = files[0];
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'].includes(image.type.toLowerCase())) return;
+  event.preventDefault();
+  if (files.length !== 1) {
+    toast(t('Paste one image at a time.'), true);
+    return;
+  }
+  if (!image.size) return;
+  reviewAttachment(image, target);
+}
+
 function bindAttachmentPreview() {
   const picker = $('#attachment-replace-input');
   $('#attachment-choose').addEventListener('click', () => {
@@ -4024,6 +4046,7 @@ function bindApp() {
     e.target.value = '';
     if (f) reviewAttachment(f, target);
   });
+  $('#chat-pane').addEventListener('paste', reviewPastedImage);
   bindAttachmentPreview();
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {

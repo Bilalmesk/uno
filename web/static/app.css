@@ -694,3 +694,8 @@ body { padding-top: 34px; }
 .extra-row input { margin-top: 3px; flex: none; }
 .extra-row strong { display: block; font-size: 13px; }
 .extra-row em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
+/* A message the other person deleted but Uno kept, and the text an edit replaced. */
+.deleted-mark { display: inline-block; margin: 0 0 4px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: #f0a24a; border: 1px solid rgba(240, 162, 74, .5); background: rgba(240, 162, 74, .1); }
+.msg:has(.deleted-mark) .body { opacity: .72; }
+.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }

@@ -28,7 +28,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   const warning = await page.$eval('#extras-warning', (e) => e.textContent.replace(/\s+/g, ' '));
   check('the warning names the terms and section 1.4', /api\/terms/.test(warning) && /1\.4/.test(warning), warning.slice(0, 120));
   check('the warning says the account can be limited or banned and the risk is the user\'s', /ban/.test(warning) && /risk is yours/.test(warning), warning.slice(-120));
-  const limits = await page.$$eval('.extra-row em', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ')));
+  const limits = await page.evaluate(() => ['ghost-online', 'ghost-read', 'ghost-typing']
+    .map((id) => document.querySelector(`label[for="${id}"] em`)?.textContent.replace(/\s+/g, ' ') || ''));
   check('each switch says what it cannot do', limits.length === 3 && /cannot stop/.test(limits[0]) && /unread on your other devices/.test(limits[1]) && /Nothing else/.test(limits[2]), limits.join(' | ').slice(0, 200));
 
   await page.click('#ghost-read');

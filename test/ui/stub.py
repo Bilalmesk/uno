@@ -55,6 +55,9 @@ MESSAGES = [
   {**msg(405, now-7020, "what about media", out=False), "reactions": '[{"emoji": "\ud83d\udc4d", "count": 2, "chosen": false}]'},
   msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
   msg(407, now-120, "send me the build when it finishes, I'll test it tonight", reply=404),
+  # A message the other side deleted and Uno kept, with the text an edit replaced.
+  {**msg(415, now-90, "forget I said that, wrong chat", sender="user:1"), "deleted": True, "deleted_at": now-30},
+  {**msg(416, now-80, "the build is up, hashes on the release page", out=True), "prev_text": "the build is up, no hashes yet"},
   {**msg(408, now-60, 'Deploy is green and the build link is https://example.com/run, run make ship when ready', sender="user:1"), "entities": '[{"t": "bold", "o": 10, "l": 5}, {"t": "url", "o": 38, "l": 23}, {"t": "code", "o": 67, "l": 9}]'},
   # A hostile message: a url entity pointing at a javascript: scheme, and a
   # text-url entity doing the same. Neither may become a clickable link.
@@ -73,6 +76,7 @@ STATS = {"typing": 0}
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
 # two qualities of one episode, and one film.
 GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
+KEEP = {"keep_deleted": False, "keep_edits": False}
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -144,6 +148,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/ghost': return self._json(GHOST)
+        if p == '/api/keep': return self._json(KEEP)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
@@ -211,6 +216,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/keep':
+            KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
+            return self._json(KEEP)
         if route == '/api/ghost':
             GHOST.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in GHOST})
             return self._json(GHOST)

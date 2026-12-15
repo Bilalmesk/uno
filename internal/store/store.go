@@ -69,6 +69,17 @@ type Message struct {
 	EditTS    int64  `json:"edit_ts"`
 	// Reactions is the JSON form of the reaction counts on this message.
 	Reactions string `json:"reactions,omitempty"`
+	// Deleted marks a message the other side deleted and this app kept. The
+	// text and media stay; the interface draws it as deleted.
+	Deleted   bool  `json:"deleted,omitempty"`
+	DeletedAt int64 `json:"deleted_at,omitempty"`
+	// TTL is the self-destruct timer in seconds that Telegram attached to the
+	// media, or 0 for a normal message. A message with a TTL is never kept.
+	TTL int `json:"ttl,omitempty"`
+	// PrevText and PrevTS hold the version of the text before the last edit,
+	// so an edit the server overwrote can still be read.
+	PrevText string `json:"prev_text,omitempty"`
+	PrevTS   int64  `json:"prev_ts,omitempty"`
 }
 
 // Store wraps the SQLite database.
@@ -231,6 +242,26 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "messages", "deleted", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "deleted_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "ttl", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "prev_text", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "prev_ts", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "messages", "entities", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
@@ -342,16 +373,18 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // UpsertMessage stores one message and refreshes the full-text index.
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   text = excluded.text,
   media_kind = excluded.media_kind,
   media_json = excluded.media_json,
   entities = excluded.entities,
   edit_ts = excluded.edit_ts,
-  reactions = excluded.reactions`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions)
+  reactions = excluded.reactions,
+  -- A message that came back without media keeps the timer it already had.
+  ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL)
 	if err != nil {
 		return err
 	}
@@ -371,7 +404,7 @@ func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, erro
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions
+	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts
 FROM messages WHERE peer_key = ?`
 	args := []any{peerKey}
 	if before > 0 {
@@ -408,7 +441,7 @@ WITH earlier AS (
 ), window AS (
   SELECT * FROM earlier UNION ALL SELECT * FROM later
 )
-SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions
+SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts
 FROM window
 WHERE EXISTS (SELECT 1 FROM messages WHERE peer_key = ? AND msg_id = ?)
 ORDER BY msg_id ASC`, peerKey, id, radius, peerKey, id, radius+1, peerKey, id)
@@ -424,10 +457,12 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 	for rows.Next() {
 		var m Message
 		var isOut int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions); err != nil {
+		var deleted int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
+		m.Deleted = deleted == 1
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -437,10 +472,13 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var m Message
 	var isOut int
-	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts
+	var deleted int
+	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
-		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS)
+		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions,
+		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS)
 	m.Out = isOut == 1
+	m.Deleted = deleted == 1
 	return m, err
 }
 

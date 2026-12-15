@@ -70,7 +70,7 @@ const AR = {
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
-  'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
+  'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
   'Account settings': 'إعدادات الحساب',
@@ -639,7 +639,7 @@ function renderLogin(status) {
     login.hidden = true;
     app.hidden = false;
     renderSkeletons();
-    $('#empty-chat-copy').textContent = 'Connecting to Telegram…';
+    $('#empty-chat-copy').textContent = t('Connecting to Telegram…');
     return;
   }
 
@@ -2142,6 +2142,9 @@ async function openPeer(key, around = 0, linked = null) {
       toast(t('Showing cached messages. Use Reload history to try again.'), true);
       return true;
     }
+    // Chats may have taken the reader back to the list during this request.
+    // Keep the loaded history, but do not mark an unseen chat as read.
+    if (!$('#app').classList.contains('reading')) return true;
     const maxID = state.messages.reduce((top, m) => Math.max(top, m.msg_id), 0);
     if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
@@ -3143,7 +3146,7 @@ async function enterApp() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = 'Choose a chat on the left to start reading.';
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
     const el = $('#btn-me');
@@ -3828,6 +3831,11 @@ function bindApp() {
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
   });
 
+  $('[data-nav="chats"]').addEventListener('click', () => {
+    $('#app').classList.remove('reading');
+    // Returning to the list keeps the current conversation and its draft.
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
+  });
   $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => { if (state.active) openPeer(state.active); });

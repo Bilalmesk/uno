@@ -90,8 +90,6 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
-  'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -212,6 +210,15 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
+  'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
+  'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
+  'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
+  'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
+  'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
+  'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 function pickLang() {
@@ -1630,19 +1637,155 @@ function renderChatHead(peer) {
   hydrateAvatar($('#chat-avatar'), true);
 }
 
-// playMedia asks the core for a URL it can play from, then puts a real player
-// in place of the card. The URL comes from the core's loopback media server:
-// the page cannot play anything over uno://, because the web view refuses media
-// from that scheme outright.
+// The core prepares the whole Telegram file before this window receives a
+// loopback URL. A slow preparation must never start playing out of the blue.
+const VIDEO_FAST_START_MS = 1500;
+const VIDEO_OPEN_TIMEOUT_MS = 30000;
+const videoRequests = new Map();
+let videoIntent = null;
+
+function videoSurface(intent) {
+  if (state.active !== intent.peer || state.chatLoad !== intent.load ||
+      chatMenuScope() !== intent.scope || accountView.changing) return null;
+  return $('#messages').querySelector(`.msg[data-id="${CSS.escape(intent.id)}"] .video-surface`);
+}
+
+function paintVideoWait(intent, ui = videoSurface(intent)) {
+  if (!ui) return;
+  const btn = $('.play.video', ui);
+  const cancel = $('.video-wait-cancel', ui);
+  const status = $('.video-status', ui);
+  if (status.textContent !== intent.status) status.textContent = intent.status;
+  cancel.hidden = intent.phase !== 'prepare';
+  if (intent.phase === 'prepare') btn?.setAttribute('aria-disabled', 'true');
+  else btn?.removeAttribute('aria-disabled');
+}
+
+function stopVideoWait(intent, status = '') {
+  if (videoIntent !== intent) return;
+  videoIntent = null;
+  clearTimeout(intent.slowTimer);
+  const ui = videoSurface(intent);
+  const cancel = ui && $('.video-wait-cancel', ui);
+  const restoreFocus = cancel === document.activeElement;
+  paintVideoWait({ ...intent, phase: 'idle', status }, ui);
+  if (restoreFocus) $('.play.video', ui)?.focus({ preventScroll: true });
+}
+
+function videoURL(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && !url.username && !url.password) return url.href;
+  } catch (_) { /* Non-URLs and invalid replies should use the same retry UI. */ }
+  return '';
+}
+
+async function playVideo(btn) {
+  const { peer, id } = btn.dataset;
+  const scope = chatMenuScope();
+  if (state.active !== peer || state.selectMode || accountView.changing) return;
+  const key = JSON.stringify([scope, peer, id]);
+  if (videoIntent?.key === key && videoIntent.load === state.chatLoad) return;
+  if (videoIntent) stopVideoWait(videoIntent);
+  let job = videoRequests.get(key);
+  if (!job && videoRequests.size >= 2) {
+    $('.video-status', btn.parentElement).textContent = t('Another video is still being prepared. Try again shortly.');
+    return;
+  }
+  if (!job) {
+    job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+      .finally(() => videoRequests.delete(key));
+    videoRequests.set(key, job);
+  }
+  const intent = {
+    peer, id, scope, key, load: state.chatLoad, phase: 'prepare', started: performance.now(),
+    allowAutoplay: document.hasFocus(), status: t('Preparing video…'),
+  };
+  videoIntent = intent;
+  paintVideoWait(intent);
+  intent.slowTimer = setTimeout(() => {
+    if (videoIntent !== intent) return;
+    intent.status = t('Getting the video from Telegram. Large videos can take a while.');
+    paintVideoWait(intent);
+  }, VIDEO_FAST_START_MS);
+  let source;
+  try {
+    source = videoURL((await job)?.url);
+    if (!source) throw new Error('no media URL');
+  } catch (_) {
+    stopVideoWait(intent, t('Video could not be played. Try again.'));
+    return;
+  }
+  if (videoIntent !== intent) return;
+  const ui = videoSurface(intent);
+  const opener = ui && $('.play.video', ui);
+  stopVideoWait(intent);
+  if (!opener) return;
+
+  const player = document.createElement('video');
+  player.className = 'player';
+  player.controls = true;
+  player.preload = 'auto';
+  player.playsInline = true;
+  player.tabIndex = 0;
+  player.setAttribute('aria-label', t('Video player'));
+  const status = $('.video-status', ui);
+  const toggle = document.createElement('button');
+  toggle.className = 'video-playback-toggle';
+  toggle.type = 'button';
+  toggle.hidden = true;
+  toggle.textContent = t('Play video');
+  status.before(toggle);
+  const setStatus = (text) => { status.textContent = text; };
+  const visible = () => player.isConnected && videoSurface(intent) === ui;
+  toggle.addEventListener('click', () => {
+    if (!visible()) return;
+    if (player.paused) player.play().catch(() => setStatus(t('Video could not be played. Try again.')));
+    else player.pause();
+  });
+  const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); };
+  const failed = (text) => {
+    clearTimeout(openTimer);
+    if (!visible()) return;
+    const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    player.removeAttribute('src');
+    player.replaceWith(opener);
+    toggle.remove();
+    setStatus(text);
+    if (hadFocus) opener.focus({ preventScroll: true });
+  };
+  const openTimer = setTimeout(() => failed(t('Video could not be played. Try again.')), VIDEO_OPEN_TIMEOUT_MS);
+  player.addEventListener('error', () => {
+    const kind = player.error?.code;
+    failed(t(kind === 3 || kind === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
+  });
+  player.addEventListener('play', updateToggle);
+  player.addEventListener('pause', updateToggle);
+  player.addEventListener('ended', updateToggle);
+  player.addEventListener('playing', () => setStatus(''));
+  player.addEventListener('canplay', () => {
+    clearTimeout(openTimer);
+    if (!visible()) return;
+    toggle.hidden = false;
+    setStatus(t('Video ready. Press Play in the player.'));
+    if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
+      player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
+    }
+  }, { once: true });
+  setStatus(t('Opening video player…'));
+  const hadFocus = document.activeElement === opener;
+  opener.replaceWith(player);
+  if (hadFocus) player.focus({ preventScroll: true });
+  player.src = source;
+}
+
+// Preserve existing voice and audio playback independently of video preparation.
 async function playMedia(btn) {
+  if (btn.classList.contains('video')) return playVideo(btn);
   if (btn.dataset.busy) return;
   btn.dataset.busy = '1';
   const sub = btn.querySelector('.play-sub');
-  const status = btn.parentElement.querySelector(':scope > .video-status');
-  if (status) {
-    status.textContent = t('Preparing video…');
-    btn.setAttribute('aria-disabled', 'true');
-  } else if (sub) sub.textContent = 'Preparing…';
+  if (sub) sub.textContent = 'Preparing…';
   try {
     const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
     const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
@@ -1651,16 +1794,10 @@ async function playMedia(btn) {
     player.autoplay = true;
     if (btn.dataset.kind !== 'voice') player.playsInline = true;
     player.src = info.url;
-    const focused = document.activeElement === btn;
     btn.replaceWith(player);
-    status?.remove();
-    if (focused) player.focus();
   } catch (err) {
     delete btn.dataset.busy;
-    if (status) {
-      status.textContent = t('Video could not be played. Try again.');
-      btn.removeAttribute('aria-disabled');
-    } else if (sub) sub.textContent = err.message || 'That media could not be played.';
+    if (sub) sub.textContent = err.message || 'That media could not be played.';
   }
 }
 
@@ -1799,7 +1936,10 @@ function bubbleContent(m) {
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
-        <span class="video-status" role="status"></span>
+        <div class="video-feedback">
+          <span class="video-status" role="status"></span>
+          <button type="button" class="video-wait-cancel" hidden>${esc(t('Stop waiting'))}</button>
+        </div>
       </div>`;
     }
   } else if (m.media_kind) {
@@ -4142,7 +4282,19 @@ function bindApp() {
   }
   const playBox = $('#messages');
   if (playBox) {
+    // A receipt or newly cached message may redraw a row while Telegram is
+    // preparing its video. Repaint the state on the current row, not the old DOM.
+    new MutationObserver(() => {
+      if (videoIntent) paintVideoWait(videoIntent);
+    }).observe(playBox, { childList: true });
     playBox.addEventListener('click', (ev) => {
+      const cancel = ev.target.closest('.video-wait-cancel');
+      if (cancel) {
+        if (videoIntent && videoSurface(videoIntent)?.contains(cancel)) {
+          stopVideoWait(videoIntent, t('Stopped waiting. Press play to try again.'));
+        }
+        return;
+      }
       const btn = ev.target.closest && ev.target.closest('.play');
       if (!btn) return;
       ev.preventDefault();

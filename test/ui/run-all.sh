@@ -33,6 +33,7 @@ run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
 kill $p2 2>/dev/null
 
 p3=$(SEND_MODE=settle python3 test/ui/stub.py 8903 app >/tmp/stub-8903.log 2>&1 & echo $!); sleep 1
@@ -56,6 +57,7 @@ kill $pinline 2>/dev/null
 
 p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
@@ -97,6 +99,7 @@ kill $p_site 2>/dev/null
 run node test/ui/avatar.js
 p13=$(start_stub 8913); sleep 1
 run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1
+run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 kill $p13 2>/dev/null
 
 run node test/ui/contract.js

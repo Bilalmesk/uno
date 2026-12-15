@@ -22,16 +22,18 @@ import (
 	"sync"
 	"time"
 
+	"uno/internal/nativeexport"
 	"uno/internal/tg"
 )
 
 // Request is one line from the shell.
 type Request struct {
-	ID     int64           `json:"id"`
-	Path   string          `json:"path"`
-	Method string          `json:"method,omitempty"`
-	Body   json.RawMessage `json:"body,omitempty"`
-	Scope  string          `json:"account_scope,omitempty"`
+	ID          int64           `json:"id"`
+	Path        string          `json:"path"`
+	Method      string          `json:"method,omitempty"`
+	Body        json.RawMessage `json:"body,omitempty"`
+	Scope       string          `json:"account_scope,omitempty"`
+	PickedVideo bool            `json:"picked_video,omitempty"`
 }
 
 // Response is one line back to the shell.
@@ -184,6 +186,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 	// thumbnail reads can occupy all normal slots, but must not prevent an
 	// explicit send from ever reaching its account-scoped handler.
 	uploads := make(chan struct{}, 1)
+	videoSaves := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
@@ -204,6 +207,9 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		if err != nil {
 			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 400, Error: "invalid request path"})
 			return
+		}
+		if req.PickedVideo && req.Path == nativeexport.Path && method == http.MethodPost && req.Scope != "" {
+			httpReq = httpReq.WithContext(nativeexport.WithPicker(httpReq.Context()))
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("X-Uno-Account-Scope", req.Scope)
@@ -279,8 +285,11 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		}
 		route, _, _ := strings.Cut(req.Path, "?")
 		isUpload := route == "/api/upload-b64" && methodOf(req) == http.MethodPost
+		isVideoSave := req.PickedVideo && req.Path == nativeexport.Path && methodOf(req) == http.MethodPost
 		slots := sem
-		if isUpload {
+		if isVideoSave {
+			slots = videoSaves
+		} else if isUpload {
 			slots = uploads
 		}
 		select {
@@ -291,6 +300,10 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 				handle(req)
 			}(req, slots)
 		default:
+			if isVideoSave {
+				_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusConflict, Error: "Uno is already saving a video. Wait for it to finish."})
+				continue
+			}
 			if isUpload {
 				// This request never reached the handler or Telegram. The
 				// account scope stays in the refusal for the pending page.

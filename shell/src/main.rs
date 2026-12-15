@@ -46,6 +46,7 @@ enum UserEvent {
     Eval(String),
     /// A window control pressed in the app's own title bar.
     Window(WindowCommand),
+    SaveVideo { id: i64, scope: String, peer: String, msg_id: i64, format: String },
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
@@ -608,6 +609,7 @@ fn main() {
     // because that slot does draw the title bar icon.
 
     let ipc_stdin = stdin.clone();
+    let save_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
@@ -653,11 +655,11 @@ fn main() {
         })
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
-            let body = request.body().clone();
+            let mut body = request.body().clone();
             let expected = ipc_token_for_handler.clone();
             // Anything the shell can answer itself is answered here, so the
             // interface still works when the core is not running.
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+            if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&body) {
                 // The token is the only thing that separates our page from any
                 // other page the webview might be showing. A message without it
                 // is refused, not forwarded: forwarding it is what would let a
@@ -670,6 +672,36 @@ fn main() {
                     log_line("bridge: page token accepted");
                 }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if path == "/api/video/save" {
+                    let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
+                    let request = value.get("body");
+                    let media_id = request.and_then(|v| v.get("msg_id")).and_then(|v| v.as_i64()).unwrap_or(0);
+                    let peer = request.and_then(|v| v.get("peer")).and_then(|v| v.as_str()).unwrap_or("");
+                    let format = request.and_then(|v| v.get("format")).and_then(|v| v.as_str()).unwrap_or("");
+                    if value.get("method").and_then(|v| v.as_str()) == Some("POST")
+                        && scope.len() == 32 && scope.bytes().all(|c| c.is_ascii_hexdigit())
+                        && peer.split_once(':').is_some_and(|(kind, n)| {
+                            matches!(kind, "user" | "chat" | "channel")
+                                && n.parse::<i64>().is_ok_and(|id| id > 0 && n == id.to_string())
+                        })
+                        && (1..=i32::MAX as i64).contains(&media_id)
+                        && request.and_then(|v| v.get("destination")).is_none()
+                    {
+                        let format = match format {
+                            "mkv" | "webm" | "mov" | "avi" | "mpeg" | "mpg" | "m4v" | "3gp" | "ts" => format,
+                            _ => "mp4",
+                        };
+                        let _ = shell_proxy.send_event(UserEvent::SaveVideo {
+                            id, scope: scope.to_owned(), peer: peer.to_owned(), msg_id: media_id, format: format.to_owned(),
+                        });
+                    } else {
+                        let payload = serde_json::json!({ "error": "The video selection is no longer valid." });
+                        let scope = serde_json::json!(scope);
+                        let _ = shell_proxy.send_event(UserEvent::Eval(format!("window.__unoReply({id}, 400, {payload}, {scope});")));
+                    }
+                    return;
+                }
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let payload = match path {
@@ -717,6 +749,22 @@ fn main() {
                     let _ = shell_proxy.send_event(UserEvent::Eval(script));
                     return;
                 }
+                // Only the native picker may add trusted pipe fields. Keep
+                // exactly the renderer envelope, rather than trying to remove
+                // individual field names that Go could read case-insensitively.
+                if let Some(envelope) = value.as_object_mut() {
+                    let before = envelope.len();
+                    envelope.retain(|name, _| matches!(
+                        name.as_str(), "id" | "path" | "method" | "account_scope" | "body" | "token"
+                    ));
+                    if envelope.len() != before {
+                        body = value.to_string();
+                    }
+                }
+            } else {
+                // An unparsed message has not passed the token or envelope
+                // checks. Never let a second parser grant it authority.
+                return;
             }
             if let Ok(mut guard) = ipc_stdin.lock() {
                 if let Some(core) = guard.as_mut() {
@@ -786,6 +834,42 @@ fn main() {
                     }
                     save_close_action(action);
                     header.set_text(close_label(action));
+                }
+            }
+            Event::UserEvent(UserEvent::SaveVideo { id, scope, peer, msg_id, format }) => {
+                let finish = |status, payload: serde_json::Value| {
+                    let scope = serde_json::json!(scope);
+                    let _ = webview.evaluate_script(&format!("window.__unoReply({id}, {status}, {payload}, {scope});"));
+                };
+                let choice = rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title("Save video")
+                    .add_filter("Video", &[format.as_str()])
+                    .set_file_name(format!("Uno video {msg_id}.{format}"))
+                    .save_file();
+                if let Some(path) = choice {
+                    if let Some(path) = path.to_str() {
+                        // Rebuild the pipe message from scratch. The webview
+                        // never receives the selected path.
+                        let line = serde_json::json!({
+                            "id": id,
+                            "path": "/api/video/save",
+                            "method": "POST",
+                            "account_scope": scope,
+                            "picked_video": true,
+                            "body": { "peer": peer, "msg_id": msg_id, "destination": path },
+                        });
+                        let sent = save_stdin.lock().ok().is_some_and(|mut guard| {
+                            guard.as_mut().is_some_and(|core| writeln!(core, "{line}").and_then(|_| core.flush()).is_ok())
+                        });
+                        if !sent {
+                            finish(503, serde_json::json!({ "error": "Uno could not start saving this video." }));
+                        }
+                    } else {
+                        finish(400, serde_json::json!({ "error": "Uno could not use the selected filename." }));
+                    }
+                } else {
+                    finish(200, serde_json::json!({ "cancelled": true }));
                 }
             }
             Event::UserEvent(UserEvent::Eval(script)) => {

@@ -72,6 +72,9 @@ function contrast(a, b) {
         for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
+          if (['#btn-emoji', '#btn-attach'].includes(id)) {
+            inline[`${id} 44px target`] = rect.width >= 44 && rect.height >= 44;
+          }
         }
         return {pairs, inline};
       });

@@ -57,6 +57,7 @@ const puppeteer = require('puppeteer-core');
     assert.ok(requested.includes('installed'));
         // The daily check has an off switch, and it is on until someone turns it off.
     await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     const auto = () => page.$eval('#update-auto', (el) => el.checked);
     assert.equal(await auto(), true, 'the daily check is on by default');
@@ -67,6 +68,7 @@ const puppeteer = require('puppeteer-core');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
     await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     assert.equal(await auto(), false, 'turning the daily check off must survive a reload');
     await page.click('#update-auto');

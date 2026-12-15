@@ -90,6 +90,10 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
+  'Save video…': 'حفظ الفيديو…', 'Saving video…': 'جارٍ حفظ الفيديو…',
+  'Video saved.': 'تم حفظ الفيديو.',
+  'Uno could not confirm that the video was saved.': 'لم يتمكن Uno من تأكيد حفظ الفيديو.',
+  'The video could not be saved.': 'تعذر حفظ الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -201,6 +205,10 @@ const AR = {
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
+  'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
+  'Drop a file to review': 'أفلِت ملفًا لمراجعته',
+  'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
@@ -210,6 +218,15 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
+  'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
+  'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
+  'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
+  'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
+  'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
+  'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 function pickLang() {
@@ -1628,15 +1645,154 @@ function renderChatHead(peer) {
   hydrateAvatar($('#chat-avatar'), true);
 }
 
-// playMedia asks the core for a URL it can play from, then puts a real player
-// in place of the card. The URL comes from the core's loopback media server:
-// the page cannot play anything over uno://, because the web view refuses media
-// from that scheme outright.
+// The core prepares the whole Telegram file before this window receives a
+// loopback URL. A slow preparation must never start playing out of the blue.
+const VIDEO_FAST_START_MS = 1500;
+const VIDEO_OPEN_TIMEOUT_MS = 30000;
+const videoRequests = new Map();
+let videoIntent = null;
+
+function videoSurface(intent) {
+  if (state.active !== intent.peer || state.chatLoad !== intent.load ||
+      chatMenuScope() !== intent.scope || accountView.changing) return null;
+  return $('#messages').querySelector(`.msg[data-id="${CSS.escape(intent.id)}"] .video-surface`);
+}
+
+function paintVideoWait(intent, ui = videoSurface(intent)) {
+  if (!ui) return;
+  const btn = $('.play.video', ui);
+  const cancel = $('.video-wait-cancel', ui);
+  const status = $('.video-status', ui);
+  if (status.textContent !== intent.status) status.textContent = intent.status;
+  cancel.hidden = intent.phase !== 'prepare';
+  if (intent.phase === 'prepare') btn?.setAttribute('aria-disabled', 'true');
+  else btn?.removeAttribute('aria-disabled');
+}
+
+function stopVideoWait(intent, status = '') {
+  if (videoIntent !== intent) return;
+  videoIntent = null;
+  clearTimeout(intent.slowTimer);
+  const ui = videoSurface(intent);
+  const cancel = ui && $('.video-wait-cancel', ui);
+  const restoreFocus = cancel === document.activeElement;
+  paintVideoWait({ ...intent, phase: 'idle', status }, ui);
+  if (restoreFocus) $('.play.video', ui)?.focus({ preventScroll: true });
+}
+
+function videoURL(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && !url.username && !url.password) return url.href;
+  } catch (_) { /* Non-URLs and invalid replies should use the same retry UI. */ }
+  return '';
+}
+
+async function playVideo(btn) {
+  const { peer, id } = btn.dataset;
+  const scope = chatMenuScope();
+  if (state.active !== peer || state.selectMode || accountView.changing) return;
+  const key = JSON.stringify([scope, peer, id]);
+  if (videoIntent?.key === key && videoIntent.load === state.chatLoad) return;
+  if (videoIntent) stopVideoWait(videoIntent);
+  let job = videoRequests.get(key);
+  if (!job && videoRequests.size >= 2) {
+    $('.video-status', btn.parentElement).textContent = t('Another video is still being prepared. Try again shortly.');
+    return;
+  }
+  if (!job) {
+    job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+      .finally(() => videoRequests.delete(key));
+    videoRequests.set(key, job);
+  }
+  const intent = {
+    peer, id, scope, key, load: state.chatLoad, phase: 'prepare', started: performance.now(),
+    allowAutoplay: document.hasFocus(), status: t('Preparing video…'),
+  };
+  videoIntent = intent;
+  paintVideoWait(intent);
+  intent.slowTimer = setTimeout(() => {
+    if (videoIntent !== intent) return;
+    intent.status = t('Getting the video from Telegram. Large videos can take a while.');
+    paintVideoWait(intent);
+  }, VIDEO_FAST_START_MS);
+  let source;
+  try {
+    source = videoURL((await job)?.url);
+    if (!source) throw new Error('no media URL');
+  } catch (_) {
+    stopVideoWait(intent, t('Video could not be played. Try again.'));
+    return;
+  }
+  if (videoIntent !== intent) return;
+  const ui = videoSurface(intent);
+  const opener = ui && $('.play.video', ui);
+  stopVideoWait(intent);
+  if (!opener) return;
+
+  const player = document.createElement('video');
+  player.className = 'player';
+  player.controls = true;
+  player.preload = 'auto';
+  player.playsInline = true;
+  player.tabIndex = 0;
+  player.setAttribute('aria-label', t('Video player'));
+  const status = $('.video-status', ui);
+  const toggle = document.createElement('button');
+  toggle.className = 'video-playback-toggle';
+  toggle.type = 'button';
+  toggle.hidden = true;
+  toggle.textContent = t('Play video');
+  status.before(toggle);
+  const setStatus = (text) => { status.textContent = text; };
+  const visible = () => player.isConnected && videoSurface(intent) === ui;
+  toggle.addEventListener('click', () => {
+    if (!visible()) return;
+    if (player.paused) player.play().catch(() => setStatus(t('Video could not be played. Try again.')));
+    else { player.pause(); updateToggle(); }
+  });
+  const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); };
+  const failed = (text) => {
+    clearTimeout(openTimer);
+    if (!visible()) return;
+    const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    player.removeAttribute('src');
+    player.replaceWith(opener);
+    toggle.remove();
+    setStatus(text);
+    if (hadFocus) opener.focus({ preventScroll: true });
+  };
+  const openTimer = setTimeout(() => failed(t('Video could not be played. Try again.')), VIDEO_OPEN_TIMEOUT_MS);
+  player.addEventListener('error', () => {
+    const kind = player.error?.code;
+    failed(t(kind === 3 || kind === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
+  });
+  player.addEventListener('play', updateToggle);
+  player.addEventListener('pause', updateToggle);
+  player.addEventListener('ended', updateToggle);
+  player.addEventListener('playing', () => setStatus(''));
+  player.addEventListener('canplay', () => {
+    clearTimeout(openTimer);
+    if (!visible()) return;
+    toggle.hidden = false;
+    setStatus(t('Video ready. Press Play in the player.'));
+    if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
+      player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
+    }
+  }, { once: true });
+  setStatus(t('Opening video player…'));
+  const hadFocus = document.activeElement === opener;
+  opener.replaceWith(player);
+  if (hadFocus) player.focus({ preventScroll: true });
+  player.src = source;
+}
+
+// Preserve existing voice and audio playback independently of video preparation.
 async function playMedia(btn) {
+  if (btn.classList.contains('video')) return playVideo(btn);
   if (btn.dataset.busy) return;
   btn.dataset.busy = '1';
   const sub = btn.querySelector('.play-sub');
-  const original = sub ? sub.textContent : '';
   if (sub) sub.textContent = 'Preparing…';
   try {
     const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
@@ -1650,8 +1806,6 @@ async function playMedia(btn) {
   } catch (err) {
     delete btn.dataset.busy;
     if (sub) sub.textContent = err.message || 'That media could not be played.';
-    else btn.title = err.message || '';
-    if (!sub) console.warn('play failed', original);
   }
 }
 
@@ -1726,10 +1880,11 @@ function videoPoster(m, info, icon, length, size) {
   const src = thumbnail
     ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
     : '';
+  const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
     ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
     <span class="play-ico">${icon}</span>
-    <span class="poster-dur">${esc([length, size].filter(Boolean).join(' · '))}</span>
+    ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
 }
 
@@ -1746,6 +1901,44 @@ function inlineImage(m, kind) {
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
   </div>`;
+}
+
+const videoSaves = new Set();
+
+function videoSaveControl(m) {
+  if (!useBridge() || m.media_kind !== 'video' || m.msg_id <= 0 || m.ttl || m.deleted) return '';
+  const info = mediaInfoOf(m);
+  const format = typeof info.name === 'string' && /.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
+  return `<button type="button" class="ghost save-video" data-video-save data-peer="${esc(m.peer_key)}"
+    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}">${esc(t('Save video…'))}</button>`;
+}
+
+async function saveVideo(button) {
+  const peer = button.dataset.peer;
+  const msgID = Number(button.dataset.msgId);
+  const scope = accountView.snapshot?.scope || '';
+  const key = `${scope}|${peer}|${msgID}`;
+  if (!scope || accountView.changing || state.selectMode || peer !== state.active ||
+      !Number.isSafeInteger(msgID) || msgID <= 0 || videoSaves.size) return;
+  videoSaves.add(key);
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = t('Saving video…');
+  const current = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  try {
+    const result = await api('/api/video/save', {
+      method: 'POST', body: JSON.stringify({peer, msg_id:msgID, format:button.dataset.format}),
+    });
+    if (current() && result?.ok) toast(t('Video saved.'));
+    else if (current() && !result?.cancelled) toast(t('Uno could not confirm that the video was saved.'), true);
+  } catch (err) {
+    if (current()) toast(err.message || t('The video could not be saved.'), true);
+  } finally {
+    videoSaves.delete(key);
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    button.textContent = t('Save video…');
+  }
 }
 
 function bubbleTime(m) {
@@ -1770,9 +1963,7 @@ function bubbleContent(m) {
     const size = info.size ? bytes(info.size) : '';
     const length = mediaDuration(info.duration);
     const sub = [size, length].filter(Boolean).join(' · ');
-    const ico = m.media_kind === 'video'
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
+    const ico = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
     // A voice note and an audio file are the same card: a play control and a
     // shape. The bars are derived from the message id and the duration, so they
     // stay the same between redraws.
@@ -1786,14 +1977,16 @@ function bubbleContent(m) {
         <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
       </button>`;
     } else {
-      // A round video message is a video card: a poster with its length.
-      const title = m.media_kind === 'round' ? t('Video message') : t('Video');
-      // The poster already carries the length and the size, so the row under it
-      // is the title alone: a size printed twice on one card is noise.
-      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-        ${videoPoster(m, info, ico, length, size)}
-        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${length || size ? '' : `<span class="play-sub">${esc(t('Play'))}</span>`}</span>
-      </button>`;
+      const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
+      html += `<div class="video-surface">
+        <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
+          ${videoPoster(m, info, ico, length, size)}
+        </button>
+        <div class="video-feedback">
+          <span class="video-status" role="status"></span>
+          <button type="button" class="video-wait-cancel" hidden>${esc(t('Stop waiting'))}</button>
+        </div>
+      </div>`;
     }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
@@ -1807,6 +2000,7 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
+  html += videoSaveControl(m);
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
@@ -2130,6 +2324,7 @@ function messageMarkup(m, ctx) {
     ctx.lastSender = '';
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  const video = m.media_kind === 'video' || m.media_kind === 'round';
   const keyboard = inlineKeyboardHTML(m);
   {
     const peer = peerOf(m.peer_key);
@@ -2138,7 +2333,7 @@ function messageMarkup(m, ctx) {
     const senderName = isGroup && sender ? sender.title : '';
     html += `<div class="msg${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
-      <div class="bubble${m.media_kind ? ' media' : ''}">
+      <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
@@ -2146,7 +2341,7 @@ function messageMarkup(m, ctx) {
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
-        <div class="msg-actions">
+        ${m.media_kind ? '' : `<div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
           <button data-act="reply" title="Reply">↩</button>
@@ -2154,8 +2349,9 @@ function messageMarkup(m, ctx) {
           ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
           ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
-        </div>
+        </div>`}
       </div>
+      ${m.media_kind ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}">⋯</button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
@@ -2970,6 +3166,65 @@ function renderAttachmentFile(file) {
   preview.append(media);
 }
 
+// Clipboard screenshots use the same review and account binding as picked files.
+function reviewPastedImage(event) {
+  const targetElement = event.target;
+  const composer = $('#composer');
+  if (targetElement !== composer && !$('#messages').contains(targetElement)) return;
+  const target = attachmentTarget();
+  if (!target || !$('#app').classList.contains('reading') || pendingAttachment || !event.clipboardData) return;
+  const files = [...event.clipboardData.files];
+  if (!files.length) return; // ordinary text, emoji and URLs paste normally
+  const image = files[0];
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'].includes(image.type.toLowerCase())) return;
+  event.preventDefault();
+  if (files.length !== 1) {
+    toast(t('Paste one image at a time.'), true);
+    return;
+  }
+  if (!image.size) return;
+  reviewAttachment(image, target);
+}
+
+// WebView2 must not navigate to dropped files. Drop into the active
+// conversation to open the same review as the file picker.
+function bindAttachmentDrop() {
+  const pane = $('#chat-pane');
+  const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
+  const reset = () => pane.removeAttribute('data-file-drop');
+  const targetFor = event => {
+    if (!(event.target instanceof Element) || !pane.contains(event.target) ||
+        !event.target.closest('#messages, .composer') || pendingAttachment ||
+        !$('#app').classList.contains('reading')) return null;
+    return attachmentTarget();
+  };
+  window.addEventListener('dragover', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    const target = targetFor(event);
+    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
+    if (target) {
+      if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
+    } else reset();
+  });
+  window.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    reset();
+    const target = targetFor(event);
+    if (!target) return;
+    const files = event.dataTransfer.files;
+    if (files.length !== 1) {
+      if (files.length) toast(t('Drop one file at a time.'), true);
+      return;
+    }
+    reviewAttachment(files[0], target);
+  });
+  window.addEventListener('dragend', reset);
+  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
+  window.addEventListener('blur', reset);
+}
+
 function bindAttachmentPreview() {
   const picker = $('#attachment-replace-input');
   $('#attachment-choose').addEventListener('click', () => {
@@ -3018,6 +3273,7 @@ function isAttachmentTarget(target) {
 }
 
 function discardAttachment() {
+  $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
   pendingAttachment = null;
@@ -3179,25 +3435,60 @@ function savedMessagesKey() {
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
 }
 
-function openSettings() {
+// Panels keep their existing controls mounted so a tab change never discards
+// an unsaved field. Native dialog close still returns focus to its launcher.
+function selectSettingsTab(id, focus = false) {
+  const tabs = $$('.settings-tab', $('#settings'));
+  const selected = tabs.find(tab => tab.id === id);
+  if (!selected) return;
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  $('#settings .settings-body').scrollTop = 0;
+  if (focus) selected.focus({ preventScroll: true });
+  if ($('#settings').open) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function bindSettingsTabs() {
+  const list = $('#settings [role="tablist"]');
+  const tabs = $$('.settings-tab', list);
+  const compact = window.matchMedia('(max-width: 620px)');
+  const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
+  setOrientation();
+  compact.addEventListener('change', setOrientation);
+  list.addEventListener('click', event => {
+    const tab = event.target.closest('.settings-tab');
+    if (tab) selectSettingsTab(tab.id, true);
+  });
+  list.addEventListener('keydown', event => {
+    const index = tabs.indexOf(event.target);
+    if (index === -1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next;
+    const rtl = document.documentElement.dir === 'rtl';
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else if (!compact.matches && event.key === 'ArrowUp') next = index - 1;
+    else if (!compact.matches && event.key === 'ArrowDown') next = index + 1;
+    else if (compact.matches && event.key === 'ArrowLeft') next = index + (rtl ? 1 : -1);
+    else if (compact.matches && event.key === 'ArrowRight') next = index + (rtl ? -1 : 1);
+    else return;
+    event.preventDefault();
+    selectSettingsTab(tabs[(next + tabs.length) % tabs.length].id, true);
+  });
+}
+
+function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
   renderSettings();
+  selectSettingsTab(tab);
   dialog.showModal();
+  selectSettingsTab(tab, tab !== 'settings-tab-appearance');
   loadReadTimePrivacy();
   loadTMDBSettings();
-}
-
-function focusSettingsSection(id) {
-  const heading = document.getElementById(id);
-  if (!heading || !$('#settings').contains(heading)) return;
-  heading.focus({ preventScroll: true });
-  heading.scrollIntoView({ block: 'start', inline: 'nearest' });
-}
-
-function openSettingsAndExtras(section = '') {
-  openSettings();
-  if (section) focusSettingsSection(section);
   loadGhost();
   loadKeep();
   loadPremium();
@@ -4134,7 +4425,19 @@ function bindApp() {
   }
   const playBox = $('#messages');
   if (playBox) {
+    // A receipt or newly cached message may redraw a row while Telegram is
+    // preparing its video. Repaint the state on the current row, not the old DOM.
+    new MutationObserver(() => {
+      if (videoIntent) paintVideoWait(videoIntent);
+    }).observe(playBox, { childList: true });
     playBox.addEventListener('click', (ev) => {
+      const cancel = ev.target.closest('.video-wait-cancel');
+      if (cancel) {
+        if (videoIntent && videoSurface(videoIntent)?.contains(cancel)) {
+          stopVideoWait(videoIntent, t('Stopped waiting. Press play to try again.'));
+        }
+        return;
+      }
       const btn = ev.target.closest && ev.target.closest('.play');
       if (!btn) return;
       ev.preventDefault();
@@ -4142,6 +4445,13 @@ function bindApp() {
       playMedia(btn);
     });
   }
+  $('#messages')?.addEventListener('click', ev => {
+    const button = ev.target.closest('[data-video-save]');
+    if (!button || state.selectMode) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    void saveVideo(button);
+  });
   // Photos open at full size; Escape and a click on the dimmed area close them.
   const viewer = $('#viewer');
   if (viewer) {
@@ -4225,6 +4535,8 @@ function bindApp() {
     e.target.value = '';
     if (f) reviewAttachment(f, target);
   });
+  $('#chat-pane').addEventListener('paste', reviewPastedImage);
+  bindAttachmentDrop();
   bindAttachmentPreview();
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {
@@ -4289,6 +4601,12 @@ function bindApp() {
       const row = e.target.closest('.msg');
       if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
     }
+    if (e.target.closest('[data-act="menu"]')) {
+      const row = e.target.closest('.msg');
+      const box = e.target.getBoundingClientRect();
+      if (row && showMessageMenu(row, { x: box.left, y: box.bottom })) e.preventDefault();
+      return;
+    }
     const btn = e.target.closest('.msg-actions button');
     if (!btn) return;
     const row = btn.closest('.msg');
@@ -4343,9 +4661,7 @@ function bindApp() {
   });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
-  $('#settings').querySelectorAll('.settings-jump').forEach((button) => {
-    button.addEventListener('click', () => focusSettingsSection(button.dataset.settingsTarget));
-  });
+  bindSettingsTabs();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
@@ -4598,7 +4914,7 @@ function bindAccounts() {
     // Settings' normal Escape/close path should return to the rail launcher,
     // not a button inside the account switcher that is now hidden.
     $('#btn-me').focus({ preventScroll: true });
-    openSettingsAndExtras('settings-account');
+    openSettingsAndExtras('settings-tab-account');
   });
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();

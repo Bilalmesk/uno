@@ -247,6 +247,7 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -1572,15 +1573,33 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+
+function messageMenuActions(row, message) {
+  const actions = ['reply', 'react'];
+  // Don't add clipboard actions: the cache doesn't retain Telegram's
+  // content-protection flags. The existing editor still checks Telegram on save.
+  if (message.out === true && !message.media_kind && !message.ttl &&
+      typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
+    actions.push('edit');
+  }
+  actions.push('select');
+  return actions;
+}
 
 function messageMenuMessage(row) {
-  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
   const id = Number(row.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function messageMenuCurrent(target) {
+  return !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.account === signedInAccount() &&
+    target.load === state.chatLoad && target.peer === state.active;
 }
 
 function closeMessageMenu(restore = false) {
@@ -1591,7 +1610,7 @@ function closeMessageMenu(restore = false) {
   menu.hidden = true;
   menu.replaceChildren();
   target.trigger?.setAttribute('aria-expanded', 'false');
-  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
+  if (restore && messageMenuCurrent(target)) {
     const history = $('#messages');
     const row = target.row.isConnected ? target.row :
       target.trigger && $(`.msg[data-id="${target.id}"]`, history);
@@ -1616,8 +1635,10 @@ function showMessageMenu(row, point, trigger = null) {
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
-  const actions = ['reply', 'react', 'select'];
+  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+    id: message.msg_id, peer: message.peer_key,
+    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
   trigger?.setAttribute('aria-expanded', 'true');
@@ -1647,15 +1668,16 @@ function bindMessageMenu() {
     });
   };
   history.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
-        !window.getSelection()?.isCollapsed) return;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
     const trigger = request && event.target.matches('.msg-more') ? event.target : null;
     const row = event.target === history ? visibleTarget() :
@@ -1675,11 +1697,13 @@ function bindMessageMenu() {
     const button = event.target.closest('[data-message-menu-action]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
-      target.peer === message.peer_key && target.id === message.msg_id;
     const action = button?.dataset.messageMenuAction;
     closeMessageMenu(true);
-    if (!valid) return;
+    if (!message || message !== target.message || !messageMenuCurrent(target) ||
+        messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
+      startEdit(message.msg_id, message);
+    }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
@@ -2362,8 +2386,7 @@ async function doForward(toKey) {
   }
 }
 
-function startEdit(msgID) {
-  const target = state.messages.find((x) => x.msg_id === msgID);
+function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
   if (!target || !target.text) return;
   state.editing = msgID;
   state.replyTo = null;
@@ -2374,7 +2397,7 @@ function startEdit(msgID) {
   box.style.height = 'auto';
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
-  $('#edit-text').textContent = 'Editing message · Enter to save, Esc to cancel';
+  $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
 }
 
 function cancelEdit() {

@@ -289,6 +289,21 @@
     <h4 class="vault-downloads-title">Downloads</h4>
     <div class="vault-downloads" id="vault-downloads"></div>
   </div>
+  <dialog id="attachment-review" class="modal attachment-review" aria-labelledby="attachment-title">
+    <header><h3 id="attachment-title">Review attachment</h3></header>
+    <form id="attachment-form" class="modal-body">
+      <div class="attachment-file" id="attachment-filename" dir="auto"></div>
+      <p class="attachment-target"><span>Send to</span>: <bdi id="attachment-destination"></bdi></p>
+      <label for="attachment-caption">Caption</label>
+      <textarea id="attachment-caption" rows="3" dir="auto"></textarea>
+      <p id="attachment-error" role="status"></p>
+      <div class="attachment-actions">
+        <button type="button" class="ghost" id="attachment-cancel">Cancel</button>
+        <button type="submit" class="ghost" id="attachment-send">Send file</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="viewer" class="viewer" hidden>
     <img id="viewer-img" alt="" />
     <button id="viewer-close" aria-label="Close the photo">&#10005;</button>

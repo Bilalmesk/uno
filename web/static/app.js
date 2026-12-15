@@ -66,6 +66,12 @@ const AR = {
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
+  'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
+  'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
+  'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
+
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
@@ -1507,6 +1513,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  discardAttachment();
   closeOverlays();
   state.searchPeer = null;
   $('#palette-input').value = '';
@@ -1528,6 +1535,7 @@ function updateReadOutbox(key, boundary) {
 }
 
 async function openPeer(key, around = 0) {
+  discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
@@ -1764,19 +1772,95 @@ function touchDialog(key, msg) {
   }
 }
 
-async function uploadFile(file) {
-  if (!state.active || !file) return;
+// A file picker selection is not permission to send. Bind it to the account
+// and conversation that opened the picker, and wait for an explicit send.
+let attachmentPicker = null;
+let pendingAttachment = null;
+
+function attachmentTarget() {
+  const account = state.status?.self?.id;
+  if (state.status?.state !== 'ready' || !account || !state.active || state.searchTarget) return null;
+  return { peer: state.active, account: String(account), chatLoad: state.chatLoad };
+}
+
+function isAttachmentTarget(target) {
+  const current = attachmentTarget();
+  return current && target && current.peer === target.peer &&
+    current.account === target.account && current.chatLoad === target.chatLoad;
+}
+
+function discardAttachment() {
+  attachmentPicker = null;
+  pendingAttachment = null;
+  const dialog = $('#attachment-review');
+  if (dialog.open) dialog.close();
+  $('#attachment-caption').value = '';
+  $('#attachment-filename').textContent = '';
+  $('#attachment-destination').textContent = '';
+  $('#attachment-error').textContent = '';
+}
+
+function reviewAttachment(file, target) {
+  if (!file) return;
+  if (!isAttachmentTarget(target)) {
+    toast(t('The conversation changed. Select the file again.'), true);
+    return;
+  }
+  if (file.size > MAX_UPLOAD) {
+    toast(t('Uno sends files up to 64 MiB.'), true);
+    return;
+  }
+  const originalDraft = $('#composer').value;
+  pendingAttachment = { target, file, originalDraft, sending: false };
+  $('#attachment-caption').value = originalDraft;
+  const size = new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit: file.size >= 1048576 ? 'megabyte' : 'kilobyte', maximumFractionDigits: 1,
+  }).format(file.size >= 1048576 ? file.size / 1000000 : file.size / 1000);
+  $('#attachment-filename').textContent = file.name + ' · ' + size;
+  $('#attachment-destination').textContent = peerOf(target.peer)?.title || target.peer;
+  $('#attachment-error').textContent = '';
+  $('#attachment-review').showModal();
+  setAttachmentBusy(false);
+}
+
+function setAttachmentBusy(sending) {
+  $('#attachment-caption').disabled = sending;
+  $('#attachment-cancel').disabled = sending;
+  const submit = $('#attachment-send');
+  submit.disabled = sending;
+  submit.textContent = t(sending ? 'Sending file…' : 'Send file');
+}
+
+async function sendAttachment() {
+  const draft = pendingAttachment;
+  if (!draft || draft.sending) return;
+  if (!isAttachmentTarget(draft.target)) {
+    discardAttachment();
+    toast(t('The conversation changed. Select the file again.'), true);
+    return;
+  }
   const form = new FormData();
-  form.append('peer', state.active);
-  form.append('caption', $('#composer').value.trim());
-  form.append('file', file);
-  $('#composer').value = '';
-  toast('Uploading ' + file.name + '…');
+  form.append('peer', draft.target.peer);
+  form.append('caption', $('#attachment-caption').value.trim());
+  form.append('file', draft.file);
+  draft.sending = true;
+  setAttachmentBusy(true);
+  $('#attachment-error').textContent = '';
   try {
     const data = await api('/api/upload', { method: 'POST', body: form });
-    if (data.message) appendMessage(data.message);
+    if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) return;
+    if ($('#composer').value === draft.originalDraft) {
+      $('#composer').value = '';
+      saveDraft();
+    }
+    discardAttachment();
+    if (data?.message) appendMessage(data.message);
   } catch (err) {
-    toast(err.message, true);
+    if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) return;
+    draft.sending = false;
+    setAttachmentBusy(false);
+    // A disconnected request can still have sent. Never retry automatically.
+    $('#attachment-error').textContent = t('Could not confirm the upload. Check the chat before trying again.');
   }
 }
 
@@ -1881,7 +1965,7 @@ function handleEvent(name, payload) {
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
-      if (payload.state !== 'ready') { state.dialogs = []; state.messages = []; }
+      if (payload.state !== 'ready') { discardAttachment(); state.dialogs = []; state.messages = []; }
       break;
     }
     case 'dialogs':
@@ -2421,11 +2505,25 @@ function bindApp() {
     const pop = $('#emoji-pop');
     if (!pop.hidden && !pop.contains(e.target) && e.target.id !== 'btn-emoji') pop.hidden = true;
   });
-  $('#btn-attach').addEventListener('click', () => $('#file').click());
+  $('#btn-attach').addEventListener('click', () => {
+    attachmentPicker = attachmentTarget();
+    if (attachmentPicker) $('#file').click();
+  });
   $('#file').addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) uploadFile(f);
+    const f = e.target.files?.[0];
+    const target = attachmentPicker;
+    attachmentPicker = null;
     e.target.value = '';
+    if (f) reviewAttachment(f, target);
+  });
+  $('#attachment-cancel').addEventListener('click', discardAttachment);
+  $('#attachment-review').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    if (!pendingAttachment?.sending) discardAttachment();
+  });
+  $('#attachment-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendAttachment();
   });
   $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
   $('#sel-bar').addEventListener('click', async (e) => {
@@ -2566,6 +2664,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if ($('#attachment-review').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();

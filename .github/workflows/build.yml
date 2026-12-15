@@ -1045,6 +1045,7 @@ jobs:
           Get-Process -Name "uno-shell*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           if (Test-Path $log) { Remove-Item $log -Force }
+          $env:UNO_DEV_PROBE = "1"
           $env:UNO_CLOSE_ANSWER = "no"
           $proc = Start-Process -FilePath $exe -PassThru
           for ($i = 0; $i -lt 45; $i++) {
@@ -1071,6 +1072,7 @@ jobs:
           $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
           $log = Join-Path $env:APPDATA "uno\uno.log"
           if (Test-Path $log) { Remove-Item $log -Force }
+          $env:UNO_DEV_PROBE = "1"
           $env:UNO_CLOSE_ANSWER = "yes"
           $proc = Start-Process -FilePath $exe -PassThru
           for ($i = 0; $i -lt 45; $i++) {

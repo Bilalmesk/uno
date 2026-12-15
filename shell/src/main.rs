@@ -123,10 +123,15 @@ fn close_plan(action: CloseAction, answer: Option<bool>) -> ClosePlan {
 /// that has to check the close path without a person sets UNO_CLOSE_ANSWER to
 /// "yes" or "no", which is how the process lifecycle is tested end to end.
 fn ask_keep_running() -> bool {
-    match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
-        Some("yes") => return true,
-        Some("no") => return false,
-        _ => {}
+    // The hook is inert unless the developer flag is also set: nothing that
+    // another process on the machine can set changes how the close button
+    // behaves in a build a person is using.
+    if std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1") {
+        match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
+            Some("yes") => return true,
+            Some("no") => return false,
+            _ => {}
+        }
     }
     let answer = rfd::MessageDialog::new()
         .set_title("Close Uno")

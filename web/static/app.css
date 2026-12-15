@@ -53,6 +53,9 @@
   --text: #000000;
   --text-2: #707579;
   --muted: #a2acb4;
+  --control-text: #535d67;
+  --control-focus: #285f9c;
+  --composer-send: linear-gradient(135deg, #2370bd, #2953a8);
   --accent: #3390ec;
   --accent-2: #2b79c6;
   --accent-soft: rgba(51, 144, 236, 0.10);
@@ -327,6 +330,8 @@ a { color: var(--accent); }
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
 .rail-btn { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--muted); transition: background .16s, color .16s; }
+#btn-settings { color: var(--control-text, var(--text-2)); }
+#btn-settings:hover { color: var(--text); }
 .rail-btn:hover { background: var(--panel); color: var(--text); }
 .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
 .rail-spacer { flex: 1; }
@@ -466,14 +471,30 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
 
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; }
-.composer textarea { flex: 1; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
-.composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; transition: transform .12s, filter .16s; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
+.composer .icon-btn { color: var(--control-text, var(--text-2)); }
+.composer .icon-btn:hover { color: var(--text); }
+.composer > :is(.icon-btn, .send) { flex: none; }
+.composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
+.composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
+.composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
+.send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 .send:active { transform: scale(.95); }
+:is(#btn-settings, .composer button):focus-visible {
+  outline: 2px solid var(--control-focus, var(--accent));
+  outline-offset: 2px;
+}
+@media (max-width: 460px) {
+  .composer { --composer-pad: 8px; gap: 4px; padding-block: 8px; }
+  .composer textarea { padding-inline: 10px; }
+}
 .reply-bar { position: absolute; inset-inline: 18px; bottom: 100%; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
 .reply-bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Use the contrast-checked bubble metadata colors for attachment sizes too. */
+.chat-pane .bubble :is(.file-sub, .play-sub) { color: var(--bubble-in-time, var(--text-2)); }
+.chat-pane .msg.out .bubble :is(.file-sub, .play-sub) { color: var(--bubble-out-time, var(--bubble-out-text)); }
 
 /* overlays */
 .overlay { position: fixed; inset: 0; background: rgba(5, 7, 11, .62); backdrop-filter: blur(6px); display: grid; place-items: start center; padding-top: 12vh; z-index: 40; }
@@ -514,7 +535,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .attachment-review::backdrop { background: rgb(0 0 0 / 55%); }
 .attachment-file, .attachment-target { overflow-wrap: anywhere; }
 .attachment-file { font-weight: 600; }
-.attachment-target { margin: 0 0 8px; color: var(--muted); }
+.attachment-target { margin: 0 0 8px; color: var(--control-text, var(--text-2)); }
 .attachment-review textarea { color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; font: inherit; padding: 9px; resize: vertical; }
 .attachment-review [role="status"] { color: var(--danger); margin: 0; }
 .attachment-review [role="status"]:empty { display: none; }
@@ -565,7 +586,24 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
 
 /* emoji picker */
-.emoji-pop { position: absolute; bottom: 74px; inset-inline-start: 18px; width: 322px; max-height: 232px; overflow-y: auto; display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); z-index: 20; }
+.emoji-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: min(322px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(232px, calc(100vh - 214px));
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(32px, 1fr));
+  justify-items: center;
+  gap: 2px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  z-index: 20;
+}
 .emoji-pop button { width: 32px; height: 32px; border-radius: 8px; font-size: 19px; line-height: 1; display: grid; place-items: center; }
 .emoji-pop button:hover { background: var(--panel-2); }
 

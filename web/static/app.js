@@ -81,6 +81,14 @@ const AR = {
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
+  'Photo': 'صورة', 'Sticker': 'ملصق', 'GIF': 'صورة متحركة', 'Video': 'فيديو', 'Video message': 'رسالة فيديو',
+  'Audio': 'صوت', 'Voice message': 'رسالة صوتية', 'File': 'ملف', 'Link preview': 'معاينة الرابط',
+  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد', 'Media': 'وسائط', 'Play': 'تشغيل', 'Unsupported attachment': 'مرفق غير مدعوم',
+  'Loading preview…': 'جارٍ تحميل المعاينة…', 'Open image': 'فتح الصورة', 'Retry preview': 'إعادة محاولة المعاينة',
+  'Preview unavailable. Retry': 'المعاينة غير متوفرة. أعد المحاولة', 'Preparing…': 'جارٍ التحضير…',
+  'Playback failed. Retry': 'تعذّر التشغيل. أعد المحاولة', 'Loading image…': 'جارٍ تحميل الصورة…',
+  'Full image unavailable. Close and try again.': 'الصورة الكاملة غير متوفرة. أغلقها وأعد المحاولة.',
+  'This sticker preview is not supported.': 'معاينة هذا الملصق غير مدعومة.',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
@@ -381,33 +389,99 @@ function avatarHTML(key, title, cls = '') {
   return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
 }
 
-// Pictures come back from the core encoded, because the window's pipe carries
-// JSON and not bytes. Each one is fetched once and kept as a data URL, so a
-// re-render does not ask Telegram for the same photo again.
+// Media uses its own small queue so thumbnails cannot crowd out the account
+// and chat controls on the Windows pipe. A failed fetch is not a permanent
+// blank; keep a short cooldown for redraws, but let a deliberate retry through.
 const mediaCache = new Map();
-function mediaSrc(path) {
-  if (!mediaCache.has(path)) {
-    mediaCache.set(path, api(path)
-      .then((r) => (r && r.data ? `data:${r.mime || 'image/jpeg'};base64,${r.data}` : ''))
-      .catch((err) => { console.warn('uno: picture failed', path, err); return ''; }));
+const mediaQueue = [];
+const MEDIA_CONCURRENCY = 2;
+const MEDIA_CACHE_LIMIT = 48;
+const MEDIA_RETRY_DELAY = 10000;
+let mediaRequests = 0;
+
+function drainMediaQueue() {
+  while (mediaRequests < MEDIA_CONCURRENCY && mediaQueue.length) {
+    const { path, entry, resolve } = mediaQueue.shift();
+    mediaRequests++;
+    (async () => {
+      const reply = await api(path);
+      const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
+      const src = `data:${mime};base64,${reply.data}`;
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return src;
+    })().catch(() => '').then(src => {
+      entry.loading = false;
+      entry.until = src ? Infinity : Date.now() + MEDIA_RETRY_DELAY;
+      resolve(src);
+      if (mediaCache.size > MEDIA_CACHE_LIMIT) {
+        for (const [key, candidate] of mediaCache) {
+          if (!candidate.loading) mediaCache.delete(key);
+          if (mediaCache.size <= MEDIA_CACHE_LIMIT) break;
+        }
+      }
+    }).finally(() => {
+      mediaRequests--;
+      drainMediaQueue();
+    });
   }
-  return mediaCache.get(path);
 }
 
-// Fill in every picture in a freshly rendered list.
-function hydrateImages(root) {
-  $$('[data-media]', root).forEach(async (el) => {
-    if (el.dataset.loaded) return;
-    el.dataset.loaded = '1';
-    const src = await mediaSrc(el.dataset.media);
-    if (src) {
-      el.src = src;
-      el.classList.remove('missing');
-    } else {
-      el.classList.add('missing');
-      el.alt = el.dataset.alt || 'Picture unavailable';
-    }
+function mediaSrc(path, retry = false) {
+  const cached = mediaCache.get(path);
+  if (cached && (cached.loading || cached.until === Infinity || (!retry && cached.until > Date.now()))) {
+    mediaCache.delete(path);
+    mediaCache.set(path, cached);
+    return cached.promise;
+  }
+  const entry = { loading: true, until: 0 };
+  entry.promise = new Promise(resolve => {
+    const job = { path, entry, resolve };
+    if (retry) mediaQueue.unshift(job);
+    else mediaQueue.push(job);
   });
+  mediaCache.set(path, entry);
+  drainMediaQueue();
+  return entry.promise;
+}
+
+async function showMediaPreview(card, retry = false) {
+  if (card.dataset.loading) return;
+  card.dataset.loading = '1';
+  card.dataset.state = 'loading';
+  card.setAttribute('aria-disabled', 'true');
+  const image = $('img[data-media]', card);
+  const status = $('.media-preview-status', card);
+  status.textContent = t('Loading preview…');
+  card.setAttribute('aria-label', t('Loading preview…'));
+  const src = await mediaSrc(image.dataset.media, retry);
+  delete card.dataset.loading;
+  card.dataset.state = src ? 'ready' : 'failed';
+  card.removeAttribute('aria-disabled');
+  card.setAttribute('aria-label', src ? t('Open image') : t('Retry preview'));
+  if (src) {
+    image.src = src;
+    image.hidden = false;
+    $('.media-preview-placeholder', card).hidden = true;
+  } else {
+    status.textContent = t('Preview unavailable. Retry');
+  }
+}
+
+const mediaPreviewObserver = new IntersectionObserver((entries, observer) => {
+  for (const entry of entries) {
+    if (!entry.target.isConnected) { observer.unobserve(entry.target); continue; }
+    if (!entry.isIntersecting) continue;
+    observer.unobserve(entry.target);
+    void showMediaPreview(entry.target);
+  }
+}, { rootMargin: '320px' });
+
+function hydrateImages(root) {
+  const cards = $$('.media-preview[data-state="new"]', root);
+  cards.forEach(card => mediaPreviewObserver.observe(card));
 }
 
 // A full chat list can have hundreds of avatars while the Windows pipe only
@@ -1190,22 +1264,27 @@ async function playMedia(btn) {
   if (btn.dataset.busy) return;
   btn.dataset.busy = '1';
   const sub = btn.querySelector('.play-sub');
-  const original = sub ? sub.textContent : '';
-  if (sub) sub.textContent = 'Preparing…';
+  if (sub) sub.textContent = t('Preparing…');
   try {
     const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
-    const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
+    if (!btn.isConnected) return;
+    const audio = ['voice', 'audio'].includes(btn.dataset.kind);
+    const player = document.createElement(audio ? 'audio' : 'video');
     player.className = 'player';
     player.controls = true;
     player.autoplay = true;
-    if (btn.dataset.kind !== 'voice') player.playsInline = true;
+    if (!audio) player.playsInline = true;
+    player.addEventListener('error', () => {
+      if (!player.isConnected) return;
+      delete btn.dataset.busy;
+      if (sub) sub.textContent = t('Playback failed. Retry');
+      player.replaceWith(btn);
+    }, { once: true });
     player.src = info.url;
     btn.replaceWith(player);
   } catch (err) {
     delete btn.dataset.busy;
-    if (sub) sub.textContent = err.message || 'That media could not be played.';
-    else btn.title = err.message || '';
-    if (!sub) console.warn('play failed', original);
+    if (sub) sub.textContent = t('Playback failed. Retry');
   }
 }
 
@@ -1239,45 +1318,72 @@ async function runMediaProbe() {
   }
 }
 
+const mediaTypeLabels = {
+  photo: 'Photo', sticker: 'Sticker', gif: 'GIF', video: 'Video', round: 'Video message',
+  audio: 'Audio', voice: 'Voice message', file: 'File', page: 'Link preview',
+  geo: 'Location', contact: 'Contact', poll: 'Poll', dice: 'Dice', unsupported: 'Unsupported attachment',
+};
+
+function mediaDetails(m) {
+  try {
+    const info = JSON.parse(m.media_json || '{}');
+    return info && typeof info === 'object' ? info : {};
+  } catch (e) { return {}; }
+}
+
+function mediaDuration(value) {
+  const seconds = Math.floor(Number(value));
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
     html += '<span class="deleted-mark" title="The other person deleted this message. Uno kept its own copy.">deleted</span>';
   }
-  if (m.media_kind === 'photo') {
-    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
-    // No link wrapper: clicking a photo must not navigate anywhere.
-    html += `<img data-media="${src}" data-alt="photo" alt="photo" loading="lazy" />`;
-  } else if (m.media_kind === 'sticker') {
-    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
-    html += `<img data-media="${src}" data-alt="sticker" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
-  } else if (m.media_kind === 'video' || m.media_kind === 'voice') {
-    // Nothing is downloaded until the person presses play: a chat full of
-    // videos must not start pulling every one of them.
-    let info = {};
-    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
-    const title = m.media_kind === 'video' ? 'Video' : 'Voice message';
-    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
-    html += `<button class="play" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-      <span class="play-ico">${m.media_kind === 'video' ? '▶' : '♪'}</span>
-      <span class="play-text"><span class="play-title">${esc(title)}</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
-    </button>`;
-  } else if (m.media_kind) {
-    let info = {};
-    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
-    const name = info.name || (m.media_kind === 'video' ? 'Video' : m.media_kind === 'voice' ? 'Voice message' : 'File');
-    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
-    html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
+  const kind = m.media_kind;
+  if (kind) {
+    const info = mediaDetails(m);
+    const label = t(Object.hasOwn(mediaTypeLabels, kind) ? mediaTypeLabels[kind] : 'Media');
+    const mime = typeof info.mime === 'string' ? info.mime.toLowerCase() : '';
+    const isImage = kind === 'photo' || (kind === 'gif' && mime === 'image/gif') ||
+      (kind === 'sticker' && (!mime || mime.startsWith('image/')));
+    const playable = ['video', 'round', 'voice', 'audio'].includes(kind) || (kind === 'gif' && mime.startsWith('video/'));
+    let code = parseInt(m.msg_id, 10);
+    if (!Number.isSafeInteger(code)) code = 0;
+    if (isImage) {
+      const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${code}${kind === 'photo' ? '&thumb=1' : ''}`;
+      const ratio = Number(info.w) / Number(info.h);
+      const aspect = kind === 'sticker' ? 1 : Math.max(.65, Math.min(2, Number.isFinite(ratio) && ratio > 0 ? ratio : 1.35));
+      html += `<button type="button" class="media-preview${kind === 'sticker' ? ' media-sticker' : ''}" style="--preview-ratio:${aspect}" data-state="new" aria-label="${esc(t('Loading preview…'))}" aria-disabled="true">
+        <img data-media="${esc(src)}" alt="" hidden />
+        <span class="media-preview-placeholder"><span class="media-preview-icon" aria-hidden="true">▧</span><strong>${esc(label)}</strong>
+          <span class="media-preview-status">${esc(t('Loading preview…'))}</span></span>
+      </button>`;
+    } else if (playable) {
+      const video = !['audio', 'voice'].includes(kind);
+      const length = mediaDuration(info.duration);
+      const title = kind === 'audio' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
+      const details = [kind === 'audio' && title !== label ? label : '', length, info.size > 0 ? bytes(info.size) : ''].filter(Boolean).join(' · ');
+      html += `<button type="button" class="play ${video ? 'media-video-card' : 'media-audio-card'}" data-peer="${esc(m.peer_key)}" data-id="${code}" data-kind="${esc(kind)}">
+        <span class="play-ico" aria-hidden="true">▶</span>
+        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span><span class="play-sub">${esc(details || t('Play'))}</span></span>
+      </button>`;
+    } else {
+      const title = kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
+      const details = [title !== label ? label : '', kind === 'sticker' ? t('This sticker preview is not supported.') : '', info.size > 0 ? bytes(info.size) : ''].filter(Boolean).join(' · ');
+      html += `<div class="file"><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+        <div class="media-file-info"><div class="file-name" dir="auto">${esc(title)}</div>
+          ${details ? `<div class="file-sub">${esc(details)}</div>` : ''}</div></div>`;
+    }
   }
   if (m.text) {
-    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    html += `<span class="body${kind ? ' media-caption' : ''}" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="What this message said before it was edited">was: ${esc(m.prev_text)}</span>`;
     }
-  } else if (!m.media_kind) {
-    // Nothing arrived for this message: an empty bubble reads as a glitch, so
-    // it says what it is instead.
+  } else if (!kind) {
     html += '<span class="body missing-text">This message could not be shown.</span>';
   }
   const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
@@ -3026,26 +3132,42 @@ async function downloadAction(id, action) {
   await refreshDownloads();
 }
 
-function openViewer(m) {
+let viewerRequest = 0;
+
+function openViewer(m, trigger) {
   const box = $('#viewer');
   const img = $('#viewer-img');
-  if (!box || !img) return;
+  const status = $('#viewer-status');
+  if (!box || !img || !status) return;
+  const request = ++viewerRequest;
+  box.previewTrigger = trigger;
   img.removeAttribute('src');
-  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
-    if (src) img.src = src;
-  });
-  img.alt = m.text || 'photo';
-  // A caption if there is one; nothing otherwise. A clock in the corner of a
-  // photo viewer is noise, not information.
+  img.hidden = true;
+  status.hidden = false;
+  status.textContent = t('Loading image…');
+  img.alt = m.text || t('Photo');
   $('#viewer-name').textContent = m.text || '';
   box.hidden = false;
+  $('#viewer-close').focus();
+  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`, true).then((src) => {
+    if (request !== viewerRequest || box.hidden) return;
+    if (src) {
+      img.src = src;
+      img.hidden = false;
+      status.hidden = true;
+    } else status.textContent = t('Full image unavailable. Close and try again.');
+  });
 }
 
 function closeViewer() {
+  ++viewerRequest;
   const box = $('#viewer');
-  if (box) box.hidden = true;
+  if (!box || box.hidden) return;
+  box.hidden = true;
   const img = $('#viewer-img');
-  if (img) img.src = '';
+  if (img) img.removeAttribute('src');
+  if (box.previewTrigger?.isConnected) box.previewTrigger.focus({preventScroll:true});
+  box.previewTrigger = null;
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -3176,17 +3298,23 @@ function bindApp() {
       if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
+      if (e.key === 'Escape' && !viewer.hidden) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeViewer();
+      }
     });
   }
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
-      const img = e.target.closest('.bubble img');
-      if (!img) return;
-      const row = img.closest('.msg');
+      const card = e.target.closest('.media-preview');
+      if (!card) return;
+      if (card.dataset.state === 'failed') { void showMediaPreview(card, true); return; }
+      if (card.dataset.state !== 'ready') return;
+      const row = card.closest('.msg');
       const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
-      if (m) openViewer(m);
+      if (m) openViewer(m, card);
     });
   }
   $('#folders').addEventListener('click', (e) => {

@@ -442,26 +442,34 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .msg.out .quote-name { color: var(--bubble-out-text, #fff); }
 .bubble .meta { float: inline-end; margin-block: 6px -2px; margin-inline: 10px 0; font-size: 10.5px; color: var(--bubble-in-time, var(--text-2)); }
 .msg.out .bubble .meta { color: var(--bubble-out-time, var(--bubble-out-text)); background: var(--bubble-out-time-bg, transparent); border-radius: 3px; }
-.bubble.media { padding: 5px; }
-.bubble.media img { max-width: 100%; border-radius: 11px; display: block; }
-/* A photo in the list is a thumbnail, whatever size the file is: the viewer is
-   where it opens at full size. */
-.bubble img { max-width: 320px; max-height: 320px; width: auto; height: auto; object-fit: cover; }
-.bubble .file { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 190px; }
-.bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, .1); display: grid; place-items: center; flex: none; }
-.bubble .file-name { font-size: 13px; font-weight: 600; }
-.bubble .file-sub { font-size: 11.5px; color: var(--muted); }
-.msg.out .bubble .file-sub { color: rgba(255, 255, 255, .7); }
+.bubble.media { padding: 6px; min-inline-size: 0; }
+.bubble.media .sender, .bubble.media .media-caption { padding-inline: 6px; }
+.bubble.media .media-caption { display: block; margin-block-start: 5px; }
+.bubble.media .meta { margin-inline-end: 4px; }
+.media-preview { display: grid; place-items: center; inline-size: min(280px, 54vw); max-inline-size: 100%; aspect-ratio: var(--preview-ratio, 1.35); overflow: hidden; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.media-preview[data-state="ready"] { cursor: zoom-in; background: var(--bg); }
+.media-preview.media-sticker { inline-size: min(150px, 42vw); }
+.media-preview.media-sticker[data-state="ready"] { background: transparent; border-color: transparent; }
+.media-preview img { inline-size: 100%; block-size: 100%; min-block-size: 0; object-fit: contain; }
+.media-preview-placeholder { display: grid; justify-items: center; gap: 3px; padding: 12px; text-align: center; }
+.media-preview-icon { font-size: 24px; line-height: 1; color: var(--accent); }
+.media-preview-status { font-size: 12px; color: var(--text-2); }
+.media-preview[data-state="failed"]:hover .media-preview-status { text-decoration: underline; }
+.bubble .file, .bubble .play { display: flex; align-items: center; gap: 11px; min-inline-size: min(210px, 47vw); padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); white-space: normal; }
+.bubble .file-ico, .bubble .play-ico { inline-size: 38px; block-size: 38px; background: var(--accent-soft); border-radius: 9px; color: var(--accent); display: grid; place-items: center; flex: none; }
+.bubble .file-ico svg { width: 19px; height: 19px; }
+.bubble .file-name, .bubble .play-title { display: block; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; line-height: 1.35; }
+.bubble .file-sub, .bubble .play-sub { display: block; font-size: 11.5px; color: var(--text-2); line-height: 1.35; margin-block-start: 3px; }
+.bubble .file .media-file-info, .bubble .play-text { min-inline-size: 0; }
 .bubble.pending { opacity: .6; }
-/* A video or a voice note is a card until it is played: nothing is downloaded
-   until then, so a chat full of videos does not pull them all at once. */
-.bubble .play { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 210px; background: none; border: 0; color: inherit; text-align: start; cursor: pointer; font: inherit; }
-.bubble .play-ico { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; font-size: 13px; }
-.bubble .play-title { display: block; font-size: 13px; font-weight: 600; }
-.bubble .play-sub { display: block; font-size: 11.5px; color: var(--muted); }
-.msg.out .bubble .play-sub { color: rgba(255, 255, 255, .7); }
+.bubble .play { text-align: start; cursor: pointer; font: inherit; }
+.bubble .play:hover { background: var(--panel-2); }
+.bubble .play-ico { border-radius: 50%; background: var(--accent); color: var(--accent-ink, #fff); font-size: 13px; }
+.bubble .media-video-card { min-inline-size: min(245px, 52vw); padding-block: 14px; }
+.bubble .media-audio-card .play-ico { background: var(--accent-soft); color: var(--accent); }
 .bubble video.player { max-width: min(420px, 100%); border-radius: 11px; display: block; }
 .bubble audio.player { width: 260px; max-width: 100%; }
+#viewer-status { max-inline-size: 80vw; color: #fff; text-align: center; }
 
 .jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
 

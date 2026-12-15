@@ -24,7 +24,10 @@ const second = 'b'.repeat(32);
           localStorage.setItem(prefs, lang);
           const ready = { state: 'ready', configured: true, self: { id: active === 'primary' ? 41 : 42, first_name: 'Fixture' } };
           const report = {
-            schema: 1, version: '0.1.56', revision: '1abcdef', build: 'revision',
+            // The version the fixture core reports. The test asserts it against
+            // the version the stub reads from the core, so a missed bump goes
+            // red here instead of drifting a version behind.
+            schema: 1, version: '0.1.58', revision: '1abcdef', build: 'revision',
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
@@ -50,7 +53,7 @@ const second = 'b'.repeat(32);
             }
             if (req.path === '/api/state') return reply(200, ready);
             if (req.path === '/api/dialogs') return reply(200, { dialogs: [] });
-            if (req.path === '/api/about') return reply(200, {name:'Uno', version:'0.1.56', author:'Fixture', license:'GPL', telegram:''});
+            if (req.path === '/api/about') return reply(200, {name:'Uno', version:'0.1.58', author:'Fixture', license:'GPL', telegram:''});
             if (req.path === '/api/support-report') {
               const respond = () => {
                 fixture.release = null;
@@ -87,6 +90,7 @@ const second = 'b'.repeat(32);
           await page.waitForSelector('#support-report-preview', { visible: true });
           const text = await preview();
           assert.match(text, lang === 'en' ? /^Support report/ : /^تقرير الدعم/);
+          assert.equal(JSON.parse(text.slice(text.indexOf('{'))).version, coreVersion, 'the report named a version the core does not carry');
           assert.equal(JSON.parse(text.slice(text.indexOf('{'))).counts.peers, peers);
           assert.doesNotMatch(text, /PRIVATE_SYNTHETIC|data_dir|phone/);
           // The category alone cannot say why an upload failed; the error text
@@ -115,6 +119,11 @@ const second = 'b'.repeat(32);
         };
 
         await page.goto(url, { waitUntil: 'domcontentloaded' });
+        // The fixture reports the version the core carries, read from the stub,
+        // which reads it from internal/server/server.go. A fixture left behind
+        // by a version bump goes red here rather than drifting a version back.
+        const coreVersion = await page.evaluate(() => fetch('/test/version').then(r => r.json()).then(b => b.version));
+        assert.match(coreVersion, /^[0-9]+\.[0-9]+\.[0-9]+$/, 'the stub did not report a core version');
         await open();
         await write('clipboard before review');
         const first = await capture(3, 'clipboard before review');

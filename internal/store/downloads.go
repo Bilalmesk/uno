@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -60,6 +62,7 @@ ON CONFLICT(media_id, variant) DO UPDATE SET
   file_name  = CASE WHEN downloads.file_name = '' THEN excluded.file_name ELSE downloads.file_name END,
   size       = CASE WHEN excluded.size > 0 THEN excluded.size ELSE downloads.size END,
   state      = CASE WHEN downloads.state IN ('done', 'running') THEN downloads.state ELSE excluded.state END,
+  attempts   = CASE WHEN downloads.state = 'failed' THEN 0 ELSE downloads.attempts END,
   retry_at   = 0,
   last_error = CASE WHEN downloads.state IN ('done', 'running') THEN downloads.last_error ELSE '' END,
   updated_at = excluded.updated_at`,
@@ -76,8 +79,8 @@ ON CONFLICT(media_id, variant) DO UPDATE SET
 
 // ClaimNextDownload hands out the next file to download: the highest priority
 // that is ready now, oldest first within a priority. A failed download whose
-// retry time has come counts as ready, which is how a retry needs no timer of
-// its own.
+// positive retry time has come counts as ready, which is how a retry needs no
+// timer of its own. A zero retry time means the failure needs a manual retry.
 //
 // It marks the row running in the same statement that picks it, so two workers
 // cannot claim the same file.
@@ -92,11 +95,14 @@ func (s *Store) ClaimNextDownload(now int64) (Download, bool, error) {
 	err = tx.QueryRow(`
 SELECT id, media_id, variant, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
 FROM downloads
-WHERE state = 'queued' OR (state = 'failed' AND retry_at <= ?)
+WHERE state = 'queued' OR (state = 'failed' AND retry_at > 0 AND retry_at <= ?)
 ORDER BY priority DESC, id ASC
 LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Download{}, false, nil
+	}
 	if err != nil {
-		return Download{}, false, nil // nothing ready is not an error
+		return Download{}, false, err
 	}
 	if _, err := tx.Exec(`UPDATE downloads SET state = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?`, DownloadRunning, now, d.ID); err != nil {
 		return Download{}, false, err

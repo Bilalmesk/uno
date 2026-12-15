@@ -259,3 +259,33 @@ func TestAPausedDownloadIsNotPickedUpAgain(t *testing.T) {
 		t.Fatalf("after resuming, the file was not handed out: ok=%v id=%d", ok, d.ID)
 	}
 }
+
+// Terminal failure uses retry_at=0. It must not block the next download.
+func TestTerminalDownloadFailureWaitsForManualRetry(t *testing.T) {
+	st := openTest(t)
+	dl := Download{MediaID: "chat:1|10", Variant: "720p", Priority: 5}
+	failed := enqueue(t, st, dl)
+	next := enqueue(t, st, Download{MediaID: "chat:1|11", Variant: "720p"})
+	if d, ok, err := st.ClaimNextDownload(1000); err != nil || !ok || d.ID != failed {
+		t.Fatalf("first claim: %+v, %v, %v", d, ok, err)
+	}
+	if err := st.SetDownloadProgress(failed, 512); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDownloadState(failed, DownloadFailed, "retry budget exhausted", 0); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := st.ClaimNextDownload(2000); err != nil || !ok || d.ID != next {
+		t.Fatalf("terminal failure blocked the rest of the queue: %+v, %v, %v", d, ok, err)
+	}
+	if _, ok, err := st.ClaimNextDownload(3000); err != nil || ok {
+		t.Fatalf("terminal failure was claimed again: ok=%v err=%v", ok, err)
+	}
+	if id := enqueue(t, st, dl); id != failed {
+		t.Fatalf("manual retry created a new row: %d", id)
+	}
+	d, ok, err := st.ClaimNextDownload(4000)
+	if err != nil || !ok || d.ID != failed || d.Attempts != 1 || d.Offset != 512 {
+		t.Fatalf("manual retry did not reset attempts and preserve progress: %+v, %v, %v", d, ok, err)
+	}
+}

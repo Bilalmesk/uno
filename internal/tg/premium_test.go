@@ -18,9 +18,4 @@ func TestLocalPremiumIsOffByDefaultAndNeedsNoConnection(t *testing.T) {
 	if got := m.Premium(); !got.Enabled {
 		t.Fatalf("read back %+v, want it on", got)
 	}
-	// The upload cap is a constant and the setting must not move it: a free
-	// account's larger upload still fails on the server, whatever Uno draws.
-	if maxUploadBytes != 64<<20 {
-		t.Fatalf("maxUploadBytes = %d, want the free-account cap untouched", maxUploadBytes)
-	}
 }

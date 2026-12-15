@@ -34,7 +34,7 @@ DIAGNOSTICS = {
          "msg": "message 411: FILE_REFERENCE_EXPIRED"},
     ],
     "log_level": "warn",
-    "version": "0.1.56", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
+    "version": "0.1.57", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
     "dialogs": 2, "peers": 2, "status": STATE_READY,
 }
 

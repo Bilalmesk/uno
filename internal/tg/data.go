@@ -206,6 +206,19 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 	return nil, fmt.Errorf("unsupported peer kind %q", p.Kind)
 }
 
+// messagePeer supports Saved Messages even before Telegram lists that dialog.
+// The shortcut must refer to this manager's signed-in account, never a stored
+// account from a different profile.
+func (m *Manager) messagePeer(key string) (tg.InputPeerClass, error) {
+	m.mu.Lock()
+	self := m.self
+	m.mu.Unlock()
+	if self != nil && self.ID > 0 && key == fmt.Sprintf("user:%d", self.ID) {
+		return &tg.InputPeerSelf{}, nil
+	}
+	return m.inputPeer(key)
+}
+
 // reactionsToJSON turns Telegram's reaction counts into the shape the interface
 // renders: one entry per emoji with its count and whether this account chose it.
 func reactionsToJSON(rs tg.MessageReactions) string {
@@ -444,6 +457,9 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	// delete can tell a recall from a timer running out: a timed message is
 	// never kept (see Store.MarkDeleted).
 	sm.TTL = ttlOf(msg.Media)
+	if sm.TTL == 0 {
+		sm.InlineButtons = m.messageInlineMarkup(peerKey, msg)
+	}
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind
@@ -736,7 +752,7 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	if m.client == nil {
 		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
@@ -769,7 +785,7 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +816,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
@@ -845,13 +861,20 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 	return nil
 }
 
+// ErrUploadOffline means the upload did not start because no client existed.
+var ErrUploadOffline = errors.New("Telegram is not connected")
+
 // SendFile uploads a local file and sends it to a chat.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return store.Message{}, ErrUploadOffline
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
-	up := uploader.NewUploader(m.client.API())
+	up := uploader.NewUploader(client.API())
 	file, err := up.FromPath(ctx, path)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("upload: %w", err)
@@ -867,7 +890,7 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		}
 	}
 	randomID := rand.Int63()
-	res, err := m.client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
+	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
 		Peer:     ip,
 		Media:    media,
 		Message:  caption,
@@ -1058,7 +1081,7 @@ func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return err
 	}

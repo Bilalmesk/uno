@@ -68,6 +68,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/dialogs", s.handleDialogs)
+	s.mux.HandleFunc("POST /api/dialog/action", s.handleDialogAction)
 	s.mux.HandleFunc("POST /api/sync", s.handleSync)
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
@@ -81,6 +82,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
+	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
@@ -675,6 +677,28 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {
+	var req tg.InlineButtonPress
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Peer == "" || req.MsgID <= 0 || req.Row < 0 || req.Col < 0 || len(req.Proof) != 64 {
+		fail(w, http.StatusBadRequest, errors.New("That bot button request was not valid."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	text, err := s.mgr.PressInlineButton(ctx, req)
+	if err != nil {
+		code := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStaleInlineButton) {
+			code = http.StatusConflict
+		}
+		fail(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": text})
+}
+
 // handleReact adds or removes this account's reaction to one message.
 func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -777,6 +801,16 @@ func tooLargeError() error {
 	return fmt.Errorf("that file is too large to send, Uno sends up to %d MB at a time", maxUploadBytes>>20)
 }
 
+func failUpload(w http.ResponseWriter, err error) {
+	if errors.Is(err, tg.ErrUploadOffline) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": err.Error(), "code": "upload_offline", "not_sent": true,
+		})
+		return
+	}
+	fail(w, http.StatusBadGateway, err)
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -814,7 +848,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		failUpload(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
@@ -876,7 +910,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		failUpload(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})

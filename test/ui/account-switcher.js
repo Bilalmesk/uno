@@ -23,7 +23,9 @@ const puppeteer = require('puppeteer-core');
         dialog: { peer_key: 'user:7', order_ts: 4, unread: 0 },
       }];
       const readRequests = [];
+      const histories = [];
       window.fixtureReads = readRequests;
+      window.fixtureHistories = histories;
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         const { id, path, account_scope: view } = req;
@@ -51,12 +53,14 @@ const puppeteer = require('puppeteer-core');
           reply(200, { state: 'unconfigured', configured: false }, '0'.repeat(32));
           return reply(200, {
             state: 'ready', configured: true, device_name: 'Fixture desktop',
-            self: { id: 30, first_name: profile(), username: key() === 'primary' ? 'first_fixture' : 'second_fixture' },
+            self: { id: key() === 'primary' ? 30 : 31, first_name: profile(), username: key() === 'primary' ? 'first_fixture' : 'second_fixture' },
           });
         }
         if (path === '/api/dialogs') return reply(200, { dialogs: chats() });
         if (path.startsWith('/api/messages')) {
-          return reply(200, { messages: [{ peer_key: 'user:7', msg_id: 1, ts: 10, text: 'message for ' + profile() }] });
+          const peer = new URL(path, location.href).searchParams.get('peer');
+          histories.push({ peer, scope: view });
+          return reply(200, { messages: [{ peer_key: peer, msg_id: 1, ts: 10, text: 'message for ' + profile() }] });
         }
         if (path === '/api/read') readRequests.push(req.body);
         if (path.startsWith('/api/avatar')) return reply(404, { error: 'no fixture photo' });
@@ -91,6 +95,17 @@ const puppeteer = require('puppeteer-core');
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-me');
     assert.equal(await page.$eval('#composer', (el) => el.value), 'Draft only for first account');
+    const openSaved = async (peer, scope) => {
+      assert.equal(await page.$(`#chatlist [data-peer="${peer}"]`), null, 'fixture must start without a Saved Messages row');
+      await page.click('#btn-me');
+      await page.click('#account-switch-saved');
+      await page.waitForFunction(() => document.querySelector('#chat-title').textContent === 'Saved Messages');
+      await page.waitForFunction((peer, scope) =>
+        window.fixtureHistories.some(x => x.peer === peer && x.scope === scope), {}, peer, scope);
+    };
+    await openSaved('user:30', 'a'.repeat(32));
+    await page.click('#chatlist [data-peer="user:7"]');
+    await page.waitForFunction(() => document.querySelector('#composer').value === 'Draft only for first account');
     await page.click('#btn-me');
     assert.equal(await page.$eval('[data-profile="' + extra + '"] .account-switch-label', (el) => el.textContent), 'Second <Account>');
     await Promise.all([
@@ -112,6 +127,8 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(await page.$eval('#app', (el) => el.hidden), false, 'old account state hid the selected profile');
     assert.equal(await page.$eval('.row-preview', (el) => el.textContent).then((s) => s.includes('stale event')), false);
+    await openSaved('user:31', 'b'.repeat(32));
+    assert.equal(await page.evaluate(() => window.fixtureHistories.some(x => x.peer === 'user:30')), false);
     await page.click('#chatlist [data-peer="user:7"]');
     await page.waitForSelector('.msg');
     assert.equal(await page.$eval('#composer', (el) => el.value), '', 'draft from first profile leaked');
@@ -128,6 +145,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), pending);
     assert.match(await page.$eval('[data-profile="' + pending + '"]', (el) => el.textContent), /Finish signing in/);
     assert.equal(await page.$eval('#account-switch-settings', (el) => el.hidden), true);
+    assert.equal(await page.$eval('#account-switch-saved', (el) => el.hidden), true);
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'networkidle2' }),
       page.click('[data-profile="' + extra + '"]'),

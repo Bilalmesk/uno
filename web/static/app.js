@@ -74,6 +74,7 @@ const AR = {
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
   'Account settings': 'إعدادات الحساب',
+  'Saved Messages': 'الرسائل المحفوظة', 'Your personal chat': 'محادثتك الشخصية',
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
@@ -88,7 +89,8 @@ const AR = {
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
-  'File': 'ملف', 'Audio': 'صوت', 'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
+  'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
+  'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
@@ -100,6 +102,7 @@ const AR = {
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
+  'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
@@ -180,6 +183,12 @@ const AR = {
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
+  'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
+  'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
+  'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
+  'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
+  'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
+  'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
@@ -192,6 +201,7 @@ const AR = {
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
+  'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
 };
@@ -1119,10 +1129,12 @@ function renderDialogs() {
     rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
   }
   if (!rows.length) {
+    closeChatRowMenu();
     list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
     return;
   }
   const available = (key) => rows.some((d) => d.peer.key === key);
+  if (chatMenuTarget && (!available(chatMenuTarget.peer) || chatMenuTarget.scope !== chatMenuScope())) closeChatRowMenu();
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
   list.innerHTML = rows.map((d) => {
     const active = state.active === d.peer.key;
@@ -1130,7 +1142,7 @@ function renderDialogs() {
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
-    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}"${active ? ' aria-current="true"' : ''}>
+    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, d.peer.title)}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(d.peer.title || t('Unnamed'))}</span>${verified}${pin}</div>
@@ -1180,13 +1192,180 @@ function bindChatList() {
   });
 }
 
+/* ---------- chat row context menu ---------- */
+
+const chatMenuLabels = {
+  open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
+  archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
+};
+const chatMenuIcons = {
+  open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
+  mark_read: '<path d="m5 12 4 4 10-10"/>',
+  mark_unread: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 8 8 6 8-6"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-9 4h4"/>',
+  unarchive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-10 5 3-3 3 3m-3-3v6"/>',
+  pin: '<path d="M7 4h10l-2 5 2 4v2H7v-2l2-4-2-5zm5 11v5"/>',
+  unpin: '<path d="m4 4 16 16M9 4h8l-2 5 2 4m-5 2v5M7 15v-2l2-4"/>',
+};
+let chatMenuTarget = null;
+const pendingChatMenuActions = new Set();
+
+function chatMenuScope() {
+  return accountView.snapshot?.scope || signedInAccount() || '';
+}
+
+function chatMenuRow(peer) {
+  return $$('#chatlist .row[data-peer]').find(row => row.dataset.peer === peer);
+}
+
+function closeChatRowMenu(restore = false) {
+  if (!chatMenuTarget) return;
+  const target = chatMenuTarget;
+  chatMenuTarget = null;
+  $('#chat-row-menu').hidden = true;
+  const row = chatMenuRow(target.peer);
+  row?.removeAttribute('aria-expanded');
+  if (restore && chatMenuScope() === target.scope) row?.focus({ preventScroll: true });
+}
+
+function chatMenuActions(dialog) {
+  const actions = ['open'];
+  const peer = dialog.peer.key;
+  if (pendingChatMenuActions.has(chatMenuScope() + '|' + peer)) return actions;
+  const unread = dialog.dialog.unread > 0 || dialog.dialog.unread_mark;
+  actions.push(unread ? 'mark_read' : 'mark_unread');
+  actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
+  if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
+  return actions;
+}
+
+function showChatRowMenu(row, point) {
+  const peer = row.dataset.peer;
+  const scope = chatMenuScope();
+  const dialog = state.dialogs.find(entry => entry.peer.key === peer);
+  if (accountView.changing || state.status?.state !== 'ready' || !scope || !dialog) return false;
+  closeChatRowMenu();
+  chatMenuTarget = { peer, scope };
+  row.setAttribute('aria-expanded', 'true');
+  const menu = $('#chat-row-menu');
+  $('#chat-row-menu-title').textContent = dialog.peer.title || t('Unnamed');
+  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
+    `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
+    </button>`).join('');
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.hidden = false;
+  const bounds = row.getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.querySelector('[role="menuitem"]').focus({ preventScroll: true });
+  return true;
+}
+
+async function runChatMenuAction(action) {
+  const target = chatMenuTarget;
+  const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
+  const current = () => target && !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === target.scope;
+  closeChatRowMenu(true);
+  if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
+  if (action === 'open') {
+    openPeer(target.peer);
+    return;
+  }
+  const actionKey = target.scope + '|' + target.peer;
+  pendingChatMenuActions.add(actionKey);
+  let confirmed = false;
+  try {
+    const result = await api('/api/dialog/action', {
+      method: 'POST',
+      body: JSON.stringify({ peer: target.peer, action }),
+    });
+    if (!current()) return;
+    if (result?.ok !== true) throw new Error('action not confirmed');
+    confirmed = true;
+    const data = await api('/api/dialogs');
+    if (current()) applyDialogs(data);
+  } catch (err) {
+    if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
+  } finally {
+    pendingChatMenuActions.delete(actionKey);
+  }
+}
+
+function bindChatRowMenu() {
+  const list = $('#chatlist');
+  const menu = $('#chat-row-menu');
+  const rowFor = (event) => {
+    if (event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return null;
+    return event.target.closest('.row[data-peer]');
+  };
+  list.addEventListener('contextmenu', event => {
+    const row = rowFor(event);
+    if (!row) return;
+    const keyboard = event.clientX === 0 && event.clientY === 0;
+    if (showChatRowMenu(row, keyboard ? null : { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  list.addEventListener('keydown', event => {
+    const row = rowFor(event);
+    if (!row || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && showChatRowMenu(row)) event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const button = event.target.closest('[data-chat-action]');
+    if (button) void runChatMenuAction(button.dataset.chatAction);
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      closeChatRowMenu(true);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeChatRowMenu(true);
+      return;
+    }
+    const buttons = $$('[role="menuitem"]', menu);
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeChatRowMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeChatRowMenu(true);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!list.contains(event.target) && !menu.contains(event.target)) closeChatRowMenu();
+  });
+  list.addEventListener('scroll', () => closeChatRowMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeChatRowMenu(true));
+}
+
 /* ---------- conversation ---------- */
 
 // maybeSendTyping tells Telegram you are typing, at most once every few
 // seconds, so a long message does not spam the API.
 let lastTypingAt = 0;
 function maybeSendTyping() {
-  if (!state.active || state.editing) return;
+  if (!state.active || state.editing || state.active === savedMessagesKey()) return;
   const now = Date.now();
   if (now - lastTypingAt < 4000) return;
   lastTypingAt = now;
@@ -1262,7 +1441,8 @@ function insertAtCursor(box, text) {
 }
 
 function peerOf(key) {
-  return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer || null;
+  return state.peers[key] || state.dialogs.find((d) => d.peer.key === key)?.peer ||
+    (key && key === savedMessagesKey() ? { key, kind: 'user', title: t('Saved Messages') } : null);
 }
 
 function statusLabel(peer) {
@@ -1297,9 +1477,11 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
-  $('#chat-avatar').outerHTML = avatarHTML(peer.key, peer.title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
-  $('#chat-title').textContent = peer.title || t('Unnamed');
-  $('#chat-sub').textContent = peerSubtitle(peer);
+  const saved = peer.key === savedMessagesKey();
+  const title = saved ? t('Saved Messages') : peer.title || t('Unnamed');
+  $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
+  $('#chat-title').textContent = title;
+  $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
 }
 
@@ -1432,7 +1614,7 @@ function bubbleContent(m) {
   if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
-  } else if (m.media_kind === 'video' || m.media_kind === 'voice') {
+  } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
     // Nothing is downloaded until the person presses play: a chat full of
     // videos must not start pulling every one of them.
     const info = mediaInfoOf(m);
@@ -1443,20 +1625,26 @@ function bubbleContent(m) {
     const ico = m.media_kind === 'video'
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
-    if (m.media_kind === 'voice') {
-      // A voice note looks like a voice note: a play control and a shape, even
-      // when the file has not been fetched yet. The bars are derived from the
-      // message id and the duration, so they are stable across redraws.
+    // A voice note and an audio file are the same card: a play control and a
+    // shape. The bars are derived from the message id and the duration, so they
+    // stay the same between redraws.
+    if (m.media_kind === 'voice' || m.media_kind === 'audio') {
       const bars = waveform(m.msg_id, info.duration || 0);
-      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="voice">
+      const title = m.media_kind === 'audio' && typeof info.name === 'string' && info.name.trim()
+        ? info.name : '';
+      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         <span class="play-ico">${ico}</span>
         <span class="wave" aria-hidden="true">${bars}</span>
-        <span class="play-sub">${esc(sub || 'voice message')}</span>
+        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
       </button>`;
     } else {
-      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="video">
+      // A round video message is a video card: a poster with its length.
+      const title = m.media_kind === 'round' ? t('Video message') : t('Video');
+      // The poster already carries the length and the size, so the row under it
+      // is the title alone: a size printed twice on one card is noise.
+      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         ${videoPoster(m, info, ico, length, size)}
-        <span class="play-text"><span class="play-title">Video</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
+        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${length || size ? '' : `<span class="play-sub">${esc(t('Play'))}</span>`}</span>
       </button>`;
     }
   } else if (m.media_kind) {
@@ -1731,6 +1919,57 @@ function ctxBefore(idx) {
   return ctx;
 }
 
+function inlineKeyboardHTML(m) {
+  if (state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return '';
+  let rows;
+  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return ''; }
+  if (!Array.isArray(rows)) return '';
+  const html = rows.slice(0, 24).map((row) => {
+    if (!Array.isArray(row)) return '';
+    const buttons = row.slice(0, 24).map((b) => {
+      if (!b || typeof b.text !== 'string' || !b.text.trim()) return '';
+      if (typeof b.url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(b.url)) {
+        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${esc(b.text)}</button>`;
+      }
+      const row = b.row ?? 0, col = b.col ?? 0;
+      if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
+        || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return '';
+      return `<button type="button" class="inline-key" data-inline-row="${row}" data-inline-col="${col}" data-inline-proof="${esc(b.proof)}">${esc(b.text)}</button>`;
+    }).join('');
+    return buttons ? `<div class="inline-key-row">${buttons}</div>` : '';
+  }).join('');
+  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}</div>` : '';
+}
+
+async function activateInlineButton(btn) {
+  if (btn.disabled || state.searchTarget || state.selectMode || !state.active) return;
+  const row = btn.closest('.msg');
+  if (!row || !row.isConnected) return;
+  const id = Number(row.dataset.id);
+  const peer = state.active;
+  const load = state.chatLoad;
+  const current = () => state.active === peer && state.chatLoad === load &&
+    state.messages.some((m) => m.peer_key === peer && m.msg_id === id && !m.deleted && !m.ttl);
+  if (!current()) return;
+  const url = btn.dataset.inlineUrl;
+  if (url) { await openLink(url); return; }
+  const proof = btn.dataset.inlineProof;
+  if (!proof) return;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({
+      peer, msg_id: id, row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof,
+    }) });
+    if (current() && typeof result.message === 'string' && result.message) toast(result.message);
+  } catch (err) {
+    if (current()) toast(err.message || t('The bot did not answer.'), true);
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+  }
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -1757,6 +1996,7 @@ function messageMarkup(m, ctx) {
         ${bubbleContent(m)}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
+        ${inlineKeyboardHTML(m)}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
@@ -2625,9 +2865,11 @@ async function sendAttachment() {
     // error can arrive after Telegram accepted a message. Never auto-retry.
     const message = err?.status === 503 && err.code === 'upload_busy'
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
-      : err?.code === 'file_read_failed'
-        ? 'Uno couldn’t read this file. Select it again.'
-        : 'Could not confirm the upload. Check the chat before trying again.';
+      : err?.status === 503 && err.code === 'upload_offline'
+        ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
+        : err?.code === 'file_read_failed'
+          ? 'Uno couldn’t read this file. Select it again.'
+          : 'Could not confirm the upload. Check the chat before trying again.';
     $('#attachment-error').textContent = t(message);
   }
 }
@@ -2693,6 +2935,11 @@ const readTimeSettings = { request: 0, account: '', saved: null };
 function signedInAccount() {
   const id = state.status?.self?.id;
   return state.status?.state === 'ready' && id ? String(id) : '';
+}
+
+function savedMessagesKey() {
+  const id = signedInAccount();
+  return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
 }
 
 function openSettings() {
@@ -3714,7 +3961,12 @@ function bindApp() {
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    // Enter confirms an IME candidate rather than sending the current draft.
+    // Windows can report the confirmation as an IME-processed key (229)
+    // even when composition has already ended.
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
   $('#btn-emoji').addEventListener('click', (e) => {
@@ -3781,6 +4033,11 @@ function bindApp() {
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('click', (e) => {
+    const inline = e.target.closest('.inline-key');
+    if (inline) {
+      if (e.isTrusted) void activateInlineButton(inline);
+      return;
+    }
     if (state.searchTarget) return;
     const chip = e.target.closest('.reaction');
     if (chip) {
@@ -4025,6 +4282,7 @@ function openAccountSwitcher(origin) {
   if (dialog.open) return;
   dialog.dataset.origin = origin;
   $('#account-switch-settings').hidden = origin !== 'rail' || !signedInAccount();
+  $('#account-switch-saved').hidden = origin !== 'rail' || !savedMessagesKey();
   $('#account-switch-status').textContent = '';
   renderAccountSwitcher();
   dialog.showModal();
@@ -4087,6 +4345,13 @@ function bindAccounts() {
     $('#btn-me').setAttribute('aria-label', t('Switch Telegram account'));
   }
   $('#account-switch-close').addEventListener('click', () => dialog.close());
+  $('#account-switch-saved').addEventListener('click', () => {
+    const key = savedMessagesKey();
+    if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !key) return;
+    saveDraft();
+    dialog.close();
+    void openPeer(key);
+  });
   $('#account-switch-settings').addEventListener('click', () => {
     if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !signedInAccount()) return;
     dialog.close();
@@ -4193,6 +4458,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindChatRowMenu();
         bindLinks();
         bindAccounts();
         bound = true;

@@ -97,6 +97,7 @@ const AR = {
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'The file was not sent.': 'لم يُرسَل الملف.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
@@ -2483,8 +2484,16 @@ async function sendAttachment() {
     if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) return;
     draft.sending = false;
     setAttachmentBusy(false);
-    // A disconnected request can still have sent. Never retry automatically.
-    $('#attachment-error').textContent = t('Could not confirm the upload. Check the chat before trying again.');
+    // The caption stays as it is: it is the only copy of what the reader wrote.
+    // A refusal from the core means the file did not go; a lost reply means
+    // nobody knows, and that is what the message has to say.
+    const status = Number(err?.status) || 0;
+    const reason = String(err?.message || '').trim();
+    if (status >= 400 && status < 600) {
+      $('#attachment-error').textContent = t('The file was not sent.') + (reason ? ' ' + reason : '');
+    } else {
+      $('#attachment-error').textContent = t('Could not confirm the upload. Check the chat before trying again.');
+    }
   }
 }
 

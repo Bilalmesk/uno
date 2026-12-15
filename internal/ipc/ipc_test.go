@@ -1,64 +1,73 @@
 package ipc
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"uno/internal/tg"
 )
 
-// serve starts Serve over two pipes and returns the request side and a channel
-// of decoded responses.
-func serve(t *testing.T, handler http.Handler) (io.WriteCloser, <-chan Response, <-chan error) {
-	t.Helper()
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		err := Serve(handler, tg.NewHub(), inR, outW)
-		_ = outW.Close()
-		done <- err
-	}()
-	replies := make(chan Response, 16)
-	go func() {
-		sc := bufio.NewScanner(outR)
-		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-		for sc.Scan() {
-			var resp Response
-			if json.Unmarshal(sc.Bytes(), &resp) == nil && resp.ID != 0 {
-				replies <- resp
-			}
-		}
-		close(replies)
-	}()
-	t.Cleanup(func() { _ = inW.Close() })
-	return inW, replies, done
+// collector stands in for the shell's end of the pipe. Serve writes responses
+// to it from its own goroutine, so the test waits for the answer instead of
+// racing it.
+type collector struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-func next(t *testing.T, replies <-chan Response) Response {
+func (c *collector) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+// wait returns every complete response once at least want have arrived.
+func (c *collector) wait(t *testing.T, want int) []Response {
 	t.Helper()
-	select {
-	case r, ok := <-replies:
-		if !ok {
-			t.Fatal("the reply stream closed")
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		c.mu.Lock()
+		text := c.buf.String()
+		c.mu.Unlock()
+
+		lines := strings.Split(text, "\n")
+		var out []Response
+		for _, line := range lines[:len(lines)-1] {
+			var resp Response
+			if json.Unmarshal([]byte(line), &resp) == nil {
+				out = append(out, resp)
+			}
 		}
-		return r
-	case <-time.After(20 * time.Second):
-		t.Fatal("no reply within 20 seconds")
+		if len(out) >= want {
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no reply within 20 seconds; the core wrote %q", text)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return Response{}
+}
+
+func start(t *testing.T, handler http.Handler) (io.WriteCloser, *collector) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	out := &collector{}
+	go func() { _ = Serve(handler, tg.NewHub(), inR, out) }()
+	t.Cleanup(func() { _ = inW.Close() })
+	return inW, out
 }
 
 // A ten megabyte upload is an ordinary phone photo. It used to stop the reader
-// with "token too long", which ended Serve and killed the core process; the
+// with "token too long", which ended Serve and killed the core process, and the
 // window then said the background process had stopped. The request must be
-// answered, and the loop must still take the next request afterwards.
+// answered, and the next request must still be taken afterwards.
 func TestServeAnswersTenMegabyteRequestAndKeepsGoing(t *testing.T) {
 	var seen int
 	mux := http.NewServeMux()
@@ -67,31 +76,39 @@ func TestServeAnswersTenMegabyteRequestAndKeepsGoing(t *testing.T) {
 		seen = len(body)
 		_, _ = w.Write([]byte(`{"message":"sent"}`))
 	})
-	in, replies, _ := serve(t, mux)
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"state":"ready"}`))
+	})
+	in, out := start(t, mux)
 
 	payload := strings.Repeat("A", 10<<20)
 	line := fmt.Sprintf(`{"id":1,"path":"/api/upload-b64","method":"POST","body":{"data_b64":%q}}`, payload)
 	if _, err := io.WriteString(in, line+"\n"); err != nil {
 		t.Fatalf("write big request: %v", err)
 	}
-	resp := next(t, replies)
-	if resp.Status != http.StatusOK {
-		t.Fatalf("big request answered %d (%s), want 200", resp.Status, resp.Error)
+
+	replies := out.wait(t, 1)
+	if replies[0].ID != 1 {
+		t.Fatalf("answer came back as id %d, want 1", replies[0].ID)
+	}
+	if replies[0].Status != http.StatusOK {
+		t.Fatalf("big request answered %d (%s), want 200", replies[0].Status, replies[0].Error)
 	}
 	if seen < 10<<20 {
-		t.Fatalf("handler saw %d bytes of body, want at least %d", seen, 10<<20)
+		t.Fatalf("the handler saw %d bytes of body, want at least %d", seen, 10<<20)
 	}
 
 	if _, err := io.WriteString(in, `{"id":2,"path":"/api/state"}`+"\n"); err != nil {
 		t.Fatalf("write follow-up request: %v", err)
 	}
-	if resp := next(t, replies); resp.ID != 2 {
-		t.Fatalf("follow-up answered id %d, want 2", resp.ID)
+	replies = out.wait(t, 2)
+	if replies[1].ID != 2 {
+		t.Fatalf("the follow-up answered id %d, want 2: the loop stopped after the big request", replies[1].ID)
 	}
 }
 
 // Past the ceiling the request is refused with a sentence a person can act on,
-// and the reader carries on: the core never exits over one oversized line.
+// under the id the page is waiting on, and the reader carries on.
 func TestServeRefusesOversizedLineAndKeepsGoing(t *testing.T) {
 	old := maxLine
 	maxLine = 1 << 20
@@ -101,26 +118,33 @@ func TestServeRefusesOversizedLineAndKeepsGoing(t *testing.T) {
 	mux.HandleFunc("POST /api/upload-b64", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"message":"sent"}`))
 	})
-	in, replies, _ := serve(t, mux)
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"state":"ready"}`))
+	})
+	in, out := start(t, mux)
 
 	payload := strings.Repeat("B", 2<<20)
 	line := fmt.Sprintf(`{"id":1,"path":"/api/upload-b64","method":"POST","body":{"data_b64":%q}}`, payload)
 	if _, err := io.WriteString(in, line+"\n"); err != nil {
 		t.Fatalf("write oversized request: %v", err)
 	}
-	resp := next(t, replies)
-	if resp.Status != http.StatusRequestEntityTooLarge {
-		t.Fatalf("oversized request answered %d (%s), want 413", resp.Status, resp.Error)
+
+	replies := out.wait(t, 1)
+	if replies[0].Status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized request answered %d (%s), want 413", replies[0].Status, replies[0].Error)
 	}
-	if !strings.Contains(resp.Error, "too large") {
-		t.Fatalf("refusal says %q, want it to say the file is too large", resp.Error)
+	if replies[0].ID != 1 {
+		t.Fatalf("the refusal came back as id %d, want 1: the page would wait forever", replies[0].ID)
+	}
+	if !strings.Contains(replies[0].Error, "too large") {
+		t.Fatalf("refusal says %q, want it to say the file is too large", replies[0].Error)
 	}
 
 	if _, err := io.WriteString(in, `{"id":2,"path":"/api/state"}`+"\n"); err != nil {
 		t.Fatalf("write follow-up request: %v", err)
 	}
-	if resp := next(t, replies); resp.ID != 2 {
-		t.Fatalf("follow-up answered id %d, want 2", resp.ID)
+	if replies = out.wait(t, 2); replies[1].ID != 2 {
+		t.Fatalf("the follow-up answered id %d, want 2: the loop stopped after the oversized line", replies[1].ID)
 	}
 }
 
@@ -130,12 +154,31 @@ func TestServeHandlesFinalLineWithoutNewline(t *testing.T) {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"state":"ready"}`))
 	})
-	in, replies, _ := serve(t, mux)
+	in, out := start(t, mux)
 	if _, err := io.WriteString(in, `{"id":7,"path":"/api/state"}`); err != nil {
 		t.Fatalf("write request: %v", err)
 	}
 	_ = in.Close()
-	if resp := next(t, replies); resp.ID != 7 {
-		t.Fatalf("answered id %d, want 7", resp.ID)
+	if replies := out.wait(t, 1); replies[0].ID != 7 {
+		t.Fatalf("answered id %d, want 7", replies[0].ID)
+	}
+}
+
+// A path nobody serves answers with plain text. That answer has to reach the
+// page too, or the request sits unanswered and the window spins forever.
+func TestServeAnswersUnservedPathWithPlainTextBody(t *testing.T) {
+	in, out := start(t, http.NewServeMux())
+	if _, err := io.WriteString(in, `{"id":3,"path":"/api/nope"}`+"\n"); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	replies := out.wait(t, 1)
+	if replies[0].ID != 3 {
+		t.Fatalf("answered id %d, want 3", replies[0].ID)
+	}
+	if replies[0].Status != http.StatusNotFound {
+		t.Fatalf("answered %d, want 404", replies[0].Status)
+	}
+	if !json.Valid(replies[0].Body) {
+		t.Fatalf("body %q is not valid JSON, so the page could not read it", string(replies[0].Body))
 	}
 }

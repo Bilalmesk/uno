@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,10 +66,17 @@ func readLine(r *bufio.Reader, max int) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if len(buf)+len(chunk) > max {
+			// Keep the head of the line: it carries the request id, and the page
+			// is waiting for an answer under that id. Without it the window would
+			// sit on a spinner forever.
+			head := buf
+			if len(head) > 4096 {
+				head = head[:4096]
+			}
 			for err == bufio.ErrBufferFull {
 				_, err = r.ReadSlice('\n')
 			}
-			return nil, errLineTooLong
+			return head, errLineTooLong
 		}
 		buf = append(buf, chunk...)
 		if err == bufio.ErrBufferFull {
@@ -82,6 +90,29 @@ func readLine(r *bufio.Reader, max int) ([]byte, error) {
 		}
 		return buf, err
 	}
+}
+
+// idFromHead digs the request id out of the start of a line that was too long
+// to parse, so the answer can still be matched to the request that is waiting.
+func idFromHead(head []byte) int64 {
+	const marker = `"id":`
+	i := bytes.Index(head, []byte(marker))
+	if i < 0 {
+		return 0
+	}
+	rest := head[i+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	id, err := strconv.ParseInt(string(rest[:end]), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // humanSize is a size a person can read.
@@ -167,7 +198,19 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			handler.ServeHTTP(rec, httpReq)
 		}()
 
-		resp := Response{ID: req.ID, Status: rec.Code, Body: json.RawMessage(rec.Body.Bytes())}
+		// A response body has to be valid JSON or the whole answer disappears:
+		// json.Marshal refuses a RawMessage holding plain text, write fails, and
+		// the page waits for an answer that never comes. A path nobody serves
+		// answers with "404 page not found", so this is not hypothetical.
+		payload := rec.Body.Bytes()
+		if !json.Valid(payload) {
+			if quoted, err := json.Marshal(string(payload)); err == nil {
+				payload = quoted
+			} else {
+				payload = []byte(`""`)
+			}
+		}
+		resp := Response{ID: req.ID, Status: rec.Code, Body: json.RawMessage(payload)}
 		if rec.Code >= 400 {
 			var payload struct {
 				Error string `json:"error"`
@@ -186,7 +229,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			// One oversized request is answered and dropped. It used to stop the
 			// reader, which ended Serve and with it the core process: sending a
 			// photo past about 6 MB killed the app.
-			_ = write(Response{Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
+			_ = write(Response{ID: idFromHead(line), Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
 			continue
 		}
 		if err == io.EOF {

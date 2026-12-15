@@ -408,6 +408,49 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
+/* Row-only context menu: stays in the viewport, outside the scrolling list. */
+.chat-row-menu {
+  position: fixed;
+  z-index: 35;
+  min-inline-size: min(220px, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100vh - 16px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--popup-border);
+  border-radius: 12px;
+  background: var(--popup-bg);
+  box-shadow: var(--popup-shadow);
+  color: var(--text);
+}
+.chat-row-menu-title {
+  max-inline-size: min(260px, calc(100vw - 36px));
+  margin: 0 0 4px;
+  padding: 7px 10px 9px;
+  border-block-end: 1px solid var(--line-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-row-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: 35px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  text-align: start;
+  font-size: 13px;
+}
+.chat-row-menu [role="menuitem"] svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--text-2); }
+.chat-row-menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--fill-2); }
+.chat-row-menu [role="menuitem"]:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
+
 /* conversation */
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
 .empty-chat { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 40px; }

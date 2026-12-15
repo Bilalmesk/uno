@@ -177,6 +177,12 @@ const AR = {
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
+  'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
+  'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
+  'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
+  'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
+  'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
+  'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
@@ -1106,10 +1112,12 @@ function renderDialogs() {
     rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
   }
   if (!rows.length) {
+    closeChatRowMenu();
     list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
     return;
   }
   const available = (key) => rows.some((d) => d.peer.key === key);
+  if (chatMenuTarget && (!available(chatMenuTarget.peer) || chatMenuTarget.scope !== chatMenuScope())) closeChatRowMenu();
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
   list.innerHTML = rows.map((d) => {
     const active = state.active === d.peer.key;
@@ -1117,7 +1125,7 @@ function renderDialogs() {
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
-    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}"${active ? ' aria-current="true"' : ''}>
+    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, d.peer.title)}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(d.peer.title || t('Unnamed'))}</span>${verified}${pin}</div>
@@ -1165,6 +1173,173 @@ function bindChatList() {
     event.preventDefault();
     rows[next].focus();
   });
+}
+
+/* ---------- chat row context menu ---------- */
+
+const chatMenuLabels = {
+  open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
+  archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
+};
+const chatMenuIcons = {
+  open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
+  mark_read: '<path d="m5 12 4 4 10-10"/>',
+  mark_unread: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 8 8 6 8-6"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-9 4h4"/>',
+  unarchive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-10 5 3-3 3 3m-3-3v6"/>',
+  pin: '<path d="M7 4h10l-2 5 2 4v2H7v-2l2-4-2-5zm5 11v5"/>',
+  unpin: '<path d="m4 4 16 16M9 4h8l-2 5 2 4m-5 2v5M7 15v-2l2-4"/>',
+};
+let chatMenuTarget = null;
+const pendingChatMenuActions = new Set();
+
+function chatMenuScope() {
+  return accountView.snapshot?.scope || signedInAccount() || '';
+}
+
+function chatMenuRow(peer) {
+  return $$('#chatlist .row[data-peer]').find(row => row.dataset.peer === peer);
+}
+
+function closeChatRowMenu(restore = false) {
+  if (!chatMenuTarget) return;
+  const target = chatMenuTarget;
+  chatMenuTarget = null;
+  $('#chat-row-menu').hidden = true;
+  const row = chatMenuRow(target.peer);
+  row?.removeAttribute('aria-expanded');
+  if (restore && chatMenuScope() === target.scope) row?.focus({ preventScroll: true });
+}
+
+function chatMenuActions(dialog) {
+  const actions = ['open'];
+  const peer = dialog.peer.key;
+  if (pendingChatMenuActions.has(chatMenuScope() + '|' + peer)) return actions;
+  const unread = dialog.dialog.unread > 0 || dialog.dialog.unread_mark;
+  actions.push(unread ? 'mark_read' : 'mark_unread');
+  actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
+  if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
+  return actions;
+}
+
+function showChatRowMenu(row, point) {
+  const peer = row.dataset.peer;
+  const scope = chatMenuScope();
+  const dialog = state.dialogs.find(entry => entry.peer.key === peer);
+  if (accountView.changing || state.status?.state !== 'ready' || !scope || !dialog) return false;
+  closeChatRowMenu();
+  chatMenuTarget = { peer, scope };
+  row.setAttribute('aria-expanded', 'true');
+  const menu = $('#chat-row-menu');
+  $('#chat-row-menu-title').textContent = dialog.peer.title || t('Unnamed');
+  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
+    `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
+    </button>`).join('');
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  menu.hidden = false;
+  const bounds = row.getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.querySelector('[role="menuitem"]').focus({ preventScroll: true });
+  return true;
+}
+
+async function runChatMenuAction(action) {
+  const target = chatMenuTarget;
+  const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
+  const current = () => target && !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === target.scope;
+  closeChatRowMenu(true);
+  if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
+  if (action === 'open') {
+    openPeer(target.peer);
+    return;
+  }
+  const actionKey = target.scope + '|' + target.peer;
+  pendingChatMenuActions.add(actionKey);
+  let confirmed = false;
+  try {
+    const result = await api('/api/dialog/action', {
+      method: 'POST',
+      body: JSON.stringify({ peer: target.peer, action }),
+    });
+    if (!current()) return;
+    if (result?.ok !== true) throw new Error('action not confirmed');
+    confirmed = true;
+    const data = await api('/api/dialogs');
+    if (current()) applyDialogs(data);
+  } catch (err) {
+    if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
+  } finally {
+    pendingChatMenuActions.delete(actionKey);
+  }
+}
+
+function bindChatRowMenu() {
+  const list = $('#chatlist');
+  const menu = $('#chat-row-menu');
+  const rowFor = (event) => {
+    if (event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return null;
+    return event.target.closest('.row[data-peer]');
+  };
+  list.addEventListener('contextmenu', event => {
+    const row = rowFor(event);
+    if (!row) return;
+    const keyboard = event.clientX === 0 && event.clientY === 0;
+    if (showChatRowMenu(row, keyboard ? null : { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  list.addEventListener('keydown', event => {
+    const row = rowFor(event);
+    if (!row || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && showChatRowMenu(row)) event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const button = event.target.closest('[data-chat-action]');
+    if (button) void runChatMenuAction(button.dataset.chatAction);
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      closeChatRowMenu(true);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeChatRowMenu(true);
+      return;
+    }
+    const buttons = $$('[role="menuitem"]', menu);
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeChatRowMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeChatRowMenu(true);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!list.contains(event.target) && !menu.contains(event.target)) closeChatRowMenu();
+  });
+  list.addEventListener('scroll', () => closeChatRowMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeChatRowMenu(true));
 }
 
 /* ---------- conversation ---------- */
@@ -4036,6 +4211,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindChatRowMenu();
         bindLinks();
         bindAccounts();
         bound = true;

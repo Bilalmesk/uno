@@ -21,7 +21,7 @@ STATE_2FA_HINT = dict(STATE_2FA, password_hint="the one with the cat")
 DIAGNOSTICS = {
     "failures": [
         {"op": "upload", "peer": "user:1", "size": 4194304, "mime": "image/png",
-         "request_id": "up-1750000000", "error": "FILE_PART_INVALID: part 2 of 4 was refused",
+         "request_id": "up-1750000000", "error": "FILE_PART_INVALID: part 2 of 4 was refused at https://cdn.example/file/AQAD1234567890abcdefg/photo.png",
          "at": "2026-12-15T09:58:11Z"},
         {"op": "thumbnail", "peer": "user:2", "size": 0, "mime": "",
          "request_id": "thumb-user:2-411", "error": "FILE_REFERENCE_EXPIRED",
@@ -36,7 +36,7 @@ DIAGNOSTICS = {
     "log_level": "warn",
     "version": "0.1.56", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
     "dialogs": 2, "peers": 2, "status": STATE_READY,
-    "sample": [{"msg_id": 405, "peer": "user:1", "text": "a sample message"}],
+    "sample": [{"msg_id": 405, "peer": "user:1", "text": "a sample message", "media": "https://cdn.example/file/AQAD1234567890abcdefg/photo.png"}],
 }
 
 def peer(kind, i, title, username="", verified=False, bot=False):

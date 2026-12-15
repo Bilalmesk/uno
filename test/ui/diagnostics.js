@@ -44,6 +44,21 @@ const puppeteer = require('puppeteer-core');
       'the kept error line is missing or lost its level and operation');
     assert.match(text, /log level is|"log_level": "warn"/,
       'the paste does not say which log level produced it');
+    assert.equal(text.includes('AQAD1234567890abcdefg'), false,
+      'an access hash from a media URL reached the paste');
+    assert.match(text, /https:\/\/cdn\.example\/<redacted>/,
+      'the media URL was not masked down to its host');
+
+    // The person pasting it is told what is in it, so it is a decision. The
+    // button lives in Updates and about, so open that panel first.
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
+    await page.waitForSelector('#copy-diagnostics', { visible: true });
+    const note = await page.$('.diag-note');
+    assert.ok(note, 'the diagnostics panel does not say what a paste contains');
+    const noteText = await page.evaluate(el => el.textContent, note);
+    assert.match(noteText, /masked/i, 'the note does not say that links are masked');
+    assert.match(noteText, /sample of your messages/i, 'the note does not say a message sample is included');
 
     // The same text is what the button puts on the clipboard, so the two paths
     // cannot drift apart.

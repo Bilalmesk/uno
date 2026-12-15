@@ -150,7 +150,7 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'Copy diagnostics': 'نسخ معلومات التشخيص',
+  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copy diagnostics': 'نسخ معلومات التشخيص',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -3684,6 +3684,7 @@ function renderSettings() {
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
       <button type="button" class="link-btn" id="copy-diagnostics">${esc(t('Copy diagnostics'))}</button>
+      <span class="diag-note">${esc(t('A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.'))}</span>
       <pre id="diagnostics" hidden></pre>`;
     $('#copy-diagnostics').addEventListener('click', async () => {
       const box = $('#diagnostics');
@@ -3708,6 +3709,23 @@ function renderSettings() {
 // What broke comes first: the last refused upload, the last failed thumbnail,
 // then the warnings and errors the core kept. A paste that opens with a
 // message sample is scrolled past, and the failure is what it was copied for.
+// redactForPaste masks what must not travel: a media URL carries an access
+// hash, and a file reference or a session string is a credential too. The core
+// redacts at the point it keeps a failure; this is the same rule applied to
+// whatever arrives, so the paste cannot carry a URL even if a field is added
+// later.
+function redactForPaste(text) {
+  return String(text == null ? '' : text)
+    .replace(/\b(?:https?|tg):\/\/[^\s"'<>]+/gi, (u) => {
+      const i = u.indexOf('://');
+      const rest = u.slice(i + 3);
+      const host = rest.split(/[/?#]/)[0];
+      return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
+    })
+    .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
+    .replace(/\b\d{12,}\b/g, '<redacted id>');
+}
+
 function diagnosticsText(info, logLines) {
   info = info || {};
   const lines = [];
@@ -3722,17 +3740,17 @@ function diagnosticsText(info, logLines) {
       f.mime || 'unknown type',
       'request ' + (f.request_id || 'none'),
       'at ' + (f.at || 'unknown'),
-    ].join(', ') + ': ' + (f.error || 'no error text'));
+    ].join(', ') + ': ' + redactForPaste(f.error || 'no error text'));
   }
   const errors = info.errors || [];
   lines.push('--- last ' + errors.length + ' warnings and errors (of the last 50 kept) ---');
   if (!errors.length) lines.push('none');
   for (const e of errors) {
     lines.push([e.at || 'unknown time', String(e.level || '').toUpperCase(), e.op || 'core',
-      e.peer ? 'peer=' + e.peer : '', e.msg || ''].filter(Boolean).join(' '));
+      e.peer ? 'peer=' + e.peer : '', redactForPaste(e.msg || '')].filter(Boolean).join(' '));
   }
   lines.push('--- diagnostics ---');
-  lines.push(JSON.stringify(info, null, 2));
+  lines.push(redactForPaste(JSON.stringify(info, null, 2)));
   lines.push('--- log ---');
   lines.push((logLines || []).join('\n'));
   return lines.join('\n');

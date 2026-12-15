@@ -781,6 +781,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 /* secondary action inside a login pane */
 .link-btn { display: block; width: 100%; margin-top: 10px; padding: 8px; font-size: 13px; color: var(--text-2); border-radius: 9px; }
 .link-btn:hover { background: var(--panel-2); color: var(--text); }
+.diag-log-choice { display: block; margin-top: 8px; font-size: 12px; line-height: 1.45; color: var(--text-2); }
 .diag-note { display: block; margin-top: 6px; font-size: 12px; line-height: 1.45; color: var(--text-3, var(--text-2)); }
 
 /* password field with a show/hide control */

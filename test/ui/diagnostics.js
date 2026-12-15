@@ -20,8 +20,9 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => state.status?.state === 'ready');
 
     const info = await page.evaluate(() => api('/api/diagnostics'));
-    const tail = await page.evaluate(() => api('/api/log'));
-    const text = await page.evaluate((i, t) => diagnosticsText(i, t.lines), info, tail);
+    // The default paste carries no log and no message sample: the log is asked
+    // for, and the sample is gone.
+    const text = await page.evaluate((i) => diagnosticsText(i, null), info);
 
     assert.match(text, /^--- last failures ---\n/,
       'the paste does not open with the failures');
@@ -34,8 +35,9 @@ const puppeteer = require('puppeteer-core');
     assert.ok(thumbAt > 0, 'the failed thumbnail is missing from the paste');
     assert.ok(uploadAt < thumbAt, 'the upload does not come before the thumbnail');
     assert.ok(thumbAt < errorsAt, 'the failures do not come before the errors');
-    assert.ok(errorsAt < sampleAt, 'the errors do not come before the message sample');
-    assert.ok(sampleAt < logAt, 'the log does not come last');
+    assert.equal(sampleAt, -1, 'a message sample is in the default paste');
+    assert.equal(logAt, -1, 'the log is in the default paste without being asked for');
+    assert.match(text, /--- log not included/, 'the paste does not say the log was left out');
     assert.match(text, /peer user:1, 4194304 bytes, image\/png/,
       'the upload entry does not carry the peer, size and type');
     assert.match(text, /FILE_PART_INVALID: part 2 of 4 was refused/,
@@ -58,15 +60,16 @@ const puppeteer = require('puppeteer-core');
     assert.ok(note, 'the diagnostics panel does not say what a paste contains');
     const noteText = await page.evaluate(el => el.textContent, note);
     assert.match(noteText, /masked/i, 'the note does not say that links are masked');
-    assert.match(noteText, /sample of your messages/i, 'the note does not say a message sample is included');
+    assert.match(noteText, /nothing else about your messages/i, 'the note does not say the paste carries nothing else about messages');
+    const box = await page.$('#diag-include-log');
+    assert.ok(box, 'there is no way to ask for the log');
+    assert.equal(await page.evaluate(el => el.checked, box), false, 'the log is included by default');
 
     // The same text is what the button puts on the clipboard, so the two paths
     // cannot drift apart.
-    const same = await page.evaluate((i, t) => {
-      const built = diagnosticsText(i, t.lines);
-      return built === diagnosticsText(i, t.lines);
-    }, info, tail);
-    assert.equal(same, true);
+    // Asked for, the log is added, and the panel says which paste was copied.
+    const withLog = await page.evaluate((i) => diagnosticsText(i, ['a log line']), info);
+    assert.match(withLog, /--- log ---\na log line/, 'the log was not added when asked for');
 
     // A core that has nothing to report still says so in the same shape, so an
     // empty section reads as "nothing failed" and not as a broken paste.
@@ -75,7 +78,7 @@ const puppeteer = require('puppeteer-core');
     assert.match(empty, /--- last 0 warnings and errors[^\n]*---\nnone\n/);
 
     assert.deepEqual(errors, [], 'the page raised an error while building the paste');
-    console.log('PASS diagnostics paste: the last refused upload and failed thumbnail come first, then the kept errors, then the sample and the log.');
+    console.log('PASS diagnostics paste: the last refused upload and failed thumbnail come first, then the kept errors, and the log only when it is asked for.');
   } finally {
     await browser.close();
   }

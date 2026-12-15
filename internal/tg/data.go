@@ -1277,12 +1277,24 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 	keep := m.Keep().KeepDeleted
 	kept := map[string][]int{}
 	gone := map[string][]int{}
+	var unresolved []int
 	note := func(into map[string][]int, key string, id int) { into[key] = append(into[key], id) }
 	for _, id := range ids {
 		key := peerKey
+		if !keep && key == "" {
+			// Keeping is off, so there is nothing to attribute: a private-chat
+			// delete names ids and the interface clears them from the chat on
+			// screen. This is the common path and it costs no query.
+			unresolved = append(unresolved, id)
+			continue
+		}
 		if key == "" {
 			peers, err := m.st.PeersForMessage(id)
 			if err != nil || len(peers) != 1 {
+				// The id could not be attributed to one chat. It still has to be
+				// removed from the screen, so it is published as a plain delete
+				// rather than dropped.
+				unresolved = append(unresolved, id)
 				continue
 			}
 			key = peers[0]
@@ -1310,8 +1322,10 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 	for key, list := range gone {
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list}})
 	}
-	if len(kept) == 0 && len(gone) == 0 {
-		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	if len(unresolved) > 0 {
+		// No chat named, so the interface clears these from whichever chat is on
+		// screen, which is what it did before keeping existed.
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": "", "ids": unresolved}})
 	}
 	return nil
 }

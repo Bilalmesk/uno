@@ -1108,3 +1108,15 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .play-sub, .poster-dur { direction: ltr; unicode-bidi: isolate; text-align: start; }
 .play-title { unicode-bidi: isolate; }
 .bubble .play.video { inline-size: 100%; }
+
+/* First contact with a Telegram bot. The regular composer automatically
+   comes back as soon as history or a bot reply replaces the intro. */
+.chat-pane:has(> .messages > .bot-intro) > .composer { display: none; }
+.bot-intro { margin: auto; flex: 0 0 auto; width: min(440px, 100%); padding: 24px 22px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
+.bot-intro > .avatar { width: 54px; height: 54px; font-size: 19px; }
+.bot-intro h4 { margin: 0; font-size: 18px; }
+.bot-intro-tag { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.bot-intro-description { max-height: 11rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text-2); margin: 0; font-size: 14px; line-height: 1.55; }
+.bot-intro > button { min-width: 124px; margin-block-start: 6px; }
+.bot-intro-status { margin: 0; color: var(--text-2); font-size: 13px; }
+.bot-intro-status:empty { display: none; }

@@ -169,6 +169,11 @@ const AR = {
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
+  'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
+  'Start this bot to begin the conversation.': 'ابدأ البوت لفتح المحادثة.',
+  'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
+  'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
+  'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
@@ -1684,7 +1689,7 @@ function renderMessages(forceFrom) {
   state.memFrom = from;
   state.memTo = to;
   if (!len) {
-    html = `<div class="hit-empty">${esc(t('No messages cached yet. Scroll or press reload to fetch history.'))}</div>`;
+    html = botIntroMarkup() || `<div class="hit-empty">${esc(t('No messages cached yet. Scroll or press reload to fetch history.'))}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
@@ -1913,6 +1918,7 @@ function applyHistory(key, data, changes) {
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
   if (changed || wasEmpty) renderMessages();
+  if (!messages.length && !data.refresh_failed) loadBotIntro();
 }
 
 async function openPeer(key, around = 0) {
@@ -2042,6 +2048,10 @@ async function loadOlder() {
 
 function appendMessage(msg) {
   if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
+  if (!state.messages.length) {
+    if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
+    $('#bot-intro')?.remove();
+  }
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
@@ -2066,6 +2076,90 @@ function appendMessage(msg) {
     }
   }
   if (!atBottom) $('#jump').hidden = false;
+}
+
+/* ---------- first conversation with a bot ---------- */
+
+let botIntroView = null;
+
+function botViewTarget() {
+  const account = state.status?.self?.id;
+  const peer = peerOf(state.active);
+  if (!account || state.status?.state !== 'ready' || accountView.changing || state.searchTarget ||
+      state.messages.length || peer?.kind !== 'user' || !peer.bot) return null;
+  return { key: peer.key, account: String(account), load: state.chatLoad, scope: accountView.snapshot?.scope || '' };
+}
+
+function sameBotView(a, b) {
+  return a && b && a.key === b.key && a.account === b.account && a.load === b.load && a.scope === b.scope;
+}
+
+function loadBotIntro() {
+  const target = botViewTarget();
+  if (!target || sameBotView(botIntroView?.target, target)) return;
+  const view = { target, info: null, busy: false, completed: false, status: '' };
+  botIntroView = view;
+  api('/api/bot/intro?peer=' + encodeURIComponent(target.key)).then(({ intro }) => {
+    if (view !== botIntroView || !sameBotView(target, botViewTarget()) || !/^[a-f0-9]{32}$/.test(intro?.attempt)) return;
+    view.info = intro;
+    renderMessages();
+  }).catch(() => { /* A failed live check is not proof that the bot is new. */ });
+}
+
+function botIntroMarkup() {
+  const view = botIntroView;
+  if (!view?.info || !sameBotView(view.target, botViewTarget())) return '';
+  const peer = peerOf(view.target.key);
+  const name = peer.title || peer.username || t('Telegram bot');
+  const description = view.info.description || t('Start this bot to begin the conversation.');
+  return `<section class="bot-intro" id="bot-intro" aria-labelledby="bot-intro-title">
+    ${avatarHTML(view.target.key, name)}
+    <div class="bot-intro-tag">${esc(t('Telegram bot'))}</div>
+    <h4 id="bot-intro-title" dir="auto">${esc(name)}</h4>
+    <p class="bot-intro-description" dir="auto">${esc(description)}</p>
+    <button class="primary" type="button" id="bot-start"${view.busy || view.completed ? ' disabled' : ''}>${esc(t(view.busy ? 'Starting bot…' : 'Start'))}</button>
+    <p id="bot-intro-status" class="bot-intro-status" role="status">${esc(view.status)}</p>
+  </section>`;
+}
+
+function updateBotStartControl(view) {
+  const button = $('#bot-start');
+  if (!button) return;
+  button.disabled = view.busy || view.completed;
+  button.textContent = t(view.busy ? 'Starting bot…' : 'Start');
+  $('#bot-intro-status').textContent = view.status;
+}
+
+async function startCurrentBot() {
+  const view = botIntroView;
+  if (!view?.info || view.busy || view.completed || !sameBotView(view.target, botViewTarget())) return;
+  view.busy = true;
+  view.status = t('Sending the start command to this bot.');
+  updateBotStartControl(view);
+  try {
+    const result = await api('/api/bot/start', {
+      method: 'POST',
+      body: JSON.stringify({ peer: view.target.key, attempt: view.info.attempt }),
+    });
+    if (view !== botIntroView || !sameBotView(view.target, botViewTarget())) return;
+    if (result?.already_started) {
+      openPeer(view.target.key);
+      return;
+    }
+    if (result?.message && result.message.peer_key === view.target.key) {
+      appendMessage(result.message);
+      touchDialog(view.target.key, result.message);
+      $('#composer').focus();
+      return;
+    }
+    view.status = t('Start sent. Waiting for the bot to reply.');
+  } catch (err) {
+    if (view !== botIntroView || !sameBotView(view.target, botViewTarget())) return;
+    view.status = t('Could not confirm Start. Reload the conversation before trying again.');
+  }
+  view.busy = false;
+  view.completed = true;
+  updateBotStartControl(view);
 }
 
 /* ---------- composer ---------- */
@@ -3272,6 +3366,10 @@ function bindApp() {
     state.folder = chip.dataset.folder;
     renderDialogs();
     chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
+  $('#messages').addEventListener('click', (event) => {
+    if (event.target.closest('#bot-start')) startCurrentBot();
   });
 
   const composer = $('#composer');

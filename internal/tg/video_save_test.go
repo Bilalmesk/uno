@@ -15,6 +15,11 @@ type videoSaveFixture struct {
 	channel, fallback int
 }
 
+func (f *videoSaveFixture) UsersGetFullUser(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error) {
+	f.t.Fatal("group and channel saves must not look up a private user")
+	return nil, nil
+}
+
 func (f *videoSaveFixture) ChannelsGetMessages(_ context.Context, req *tg.ChannelsGetMessagesRequest) (tg.MessagesMessagesClass, error) {
 	f.channel++
 	c := req.Channel.(*tg.InputChannel)
@@ -90,7 +95,7 @@ func TestSaveOnlyTheExactUnprotectedVideo(t *testing.T) {
 				doc.Attributes[0].(*tg.DocumentAttributeVideo).RoundMessage = true
 				want = ErrVideoSaveUnavailable
 			}
-			info, err := exactSavableVideo(t.Context(), f, &tg.InputPeerChannel{ChannelID: 5, AccessHash: 888}, "channel:5", 12, 456)
+			info, err := exactSavableVideo(t.Context(), f, &tg.InputPeerChannel{ChannelID: 5, AccessHash: 888}, "channel:5", 12, 456, 90)
 			if !errors.Is(err, want) || (want == nil && (info.Size != 100 || info.DocID != 456 || info.FileRef != "AQ==")) {
 				t.Fatalf("export eligibility %v %+v; want %v", err, info, want)
 			}
@@ -98,5 +103,133 @@ func TestSaveOnlyTheExactUnprotectedVideo(t *testing.T) {
 				t.Fatal("did not get one authoritative message")
 			}
 		})
+	}
+}
+
+type directVideoSaveFixture struct {
+	videoSaveRPC // Unexpected group/channel namespace calls fail the test.
+	t            *testing.T
+	msg          *tg.Message
+	full         *tg.UsersUserFull
+	fullErr      error
+	cancel       context.CancelFunc
+	lookups      int
+	messages     int
+}
+
+func (f *directVideoSaveFixture) MessagesGetMessages(_ context.Context, ids []tg.InputMessageClass) (tg.MessagesMessagesClass, error) {
+	f.messages++
+	if len(ids) != 1 || ids[0].(*tg.InputMessageID).ID != 12 {
+		f.t.Fatal("wrong direct message")
+	}
+	return &tg.MessagesMessages{Messages: []tg.MessageClass{f.msg}}, nil
+}
+
+func (f *directVideoSaveFixture) UsersGetFullUser(_ context.Context, req tg.InputUserClass) (*tg.UsersUserFull, error) {
+	f.lookups++
+	u, ok := req.(*tg.InputUser)
+	if !ok || u.UserID != 5 || u.AccessHash != 888 {
+		f.t.Fatal("lookup did not use the exact private peer")
+	}
+	if f.cancel != nil {
+		f.cancel()
+	}
+	return f.full, f.fullErr
+}
+
+func TestPrivateVideoSaveRequiresCurrentDialogProtectionProof(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		want     error
+		skipFull bool
+	}{
+		{"allowed", nil, false},
+		{"enabled by us", ErrVideoSaveProtected, false},
+		{"enabled by peer", ErrVideoSaveProtected, false},
+		{"both flags", ErrVideoSaveProtected, false},
+		{"absent reply", ErrVideoSaveUnavailable, false},
+		{"missing user id", ErrVideoSaveUnavailable, false},
+		{"mismatched user", ErrVideoSaveUnavailable, false},
+		{"RPC failure", ErrVideoSaveUnavailable, false},
+		{"cancel during lookup", context.Canceled, false},
+		{"message protected", ErrVideoSaveProtected, true},
+		{"message missing", ErrVideoSaveUnavailable, true},
+		{"document replaced", ErrVideoSaveUnavailable, true},
+		{"own Saved Messages", nil, true},
+		{"own protected message", ErrVideoSaveProtected, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := &tg.Document{ID: 456, AccessHash: 999, FileReference: []byte{1}, DCID: 2, Size: 100,
+				MimeType: "video/mp4", Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeVideo{Duration: 30}}}
+			f := &directVideoSaveFixture{
+				t: t, msg: &tg.Message{ID: 12, PeerID: &tg.PeerUser{UserID: 5}, Media: &tg.MessageMediaDocument{Document: doc}},
+				full: &tg.UsersUserFull{FullUser: tg.UserFull{ID: 5}},
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			selfID := int64(90)
+			switch c.name {
+			case "enabled by us":
+				f.full.FullUser.NoforwardsMyEnabled = true
+			case "enabled by peer":
+				f.full.FullUser.NoforwardsPeerEnabled = true
+			case "both flags":
+				f.full.FullUser.NoforwardsMyEnabled, f.full.FullUser.NoforwardsPeerEnabled = true, true
+			case "absent reply":
+				f.full = nil
+			case "missing user id":
+				f.full.FullUser.ID = 0
+			case "mismatched user":
+				f.full.FullUser.ID = 6
+			case "RPC failure":
+				f.fullErr = errors.New("synthetic lookup failure")
+			case "cancel during lookup":
+				f.cancel = cancel
+			case "message protected":
+				f.msg.Noforwards = true
+			case "message missing":
+				f.msg.ID = 99
+			case "document replaced":
+				doc.ID = 457
+			case "own Saved Messages":
+				selfID = 5
+			case "own protected message":
+				selfID = 5
+				f.msg.Noforwards = true
+			}
+			info, err := exactSavableVideo(ctx, f, &tg.InputPeerUser{UserID: 5, AccessHash: 888}, "user:5", 12, 456, selfID)
+			if !errors.Is(err, c.want) {
+				t.Fatalf("unexpected eligibility: %v; want %v", err, c.want)
+			}
+			if c.want == nil && (info.DocID != 456 || info.Size != 100 || info.FileRef == "") {
+				t.Fatal("allowed video lost its exact live document")
+			}
+			if c.want != nil && info != (MediaInfo{}) {
+				t.Fatal("refused save returned usable download metadata")
+			}
+			wantLookups := 1
+			if c.skipFull {
+				wantLookups = 0
+			}
+			if f.messages != 1 || f.lookups != wantLookups {
+				t.Fatalf("unexpected proof calls: messages %d, full-user %d", f.messages, f.lookups)
+			}
+		})
+	}
+}
+
+// Group protection still comes from its chat entity, not from userFull.
+func TestGroupVideoSaveRetainsChatProtection(t *testing.T) {
+	peer := &tg.InputPeerChat{ChatID: 5}
+	for _, restricted := range []bool{false, true} {
+		chat := &tg.Chat{ID: 5, Noforwards: restricted}
+		var want error
+		if restricted {
+			want = ErrVideoSaveProtected
+		}
+		// The embedded interface would fail the test if any RPC were used.
+		if got := verifyVideoChat(t.Context(), &directVideoSaveFixture{}, peer, []tg.ChatClass{chat}, 90); !errors.Is(got, want) {
+			t.Fatalf("group protection: %v; want %v", got, want)
+		}
 	}
 }

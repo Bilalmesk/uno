@@ -265,6 +265,20 @@ const AR = {
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
+
+// Read-only profile strings sit together rather than in the message actions.
+Object.assign(AR, {
+  'View chat profile': 'عرض ملف المحادثة', 'Chat profile': 'ملف المحادثة',
+  'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
+  'Mutual contact': 'جهة اتصال مشتركة', 'Telegram bot': 'بوت تيليجرام',
+  'Basic group': 'مجموعة أساسية', 'Supergroup': 'مجموعة فائقة', 'Telegram channel': 'قناة تيليجرام',
+  'Your account': 'حسابك', 'Verified': 'موثّق', 'Deleted account': 'حساب محذوف',
+  'Biography': 'النبذة', 'Description': 'الوصف',
+  'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
+  'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
+  'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -2018,6 +2032,146 @@ function renderChatHead(peer) {
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
+  $('#btn-peer-profile').dataset.peer = peer.key;
+}
+
+/* ---------- chat profile ---------- */
+
+let peerProfileView = null;
+const peerProfileTypes = {
+  self: 'Your account', user: 'Telegram user', bot: 'Telegram bot', group: 'Basic group',
+  supergroup: 'Supergroup', channel: 'Telegram channel', deleted: 'Deleted account',
+};
+
+function peerProfileCurrent(view) {
+  return peerProfileView === view && !accountView.changing && signedInAccount() === view.account &&
+    chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer;
+}
+
+function cachedPeerProfile(peer) {
+  const kind = peer.deleted === true ? 'deleted' : peer.self || peer.key === savedMessagesKey() ? 'self'
+    : peer.bot ? 'bot' : peer.kind === 'chat' ? 'group' : peer.kind === 'channel'
+      ? (peer.group ? 'supergroup' : 'channel') : 'user';
+  if (kind === 'deleted') return {kind};
+  return {
+    kind, name: peer.title, username: peer.username, verified: peer.verified === true,
+    contact: kind === 'user' && peer.contact === true, avatar: Boolean(peer.photo_id),
+  };
+}
+
+function paintPeerProfile(profile, view, status = '') {
+  const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
+  const deleted = kind === 'deleted';
+  const suppliedName = typeof profile.name === 'string' ? profile.name.trim() : '';
+  const userKey = /^user:([1-9][0-9]*)$/.exec(view.peer);
+  // Both the immediate preview and an offline reply can come from the
+  // dialog cache. Never draw its generated "User <id>" as a profile name.
+  const placeholder = profile.live !== true && userKey && suppliedName === 'User ' + userKey[1];
+  const name = deleted ? t(peerProfileTypes.deleted) : suppliedName && !placeholder ? suppliedName : t('Unnamed');
+  $('#peer-profile-name').textContent = name;
+  const relationship = kind === 'user' && profile.contact === true
+    ? (profile.mutual === true ? 'Mutual contact' : 'Telegram contact') : peerProfileTypes[kind];
+  $('#peer-profile-kind').textContent = (deleted ? '' : t(relationship)) +
+    (!deleted && profile.verified === true ? ' · ' + t('Verified') : '');
+  $('#peer-profile-kind').hidden = deleted;
+  const photo = $('#peer-profile-photo');
+  photo.setAttribute('style', avatarStyle(view.peer));
+  photo.replaceChildren(initials(name));
+  // Reuse the exact chat's already displayed photo. Don't fetch or cache a
+  // separate image just because the person looked at its profile.
+  if (!deleted && profile.avatar === true) {
+    const header = $('#chat-avatar');
+    const existing = header?.dataset.avatarShown === view.peer && $('img', header);
+    if (existing) photo.replaceChildren(existing.cloneNode());
+  }
+  const rows = $('#peer-profile-rows');
+  rows.replaceChildren();
+  const add = (label, value, dir = 'auto') => {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = t(label);
+    const dd = document.createElement('dd');
+    dd.dir = dir;
+    dd.textContent = value;
+    row.append(dt, dd);
+    rows.append(row);
+  };
+  if (!deleted) {
+    if (typeof profile.username === 'string' && /^[a-z0-9_]{1,64}$/i.test(profile.username)) {
+      add('Username', '@' + profile.username, 'ltr');
+    }
+    if (profile.live === true) {
+      add(kind === 'user' || kind === 'self' ? 'Biography' : 'Description', profile.about);
+      if (kind === 'user' && profile.contact === true && typeof profile.phone === 'string' && /^\+[0-9]{5,15}$/.test(profile.phone)) {
+        add('Phone number', profile.phone, 'ltr');
+      }
+      const fmt = new Intl.NumberFormat(dateLocale());
+      if (['group', 'supergroup', 'channel'].includes(kind) &&
+          Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
+        add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+      }
+      if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
+        add('Online now', fmt.format(profile.online_count));
+      }
+    }
+  }
+  rows.hidden = !rows.childElementCount;
+  $('#peer-profile-status').textContent = status ? t(status) : '';
+}
+
+function closePeerProfile() {
+  peerProfileView = null;
+  const dialog = $('#peer-profile');
+  if (dialog.open) dialog.close();
+  $('#peer-profile-name').replaceChildren();
+  $('#peer-profile-photo').replaceChildren();
+  $('#peer-profile-kind').replaceChildren();
+  $('#peer-profile-rows').replaceChildren();
+  $('#peer-profile-status').replaceChildren();
+}
+
+async function openPeerProfile() {
+  const trigger = $('#btn-peer-profile');
+  const peer = state.active && peerOf(state.active);
+  const account = signedInAccount();
+  const dialog = $('#peer-profile');
+  if (dialog.open || accountView.changing || !account || !peer || trigger.dataset.peer !== state.active ||
+      $('#chat-pane').hidden) return;
+  const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope() };
+  const cached = cachedPeerProfile(peer);
+  peerProfileView = view;
+  const savedNotice = 'Showing saved details. Live profile information is unavailable.';
+  paintPeerProfile(cached, view, cached.kind === 'deleted' ? '' : 'Loading profile details…');
+  dialog.showModal();
+  if (cached.kind === 'deleted') return;
+  try {
+    const profile = await withTimeout(api('/api/peer-profile?peer=' + encodeURIComponent(view.peer), {cache: 'no-store'}), 8500, savedNotice);
+    if (!peerProfileCurrent(view) || !dialog.open) return;
+    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) {
+      paintPeerProfile(cached, view, savedNotice);
+      return;
+    }
+    paintPeerProfile(profile, view, profile.live === true ? '' : savedNotice);
+  } catch {
+    if (peerProfileCurrent(view) && dialog.open) paintPeerProfile(cached, view, savedNotice);
+  }
+}
+
+function bindPeerProfile() {
+  const dialog = $('#peer-profile');
+  $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
+  $('#peer-profile-close').addEventListener('click', closePeerProfile);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
+  // This read-only panel has one tab stop. Don't let a native WebView
+  // move window focus out of the dialog when Tab reaches the boundary.
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    $('#peer-profile-close').focus({preventScroll: true});
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
 
 // The core prepares the whole Telegram file before this window receives a
@@ -3216,6 +3370,7 @@ async function openPeer(key, around = 0, linked = null) {
   setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
+  closePeerProfile();
   const current = () => load === state.chatLoad;
   const changes = [];
   state.pendingHistory = around ? null : changes;
@@ -3960,6 +4115,7 @@ async function runSearch(q) {
 }
 
 function closeOverlays() {
+  closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
   $('#settings').close();
@@ -4439,6 +4595,7 @@ async function savePremium() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  if (name === 'peer_deleted' && peerProfileView && payload?.peer_key === peerProfileView.peer) closePeerProfile();
   switch (name) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
@@ -4447,6 +4604,7 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
+      if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -4508,6 +4666,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      closePeerProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
       const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';
@@ -5194,6 +5353,7 @@ function bindLinks() {
 
 function bindApp() {
   unoUpdates.bind();
+  bindPeerProfile();
   const vaultBtn = $('#btn-vault');
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
@@ -5708,7 +5868,10 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   accountView.changing = busy;
-  if (busy) invalidateSupportView();
+  if (busy) {
+    closePeerProfile();
+    invalidateSupportView();
+  }
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;

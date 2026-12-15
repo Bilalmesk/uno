@@ -591,7 +591,15 @@ fn main() {
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
-    let webview = WebViewBuilder::new()
+    let webview = WebViewBuilder::new();
+    #[cfg(windows)]
+    let webview = {
+        use wry::WebViewBuilderExtWindows;
+        // Wry defaults to HTTP for Windows custom protocols. Match the exact
+        // HTTPS origin allowed by is_internal without loosening the URL guard.
+        webview.with_https_scheme(true)
+    };
+    let webview = webview
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
             match asset(&path) {

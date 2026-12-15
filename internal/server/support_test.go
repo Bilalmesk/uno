@@ -45,7 +45,7 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 	// The error text is Telegram's, not the user's: it is what names the
 	// refusal, so it travels, masked. The marker stays the private value the
 	// report must never carry.
-	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, "user:1", 12001, 40*time.Millisecond,
+	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, "user:123", 12001, 40*time.Millisecond,
 		errors.New("FILE_PART_INVALID: refused at https://cdn.example/file/AQAD1234567890abcdefg/x.png"))
 
 	read := func(api http.Handler, path string) supportReport {
@@ -53,7 +53,7 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		body := rec.Body.String()
-		if rec.Code != http.StatusOK || strings.Contains(body, marker) || strings.Contains(body, "AQAD1234567890abcdefg") {
+		if rec.Code != http.StatusOK || strings.Contains(body, marker) || strings.Contains(body, "AQAD1234567890abcdefg") || strings.Contains(body, "user:123") {
 			t.Fatal("support response included private input or was unavailable")
 		}
 		for _, field := range []string{`"status"`, `"self"`, `"data_dir"`, `"sample_messages"`, `"errors"`, `"request_id"`, `"log"`} {
@@ -71,7 +71,7 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 	_ = read(first.api, "/api/diagnostics") // The compatibility path is typed too.
 	if one.Counts == nil || one.Counts.Dialogs != 1 || one.Counts.Peers != 1 || one.Operations.Upload.Last == nil ||
 		one.Operations.Upload.Last.Category != diag.SupportUnknown || one.Operations.Upload.Last.Source != "small" ||
-		one.Operations.Upload.Last.Peer != "user:1" || one.Operations.Upload.Last.Bytes != 12001 ||
+		len(one.Operations.Upload.Last.Chat) != 8 || one.Operations.Upload.Last.Bytes != 12001 ||
 		!strings.Contains(one.Operations.Upload.Last.Error, "FILE_PART_INVALID") {
 		t.Fatal("first report did not retain useful, safe evidence")
 	}

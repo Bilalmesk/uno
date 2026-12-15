@@ -28,10 +28,10 @@ const second = 'b'.repeat(32);
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
-                peer: 'user:1', bytes: 4194304,
+                chat: '9f2c1ab4', bytes: 4194304,
                 error: 'FILE_PART_INVALID: part 2 of 4 at https://cdn.example/file/AQAD1234567890abcdefg/x.png'} },
               thumbnail: { successes: 0, failures: 1, last_failure: {category: 'expired_reference', elapsed: 'under_1s', source_size: 'unknown',
-                peer: 'user:2', bytes: 0, error: 'FILE_REFERENCE_EXPIRED'} },
+                chat: '01ab77cd', bytes: 0, error: 'FILE_REFERENCE_EXPIRED'} },
             },
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
@@ -91,7 +91,8 @@ const second = 'b'.repeat(32);
           // The category alone cannot say why an upload failed; the error text
           // can, and it travels masked.
           assert.match(text, /FILE_PART_INVALID: part 2 of 4/, 'the refused upload lost its error text');
-          assert.match(text, /"peer": "user:1"/, 'the failed upload lost its peer');
+          assert.match(text, /"chat": "9f2c1ab4"/, 'the failed upload lost its chat reference');
+          assert.equal(/user:1|user:2|user:41|user:42/.test(text), false, 'a raw peer id reached the reviewed report');
           assert.match(text, /"bytes": 4194304/, 'the failed upload lost its size');
           assert.match(text, /FILE_REFERENCE_EXPIRED/, 'the failed thumbnail lost its error text');
           assert.equal(text.includes('AQAD1234567890abcdefg'), false, 'an access hash reached the reviewed report');

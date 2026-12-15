@@ -57,7 +57,7 @@ const state = {
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
   'Support report': 'تقرير الدعم',
-  'Review support report': 'معاينة تقرير الدعم',
+  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'The report contains only build details and summary counts for this profile. Review it before copying.': 'يتضمن التقرير معلومات الإصدار وملخّصات رقمية لهذا الحساب فقط. عاينه قبل نسخه.',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
@@ -3876,7 +3876,7 @@ function renderSettings() {
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <div class="diag-note">${esc(t('The report contains only build details and summary counts for this profile. Review it before copying.'))}</div>
+      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
       <button type="button" class="link-btn" id="review-support-report">${esc(t('Review support report'))}</button>
       <pre id="support-report-preview" dir="ltr" hidden></pre>
       <button type="button" class="link-btn" id="copy-support-report" disabled>${esc(t('Copy reviewed report'))}</button>
@@ -3929,7 +3929,8 @@ function supportReportText(info) {
       // The category says "refused"; this says which refusal, which is the
       // difference between a report that can diagnose the fault and one that
       // only counts it. It is masked on the way in and again here.
-      peer: bounded(row.last_failure.peer, /^[a-z]+:[0-9]{1,20}$/),
+      chat: typeof row.last_failure.chat === 'string' && /^[0-9a-f]{8}$/.test(row.last_failure.chat)
+        ? row.last_failure.chat : '',
       bytes: Number.isSafeInteger(row.last_failure.bytes) && row.last_failure.bytes >= 0 && row.last_failure.bytes <= 1099511627776
         ? row.last_failure.bytes : 'unknown',
       error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()

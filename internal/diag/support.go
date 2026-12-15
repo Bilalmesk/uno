@@ -35,7 +35,11 @@ type SupportFailure struct {
 	// the upload and thumbnail faults this exists to explain. The text is
 	// redacted where it is kept, so a media URL's access hash cannot ride out
 	// in it.
-	Peer  string `json:"peer,omitempty"`
+	//
+	// Chat is a pseudonym, never the peer itself: eight hex characters of a
+	// salted hash of the peer key, stable on this install so two failures in
+	// one chat correlate, and meaningless anywhere else.
+	Chat  string `json:"chat,omitempty"`
 	Bytes int64  `json:"bytes"`
 	Error string `json:"error,omitempty"`
 }
@@ -65,7 +69,7 @@ func (c *ProfileSupport) Generation() uint64 {
 	return c.generation
 }
 
-func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, peer string, bytes int64, elapsed time.Duration, errText string) {
+func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, chat string, bytes int64, elapsed time.Duration, errText string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if generation != c.generation {
@@ -110,7 +114,7 @@ func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome 
 	summary.Failures = min(SupportLimit, summary.Failures+1)
 	summary.Last = &SupportFailure{
 		Category: outcome, Elapsed: bucket, Source: size,
-		Peer: peer, Bytes: bytes, Error: Redact(errText),
+		Chat: chat, Bytes: bytes, Error: Redact(errText),
 	}
 }
 

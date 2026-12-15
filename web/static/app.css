@@ -1213,6 +1213,11 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 
 /* The words on a play card sit in one column after the control and the shape,
    so a title and its size line stack instead of sharing a line. */
-.bubble .play .play-text { display: flex; flex-direction: column; gap: 1px; min-inline-size: 0; text-align: start; }
+.bubble .play .play-text { display: flex; flex-direction: column; gap: 1px; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 62%; text-align: start; }
+/* The control stays on the start edge and the shape takes what is left, so the
+   card is the same height in both directions: a long name wraps inside its own
+   column instead of pushing the shape onto a second row. */
+.bubble .play.voice { flex-wrap: nowrap; align-items: center; }
+.bubble .play.voice .wave { min-inline-size: 0; }
 .bubble .play .play-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble .play .play-sub { text-align: start; }

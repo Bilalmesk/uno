@@ -209,6 +209,7 @@ const AR = {
   'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
+  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 function pickLang() {
@@ -1364,6 +1365,143 @@ function bindChatRowMenu() {
   window.addEventListener('resize', () => closeChatRowMenu(true));
 }
 
+let messageMenuTarget = null;
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+
+function messageMenuMessage(row) {
+  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+      state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
+  const id = Number(row.dataset.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
+  return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function closeMessageMenu(restore = false) {
+  const target = messageMenuTarget;
+  if (!target) return;
+  messageMenuTarget = null;
+  const menu = $('#message-menu');
+  menu.hidden = true;
+  menu.replaceChildren();
+  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope()) {
+    const row = target.row;
+    if (row.isConnected) {
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    } else {
+      $('#messages').focus({ preventScroll: true });
+    }
+  }
+}
+
+function showMessageMenu(row, point) {
+  const message = messageMenuMessage(row);
+  if (!message) return false;
+  closeChatRowMenu();
+  closeMessageMenu();
+  const menu = $('#message-menu');
+  messageMenuTarget = { row, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
+  const actions = ['reply', 'react', 'select'];
+  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  menu.hidden = false;
+  const bounds = row.querySelector('.bubble').getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function bindMessageMenu() {
+  const history = $('#messages');
+  const menu = $('#message-menu');
+  const visibleTarget = () => {
+    const bounds = history.getBoundingClientRect();
+    return [...history.querySelectorAll('.msg')].reverse().find(row => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom && messageMenuMessage(row);
+    });
+  };
+  history.addEventListener('contextmenu', event => {
+    const target = event.target;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
+        !window.getSelection()?.isCollapsed) return;
+    const row = target.closest('.bubble')?.closest('.msg');
+    if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    const row = event.target === history ? visibleTarget() :
+      event.target.matches('.msg') ? event.target : null;
+    if (!row) return;
+    if (request) {
+      if (showMessageMenu(row)) event.preventDefault();
+    } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      const index = rows.indexOf(row);
+      const next = index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
+      if (next) { event.preventDefault(); next.tabIndex = -1; next.focus(); }
+    }
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const button = event.target.closest('[data-message-menu-action]');
+    const target = messageMenuTarget;
+    const message = target && messageMenuMessage(target.row);
+    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === message.peer_key && target.id === message.msg_id;
+    const action = button?.dataset.messageMenuAction;
+    closeMessageMenu(true);
+    if (!valid) return;
+    if (action === 'reply') startReply(message.msg_id);
+    if (action === 'react') {
+      openReactionPicker(message.msg_id);
+      target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
+    }
+    if (action === 'select') startSelect(message.msg_id);
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+      closeMessageMenu(true);
+      return;
+    }
+    const buttons = [...menu.querySelectorAll('[role="menuitem"]')];
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeMessageMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeMessageMenu();
+  });
+  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeMessageMenu(true));
+  new MutationObserver(() => {
+    if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
+  }).observe(history, { childList: true, subtree: true });
+}
+
 /* ---------- conversation ---------- */
 
 // maybeSendTyping tells Telegram you are typing, at most once every few
@@ -2268,6 +2406,7 @@ function scrollToLatest() {
 }
 
 function setSearchContext(id) {
+  closeMessageMenu();
   state.searchTarget = id;
   $('#chat-pane').classList.toggle('search-context', id > 0);
   $('#search-context').hidden = !id;
@@ -4560,6 +4699,7 @@ async function boot() {
         bindApp();
         bindChatList();
         bindChatRowMenu();
+  bindMessageMenu();
         bindLinks();
         bindAccounts();
         bound = true;

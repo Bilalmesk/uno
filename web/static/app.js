@@ -2021,8 +2021,36 @@ function draftKey() {
   return profileKey('uno-draft:' + (state.active || ''));
 }
 
+let pendingDraftSave = null;
+let draftSignOutPending = false;
+
+function cancelDraftSave() {
+  if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
+  pendingDraftSave = null;
+}
+
+function flushDraftSave() {
+  const draft = pendingDraftSave;
+  cancelDraftSave();
+  if (!draft || accountView.changing || state.editing || state.searchTarget ||
+      draft.peer !== state.active || draft.load !== state.chatLoad ||
+      draft.account !== signedInAccount() || draft.scope !== chatMenuScope() ||
+      draft.key !== draftKey()) return;
+  saveDraft();
+}
+
+function scheduleDraftSave() {
+  cancelDraftSave();
+  const account = signedInAccount();
+  if (!state.active || !account || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
+  const draft = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), key: draftKey() };
+  draft.timer = setTimeout(() => { if (pendingDraftSave === draft) flushDraftSave(); }, 250);
+  pendingDraftSave = draft;
+}
+
 function saveDraft() {
-  if (!state.active || state.editing) return;
+  cancelDraftSave();
+  if (!state.active || state.editing || draftSignOutPending) return;
   const text = $('#composer').value;
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
@@ -3456,6 +3484,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  cancelDraftSave();
   closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
@@ -3524,6 +3553,9 @@ function applyHistory(key, data, changes) {
 
 async function openPeer(key, around = 0, linked = null) {
   closeViewer(false);
+  // Save only an outstanding draft for the view being left, before the
+  // composer or its local storage key can belong to the next chat.
+  flushDraftSave();
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
@@ -5824,12 +5856,10 @@ function bindApp() {
     $('#composer').focus();
   });
   const composer = $('#composer');
-  let draftTimer = null;
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(saveDraft, 250);
+    scheduleDraftSave();
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
@@ -6038,7 +6068,9 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    draftSignOutPending = true;
+    cancelDraftSave();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;
@@ -6047,6 +6079,7 @@ function bindApp() {
       resetConversation();
       renderLogin(status);
     } catch (err) { toast(t(err.message), true); }
+    finally { draftSignOutPending = false; }
   });
 
   const langSel = $('#lang');

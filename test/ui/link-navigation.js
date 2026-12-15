@@ -1,0 +1,144 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const puppeteer = require('puppeteer-core');
+
+const assets = new Set(['index.html', 'app.js', 'app.css', 'updates.js']);
+const server = http.createServer((req, res) => {
+  const file = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
+  if (!assets.has(file)) { res.writeHead(404); return res.end(); }
+  const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(file)];
+  res.writeHead(200, { 'Content-Type': type });
+  fs.createReadStream(path.join(__dirname, '../../web/static', file)).pipe(res);
+});
+
+(async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'], defaultViewport: { width:1280, height:800 },
+  });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.evaluateOnNewDocument(() => {
+      const stat = window.linkNav = {requests: [], botEvents: [], prompts: [], allow: false};
+      window.addEventListener('uno:bot-link', (evt) => stat.botEvents.push(evt.detail));
+      window.confirm = (question) => { stat.prompts.push(question); return stat.allow; };
+      const source = { key:'channel:41', title:'Source channel', id:41, kind:'channel' };
+      const channel = { key:'channel:51', title:'Resolved channel', id:51, kind:'channel' };
+      const bot = { key:'user:61', title:'Resolved fixture bot', id:61, kind:'user', bot:true };
+      const privateChat = { key:'channel:71', title:'Private fixture group', id:71, kind:'channel', group:true };
+      const linkTargets = [
+        ['Open public post', 'tg://resolve?domain=fixture_news&post=73'],
+        ['Open bot', 'https://t.me/fixture_bot?start=fixture_91'],
+        ['Open private post', 'https://t.me/c/71/316'],
+        ['Join fixture', 'https://t.me/+fixture_invite'],
+        ['Unsupported action', 'tg://proxy?server=example.net'],
+        ['External example', 'https://example.com/docs'],
+        ['Slow link', 'https://t.me/slow_fixture'],
+      ];
+      function message(peer, id, text, entities = []) {
+        return { peer_key:peer.key, sender_key:peer.key, msg_id:id,
+          ts:1700000010 + id, text, entities:JSON.stringify(entities) };
+      }
+      window.ipc = { postMessage(raw) {
+        const { id, path, body } = JSON.parse(raw);
+        const u = new URL(path, location.origin);
+        stat.requests.push({ path, body });
+        const reply = (data, status = 200) => window.__unoReply(id, status, data);
+        if (u.pathname === '/api/open-link' && body.url.endsWith('/slow_fixture')) {
+          return setTimeout(() => {
+            stat.slowAnswered = true;
+            reply({kind:'telegram', peer:bot.key, peer_details:bot});
+          }, 350);
+        }
+        queueMicrotask(() => {
+          if (u.pathname === '/api/state') return reply({state:'ready',configured:true,self:{id:9,first_name:'Fixture'}});
+          if (u.pathname === '/api/dialogs') return reply({dialogs:[{peer:source,dialog:{peer_key:source.key,order_ts:1,unread:0}}]});
+          if (u.pathname === '/api/avatar-b64') return reply({error:'no photo'},404);
+          if (u.pathname === '/api/open-link') {
+            switch (body.url) {
+              case linkTargets[0][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,post:73});
+              case linkTargets[1][1]: return reply({kind:'telegram',peer:bot.key,peer_details:bot,bot_start:'fixture_91'});
+              case linkTargets[2][1]: return reply({kind:'telegram',peer:privateChat.key,peer_details:privateChat,post:316,verify_link_access:true});
+              case linkTargets[3][1]: return reply(body.confirmed ? {kind:'telegram',action:'join_chat'} : {kind:'confirm',action:'join_chat'});
+              case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
+              case linkTargets[5][1]: return reply({kind:'external'});
+            }
+          }
+          if (u.pathname === '/api/messages') {
+            const key = u.searchParams.get('peer');
+            const around = u.searchParams.get('around');
+            if (key === source.key) return reply({peers:{[key]:source},messages:linkTargets.map(([text,url],i) =>
+              message(source, 901 + i, text, [{t:'texturl',o:0,l:text.length,u:url}]))});
+            if (key === channel.key && around === '73') return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
+            if (key === privateChat.key && around === '316' && u.searchParams.get('verify_access') === '1') return reply({
+              peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')],
+            });
+            if (key === bot.key) return reply({peers:{[key]:bot},messages:[]});
+            return reply({error:'Latest history cannot locate the fixture post'}, 404);
+          }
+          return reply({});
+        });
+      } };
+    });
+    await page.goto('http://127.0.0.1:' + server.address().port + '/#peer=channel:41');
+    const link = (id) => `.msg[data-id="${id}"] a`;
+    const source = async () => {
+      await page.evaluate(() => openPeer('channel:41'));
+      await page.waitForSelector(link(901));
+    };
+    await page.waitForSelector(link(901), { timeout:5000 });
+    const shellURL = page.url();
+    const anchor = await page.$eval(link(901), (e) => e.getAttribute('href'));
+    assert.equal(anchor, '#telegram-link', 'Telegram scheme never becomes a browser/OS link');
+    await page.click(link(901));
+    await page.waitForSelector('.msg[data-id="73"].linked');
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Resolved channel');
+    assert.equal(await page.$eval('.msg[data-id="73"]', (e) => document.activeElement === e), true);
+    assert.equal(await page.evaluate(() => window.linkNav.requests
+      .filter(({path}) => path.startsWith('/api/messages?peer=channel%3A51')).length), 1);
+
+    await source();
+    await page.click(link(902));
+    await page.waitForFunction(() => window.linkNav.botEvents.length === 1);
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Resolved fixture bot');
+    assert.deepEqual(await page.evaluate(() => window.linkNav.botEvents), [{peer:'user:61',start:'fixture_91'}]);
+
+    await source();
+    await page.click(link(903));
+    await page.waitForSelector('.msg[data-id="316"].linked');
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Private fixture group');
+
+    await source();
+    await page.click(link(904));
+    await page.waitForFunction(() => window.linkNav.prompts.length === 1);
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({body}) => body?.confirmed)), false);
+    await page.evaluate(() => { window.linkNav.allow = true; });
+    await page.click(link(904));
+    await page.waitForFunction(() => window.linkNav.requests.some(({body}) => body?.confirmed));
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Source channel');
+
+    await page.click(link(905));
+    await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Fixture proxy links are unsupported'));
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path}) => path === '/__shell/open')), false);
+    await page.click(link(906));
+    await page.waitForFunction(() => window.linkNav.requests.some(({path,body}) => path === '/__shell/open' && body.url === 'https://example.com/docs'));
+
+    await page.click(link(907));
+    await page.evaluate(() => openPeer('channel:41'));
+    await page.waitForFunction(() => window.linkNav.slowAnswered);
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Source channel', 'a stale link reply must not steal the chosen chat');
+    const routes = await page.evaluate(() => window.linkNav.requests.map(({path}) => path));
+    assert.ok(!routes.some((p) => /^\/api\/(?:send|bot-start)/.test(p)), 'opening links never sends or starts a bot');
+    assert.equal(page.url(), shellURL);
+    assert.deepEqual(errors, []);
+    console.log('Telegram link clicks open exact public/private posts and bot chats, preserve confirmation, and ignore stale navigation.');
+  } finally { await browser.close(); }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+}).finally(() => server.close());

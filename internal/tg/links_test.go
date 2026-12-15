@@ -86,3 +86,54 @@ func TestParseLinkOfATelegramURLWithNoTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestDeepLinkPreservesExactDestinationAndStart(t *testing.T) {
+	for _, tc := range []struct {
+		raw, user string
+		channel   int64
+		post      int
+		start     *string
+	}{
+		{"https://t.me/sample_news/870", "sample_news", 0, 870, nil},
+		{"https://t.me/s/sample_news/870", "sample_news", 0, 870, nil},
+		{"https://sample_news.t.me/870", "sample_news", 0, 870, nil},
+		{"tg://resolve?domain=sample_news&post=870", "sample_news", 0, 870, nil},
+		{"tg:resolve?domain=sample_news&post=870", "sample_news", 0, 870, nil},
+		{"https://t.me/c/4216373830/870", "", 4216373830, 870, nil},
+		{"tg://privatepost?channel=4216373830&post=870", "", 4216373830, 870, nil},
+		{"https://t.me/example_bot?start=hello_42", "example_bot", 0, 0, strPtr("hello_42")},
+		{"tg://resolve?domain=example_bot&start", "example_bot", 0, 0, strPtr("")},
+	} {
+		link := ParseLinkEx(tc.raw)
+		if link.Kind != LinkTelegram || link.Username != tc.user || link.ChannelID != tc.channel ||
+			link.Post != tc.post || (link.Start == nil) != (tc.start == nil) ||
+			(link.Start != nil && *link.Start != *tc.start) {
+			t.Errorf("ParseLinkEx(%q) = %+v, want user %q channel %d post %d start %v",
+				tc.raw, link, tc.user, tc.channel, tc.post, tc.start)
+		}
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestDeepLinkNeverApproximatesUnsupportedActions(t *testing.T) {
+	for _, raw := range []string{
+		"https://t.me/example_bot?startgroup=hello",
+		"https://t.me/example_bot/miniapp",
+		"https://t.me/example_bot?startapp=payload",
+		"https://t.me/sample_news/870?comment=12",
+		"https://t.me/sample_news/91/870",
+		"https://t.me/c/4216373830/91/870",
+		"https://t.me/sample_news/-1",
+		"https://t.me/sample_news/2147483648",
+		"https://t.me/example_bot?start=not+valid",
+		"https://t.me/example_bot?start=one&start=two",
+		"https://t.me/+123456",
+		"tg://resolve?domain=channel&post=",
+		"tg://proxy?server=example.com",
+	} {
+		if got := ParseLinkEx(raw); got.Kind != LinkUnsupported || got.What == "" {
+			t.Errorf("ParseLinkEx(%q) = %+v, want a clear unsupported response", raw, got)
+		}
+	}
+}

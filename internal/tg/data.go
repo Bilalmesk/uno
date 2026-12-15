@@ -738,6 +738,42 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	return m.st.Messages(peerKey, before, limit)
 }
 
+// HistoryAround opens an exact linked message not already in the local cache.
+// Telegram history is newest-first and AddOffset moves the window above the
+// anchor so the anchor itself and nearby newer messages are included.
+func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]store.Message, error) {
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client == nil {
+		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
+	}
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
+	})
+	if err != nil {
+		return nil, humanError(err)
+	}
+	msgs, users, chats := unpackMessages(res)
+	m.absorbEntities(users, chats)
+	found := false
+	for _, msg := range msgs {
+		if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+			continue
+		}
+		m.cacheMessage(peerKey, msg)
+		found = found || msg.ID == id
+	}
+	if !found {
+		return nil, nil // do not open a stale cached result after a live miss
+	}
+	return m.st.MessagesAround(peerKey, id, 20)
+}
+
 // SendText sends a message and returns the cached copy.
 func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
 	if m.client == nil {

@@ -393,8 +393,7 @@ jobs:
             $proc = Start-Process -FilePath $lnk.FullName -PassThru
           } else {
             Write-Host "no shortcut was installed; starting the exe directly"
-            $env:UNO_RANGE_PROBE = "1"
-          $proc = Start-Process -FilePath $exe -PassThru
+            $proc = Start-Process -FilePath $exe -PassThru
           }
           $hwnd = [IntPtr]::Zero
           for ($i = 0; $i -lt 90; $i++) {
@@ -650,6 +649,9 @@ jobs:
           # installed files, so the check reads the file the shell actually uses.
           $log = Join-Path $env:APPDATA "uno\uno.log"
           if (Test-Path $log) { Remove-Item $log -Force }
+          # The range probe: the shell asks the page whether a video seeks over
+          # uno://, and the page answers into this log.
+          $env:UNO_RANGE_PROBE = "1"
           $proc = Start-Process -FilePath $exe -PassThru
           $title = ""
           for ($i = 0; $i -lt 45; $i++) {

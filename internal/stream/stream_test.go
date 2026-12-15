@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -183,5 +184,41 @@ func TestMintingTheSameItemTwiceReusesTheToken(t *testing.T) {
 	s, _ := newTestServer(t, "bytes")
 	if first, second := s.Mint("peer:1:7"), s.Mint("peer:1:7"); first != second {
 		t.Fatalf("two URLs for one item: %q and %q", first, second)
+	}
+}
+
+// The listener is loopback only, on a port the system picks. A fixed port or a
+// wildcard address would let anything on the network knock on it.
+func TestBindsLoopbackOnAPickedPort(t *testing.T) {
+	s, _ := newTestServer(t, "bytes")
+	addr := s.Addr()
+	if !strings.HasPrefix(addr, "127.0.0.1:") {
+		t.Fatalf("listening on %q, want 127.0.0.1 only", addr)
+	}
+	if strings.HasSuffix(addr, ":0") {
+		t.Fatalf("listening on %q, want a port the system picked", addr)
+	}
+	if url := s.Mint("x"); !strings.HasPrefix(url, "http://127.0.0.1:") {
+		t.Fatalf("minted %q, want a loopback URL", url)
+	}
+}
+
+// Serving a file must not write a path, a URL or a media id into the log: the
+// log is a file a person can share when something goes wrong.
+func TestServingWritesNothingSensitiveToTheLog(t *testing.T) {
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	s, _ := newTestServer(t, "bytes")
+	url := s.Mint("peer:42:7")
+	if resp := get(t, url, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("answered %d, want 200", resp.StatusCode)
+	}
+	out := buf.String()
+	for _, secret := range []string{"peer:42", "127.0.0.1", "/m/", "clip.mp4"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("the log carries %q: %s", secret, out)
+		}
 	}
 }

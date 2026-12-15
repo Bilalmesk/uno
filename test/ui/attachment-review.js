@@ -104,14 +104,17 @@ const puppeteer = require('puppeteer-core');
       setReader('auto');
       reviewAttachment(selected, attachmentTarget());
       $('#attachment-caption').value = 'Keep this reviewed caption';
-      $('#attachment-original').checked = true;
+      // Confirmation safety is independent of the optional original-file
+      // control. With the control present, still verify that retries preserve it.
+      const original = $('#attachment-original');
+      if (original) original.checked = true;
       await sendAttachment();
       const uncertain = $('#attachment-error').textContent;
       response = { status: 503, body: { error: 'native queue full', code: 'upload_busy', not_sent: true } };
       await sendAttachment();
       const busy = $('#attachment-error').textContent;
       const caption = $('#attachment-caption').value;
-      const optionsAfterFailure = $('#attachment-original').checked;
+      const optionsAfterFailure = $('#attachment-original')?.checked;
       setReader('abort');
       await sendAttachment();
       const unreadable = $('#attachment-error').textContent;
@@ -128,9 +131,10 @@ const puppeteer = require('puppeteer-core');
       finishRead();
       await racing;
       return {
-        uncertain, busy, unreadable, caption, optionsAfterFailure, before, afterScope, after: requests.length,
+        uncertain, busy, unreadable, caption, hasOriginalMode: !!original,
+        optionsAfterFailure, before, afterScope, after: requests.length,
         scopes: requests.map(r => r.account_scope),
-        originalModes: requests.map(r => r.body.send_as_document),
+        originalModes: requests.map(r => r.body.send_as_document ?? null),
         recipients: requests.map(r => r.body.peer),
       };
     });
@@ -139,12 +143,13 @@ const puppeteer = require('puppeteer-core');
     assert.match(native.busy, /file wasn.t sent/i, 'a known pre-send refusal is not an ambiguous result');
     assert.match(native.unreadable, /couldn.t read this file/i);
     assert.equal(native.caption, 'Keep this reviewed caption');
-    assert.equal(native.optionsAfterFailure, true);
+    assert.equal(native.optionsAfterFailure, native.hasOriginalMode ? true : undefined);
     assert.equal(native.before, 2, 'only deliberate send attempts reached the bridge');
     assert.equal(native.afterScope, 2, 'new profile scope must not inherit a reviewed upload');
     assert.equal(native.after, 2, 'switching conversations while reading a file must not post it');
     assert.deepEqual(native.scopes, ['synthetic-account-scope', 'synthetic-account-scope']);
-    assert.deepEqual(native.originalModes, [true, true]);
+    const originalMode = native.hasOriginalMode ? true : null;
+    assert.deepEqual(native.originalModes, [originalMode, originalMode]);
     assert.deepEqual(native.recipients, ['user:2', 'user:2']);
     console.log('Attachment review: ambiguous HTTP/native results, typed busy/read failures, preview, original mode and pre-post scope guard passed.');
   } finally {

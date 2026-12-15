@@ -78,12 +78,66 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#attachment-filename', el => el.textContent), 'fixture.txt');
     assert.equal(uploads.length, 1, 'a dropped file is never sent without confirmation');
     await page.keyboard.press('Escape');
+    assert.equal(await drop('#messages', ['first.txt','second.txt'], 'dragover'), true);
     assert.equal(await drop('#messages', ['first.txt','second.txt']), true);
     assert.equal(await page.$eval('#attachment-review', el => el.open), false);
+    assert.match(await page.$eval('#toasts', el => el.textContent), /Drop one file at a time/);
     assert.equal(await drop('#chatlist', ['outside.txt']), true, 'block native file navigation outside the target');
     assert.equal(await page.$eval('#attachment-review', el => el.open), false);
     assert.equal(page.url(), pageURL);
-    console.log('Ctrl+V and drag/drop in Chromium: normal text, preview, draft, explicit send, drop cue, navigation prevention and chat scope passed.');
+
+    const dragCue = () => page.$eval('#chat-pane', el => el.hasAttribute('data-file-drop'));
+    const reviewOpen = () => page.$eval('#attachment-review', el => el.open);
+    assert.equal(await drop('#messages', ['offered-to-first.txt'], 'dragover'), true);
+    assert.equal(await dragCue(), true);
+    await page.evaluate(() => openPeer('user:2'));
+    assert.equal(await dragCue(), false, 'a chat change retires its drop indicator');
+    // A removed inner target may dispatch dragleave without relatedTarget.
+    await page.evaluate(() => document.querySelector('#messages').dispatchEvent(new DragEvent('dragleave', {
+      bubbles: true, clientX: Math.round(innerWidth / 2), clientY: Math.round(innerHeight / 2),
+    })));
+    // A browser can keep delivering dragover events while the pointer
+    // remains above a conversation whose identity has changed.
+    assert.equal(await drop('#messages', ['offered-to-first.txt'], 'dragover'), true);
+    const wrongCue = await dragCue();
+    assert.equal(await drop('#messages', ['offered-to-first.txt']), true);
+    assert.equal(await reviewOpen(), false, 'a stale file drag must not create a new recipient preview');
+    assert.equal(wrongCue, false, 'the same file drag cannot be offered to another conversation');
+    assert.equal(await drop('#messages', ['unoffered.txt']), true);
+    assert.equal(await reviewOpen(), false, 'a drop without a valid offer must not stage a file');
+
+    assert.equal(await drop('#messages', ['offered-to-second.txt'], 'dragover'), true);
+    assert.equal(await dragCue(), true, 'a new drag can be offered to the new conversation');
+    // WebViews can clear a child target during a redraw without ending the
+    // gesture. The indicator may vanish, but the same chat still owns it.
+    await page.evaluate(() => document.querySelector('#messages').dispatchEvent(new DragEvent('dragleave', {
+      bubbles: true, clientX: Math.round(innerWidth / 2), clientY: Math.round(innerHeight / 2),
+    })));
+    assert.equal(await dragCue(), false);
+    assert.equal(await drop('#composer', ['offered-to-second.txt']), true);
+    await page.waitForSelector('#attachment-review[open]');
+    assert.equal(await page.evaluate(() => pendingAttachment.target.peer), 'user:2');
+    assert.equal(await drop('#messages', ['replacement.txt']), true);
+    assert.equal(await page.$eval('#attachment-filename', el => el.textContent), 'offered-to-second.txt',
+      'an extra drop does not replace an open review');
+    await page.keyboard.press('Escape');
+    assert.equal(await reviewOpen(), false);
+    assert.equal(uploads.length, 1, 'neither a fresh drop nor a stale drop sends without explicit confirmation');
+
+    assert.equal(await drop('#messages', ['abandoned.txt'], 'dragover'), true);
+    await page.evaluate(() => openPeer('user:1'));
+    await page.evaluate(() => document.querySelector('#messages').dispatchEvent(new DragEvent('dragleave', {
+      bubbles: true, clientX: innerWidth + 1, clientY: Math.round(innerHeight / 2),
+    })));
+    assert.equal(await drop('#messages', ['after-window-exit.txt'], 'dragover'), true);
+    assert.equal(await dragCue(), true, 'a drag leaving the window does not block the next file');
+    assert.equal(await drop('#messages', ['after-window-exit.txt']), true);
+    await page.waitForSelector('#attachment-review[open]');
+    assert.equal(await page.evaluate(() => pendingAttachment.target.peer), 'user:1');
+    await page.keyboard.press('Escape');
+    assert.equal(uploads.length, 1);
+
+    console.log('Ctrl+V and drag/drop in Chromium: text, preview, explicit send, bound drop recipient and navigation prevention passed.');
     await ctx.close();
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

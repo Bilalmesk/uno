@@ -2083,9 +2083,10 @@ function renderMessages(forceFrom) {
     // offers a retry.
     const failed = state.chatEmpty === 'failed';
     const message = failed
-      ? t('Could not load this chat.') + (state.chatError ? ' ' + state.chatError : '')
+      ? t('Could not load this chat.')
       : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
-    html = botIntroMarkup() || `<div class="hit-empty" role="status">${esc(message)}${failed ? ` <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
+    const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
+    html = botIntroMarkup() || `<div class="hit-empty" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
@@ -2396,7 +2397,8 @@ async function openPeer(key, around = 0, linked = null) {
       // that is a failure to say out loud, not a chat that happens to be empty.
       if (!state.messages.length) {
         state.chatEmpty = 'failed';
-        state.chatError = t('Telegram did not answer.');
+        state.chatError = '';
+        state.chatDetail = t('Telegram did not answer.');
         applyHistory(key, data, changes);
       } else {
         toast(t('Showing cached messages. Use Reload history to try again.'), true);
@@ -2423,8 +2425,12 @@ async function openPeer(key, around = 0, linked = null) {
       toast(t('Showing cached messages. Use Reload history to try again.'), true);
     } else {
       state.chatEmpty = 'failed';
-      state.chatError = String(err.message || '').trim();
-      box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Could not load this chat.'))}${state.chatError ? ' ' + esc(state.chatError) : ''} <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      state.chatError = '';
+      // The core's reason is diagnostic and arrives in English, so it is carried
+      // as the element's title instead of being spliced into an Arabic sentence.
+      state.chatDetail = String(err.message || '').trim();
+      const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
+      box.innerHTML = `<div class="hit-empty" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {

@@ -7,16 +7,20 @@ import (
 )
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
-// and folder alone. incUnread adds to the unread counter when positive.
+// and folder alone. An incoming item only increases unread if it advances
+// the latest message and has not already been read.
 func (s *Store) TouchDialog(peerKey string, topMessage int, orderTS int64, incUnread int) error {
 	_, err := s.db.Exec(`
 INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
 VALUES (?, 0, ?, ?, 0, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   top_message = MAX(dialogs.top_message, excluded.top_message),
-  order_ts    = CASE WHEN excluded.order_ts > dialogs.order_ts THEN excluded.order_ts ELSE dialogs.order_ts END,
-  unread      = CASE WHEN ? > 0 THEN dialogs.unread + ? ELSE dialogs.unread END`,
-		peerKey, maxInt(incUnread, 0), topMessage, orderTS, incUnread, incUnread)
+  order_ts    = CASE WHEN excluded.order_ts > dialogs.order_ts
+                      AND (excluded.top_message > dialogs.top_message OR excluded.top_message < 0 OR dialogs.order_ts = 0)
+                    THEN excluded.order_ts ELSE dialogs.order_ts END,
+  unread      = CASE WHEN excluded.unread > 0 AND excluded.top_message > MAX(dialogs.top_message, dialogs.read_inbox)
+                     THEN dialogs.unread + excluded.unread ELSE dialogs.unread END`,
+		peerKey, maxInt(incUnread, 0), topMessage, orderTS)
 	return err
 }
 

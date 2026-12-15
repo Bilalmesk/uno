@@ -1277,3 +1277,14 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .play.voice .wave { min-inline-size: 0; }
 .bubble .play .play-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble .play .play-sub { text-align: start; }
+
+/* A chat with nothing in it is a state, not a stray line at the top of the pane:
+   it sits in the middle. Loading stays where it lands, so the pane does not jump
+   when the messages arrive. */
+#messages:has(> .hit-empty):not(:has(.msg)) { display: flex; flex-direction: column; justify-content: center; }
+.hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.hit-empty .btn-ghost { align-self: center; }
+.btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--panel-2, transparent); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.btn-ghost:hover { background: var(--panel); }
+.btn-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

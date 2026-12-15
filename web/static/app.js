@@ -2086,7 +2086,8 @@ function renderMessages(forceFrom) {
       ? t('Could not load this chat.')
       : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
     const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
-    html = botIntroMarkup() || `<div class="hit-empty" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
+    const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
+    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
@@ -2430,7 +2431,7 @@ async function openPeer(key, around = 0, linked = null) {
       // as the element's title instead of being spliced into an Arabic sentence.
       state.chatDetail = String(err.message || '').trim();
       const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
-      box.innerHTML = `<div class="hit-empty" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="link-btn" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {

@@ -173,6 +173,12 @@ mode") and preventing typing statuses from being sent. Telegram can limit or ban
 an account that does it. The switch is yours to flip and the risk is yours; Uno
 does not turn any of it on for you.
 
+A fifth switch draws a premium badge beside your own name. It is a look and
+nothing else: nothing is sent to Telegram, no limit moves, a larger upload still
+fails on the server, and premium media and stickers still come back as what your
+account may see. Section 1.4 of the Telegram API terms forbids presenting a
+client as premium, so the setting says exactly that under the switch.
+
 Two more switches in the same section keep what the other side deletes: a
 deleted message stays on your screen marked as deleted, and the wording an edit
 replaced stays readable. Neither is sent anywhere, the other person still sees

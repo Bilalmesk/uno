@@ -66,6 +66,10 @@ p11=$(start_stub 8911); sleep 1
 run node test/ui/keep.js http://127.0.0.1:8911/#peer=user:1
 kill $p11 2>/dev/null
 
+p12=$(start_stub 8915); sleep 1
+run node test/ui/premium.js http://127.0.0.1:8915/#peer=user:1
+kill $p12 2>/dev/null
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 python3 -m http.server 8666 --bind 127.0.0.1 --directory docs >/tmp/site-8666.log 2>&1 &

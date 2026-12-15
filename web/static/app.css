@@ -736,3 +736,6 @@ body { padding-top: 34px; }
 .tmdb-credit img { inline-size: 54px; vertical-align: middle; margin-inline-end: .25rem; }
 .vault-tmdb-form { margin-block: 8px; }
 .tmdb-matches > div { margin-block: .6rem; }
+/* The local premium badge. It is drawn, never sent. */
+.premium-chip { position: absolute; inset-block-end: -2px; inset-inline-start: 50%; transform: translateX(-50%); font-size: 8.5px; letter-spacing: .04em; text-transform: uppercase; padding: 1px 4px; border-radius: 6px; background: #b39ddb; color: #1b1b22; }
+.rail-avatar { position: relative; }

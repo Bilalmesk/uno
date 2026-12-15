@@ -77,6 +77,7 @@ STATS = {"typing": 0}
 # two qualities of one episode, and one film.
 GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 KEEP = {"keep_deleted": False, "keep_edits": False}
+PREMIUM = {"enabled": False}
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -149,6 +150,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/ghost': return self._json(GHOST)
         if p == '/api/keep': return self._json(KEEP)
+        if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
@@ -216,6 +218,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/premium':
+            PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
+            return self._json(PREMIUM)
         if route == '/api/keep':
             KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
             return self._json(KEEP)

@@ -28,10 +28,10 @@ const second = 'b'.repeat(32);
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
-                chat: '9f2c1ab4', bytes: 4194304,
+                chat: '9f2c1ab4', bytes: 4194304, rpc_code: 400, rpc_name: 'FILE_PART_INVALID',
                 error: 'FILE_PART_INVALID: part 2 of 4 at https://cdn.example/file/AQAD1234567890abcdefg/x.png'} },
               thumbnail: { successes: 0, failures: 1, last_failure: {category: 'expired_reference', elapsed: 'under_1s', source_size: 'unknown',
-                chat: '01ab77cd', bytes: 0, error: 'FILE_REFERENCE_EXPIRED'} },
+                chat: '01ab77cd', bytes: 0, rpc_code: 400, rpc_name: 'PRIVATE_SYNTHETIC_RPC', error: 'open /fixture/Private Name/user-123_7.jpg'} },
             },
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
@@ -88,15 +88,13 @@ const second = 'b'.repeat(32);
           assert.match(text, lang === 'en' ? /^Support report/ : /^تقرير الدعم/);
           assert.equal(JSON.parse(text.slice(text.indexOf('{'))).counts.peers, peers);
           assert.doesNotMatch(text, /PRIVATE_SYNTHETIC|data_dir|phone/);
-          // The category alone cannot say why an upload failed; the error text
-          // can, and it travels masked.
-          assert.match(text, /FILE_PART_INVALID: part 2 of 4/, 'the refused upload lost its error text');
-          assert.match(text, /"chat": "9f2c1ab4"/, 'the failed upload lost its chat reference');
-          assert.equal(/user:1|user:2|user:41|user:42/.test(text), false, 'a raw peer id reached the reviewed report');
-          assert.match(text, /"bytes": 4194304/, 'the failed upload lost its size');
-          assert.match(text, /FILE_REFERENCE_EXPIRED/, 'the failed thumbnail lost its error text');
-          assert.equal(text.includes('AQAD1234567890abcdefg'), false, 'an access hash reached the reviewed report');
-          assert.match(text, /https:\/\/cdn\.example\/<redacted>/, 'the media URL was not masked down to its host');
+          const operations = JSON.parse(text.slice(text.indexOf('{'))).operations;
+          assert.equal(operations.upload.last_failure.rpc_name, 'FILE_PART_INVALID');
+          assert.equal(operations.upload.last_failure.rpc_code, 400);
+          assert.equal(operations.upload.last_failure.bytes, 4194304);
+          assert.equal(operations.thumbnail.last_failure.rpc_code, 400);
+          assert.equal(operations.thumbnail.last_failure.rpc_name, undefined);
+          assert.doesNotMatch(text, /9f2c1ab4|01ab77cd|user[:-]123|Private Name|PRIVATE_SYNTHETIC_RPC|cdn\.example|part 2 of 4/);
           assert.equal(await read(), before, 'review wrote to clipboard instead of only showing the preview');
           await copy();
           await page.waitForFunction(text => navigator.clipboard.readText().then(copied => copied === text), {}, text);

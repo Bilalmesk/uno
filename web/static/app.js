@@ -57,7 +57,7 @@ const state = {
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
   'Support report': 'تقرير الدعم',
-  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
+  'The report includes build and connection details, chat and peer counts, and the last upload and thumbnail failures: category, timing, file size, and known Telegram refusal codes. It excludes chat identifiers and error text. The raw log is separate and off.': 'يتضمّن التقرير تفاصيل الإصدار والاتصال وعدد المحادثات والأقران، وآخر أخطاء الرفع والصور المصغّرة: الفئة والمدة وحجم الملف ورموز الرفض المعروفة من تيليجرام. لا يتضمّن معرّفات المحادثات أو نصوص الأخطاء. السجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'The report contains only build details and summary counts for this profile. Review it before copying.': 'يتضمن التقرير معلومات الإصدار وملخّصات رقمية لهذا الحساب فقط. عاينه قبل نسخه.',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
@@ -3876,7 +3876,7 @@ function renderSettings() {
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
+      <div class="diag-note">${esc(t('The report includes build and connection details, chat and peer counts, and the last upload and thumbnail failures: category, timing, file size, and known Telegram refusal codes. It excludes chat identifiers and error text. The raw log is separate and off.'))}</div>
       <button type="button" class="link-btn" id="review-support-report">${esc(t('Review support report'))}</button>
       <pre id="support-report-preview" dir="ltr" hidden></pre>
       <button type="button" class="link-btn" id="copy-support-report" disabled>${esc(t('Copy reviewed report'))}</button>
@@ -3898,43 +3898,28 @@ function invalidateSupportView() {
   supportView?.invalidate();
 }
 
-// redactForPaste masks what must not travel: a media URL carries an access
-// hash, and a file reference or a session string is a credential too. The core
-// redacts a failure where it keeps it; this is the same rule applied to
-// whatever arrives, so a field added later cannot leak by being unlisted.
-function redactForPaste(text) {
-  return String(text == null ? '' : text)
-    .replace(/\b(?:https?|tg):\/\/[^\s"'<>]+/gi, (u) => {
-      const i = u.indexOf('://');
-      const rest = u.slice(i + 3);
-      const host = rest.split(/[/?#]/)[0];
-      return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
-    })
-    .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
-    .replace(/\b\d{12,}\b/g, '<redacted id>');
-}
-
 function supportReportText(info) {
   if (info?.schema !== 1 || !info.operations?.upload || !info.operations?.thumbnail) return null;
   const known = (value, options) => options.includes(value) ? value : 'unknown';
   const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 1000 ? n : null;
   const bounded = (candidate, shape) => typeof candidate === 'string' && candidate.length <= 40 && shape.test(candidate) ? candidate : 'unknown';
+  const rpcCodes = [303, 400, 401, 403, 404, 406, 420, 500];
+  const rpcNames = ['FILE_PART_INVALID', 'FILE_PARTS_INVALID', 'FILE_PART_LENGTH_INVALID', 'FILE_PART_MISSING',
+    'FILE_REFERENCE_EXPIRED', 'FILE_REFERENCE_INVALID', 'FILE_ID_INVALID', 'MEDIA_INVALID',
+    'PHOTO_INVALID_DIMENSIONS', 'CHAT_WRITE_FORBIDDEN', 'PEER_ID_INVALID', 'OFFSET_INVALID',
+    'LIMIT_INVALID', 'LOCATION_INVALID', 'FLOOD_WAIT', 'FLOOD_PREMIUM_WAIT', 'SLOWMODE_WAIT'];
   const operation = row => ({
     successes: count(row.successes),
     failures: count(row.failures),
     last_failure: row.last_failure && typeof row.last_failure === 'object' ? {
-      category: known(row.last_failure.category, ['offline', 'timeout', 'rate_limited', 'expired_reference', 'refused']),
+      category: known(row.last_failure.category, ['offline', 'timeout', 'rate_limited', 'expired_reference', 'refused', 'local_io']),
       elapsed: known(row.last_failure.elapsed, ['under_1s', '1s_to_10s', '10s_or_more']),
       source_size: known(row.last_failure.source_size, ['small', 'medium', 'large']),
-      // The category says "refused"; this says which refusal, which is the
-      // difference between a report that can diagnose the fault and one that
-      // only counts it. It is masked on the way in and again here.
-      chat: typeof row.last_failure.chat === 'string' && /^[0-9a-f]{8}$/.test(row.last_failure.chat)
-        ? row.last_failure.chat : '',
       bytes: Number.isSafeInteger(row.last_failure.bytes) && row.last_failure.bytes >= 0 && row.last_failure.bytes <= 1099511627776
         ? row.last_failure.bytes : 'unknown',
-      error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()
-        ? redactForPaste(row.last_failure.error).slice(0, 300) : '',
+      rpc_code: rpcCodes.includes(row.last_failure.rpc_code) ? row.last_failure.rpc_code : undefined,
+      rpc_name: rpcCodes.includes(row.last_failure.rpc_code) && rpcNames.includes(row.last_failure.rpc_name)
+        ? row.last_failure.rpc_name : undefined,
     } : null,
   });
   const report = {

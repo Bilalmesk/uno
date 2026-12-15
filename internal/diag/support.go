@@ -23,6 +23,7 @@ const (
 	SupportLimited   SupportOutcome = "rate_limited"
 	SupportReference SupportOutcome = "expired_reference"
 	SupportRefused   SupportOutcome = "refused"
+	SupportLocalIO   SupportOutcome = "local_io"
 	SupportUnknown   SupportOutcome = "unknown"
 )
 
@@ -30,18 +31,9 @@ type SupportFailure struct {
 	Category SupportOutcome `json:"category"`
 	Elapsed  string         `json:"elapsed"`
 	Source   string         `json:"source_size"`
-	// The facts a category cannot carry. A category says "refused"; the error
-	// string says which refusal, and that is what makes the report useful for
-	// the upload and thumbnail faults this exists to explain. The text is
-	// redacted where it is kept, so a media URL's access hash cannot ride out
-	// in it.
-	//
-	// Chat is a pseudonym, never the peer itself: eight hex characters of a
-	// salted hash of the peer key, stable on this install so two failures in
-	// one chat correlate, and meaningless anywhere else.
-	Chat  string `json:"chat,omitempty"`
-	Bytes int64  `json:"bytes"`
-	Error string `json:"error,omitempty"`
+	Bytes    int64          `json:"bytes"`
+	RPCCode  int            `json:"rpc_code,omitempty"`
+	RPCName  string         `json:"rpc_name,omitempty"`
 }
 
 type SupportSummary struct {
@@ -56,7 +48,7 @@ type SupportSnapshot struct {
 }
 
 // ProfileSupport is owned by one manager, not the process-wide log. No
-// identifiers, raw errors, timestamps or exact file sizes are stored.
+// chat or message identifiers, raw errors, or timestamps are stored.
 type ProfileSupport struct {
 	mu         sync.Mutex
 	generation uint64
@@ -69,7 +61,7 @@ func (c *ProfileSupport) Generation() uint64 {
 	return c.generation
 }
 
-func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, chat string, bytes int64, elapsed time.Duration, errText string) {
+func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, bytes int64, elapsed time.Duration, rpcCode int, rpcName string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if generation != c.generation {
@@ -89,10 +81,14 @@ func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome 
 		return
 	}
 	switch outcome {
-	case SupportOffline, SupportTimeout, SupportLimited, SupportReference, SupportRefused:
+	case SupportOffline, SupportTimeout, SupportLimited, SupportReference, SupportRefused, SupportLocalIO:
 	default:
 		outcome = SupportUnknown
 	}
+	if bytes < 0 || bytes > 1<<40 {
+		bytes = 0
+	}
+	rpcCode, rpcName = supportRPC(rpcCode, rpcName)
 	size := "large"
 	switch {
 	case bytes <= 0:
@@ -114,7 +110,7 @@ func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome 
 	summary.Failures = min(SupportLimit, summary.Failures+1)
 	summary.Last = &SupportFailure{
 		Category: outcome, Elapsed: bucket, Source: size,
-		Chat: chat, Bytes: bytes, Error: Redact(errText),
+		Bytes: bytes, RPCCode: rpcCode, RPCName: rpcName,
 	}
 }
 
@@ -138,4 +134,24 @@ func (c *ProfileSupport) Clear() {
 	defer c.mu.Unlock()
 	c.generation++
 	c.value = SupportSnapshot{}
+}
+
+// Exact Telegram names only (api/errors, api/files, upload.getFile and
+// messages.sendMedia). gotd's Type is derived from server text and is not
+// itself an allowlist. In particular, never serialize its Argument.
+func supportRPC(code int, name string) (int, string) {
+	switch code {
+	case 303, 400, 401, 403, 404, 406, 420, 500:
+	default:
+		return 0, ""
+	}
+	switch name {
+	case "FILE_PART_INVALID", "FILE_PARTS_INVALID", "FILE_PART_LENGTH_INVALID", "FILE_PART_MISSING",
+		"FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID", "FILE_ID_INVALID", "MEDIA_INVALID",
+		"PHOTO_INVALID_DIMENSIONS", "CHAT_WRITE_FORBIDDEN", "PEER_ID_INVALID", "OFFSET_INVALID",
+		"LIMIT_INVALID", "LOCATION_INVALID", "FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "SLOWMODE_WAIT":
+		return code, name
+	default:
+		return code, ""
+	}
 }

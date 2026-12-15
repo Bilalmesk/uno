@@ -2,11 +2,8 @@ package tg
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/gotd/td/tgerr"
@@ -16,11 +13,12 @@ import (
 
 func (m *Manager) SupportGeneration() uint64 { return m.support.Generation() }
 
-func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, peer string, bytes int64, elapsed time.Duration, err error) {
+func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, bytes int64, elapsed time.Duration, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
 	var wait *WaitError
+	var fileErr *fs.PathError
 	outcome := diag.SupportUnknown
 	switch {
 	case err == nil:
@@ -29,54 +27,25 @@ func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, pee
 		outcome = diag.SupportOffline
 	case errors.Is(err, context.DeadlineExceeded):
 		outcome = diag.SupportTimeout
-	case errors.As(err, &wait), tgerr.Is(err, "FLOOD", "FLOOD_WAIT"):
+	case errors.As(err, &wait), tgerr.Is(err, "FLOOD", "FLOOD_WAIT", "FLOOD_PREMIUM_WAIT", "SLOWMODE_WAIT"):
 		outcome = diag.SupportLimited
 	case tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID"):
 		outcome = diag.SupportReference
+	case errors.As(err, &fileErr):
+		outcome = diag.SupportLocalIO
 	default:
 		if _, ok := tgerr.As(err); ok {
 			outcome = diag.SupportRefused
 		}
 	}
-	errText := ""
-	if err != nil {
-		errText = err.Error()
+	var code int
+	var name string
+	if rpc, ok := tgerr.As(err); ok && rpc != nil {
+		// Only bounded values selected by the collector are retained. Never
+		// record wrappers, RPC Message, numeric arguments, or err.Error().
+		code, name = rpc.Code, rpc.Type
 	}
-	m.support.Record(generation, op, outcome, m.chatPseudonym(peer), bytes, elapsed, errText)
+	m.support.Record(generation, op, outcome, bytes, elapsed, code, name)
 }
 
 func (m *Manager) SupportOperations() diag.SupportSnapshot { return m.support.Snapshot() }
-
-// chatPseudonym is eight hex characters of a salted hash of the peer key. It
-// correlates two failures in the same chat inside one report, and it names
-// nothing outside this install: the salt never leaves the store.
-func (m *Manager) chatPseudonym(peer string) string {
-	if peer == "" {
-		return ""
-	}
-	salt, err := m.supportSalt()
-	if err != nil {
-		return ""
-	}
-	mac := hmac.New(sha256.New, salt)
-	mac.Write([]byte(peer))
-	return hex.EncodeToString(mac.Sum(nil))[:8]
-}
-
-// supportSalt reads the install's pseudonym salt, making one on first use.
-func (m *Manager) supportSalt() ([]byte, error) {
-	const key = "support:pseudonym-salt"
-	if raw, ok := m.st.GetKV(key); ok && raw != "" {
-		if salt, err := hex.DecodeString(raw); err == nil && len(salt) >= 16 {
-			return salt, nil
-		}
-	}
-	salt := make([]byte, 32)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, err
-	}
-	if err := m.st.PutKV(key, hex.EncodeToString(salt)); err != nil {
-		return nil, err
-	}
-	return salt, nil
-}

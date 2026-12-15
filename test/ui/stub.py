@@ -36,7 +36,6 @@ DIAGNOSTICS = {
     "log_level": "warn",
     "version": "0.1.56", "commit": "dev", "transport": "ipc", "data_dir": "/tmp/uno",
     "dialogs": 2, "peers": 2, "status": STATE_READY,
-    "sample": [{"msg_id": 405, "peer": "user:1", "text": "a sample message", "media": "https://cdn.example/file/AQAD1234567890abcdefg/photo.png"}],
 }
 
 def peer(kind, i, title, username="", verified=False, bot=False):

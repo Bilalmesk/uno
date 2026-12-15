@@ -24,7 +24,7 @@ const puppeteer = require('puppeteer-core');
       await request.respond({
         status: fail ? 502 : 200,
         contentType: 'application/json',
-        body: JSON.stringify(fail ? { error: 'Could not confirm upload' } : { message: null }),
+        body: JSON.stringify(fail ? { error: 'Telegram connection dropped after sendMedia' } : { message: null }),
       });
     });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
@@ -49,10 +49,12 @@ const puppeteer = require('puppeteer-core');
     await choose();
     await page.type('#attachment-caption', ' with edited caption');
     await page.click('#attachment-send');
-    // A refusal from the core means the file did not go, so the dialog says that
-    // and passes the reason on; "could not confirm" is for a lost reply only.
-    await page.waitForFunction(() => document.querySelector('#attachment-error').textContent.includes('The file was not sent'));
-    assert.match(await page.$eval('#attachment-error', el => el.textContent), /Could not confirm upload/);
+    // A gateway error may arrive after Telegram has accepted the message.
+    // An error body by itself does not prove non-delivery.
+    await page.waitForFunction(() => document.querySelector('#attachment-error').textContent.trim());
+    const uncertain = await page.$eval('#attachment-error', el => el.textContent);
+    assert.match(uncertain, /Could not confirm the upload.*Check the chat/);
+    assert.doesNotMatch(uncertain, /file (was not|wasn.t) sent/i);
     assert.equal(uploads.length, 1, 'failed upload must not auto-retry');
     assert.match(uploads[0], /name="peer"\r?\n\r?\nuser:1/);
     assert.match(uploads[0], /Preserve this draft with edited caption/);
@@ -72,7 +74,79 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('conversation changed'));
     assert.equal(await page.$eval('#attachment-review', el => el.open), false);
     assert.equal(uploads.length, 2, 'file picked for a previous conversation cannot be sent');
-    console.log('Attachment review: no automatic send, named recipient, retained caption, explicit retry, and chat-switch safety passed.');
+    const native = await page.evaluate(async () => {
+      const requests = [];
+      let response = { status: 502, body: { error: 'upstream reply lost after sendMedia' } };
+      let finishRead = null;
+      const setReader = (mode) => {
+        window.FileReader = class {
+          readAsDataURL() {
+            const finish = () => {
+              this.result = 'data:image/png;base64,c3ludGhldGlj';
+              this.onload();
+            };
+            if (mode === 'hold') finishRead = finish;
+            else if (mode === 'abort') queueMicrotask(() => this.onabort());
+            else queueMicrotask(finish);
+          }
+        };
+      };
+      window.ipc = {
+        postMessage(raw) {
+          const request = JSON.parse(raw);
+          if (request.path !== '/api/upload-b64') return;
+          requests.push(request);
+          queueMicrotask(() => __unoReply(request.id, response.status, response.body, request.account_scope));
+        },
+      };
+      accountView.snapshot = { scope: 'synthetic-account-scope' };
+      const selected = new File(['synthetic'], 'sample.png', { type: 'image/png' });
+      setReader('auto');
+      reviewAttachment(selected, attachmentTarget());
+      $('#attachment-caption').value = 'Keep this reviewed caption';
+      $('#attachment-original').checked = true;
+      await sendAttachment();
+      const uncertain = $('#attachment-error').textContent;
+      response = { status: 503, body: { error: 'native queue full', code: 'upload_busy', not_sent: true } };
+      await sendAttachment();
+      const busy = $('#attachment-error').textContent;
+      const caption = $('#attachment-caption').value;
+      const optionsAfterFailure = $('#attachment-original').checked;
+      setReader('abort');
+      await sendAttachment();
+      const unreadable = $('#attachment-error').textContent;
+      const before = requests.length;
+      setReader('hold');
+      const rotating = sendAttachment();
+      accountView.snapshot = { scope: 'new-synthetic-scope' };
+      finishRead();
+      await rotating;
+      const afterScope = requests.length;
+      reviewAttachment(selected, attachmentTarget());
+      const racing = sendAttachment();
+      void openPeer('user:1');
+      finishRead();
+      await racing;
+      return {
+        uncertain, busy, unreadable, caption, optionsAfterFailure, before, afterScope, after: requests.length,
+        scopes: requests.map(r => r.account_scope),
+        originalModes: requests.map(r => r.body.send_as_document),
+        recipients: requests.map(r => r.body.peer),
+      };
+    });
+    assert.match(native.uncertain, /Could not confirm the upload.*Check the chat/);
+    assert.doesNotMatch(native.uncertain, /file (was not|wasn.t) sent/i);
+    assert.match(native.busy, /file wasn.t sent/i, 'a known pre-send refusal is not an ambiguous result');
+    assert.match(native.unreadable, /couldn.t read this file/i);
+    assert.equal(native.caption, 'Keep this reviewed caption');
+    assert.equal(native.optionsAfterFailure, true);
+    assert.equal(native.before, 2, 'only deliberate send attempts reached the bridge');
+    assert.equal(native.afterScope, 2, 'new profile scope must not inherit a reviewed upload');
+    assert.equal(native.after, 2, 'switching conversations while reading a file must not post it');
+    assert.deepEqual(native.scopes, ['synthetic-account-scope', 'synthetic-account-scope']);
+    assert.deepEqual(native.originalModes, [true, true]);
+    assert.deepEqual(native.recipients, ['user:2', 'user:2']);
+    console.log('Attachment review: ambiguous HTTP/native results, typed busy/read failures, preview, original mode and pre-post scope guard passed.');
   } finally {
     await browser.close();
     fs.rmSync(temp, { recursive: true, force: true });

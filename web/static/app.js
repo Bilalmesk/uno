@@ -89,7 +89,8 @@ const AR = {
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
-  'File': 'ملف', 'Audio': 'صوت', 'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
+  'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
+  'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
@@ -1613,7 +1614,7 @@ function bubbleContent(m) {
   if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
-  } else if (m.media_kind === 'video' || m.media_kind === 'voice') {
+  } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
     // Nothing is downloaded until the person presses play: a chat full of
     // videos must not start pulling every one of them.
     const info = mediaInfoOf(m);
@@ -1624,20 +1625,26 @@ function bubbleContent(m) {
     const ico = m.media_kind === 'video'
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
-    if (m.media_kind === 'voice') {
-      // A voice note looks like a voice note: a play control and a shape, even
-      // when the file has not been fetched yet. The bars are derived from the
-      // message id and the duration, so they are stable across redraws.
+    // A voice note and an audio file are the same card: a play control and a
+    // shape. The bars are derived from the message id and the duration, so they
+    // stay the same between redraws.
+    if (m.media_kind === 'voice' || m.media_kind === 'audio') {
       const bars = waveform(m.msg_id, info.duration || 0);
-      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="voice">
+      const title = m.media_kind === 'audio' && typeof info.name === 'string' && info.name.trim()
+        ? info.name : '';
+      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         <span class="play-ico">${ico}</span>
         <span class="wave" aria-hidden="true">${bars}</span>
-        <span class="play-sub">${esc(sub || 'voice message')}</span>
+        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
       </button>`;
     } else {
-      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="video">
+      // A round video message is a video card: a poster with its length.
+      const title = m.media_kind === 'round' ? t('Video message') : t('Video');
+      // The poster already carries the length and the size, so the row under it
+      // is the title alone: a size printed twice on one card is noise.
+      html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         ${videoPoster(m, info, ico, length, size)}
-        <span class="play-text"><span class="play-title">Video</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
+        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${length || size ? '' : `<span class="play-sub">${esc(t('Play'))}</span>`}</span>
       </button>`;
     }
   } else if (m.media_kind) {

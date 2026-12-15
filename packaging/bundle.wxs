@@ -12,17 +12,17 @@
            installer/ui stays parked: it never loaded on a clean runner
            (0x80070490), and a designed installer that cannot install is worse
            than a plain one that can. This path needs no .NET on the machine.
-           The .wxl carries the strings the theme refers to, and logo.png is the
-           picture it draws, so both travel as payloads. -->
+           The .wxl carries the strings the theme refers to, and LogoFile is the
+           picture it draws. Theme stays set because WiX 4 requires the
+           attribute even when ThemeFile replaces what it means. -->
       <bal:WixStandardBootstrapperApplication
+          Theme="hyperlinkLicense"
           ThemeFile="packaging\theme.xml"
+          LocalizationFile="packaging\theme.wxl"
           LogoFile="packaging\uno-256.png"
           LicenseUrl=""
           ShowVersion="yes"
-          SuppressOptionsUI="no">
-        <Payload Name="1033\theme.wxl" SourceFile="packaging\theme.wxl" />
-        <Payload Name="logo.png" SourceFile="packaging\uno-256.png" />
-      </bal:WixStandardBootstrapperApplication>
+          SuppressOptionsUI="no" />
     </BootstrapperApplication>
 
     <Chain>

@@ -123,7 +123,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.click('#composer');
   await page.type('#composer', 'half written thought');
   await new Promise((r) => setTimeout(r, 400));
-  await page.click('.row[data-peer="channel:2"]');
+  await page.click('.row[data-peer="chat:3"]');
   await new Promise((r) => setTimeout(r, 600));
   const otherEmpty = await page.$eval('#composer', (el) => el.value);
   await page.click('.row[data-peer="user:1"]');

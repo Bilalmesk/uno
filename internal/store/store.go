@@ -34,6 +34,7 @@ type Peer struct {
 	Bot        bool   `json:"bot"`
 	Self       bool   `json:"self"`
 	Verified   bool   `json:"verified"`
+	Contact    *bool  `json:"contact,omitempty"`
 	// Group marks a megagroup, which Telegram models as a channel but the
 	// interface must list with groups, not with broadcast channels.
 	Group     bool   `json:"group"`
@@ -44,14 +45,17 @@ type Peer struct {
 
 // Dialog is one row in the chat list.
 type Dialog struct {
-	PeerKey    string `json:"peer_key"`
-	Pinned     bool   `json:"pinned"`
-	Unread     int    `json:"unread"`
-	TopMessage int    `json:"top_message"`
-	ReadOutbox int    `json:"read_outbox"`
-	ReadInbox  int    `json:"read_inbox"`
-	Folder     int    `json:"folder"`
-	OrderTS    int64  `json:"order_ts"`
+	PeerKey        string `json:"peer_key"`
+	Pinned         bool   `json:"pinned"`
+	Unread         int    `json:"unread"`
+	UnreadMark     bool   `json:"unread_mark,omitempty"`
+	UnreadMentions int    `json:"unread_mentions,omitempty"`
+	MuteUntil      *int64 `json:"mute_until,omitempty"`
+	TopMessage     int    `json:"top_message"`
+	ReadOutbox     int    `json:"read_outbox"`
+	ReadInbox      int    `json:"read_inbox"`
+	Folder         int    `json:"folder"`
+	OrderTS        int64  `json:"order_ts"`
 }
 
 // Message is one cached message.
@@ -114,6 +118,10 @@ CREATE TABLE IF NOT EXISTS dialogs (
   read_inbox INTEGER NOT NULL DEFAULT 0,
   folder      INTEGER NOT NULL DEFAULT 0,
   order_ts    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chat_folders (
+  id       INTEGER PRIMARY KEY CHECK(id = 1),
+  snapshot BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS messages (
   peer_key   TEXT NOT NULL,
@@ -223,6 +231,17 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate store: %w", err)
 	}
+	for _, column := range []struct{ table, name, decl string }{
+		{"peers", "is_contact", "INTEGER"},
+		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
+		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
+		{"dialogs", "mute_until", "INTEGER"},
+	} {
+		if err := ensureColumn(db, column.table, column.name, column.decl); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -283,8 +302,8 @@ func (s *Store) UpsertPeer(p Peer) error {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	_, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -296,9 +315,10 @@ ON CONFLICT(key) DO UPDATE SET
   self        = excluded.self,
   verified    = excluded.verified,
   is_group    = excluded.is_group,
+  is_contact  = COALESCE(excluded.is_contact, peers.is_contact),
   updated_at  = excluded.updated_at`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group))
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact)
 	return err
 }
 
@@ -306,9 +326,9 @@ ON CONFLICT(key) DO UPDATE SET
 func (s *Store) GetPeer(key string) (Peer, error) {
 	var p Peer
 	var bot, self, verified, group int
-	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group
+	err := s.db.QueryRow(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact
 FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group)
+		&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact)
 	if err != nil {
 		return Peer{}, err
 	}
@@ -318,7 +338,7 @@ FROM peers WHERE key = ?`, key).Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.T
 
 // Peers returns every cached peer.
 func (s *Store) Peers() ([]Peer, error) {
-	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group FROM peers`)
+	rows, err := s.db.Query(`SELECT key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact FROM peers`)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +348,7 @@ func (s *Store) Peers() ([]Peer, error) {
 		var p Peer
 		var bot, self, verified, group int
 		if err := rows.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone,
-			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group); err != nil {
+			&p.PhotoID, &p.PhotoDC, &bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact); err != nil {
 			return nil, err
 		}
 		p.Bot, p.Self, p.Verified, p.Group = bot == 1, self == 1, verified == 1, group == 1
@@ -340,23 +360,26 @@ func (s *Store) Peers() ([]Peer, error) {
 // UpsertDialog stores a chat-list row.
 func (s *Store) UpsertDialog(d Dialog) error {
 	_, err := s.db.Exec(`
-INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
   unread = excluded.unread,
+  unread_mark = excluded.unread_mark,
+  unread_mentions = excluded.unread_mentions,
+  mute_until = excluded.mute_until,
   top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,
   order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
   read_outbox = MAX(dialogs.read_outbox, excluded.read_outbox),
   read_inbox = MAX(dialogs.read_inbox, excluded.read_inbox)`,
-		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox)
+		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox, boolInt(d.UnreadMark), d.UnreadMentions, d.MuteUntil)
 	return err
 }
 
 // Dialogs returns chat-list rows newest first.
 func (s *Store) Dialogs() ([]Dialog, error) {
-	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
+	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -364,11 +387,11 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 	var out []Dialog
 	for rows.Next() {
 		var d Dialog
-		var pinned int
-		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox); err != nil {
+		var pinned, unreadMark int
+		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox, &unreadMark, &d.UnreadMentions, &d.MuteUntil); err != nil {
 			return nil, err
 		}
-		d.Pinned = pinned == 1
+		d.Pinned, d.UnreadMark = pinned == 1, unreadMark == 1
 		out = append(out, d)
 	}
 	return out, rows.Err()
@@ -546,7 +569,7 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media"} {
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}

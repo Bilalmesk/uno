@@ -139,12 +139,7 @@
           <input dir="auto" id="search" placeholder="Search chats and messages" autocomplete="off" />
           <kbd>Ctrl K</kbd>
         </div>
-        <div class="folders" id="folders">
-          <button class="chip active" data-folder="all">All</button>
-          <button class="chip" data-folder="unread">Unread</button>
-          <button class="chip" data-folder="groups">Groups</button>
-          <button class="chip" data-folder="channels">Channels</button>
-        </div>
+        <div class="folders" id="folders" role="group" aria-label="Chat folders"></div>
       </header>
       <div class="list-banner" id="list-banner" hidden>
         <span id="list-banner-text"></span>

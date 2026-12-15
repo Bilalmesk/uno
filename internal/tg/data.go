@@ -69,6 +69,9 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 		Self:       u.Self,
 		Verified:   u.Verified,
 	}
+	if !u.Min {
+		p.Contact = &u.Contact
+	}
 	if p.Title == "" {
 		p.Title = u.Username
 	}
@@ -260,6 +263,7 @@ func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, e
 // SyncDialogs pulls the chat list and caches it. Failures are recorded, not
 // swallowed: an empty chat list that hides its own cause is the worst outcome.
 func (m *Manager) SyncDialogs(ctx context.Context) error {
+	m.requestFolderRefresh()
 	err := m.syncDialogs(ctx)
 	m.mu.Lock()
 	m.lastSyncAt = time.Now().Unix()
@@ -278,7 +282,11 @@ func (m *Manager) SyncDialogs(ctx context.Context) error {
 }
 
 func (m *Manager) syncDialogs(ctx context.Context) error {
-	return m.syncDialogPages(ctx, dialogquery.NewQueryBuilder(m.client.API()).GetDialogs())
+	client := m.connectedClient()
+	if client == nil {
+		return errors.New("not connected to Telegram")
+	}
+	return m.syncDialogPages(ctx, dialogquery.NewQueryBuilder(client.API()).GetDialogs())
 }
 
 // dialogPace is the gap between chat-list pages, the same idea as scanPace.
@@ -391,14 +399,17 @@ func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {
 			order = int64(lm.Date)
 		}
 		if err := m.st.UpsertDialog(store.Dialog{
-			PeerKey:    key,
-			Pinned:     d.Pinned,
-			Unread:     d.UnreadCount,
-			TopMessage: d.TopMessage,
-			ReadOutbox: d.ReadOutboxMaxID,
-			ReadInbox:  d.ReadInboxMaxID,
-			Folder:     d.FolderID,
-			OrderTS:    order,
+			PeerKey:        key,
+			Pinned:         d.Pinned,
+			Unread:         d.UnreadCount,
+			UnreadMark:     d.UnreadMark,
+			UnreadMentions: d.UnreadMentionsCount,
+			MuteUntil:      muteUntil(d.NotifySettings),
+			TopMessage:     d.TopMessage,
+			ReadOutbox:     d.ReadOutboxMaxID,
+			ReadInbox:      d.ReadInboxMaxID,
+			Folder:         d.FolderID,
+			OrderTS:        order,
 		}); err != nil {
 			return err
 		}
@@ -985,7 +996,7 @@ func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error
 	// Ghost mode: Telegram is not told. The chat still reads as read on this
 	// machine, so the badge clears here; everywhere else it stays unread.
 	if m.Ghost().HideRead {
-		return m.st.ClearUnread(peerKey)
+		return m.clearLocalUnread(peerKey)
 	}
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
@@ -997,7 +1008,17 @@ func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error
 	if _, err := m.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: ip, MaxID: maxID}); err != nil {
 		return err
 	}
-	return m.st.ClearUnread(peerKey)
+	return m.clearLocalUnread(peerKey)
+}
+
+func (m *Manager) clearLocalUnread(peerKey string) error {
+	if err := m.st.ClearUnread(peerKey); err != nil {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "unread_mark": false}})
+	}
+	return nil
 }
 
 // MediaFile makes sure one attachment is on disk and returns its path and mime.

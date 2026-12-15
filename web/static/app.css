@@ -791,6 +791,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .pw-toggle:hover { color: var(--text); }
 /* the error is a sentence under the form, never a button */
 .error { display: block; }
+/* The sign-out cleanup block sits outside .pane, so it needs its own button
+   styling, and an empty status line must not draw an empty box. */
+#logout-cleanup { margin-top: 14px; }
+#logout-cleanup-retry { width: 100%; min-height: 44px; margin: 10px 0 0; padding: 12px 16px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
+#logout-cleanup-retry:disabled { opacity: .6; cursor: default; }
+#logout-cleanup-error:empty { display: none; }
 
 /* Chat-list banner: says why the list is empty instead of showing nothing. */
 .list-banner {

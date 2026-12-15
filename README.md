@@ -42,7 +42,9 @@ The player needs a real HTTP origin, because the window refuses to load media ov
 
 ## The installer
 
-`Uno-Setup-<version>.exe` is a WiX bundle with its own dark window, not the stock wizard: a logo, a sentence about what it installs, and three buttons. It carries the `.msi` inside it, so one file is enough. Uninstalling removes the session and the cached data and ends both processes; settings are kept.
+Run `Uno-Setup-<version>.exe` and confirm the install. Setup shows progress and offers **Open Uno** when it finishes. The bundle installs for the current Windows account, with Start Menu and desktop shortcuts; it includes the MSI and does not need a separate download.
+
+To repair or remove Uno, rerun Setup or find Uno in Windows **Settings → Apps → Installed apps**. Uninstall closes Uno and removes the installed program, shortcuts, and the saved Telegram session for this device. Settings, credentials protected by Windows, cached data, and downloads are kept. For a shared computer, sign out in Uno before uninstalling to clear cached chats and media. Uninstall does not sign you out of Telegram on other devices.
 
 ## Keyboard and accessibility
 

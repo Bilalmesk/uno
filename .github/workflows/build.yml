@@ -228,11 +228,15 @@ jobs:
         run: |
           $dir = Join-Path $env:LOCALAPPDATA "Uno"
           $state = Join-Path $env:APPDATA "uno"
-          $uninstaller = Get-ChildItem $dir -Filter "*.exe" | Where-Object { $_.Name -like "*msi*" } | Select-Object -First 1
-          $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
-            Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" } | Select-Object -First 1
+          $root = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+          $entry = Get-ChildItem $root | Where-Object {
+            $props = Get-ItemProperty $_.PSPath
+            $props.DisplayName -eq "Uno" -and $props.BundleCachePath -and -not $props.SystemComponent
+          } | Select-Object -First 1
+          if (-not $entry) { throw "Uno setup did not register a visible uninstall entry" }
           $cmd = (Get-ItemProperty $entry.PSPath).QuietUninstallString
           if (-not $cmd) { $cmd = (Get-ItemProperty $entry.PSPath).UninstallString }
+          if (-not $cmd) { throw "Uno setup did not register an uninstall command" }
           Write-Host "uninstall command: $cmd"
 
           # What the state folder holds: a session (account access), settings and
@@ -241,8 +245,9 @@ jobs:
           Set-Content -Path (Join-Path $state "session.bin") -Value "pretend session"
           Set-Content -Path (Join-Path $state "session.json") -Value "{}"
           Set-Content -Path (Join-Path $state "config.json") -Value '{"theme":"midnight"}'
-          $marker = Join-Path $dir "keep-me.txt"
-          Set-Content -Path $marker -Value "the uninstaller must not delete this"
+          $downloads = New-Item -ItemType Directory -Force -Path (Join-Path $state "downloads")
+          $marker = Join-Path $downloads.FullName "keep-me.txt"
+          Set-Content -Path $marker -Value "synthetic download"
 
           # Both processes running, so the uninstall has to close them itself.
           $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
@@ -255,6 +260,18 @@ jobs:
           Write-Host "uninstall exit code: $($proc.ExitCode)"
 
           $ok = $true
+          if ($proc.ExitCode -ne 0) { Write-Error "quiet uninstall exited with $($proc.ExitCode)"; $ok = $false }
+          foreach ($f in @("uno-shell.exe", "uno.exe")) {
+            if (Test-Path (Join-Path $dir $f)) { Write-Error "$f survived uninstall"; $ok = $false }
+          }
+          if (Test-Path $entry.PSPath) { Write-Error "the Uno bundle entry survived uninstall"; $ok = $false }
+          $shortcuts = @(
+            (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Uno\Uno.lnk"),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) "Uno.lnk")
+          )
+          foreach ($shortcut in $shortcuts) {
+            if (Test-Path $shortcut) { Write-Error "an Uno shortcut survived uninstall"; $ok = $false }
+          }
           if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; $ok = $false }
           if (Test-Path (Join-Path $state "session.bin")) { Write-Error "the session survived the uninstall: that is account access left on the machine"; $ok = $false }
           if (Test-Path (Join-Path $state "session.json")) { Write-Error "the session index survived the uninstall"; $ok = $false }
@@ -263,6 +280,26 @@ jobs:
           if ($left) { Write-Error "an Uno process is still running after the uninstall: $($left.Name -join ', ')"; $ok = $false }
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
+
+  installer-upgrade:
+    name: Setup upgrades a previous Windows release
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Upgrade with a synthetic session and settings
+        shell: pwsh
+        run: ./test/windows/setup-upgrade.ps1 -Candidate dist\Uno-Setup-0.1.50.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-upgrade-logs
+          path: upgrade-logs
+          retention-days: 7
 
   # An installer whose own windows nobody has looked at is the same gap as an
   # app nobody started: the banner and the side panel only exist on screen.
@@ -373,32 +410,29 @@ jobs:
             return ($out -join ", ")
           }
 
-          function Press($hwnd, $pattern) {
+          function Button($hwnd, $pattern) {
             foreach ($b in (Elements $hwnd ([System.Windows.Automation.ControlType]::Button))) {
-              if ($b.Current.Name -match $pattern) {
-                Write-Host "pressing '$($b.Current.Name)'"
-                $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                return $true
+              if ($b.Current.Name -match $pattern -and $b.Current.IsEnabled -and -not $b.Current.IsOffscreen) {
+                return $b
               }
             }
-            return $false
+          }
+
+          function Press($hwnd, $pattern) {
+            $b = Button $hwnd $pattern
+            if (-not $b) { return $false }
+            Write-Host "pressing '$($b.Current.Name)'"
+            $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            return $true
           }
 
           $exe = Resolve-Path "dist\Uno-Setup-0.1.50.exe"
-          # Started the way a person starts it: from the Start Menu shortcut,
-          # which is the thing that carries the app identity and its icon.
-          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($lnk) {
-            Write-Host "starting from the shortcut: $($lnk.FullName)"
-            $proc = Start-Process -FilePath $lnk.FullName -PassThru
-          } else {
-            Write-Host "no shortcut was installed; starting the exe directly"
-            $proc = Start-Process -FilePath $exe -PassThru
-          }
+          # Exercise the actual setup bundle, not an already-installed shortcut.
+          $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Seconds 1
-            $hwnd = [Win]::Find("Uno")
+            $hwnd = [Win]::Find("Uno Setup")
             if ($hwnd -ne [IntPtr]::Zero) { break }
             if ($i % 20 -eq 19) { Shot "wait-$i" }
             $proc.Refresh()
@@ -419,45 +453,76 @@ jobs:
           Write-Host "buttons on the first screen: $(Names $hwnd)"
           if ($stats.Colours -lt 12) { Write-Error "the setup window is blank ($($stats.Colours) colours)"; exit 1 }
 
-          # Walk the wizard: accept anything it asks to accept, then Install,
-          # then Finish, photographing each screen on the way.
-          $screen = 2
-          for ($step = 0; $step -lt 6; $step++) {
-            Start-Sleep -Seconds 1
-            foreach ($c in (Elements $hwnd ([System.Windows.Automation.ControlType]::CheckBox))) {
-              $toggle = $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-              if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
-                Write-Host "ticking '$($c.Current.Name)'"
-                $toggle.Toggle()
-              }
-            }
-            $moved = $false
-            foreach ($p in @("^Install", "^Next", "^Yes", "^Close", "^Finish")) {
-              if (Press $hwnd $p) { $moved = $true; break }
-            }
-            if (-not $moved) {
-              Write-Host "no button found through the accessibility tree: $(Names $hwnd); trying the keyboard"
-              [void][Win]::SetForegroundWindow($hwnd)
-              try { [System.Windows.Forms.SendKeys]::SendWait("{ENTER}") } catch { Write-Host "keyboard fallback failed: $_" }
-            }
-            Start-Sleep -Seconds 3
-            Shot "setup-$screen"
-            WindowStats $hwnd "setup-$screen" | Out-Null
-            $screen++
-            $proc.Refresh()
-            if ($proc.HasExited) { Write-Host "launcher exited with $($proc.ExitCode)"; break }
-          }
+          if (-not (Press $hwnd "^Install Uno$")) { throw "Install Uno button not found" }
 
           $dir = Join-Path $env:LOCALAPPDATA "Uno"
-          $installed = Test-Path (Join-Path $dir "uno-shell.exe")
-          if (-not $installed) {
-            # The wizard may still be open on its last screen; close it and
-            # give the install a moment before judging.
-            $hwnd = [Win]::Find("Uno")
-            if ($hwnd -ne [IntPtr]::Zero) { try { Press $hwnd "^Close" | Out-Null } catch {} }
-            Start-Sleep -Seconds 5
-            $installed = Test-Path (Join-Path $dir "uno-shell.exe")
+          $installed = $false
+          $launched = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $hwnd = [Win]::Find("Uno Setup")
+            if ($hwnd -eq [IntPtr]::Zero) { continue }
+            if (Test-Path (Join-Path $dir "uno-shell.exe")) { $installed = $true }
+            if ($installed -and (Button $hwnd "^Open Uno$")) {
+              Shot "setup-finished"
+              $launched = Press $hwnd "^Open Uno$"
+              break
+            }
           }
+          if (-not $installed -or -not $launched) { throw "Setup did not offer Open Uno after installing" }
+          $program = Join-Path $dir "uno-shell.exe"
+          $running = $null
+          for ($i = 0; $i -lt 30 -and -not $running; $i++) {
+            Start-Sleep -Seconds 1
+            $running = Get-Process -Name "uno-shell" -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq $program }
+          }
+          if (-not $running) { throw "Open Uno did not start the installed shell" }
+          if ($hwnd -ne [IntPtr]::Zero) {
+            try { [void](Press $hwnd "^Close$") } catch [System.Windows.Automation.ElementNotAvailableException] {}
+          }
+          for ($i = 0; $i -lt 30 -and [Win]::Find("Uno Setup") -ne [IntPtr]::Zero; $i++) {
+            Start-Sleep -Seconds 1
+          }
+          if ([Win]::Find("Uno Setup") -ne [IntPtr]::Zero) { throw "The completed setup did not close" }
+
+          # Reopen the bundle as an installed user and exercise its visible
+          # maintenance page, without any real credentials or downloads.
+          $state = Join-Path $env:APPDATA "uno"
+          New-Item -ItemType Directory -Force -Path $state | Out-Null
+          $session = Join-Path $state "session.bin"
+          $kept = Join-Path $state "uninstall-keep.txt"
+          Set-Content -LiteralPath $session -Value "synthetic sign-in"
+          Set-Content -LiteralPath $kept -Value "synthetic user data"
+          Start-Process -FilePath $exe | Out-Null
+          $uninstall = [IntPtr]::Zero
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            $hwnd = [Win]::Find("Uno Setup")
+            if ($hwnd -ne [IntPtr]::Zero -and (Button $hwnd "^&?Uninstall$")) {
+              $uninstall = $hwnd
+              break
+            }
+          }
+          if ($uninstall -eq [IntPtr]::Zero -or -not (Button $uninstall "^&?Repair$")) {
+            throw "Repair and Uninstall were not visible on the maintenance page"
+          }
+          Shot "setup-maintenance"
+          if (-not (Press $uninstall "^&?Uninstall$")) { throw "Uninstall could not be started" }
+          $removed = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $hwnd = [Win]::Find("Uno Setup")
+            if (-not (Test-Path -LiteralPath $program) -and $hwnd -ne [IntPtr]::Zero -and (Button $hwnd "^&?Close$")) {
+              $removed = $true
+              break
+            }
+          }
+          if (-not $removed -or (Test-Path -LiteralPath $session) -or -not (Test-Path -LiteralPath $kept)) {
+            throw "Interactive uninstall did not remove the app and session while retaining user data"
+          }
+          Shot "setup-uninstalled"
+          [void](Press $hwnd "^&?Close$")
           foreach ($p in (Get-Process -Name "Uno-Setup*" -ErrorAction SilentlyContinue)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           }

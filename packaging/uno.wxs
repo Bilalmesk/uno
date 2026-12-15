@@ -5,7 +5,11 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Uno" Manufacturer="Bilal" Version="0.1.50" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
+    <!-- Install the new product before removing the old one. Keep the
+         UnoSession component GUID and registry key path stable across versions:
+         its uninstall-only file removals must not run on a shared component
+         during upgrade, but must still run when the last version is removed. -->
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Uno is already installed." />
 
     <!-- Both processes are closed before an upgrade or an uninstall touches the
          files: the shell owns the window and starts the core, and a locked exe

@@ -146,6 +146,17 @@ disappearing". Enforcement lands on the api_id, which is yours.
 
 ### 9.1 Server-visible behaviour
 
+Keeping deleted messages is in the app as two more switches in the same section,
+both off until chosen. A message the other side deletes stays on the row, marked,
+with its text and any downloaded media, and the interface draws it as deleted. A
+message with a self-destruct timer is never kept: the store deletes it whatever
+the switch says, because the timer is the other person's choice and section 1.4
+names defeating it. An edit keeps only the last replaced text, shown as
+superseded. Tested: the store rules (kept, marked, text intact, TTL removed,
+ambiguous private-chat delete left alone) and the interface. Not tested against a
+real account, and a private-chat delete can only be attributed when exactly one
+cached chat holds that message id, which is a real limit rather than a detail.
+
 Ghost mode is in the app as three switches under Settings, all off until chosen,
 each with a line under it saying what it cannot do. What is tested is the
 manager: with the switch on, no read and no typing call is made, and the settings
@@ -162,9 +173,9 @@ something.
 | Ghost mode: don't send typing | Suppresses `messages.setTyping` | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
 | Ghost mode: don't read stories | Suppresses `stories.readStories` | server-visible | not built | Forbidden, ToS 1.4 |
 | Read on interact | Reads a chat a second after you act, to look natural | server-visible | not built | Forbidden in effect: still hides reads |
-| Anti-recall / message history | Keeps messages the other side deleted, and edits the server overwrote | server-visible in effect | not built | Forbidden, ToS 1.4 |
-| Deleted-mark styling | Marks a message as deleted instead of dropping it | local | not built | Fine, once history exists |
-| Expire button for self-destructing media | Re-opens TTL media before it burns | server-visible in effect | not built | Forbidden, ToS 1.4 |
+| Anti-recall / message history | Keeps messages the other side deleted, and the text an edit replaced | local only | built, off by default, untested against a real account | Forbidden in effect, ToS 1.4 |
+| Deleted-mark styling | Marks a message as deleted instead of dropping it | local | built, off by default | Fine |
+| Expire button for self-destructing media | Re-opens TTL media before it burns | server-visible in effect | deliberately not built | Forbidden, ToS 1.4. A message with a TTL is deleted here too, never kept |
 | Screenshots in secret chats | Allows screen capture in E2E chats | server-visible in effect | not built | Forbidden: breaks the secret-chat guarantee |
 | Local Telegram Premium | Draws premium UI without paying | local, but limits still apply server-side | not built | Forbidden: misrepresents a paid state |
 | No copy/download restriction bypass | Ignores `noforwards` on protected content | server-visible in effect | not built | Forbidden: defeats content protection |

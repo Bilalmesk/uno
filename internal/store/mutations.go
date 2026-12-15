@@ -1,5 +1,10 @@
 package store
 
+import (
+	"database/sql"
+	"errors"
+)
+
 // TouchDialog updates only the fields a new message changes, leaving pin state
 // and folder alone. incUnread adds to the unread counter when positive.
 func (s *Store) TouchDialog(peerKey string, topMessage int, orderTS int64, incUnread int) error {
@@ -50,4 +55,59 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// MarkDeleted keeps a message the other side deleted, marked as deleted rather
+// than removed, and reports whether it was kept. Text and media stay where they
+// are; the interface draws the row as deleted.
+//
+// A message with a self-destruct timer is never kept. Telegram's API terms,
+// section 1.4, names "preventing self-destructing content from disappearing" as
+// interfering with basic functionality, and the timer is the other person's
+// choice, not a recall. So a TTL row is deleted here and the caller is told it
+// was not kept.
+func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
+	var ttl int
+	err := s.db.QueryRow(`SELECT ttl FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&ttl)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if ttl > 0 {
+		return false, s.DeleteMessage(peerKey, msgID)
+	}
+	if _, err := s.db.Exec(`UPDATE messages SET deleted = 1, deleted_at = ? WHERE peer_key = ? AND msg_id = ?`, at, peerKey, msgID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SupersedeMessage records the text a message had before it was edited, so the
+// version the server replaced can still be read. Only the last version is kept.
+func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at int64) error {
+	_, err := s.db.Exec(`UPDATE messages SET prev_text = ?, prev_ts = ? WHERE peer_key = ? AND msg_id = ?`, prevText, at, peerKey, msgID)
+	return err
+}
+
+// PeersForMessage lists the cached chats that hold this message id. A delete in
+// a private chat names ids and not the chat, and every chat numbers its own
+// messages, so this is how the chat is found again. More than one answer means
+// it cannot be attributed safely.
+func (s *Store) PeersForMessage(msgID int) ([]string, error) {
+	rows, err := s.db.Query(`SELECT peer_key FROM messages WHERE msg_id = ?`, msgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }

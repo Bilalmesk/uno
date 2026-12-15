@@ -133,6 +133,12 @@ mode") and preventing typing statuses from being sent. Telegram can limit or ban
 an account that does it. The switch is yours to flip and the risk is yours; Uno
 does not turn any of it on for you.
 
+Two more switches in the same section keep what the other side deletes: a
+deleted message stays on your screen marked as deleted, and the wording an edit
+replaced stays readable. Neither is sent anywhere, the other person still sees
+the message gone, and a message with a self-destruct timer is never kept, because
+that timer is their choice and section 1.4 names defeating it.
+
 What they cannot do: hiding online only means Uno never reports you online and
 says offline when it connects, so Telegram can still show you online for a short
 time after other activity, sending a message in particular. Hiding read leaves

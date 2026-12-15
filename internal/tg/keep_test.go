@@ -1,0 +1,121 @@
+package tg
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gotd/td/tg"
+	"uno/internal/store"
+)
+
+func keepManager(t *testing.T) (*Manager, *store.Store) {
+	t.Helper()
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return &Manager{st: st, hub: NewHub()}, st
+}
+
+// With the switch off, a delete removes the row, which is what the app did
+// before this feature existed.
+func TestDeleteWithoutKeepRemovesTheMessage(t *testing.T) {
+	m, st := keepManager(t)
+	if err := st.UpsertMessage(store.Message{PeerKey: "channel:9", MsgID: 3, TS: 1, Text: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 9, []int{3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage("channel:9", 3); err == nil {
+		t.Fatal("the row survived a delete with keeping off")
+	}
+}
+
+// With it on, the row stays, marked deleted, and its text is still there.
+func TestDeleteWithKeepMarksTheMessageAndKeepsItsText(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "channel:9", MsgID: 4, TS: 1, Text: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 9, []int{4}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("channel:9", 4)
+	if err != nil {
+		t.Fatalf("the row is gone: %v", err)
+	}
+	if !got.Deleted || got.Text != "said then unsaid" {
+		t.Fatalf("deleted = %v, text = %q", got.Deleted, got.Text)
+	}
+}
+
+// A private-chat delete names no chat. The chat is found from the cached rows,
+// and only when exactly one chat holds that id.
+func TestPrivateDeleteFindsItsChatWhenTheIDIsUnambiguous(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:7", MsgID: 11, TS: 1, Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{11}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("user:7", 11)
+	if err != nil || !got.Deleted {
+		t.Fatalf("row = %+v, err = %v, want it kept and marked", got, err)
+	}
+
+	// The same id in two chats cannot be attributed, so neither is touched.
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:8", MsgID: 12, TS: 1, Text: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:9", MsgID: 12, TS: 1, Text: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{12}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"user:8", "user:9"} {
+		if row, err := st.GetMessage(key, 12); err != nil || row.Deleted {
+			t.Fatalf("%s: row = %+v, err = %v, want it untouched", key, row, err)
+		}
+	}
+}
+
+// A self-destructing message is never kept, even with the switch on.
+func TestDeleteNeverKeepsASelfDestructingMessage(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "channel:9", MsgID: 5, TS: 1, Text: "burns", TTL: 15}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 9, []int{5}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage("channel:9", 5); err == nil {
+		t.Fatal("a self-destructing message was kept")
+	}
+}
+
+func TestKeepIsOffByDefaultAndSurvivesARestart(t *testing.T) {
+	m, _ := keepManager(t)
+	if got := m.Keep(); got != (KeepSettings{}) {
+		t.Fatalf("fresh account has %+v", got)
+	}
+	want := KeepSettings{KeepDeleted: true, KeepEdits: true}
+	if err := m.SetKeep(context.Background(), want); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Keep(); got != want {
+		t.Fatalf("read back %+v, want %+v", got, want)
+	}
+}

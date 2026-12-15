@@ -426,6 +426,10 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 		sm.ReplyTo = rh.ReplyToMsgID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
+	// The self-destruct timer travels with the media. It is recorded so a later
+	// delete can tell a recall from a timer running out: a timed message is
+	// never kept (see Store.MarkDeleted).
+	sm.TTL = ttlOf(msg.Media)
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind
@@ -1209,6 +1213,14 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	if !ok {
 		return nil
 	}
+	// An edit replaces the text on the row. When keeping edits is on, the text
+	// that is about to be replaced is recorded first, so the version the server
+	// overwrote can still be read.
+	if m.Keep().KeepEdits {
+		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message {
+			_ = m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix())
+		}
+	}
 	sm := m.cacheMessage(key, msg)
 	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
 	return nil
@@ -1254,18 +1266,53 @@ func (m *Manager) onAnyTyping(ctx context.Context, e tg.Entities, t tg.AnyTyping
 }
 
 func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channelID int64, ids []int) error {
-	// A channel delete names its channel, so the cache can be cleared exactly.
-	// A private-chat delete names only ids, and every chat numbers its own
-	// messages, so nothing is deleted from the cache there: the interface
-	// clears the ids from the chat it is showing.
+	// A channel delete names its channel, so the chat is known exactly. A
+	// private-chat delete names only ids, and every chat numbers its own
+	// messages, so the chat is looked up and only used when exactly one chat
+	// holds that id.
 	peerKey := ""
 	if channelID != 0 {
 		peerKey = fmt.Sprintf("channel:%d", channelID)
-		for _, id := range ids {
-			_ = m.st.DeleteMessage(peerKey, id)
-		}
 	}
-	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	keep := m.Keep().KeepDeleted
+	kept := map[string][]int{}
+	gone := map[string][]int{}
+	note := func(into map[string][]int, key string, id int) { into[key] = append(into[key], id) }
+	for _, id := range ids {
+		key := peerKey
+		if key == "" {
+			peers, err := m.st.PeersForMessage(id)
+			if err != nil || len(peers) != 1 {
+				continue
+			}
+			key = peers[0]
+		}
+		if !keep {
+			_ = m.st.DeleteMessage(key, id)
+			note(gone, key, id)
+			continue
+		}
+		ok, err := m.st.MarkDeleted(key, id, time.Now().Unix())
+		if err != nil {
+			continue
+		}
+		if ok {
+			note(kept, key, id)
+			continue
+		}
+		// Not kept: either there was no row, or it was self-destructing and the
+		// store removed it. Either way the interface must drop it.
+		note(gone, key, id)
+	}
+	for key, list := range kept {
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list, "kept": true}})
+	}
+	for key, list := range gone {
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list}})
+	}
+	if len(kept) == 0 && len(gone) == 0 {
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	}
 	return nil
 }
 

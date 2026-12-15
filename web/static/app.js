@@ -970,6 +970,9 @@ async function runMediaProbe() {
 
 function bubbleContent(m) {
   let html = '';
+  if (m.deleted) {
+    html += '<span class="deleted-mark" title="The other person deleted this message. Uno kept its own copy.">deleted</span>';
+  }
   if (m.media_kind === 'photo') {
     const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
     // No link wrapper: clicking a photo must not navigate anywhere.
@@ -998,6 +1001,9 @@ function bubbleContent(m) {
   }
   if (m.text) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    if (m.prev_text && m.prev_text !== m.text) {
+      html += `<span class="superseded" title="What this message said before it was edited">was: ${esc(m.prev_text)}</span>`;
+    }
   } else if (!m.media_kind) {
     // Nothing arrived for this message: an empty bubble reads as a glitch, so
     // it says what it is instead.
@@ -1969,6 +1975,32 @@ async function saveGhost() {
   }
 }
 
+
+/* ---------- keeping what the other side deletes ---------- */
+
+async function loadKeep() {
+  try {
+    const k = await api('/api/keep');
+    $('#keep-deleted').checked = !!k.keep_deleted;
+    $('#keep-edits').checked = !!k.keep_edits;
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function saveKeep() {
+  const body = {
+    keep_deleted: $('#keep-deleted').checked,
+    keep_edits: $('#keep-edits').checked,
+  };
+  try {
+    await api('/api/keep', { method: 'POST', body: JSON.stringify(body) });
+  } catch (err) {
+    toast(err.message, true);
+    loadKeep();
+  }
+}
+
 /* ---------- live events ---------- */
 
 // One place where a pushed update is applied, whether it arrived over the
@@ -2036,7 +2068,15 @@ function handleEvent(name, payload) {
       // A delete names ids only when it does not name a chat. Ids are per
       // chat, so it clears the chat on screen and nothing else.
       if (payload.peer_key && payload.peer_key !== state.active) break;
-      state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
+      if (payload.kept) {
+        // Keeping deleted messages is on: the message stays and says it was
+        // deleted. Nothing else about it changes.
+        for (const m of state.messages) {
+          if (ids.includes(m.msg_id)) m.deleted = true;
+        }
+      } else {
+        state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
+      }
       if (state.active) renderMessages();
       break;
     }
@@ -2634,11 +2674,15 @@ function bindApp() {
   const openSettingsAndExtras = async () => {
     openSettings();
     loadGhost();
+    loadKeep();
   };
   $('#btn-settings').addEventListener('click', openSettingsAndExtras);
   $('#btn-me').addEventListener('click', openSettingsAndExtras);
   [['#ghost-online', 'hide_online'], ['#ghost-read', 'hide_read'], ['#ghost-typing', 'hide_typing']].forEach(([sel]) => {
     $(sel).addEventListener('change', saveGhost);
+  });
+  [['#keep-deleted', 'keep_deleted'], ['#keep-edits', 'keep_edits']].forEach(([sel]) => {
+    $(sel).addEventListener('change', saveKeep);
   });
   $('#read-time-privacy').addEventListener('change', (e) => {
     const { saved, account } = readTimeSettings;

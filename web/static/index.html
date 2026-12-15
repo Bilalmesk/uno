@@ -271,6 +271,16 @@
             <span><strong>Hide that I read messages</strong>
               <em>Uno does not tell Telegram a chat was read. The chat shows as read here only: it stays unread on your other devices and for the other person, and they may still guess you saw it from what you do next.</em></span>
           </label>
+          <label class="extra-row" for="keep-deleted">
+            <input type="checkbox" id="keep-deleted" />
+            <span><strong>Keep messages the other person deletes</strong>
+              <em>Uno keeps its own copy and shows the message marked as deleted, with any media it had already downloaded. This is local: the other person still sees it gone, and messages with a self-destruct timer are never kept, because the timer is their choice and Telegram's terms name defeating it.</em></span>
+          </label>
+          <label class="extra-row" for="keep-edits">
+            <input type="checkbox" id="keep-edits" />
+            <span><strong>Keep the text an edit replaced</strong>
+              <em>When a message is edited, the wording before the edit stays readable. Only the last version is kept, and only on this device.</em></span>
+          </label>
           <label class="extra-row" for="ghost-typing">
             <input type="checkbox" id="ghost-typing" />
             <span><strong>Hide that I am typing</strong>

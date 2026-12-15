@@ -78,6 +78,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
+	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
+	s.mux.HandleFunc("POST /api/keep", s.handleKeepSet)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
@@ -1076,4 +1078,25 @@ func (s *Server) handleGhostSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Ghost())
+}
+
+// handleKeepGet reports the two keep switches: keeping deleted messages and
+// keeping the text of edits. Both are off until chosen.
+func (s *Server) handleKeepGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.Keep())
+}
+
+func (s *Server) handleKeepSet(w http.ResponseWriter, r *http.Request) {
+	var req tg.KeepSettings
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.mgr.SetKeep(ctx, req); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Keep())
 }

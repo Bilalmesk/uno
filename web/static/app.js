@@ -1464,8 +1464,7 @@ async function runChatMenuAction(action) {
     if (!current()) return;
     if (result?.ok !== true) throw new Error('action not confirmed');
     confirmed = true;
-    const data = await api('/api/dialogs');
-    if (current()) applyDialogs(data);
+    await fetchDialogSnapshot(current);
   } catch (err) {
     if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
   } finally {
@@ -2857,7 +2856,11 @@ function applyHistory(key, data, changes) {
   const byID = new Map((data.messages || []).filter((m) => m.peer_key === key).map((m) => [m.msg_id, m]));
   for (const change of changes) {
     if (change.message) {
-      byID.set(change.message.msg_id, change.message);
+      const id = change.message.msg_id;
+      const known = byID.get(id);
+      if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0)) {
+        byID.set(id, change.message);
+      }
     } else {
       for (const id of change.ids) {
         if (!change.kept) byID.delete(id);
@@ -3045,15 +3048,17 @@ async function loadOlder() {
   }
 }
 
-function appendMessage(msg) {
+function appendMessage(msg, edited = false) {
   if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
+  const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+  // An edit to an unloaded older message is not a new bubble at the bottom.
+  if ((edited && known < 0) || (known >= 0 && (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0))) return;
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
   }
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
@@ -3988,6 +3993,7 @@ function handleEvent(name, payload) {
       renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
+        pendingDialogSnapshot = null;
         if (wasReady) resetConversation();
         else discardAttachment();
         state.dialogs = [];
@@ -4020,18 +4026,18 @@ function handleEvent(name, payload) {
       break;
     }
     case 'message': {
-      const msg = payload && payload.message;
-      if (!msg) break;
-      if (payload.peer_key === state.active) {
-        if (msg.peer_key === state.active) state.pendingHistory?.push({ message: msg });
-        appendMessage(msg);
+      const msg = payload?.message;
+      if (!msg || !payload.peer_key || msg.peer_key !== payload.peer_key ||
+          !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0) break;
+      const edited = payload.edited === true;
+      if (msg.peer_key === state.active) {
+        state.pendingHistory?.push({ message: msg, edited });
+        appendMessage(msg, edited);
       }
-      const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
-      if (row) {
-        row.last = msg;
-        row.dialog.order_ts = msg.ts;
-        if (!msg.out && payload.peer_key !== state.active) row.dialog.unread = (row.dialog.unread || 0) + 1;
-        state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
+      const change = { msg, edited, unread: !msg.out && msg.peer_key !== state.active };
+      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
+      if (applyDialogMessage(change)) {
+        sortDialogActivity();
         renderDialogs();
       }
       break;
@@ -4071,6 +4077,7 @@ function handleEvent(name, payload) {
       if (payload && payload.text) toast(payload.text, true);
       break;
     case 'reset':
+      pendingDialogSnapshot = null;
       state.dialogs = [];
       state.folder = 'all';
       state.folderAccount = null;
@@ -4162,17 +4169,68 @@ function hideListBanner() {
   $('#list-banner').hidden = true;
 }
 
-function applyDialogs(data) {
+function sortDialogActivity() {
+  state.dialogs.sort((a, b) => (Number(!!b.dialog.pinned) - Number(!!a.dialog.pinned)) ||
+    ((b.dialog.order_ts || 0) - (a.dialog.order_ts || 0)));
+}
+
+function applyDialogMessage({ msg, edited, unread }) {
+  const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
+  if (!row) return false;
+  const top = Math.max(row.dialog.top_message || 0, row.last?.msg_id || 0);
+  if (edited || msg.msg_id <= top) {
+    // Edits/replays can refresh the exact latest preview only. They cannot
+    // move a chat or create any unread work for the reader.
+    const previousEdit = row.last?.edit_ts || 0;
+    const nextEdit = msg.edit_ts || 0;
+    if (msg.msg_id !== top || nextEdit < previousEdit ||
+        (!edited && row.last?.msg_id === top && nextEdit === previousEdit)) return false;
+    row.last = msg;
+    return true;
+  }
+  row.last = msg;
+  row.dialog.top_message = msg.msg_id;
+  row.dialog.order_ts = Math.max(row.dialog.order_ts || 0, msg.ts || 0);
+  if (unread && msg.msg_id > (row.dialog.read_inbox || 0)) row.dialog.unread = (row.dialog.unread || 0) + 1;
+  return true;
+}
+
+function applyDialogs(data, changes = []) {
   state.dialogs = data.dialogs || [];
+  let activityChanged = false;
+  for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
+  if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
   state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
   renderDialogs();
 }
 
-async function refreshDialogs() {
+let pendingDialogSnapshot = null;
+
+async function fetchDialogSnapshot(stillCurrent = () => true) {
+  const scope = chatMenuScope();
+  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  if (!current() || !stillCurrent()) return false;
+  const request = { current, changes: [] };
+  pendingDialogSnapshot = request;
   try {
     const data = await api('/api/dialogs');
-    applyDialogs(data);
+    if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
+    // A reply can contain the same arrival; top_message makes replay idempotent.
+    // Replay edits that arrived after this read was requested over its snapshot.
+    applyDialogs(data, request.changes);
+    return true;
+  } catch (err) {
+    if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
+    throw err;
+  } finally {
+    if (pendingDialogSnapshot === request) pendingDialogSnapshot = null;
+  }
+}
+
+async function refreshDialogs() {
+  try {
+    if (!await fetchDialogSnapshot()) return;
     if (!state.dialogs.length) {
       await loadChats();
     } else {
@@ -4186,19 +4244,22 @@ async function refreshDialogs() {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
+  const scope = chatMenuScope();
+  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  if (!current()) return;
   showListBanner(attempt === 1 ? 'Loading your chats…' : 'Still loading your chats…', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    const data = await api('/api/dialogs');
-    applyDialogs(data);
+    if (!await fetchDialogSnapshot(current)) return;
     if (!state.dialogs.length) {
       showListBanner('Telegram says this account has no chats yet.', false);
       return;
     }
     hideListBanner();
   } catch (err) {
+    if (!current()) return;
     if (attempt < 3) {
-      setTimeout(() => loadChats(attempt + 1), 2000);
+      setTimeout(() => { if (current()) loadChats(attempt + 1); }, 2000);
       return;
     }
     showListBanner('Your chats did not load: ' + err.message, true);

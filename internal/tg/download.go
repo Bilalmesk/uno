@@ -20,7 +20,7 @@ import (
 // number the queue plans with), which is why the resume point is always a part
 // boundary. It is taken as a parameter rather than reached for so a test can
 // drive it with a client that answers from memory.
-func transfer(ctx context.Context, rpc downloader.Client, loc tg.InputFileLocationClass, target string, size, start int64, threads int, progress func(done int64)) (int64, error) {
+func transfer(ctx context.Context, newBuilder func(tg.InputFileLocationClass) *downloader.Builder, loc tg.InputFileLocationClass, target string, size, start int64, threads int, progress func(done int64)) (int64, error) {
 	if size <= 0 {
 		return start, fmt.Errorf("that file does not say how big it is")
 	}
@@ -33,7 +33,7 @@ func transfer(ctx context.Context, rpc downloader.Client, loc tg.InputFileLocati
 	}
 	defer f.Close()
 
-	builder := downloader.NewDownloader().Download(rpc, loc).
+	builder := newBuilder(loc).
 		WithOffset(start).
 		WithSize(size).
 		WithThreads(threads)
@@ -115,7 +115,7 @@ func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, pro
 	}
 
 	threads := download.Parallel(size-start, download.MaxParallel)
-	n, err := transfer(ctx, m.client, loc, target, size, start, threads, func(written int64) {
+	n, err := transfer(ctx, m.client.Download, loc, target, size, start, threads, func(written int64) {
 		if progress != nil {
 			progress(written, size)
 		}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
 )
 
@@ -59,8 +60,11 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 	client := &memoryFile{data: data}
 	loc := &tg.InputDocumentFileLocation{ID: 1, AccessHash: 1, FileReference: []byte{1, 2, 3}}
 	target := filepath.Join(t.TempDir(), "clip.part")
+	newBuilder := func(l tg.InputFileLocationClass) *downloader.Builder {
+		return downloader.NewDownloader().Download(client, l)
+	}
 
-	if _, err := transfer(context.Background(), client, loc, target, size, 0, 2, nil); err != nil {
+	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 0, 2, nil); err != nil {
 		t.Fatalf("first download: %v", err)
 	}
 	got, err := os.ReadFile(target)
@@ -76,7 +80,7 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 		t.Fatalf("truncate: %v", err)
 	}
 	before := client.read
-	if _, err := transfer(context.Background(), client, loc, target, size, 512*1024, 2, nil); err != nil {
+	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 512*1024, 2, nil); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if client.read == before {

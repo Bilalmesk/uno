@@ -15,6 +15,7 @@ start_stub() {
 }
 p1=$(start_stub 8901); sleep 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1

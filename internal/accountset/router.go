@@ -193,11 +193,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case "/api/accounts/select":
 		r.selectAccount(w, req, scope)
 		return
-	case "/api/setup":
+	case "/api/setup", "/api/auth/logout-cleanup":
 		if req.Method == http.MethodPost {
-			// Do not prepare the next profile before setup has published
-			// the shared credentials. Take this lock before acquiring a
-			// lease so selection can still drain old in-flight routes.
+			// Serialize profile transitions with setup and explicit local
+			// cache cleanup. Take this lock before registering the lease,
+			// so a cleanup waiting on a switch can't hold the old slot open.
 			r.change.Lock()
 			defer r.change.Unlock()
 		}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -60,6 +59,8 @@ type Status struct {
 	HasAPIID   bool   `json:"has_api_id"`
 	Configured bool   `json:"configured"`
 	DeviceName string `json:"device_name"`
+	// A confirmed sign-out could not finish removing local cached data.
+	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
 	// ProtectedAtRest reports whether the API hash and the session are
 	// encrypted with the platform's user-bound key store.
 	ProtectedAtRest bool `json:"protected_at_rest"`
@@ -139,9 +140,10 @@ type Manager struct {
 	err   string
 	self  *Self
 
-	credentialsMu   sync.Mutex // serialize developer setup and its client restart
+	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
+	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
@@ -224,21 +226,22 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:           m.state,
-		Error:           m.err,
-		Self:            m.self,
-		HasAPIID:        m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:      m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:      m.cfg.DeviceName,
-		ProtectedAtRest: secret.Protected(),
-		CodeChannel:     m.codeChannel,
-		CodeLength:      m.codeLength,
-		CanCall:         m.canCall,
-		PasswordHint:    m.passwordHint,
-		Phone:           m.phone,
-		LastSyncAt:      m.lastSyncAt,
-		LastSyncError:   m.lastSyncErr,
-		SkippedEntities: m.skippedEntities,
+		State:                m.state,
+		Error:                m.err,
+		Self:                 m.self,
+		HasAPIID:             m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:           m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:           m.cfg.DeviceName,
+		ProtectedAtRest:      secret.Protected(),
+		LogoutCleanupPending: m.state == StateNeedPhone && m.logoutCleanup != 0,
+		CodeChannel:          m.codeChannel,
+		CodeLength:           m.codeLength,
+		CanCall:              m.canCall,
+		PasswordHint:         m.passwordHint,
+		Phone:                m.phone,
+		LastSyncAt:           m.lastSyncAt,
+		LastSyncError:        m.lastSyncErr,
+		SkippedEntities:      m.skippedEntities,
 	}
 }
 
@@ -282,11 +285,15 @@ func (m *Manager) setState(s State, errMsg string) {
 	m.mu.Lock()
 	m.state = s
 	m.err = errMsg
+	if s != StateNeedPhone {
+		m.logoutCleanup = 0 // Never carry the old cleanup authority into a new login.
+	}
 	status := Status{
 		State: s, Error: errMsg, Self: m.self,
-		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName: m.cfg.DeviceName,
+		HasAPIID:             m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:           m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:           m.cfg.DeviceName,
+		LogoutCleanupPending: m.logoutCleanup != 0,
 	}
 	m.mu.Unlock()
 	m.hub.Publish(Event{Type: "state", Data: status})
@@ -751,34 +758,6 @@ func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) 
 		defer cancel()
 		_ = m.SyncDialogs(sctx)
 	}()
-	return nil
-}
-
-// Logout signs out and clears the local cache.
-func (m *Manager) Logout(ctx context.Context) error {
-	if m.client != nil {
-		if _, err := m.client.API().AuthLogOut(ctx); err != nil {
-			return err
-		}
-	}
-	m.mu.Lock()
-	m.self = nil
-	m.phone = ""
-	m.codeHash = ""
-	m.mu.Unlock()
-	m.Stop()
-	// The cache belongs to the account that is leaving. Without this the next
-	// account signed in on this machine saw the previous one's chats, and one
-	// account's messages stayed on disk after sign-out. The session is the
-	// line: nothing that can reach the account outlives it.
-	if err := m.st.WipeAccount(); err != nil {
-		log.Printf("uno: could not clear the local cache on logout: %v", err)
-	}
-	if err := os.RemoveAll(filepath.Join(m.dir, "media")); err != nil {
-		log.Printf("uno: could not clear cached media on logout: %v", err)
-	}
-	m.setState(StateNeedPhone, "")
-	m.hub.Publish(Event{Type: "reset", Data: nil})
 	return nil
 }
 

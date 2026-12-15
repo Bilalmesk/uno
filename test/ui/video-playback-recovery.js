@@ -82,6 +82,8 @@ const toggle = `${row} .video-playback-toggle`;
     assert.equal(await page.$eval(player, (node) => node.paused), true);
     await page.$eval(player, (node) => { node.currentTime = node.duration * .6; node.muted = true; });
     assert.ok(await page.$eval(player, (node) => node.currentTime > 0 && node.muted));
+    await page.waitForFunction((button) => document.querySelector(button).textContent === 'Play video',
+      { polling: 75 }, toggle);
     assert.equal(await page.$eval(toggle, (node) => node.textContent), 'Play video');
 
     // A bridge response can succeed even when the native media bytes cannot be

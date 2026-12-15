@@ -1749,7 +1749,7 @@ async function playVideo(btn) {
   toggle.addEventListener('click', () => {
     if (!visible()) return;
     if (player.paused) player.play().catch(() => setStatus(t('Video could not be played. Try again.')));
-    else player.pause();
+    else { player.pause(); updateToggle(); }
   });
   const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); };
   const failed = (text) => {

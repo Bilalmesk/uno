@@ -205,8 +205,11 @@ const puppeteer = require('puppeteer-core');
       assert.match(caption.text, /أوقات الزيارة/);
       await page.close();
     }
-    console.log('Media layout: photos edge to edge with the time on them, a voice shape, a video poster and length, no content types, times in order in Arabic, nothing overflowing.');
+    console.log('PASS media layout: photos edge to edge with the time on them, a voice shape, a video poster and length, no content types, times in order in Arabic, nothing overflowing.');
   } finally {
     await browser.close();
   }
-})();
+})().catch((err) => {
+  console.error('FAIL media layout:', err && err.message ? err.message : err);
+  process.exit(1);
+});

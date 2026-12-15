@@ -42,8 +42,11 @@ const puppeteer = require('puppeteer-core');
     const emptyText = await page.$eval('#messages', el => el.textContent);
     assert.ok(!/press reload/i.test(emptyText), 'an empty chat still gives an instruction');
     assert.ok(!/Could not load/.test(emptyText), 'an empty chat still looks like a failure');
-    console.log('Chat states: a failure says what went wrong and offers a retry, and an empty chat says it is empty.');
+    console.log('PASS chat states: a failure says what went wrong and offers a retry, and an empty chat says it is empty.');
   } finally {
     await browser.close();
   }
-})().catch((err) => { console.error(err); process.exit(1); });
+})().catch((err) => {
+  console.error('FAIL chat states:', err && err.message ? err.message : err);
+  process.exit(1);
+});

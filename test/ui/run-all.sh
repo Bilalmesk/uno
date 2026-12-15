@@ -22,6 +22,7 @@ kill $p1 2>/dev/null
 
 p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 kill $p2 2>/dev/null
 
 p3=$(SEND_MODE=settle python3 test/ui/stub.py 8903 app >/tmp/stub-8903.log 2>&1 & echo $!); sleep 1

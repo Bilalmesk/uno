@@ -26,6 +26,8 @@
   --bubble-out: #766ac8;
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.60);
+  --bubble-in-time: #b9b9b9;
+  --bubble-out-time: #ffffff;
   --radius: 16px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -61,6 +63,8 @@
   --bubble-out: #e1ffc7;
   --bubble-out-text: #000000;
   --bubble-out-meta: #4fae4e;
+  --bubble-in-time: #4e565d;
+  --bubble-out-time: #316b34;
   --radius: 16px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
   --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -96,6 +100,9 @@
   --bubble-out: linear-gradient(135deg, #3f6ff0, #5a54ee);
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
+  --bubble-in-time: #aab3c4;
+  --bubble-out-time: #ffffff;
+  --bubble-out-time-bg: rgba(0, 0, 0, 0.06);
   --radius: 14px;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -130,6 +137,8 @@
   --bubble-out: linear-gradient(135deg, #f08a3c, #e4643f);
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
+  --bubble-in-time: #aab3c4;
+  --bubble-out-time: #251108;
   --radius: 14px;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -311,15 +320,8 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }
 .msg.out .quote-name { color: var(--bubble-out-text, #fff); }
-.bubble { position: relative; }
-.bubble .meta { float: right; margin: 6px 0 -2px 10px; font-size: 10.5px; color: var(--muted); opacity: .85; }
-.quote { margin: 0 0 6px; padding: 5px 8px; border-left: 3px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; }
-.quote-name { font-size: 11.5px; font-weight: 600; color: var(--accent); }
-.quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }
-.msg.out .quote-name { color: var(--bubble-out-text, #fff); }
-.bubble { position: relative; }
-.bubble .meta { color: var(--bubble-out-meta, rgba(255, 255, 255, .75)); }
+.bubble .meta { float: right; margin: 6px 0 -2px 10px; font-size: 10.5px; color: var(--bubble-in-time, var(--text-2)); }
+.msg.out .bubble .meta { color: var(--bubble-out-time, var(--bubble-out-text)); background: var(--bubble-out-time-bg, transparent); border-radius: 3px; }
 .bubble.media { padding: 5px; }
 .bubble.media img { max-width: 100%; border-radius: 11px; display: block; }
 /* A photo in the list is a thumbnail, whatever size the file is: the viewer is
@@ -414,8 +416,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .spoiler.revealed { background: none; color: inherit; }
 
 /* read ticks */
-.tick { margin-right: 5px; letter-spacing: -1px; opacity: .75; }
-.tick.read { color: #fff; opacity: 1; }
+.tick { margin-right: 5px; letter-spacing: -1px; color: inherit; }
 .msg:not(.out) .tick { display: none; }
 
 /* unread divider */

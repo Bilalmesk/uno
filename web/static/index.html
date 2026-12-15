@@ -338,6 +338,10 @@
           <h4 class="settings-card-title" id="settings-account">Account and device</h4>
           <div class="account" id="account"></div>
           <div class="setting-row">
+            <div><strong>Telegram profile</strong><p>Update your name and bio.</p></div>
+            <button type="button" class="ghost" id="my-profile-open" aria-haspopup="dialog">Edit my profile</button>
+          </div>
+          <div class="setting-row">
           <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
           <span class="soon">soon</span>
         </div>
@@ -506,6 +510,35 @@
     <h4 class="vault-downloads-title">Downloads</h4>
     <div class="vault-downloads" id="vault-downloads"></div>
   </div>
+  <dialog id="my-profile" class="modal my-profile" aria-labelledby="my-profile-title">
+    <form id="my-profile-form">
+      <header>
+        <h2 id="my-profile-title" tabindex="-1">Edit my profile</h2>
+        <p>Your name is visible on Telegram. Who can see your bio depends on your Telegram privacy settings.</p>
+      </header>
+      <fieldset id="my-profile-fields" disabled>
+        <div class="my-profile-names">
+          <label for="my-profile-first">First name
+            <input id="my-profile-first" dir="auto" maxlength="64" autocomplete="off" />
+          </label>
+          <label for="my-profile-last">Last name (optional)
+            <input id="my-profile-last" dir="auto" maxlength="64" autocomplete="off" />
+          </label>
+        </div>
+        <label for="my-profile-bio">Bio
+          <textarea id="my-profile-bio" dir="auto" rows="3" maxlength="1024" aria-describedby="my-profile-limit"></textarea>
+        </label>
+        <p id="my-profile-limit"></p>
+      </fieldset>
+      <p id="my-profile-status" role="status" tabindex="-1"></p>
+      <footer class="my-profile-actions">
+        <button type="button" class="ghost" id="my-profile-cancel">Cancel</button>
+        <button type="button" class="ghost" id="my-profile-retry" hidden>Retry</button>
+        <button type="button" class="primary" id="my-profile-save" disabled>Save</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="attachment-review" class="modal attachment-review" aria-labelledby="attachment-title">
     <header class="attachment-head">
       <div>

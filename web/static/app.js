@@ -73,6 +73,10 @@ const AR = {
   'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
+  'Account settings': 'إعدادات الحساب',
+  'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
+  'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
+  'Not signed in': 'لم يتم تسجيل الدخول',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
   'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
@@ -2569,6 +2573,20 @@ function openSettings() {
   loadTMDBSettings();
 }
 
+function focusSettingsSection(id) {
+  const heading = document.getElementById(id);
+  if (!heading || !$('#settings').contains(heading)) return;
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: 'start', inline: 'nearest' });
+}
+
+function openSettingsAndExtras(section = '') {
+  openSettings();
+  if (section) focusSettingsSection(section);
+  loadGhost();
+  loadKeep();
+  loadPremium();
+}
 
 async function loadReadTimePrivacy() {
   const request = ++readTimeSettings.request;
@@ -2629,12 +2647,19 @@ async function saveReadTimePrivacy() {
 }
 
 function renderSettings() {
-  const self = state.status?.self;
+  const self = signedInAccount() && state.status.self;
+  const name = self && ([self.first_name, self.last_name].filter(Boolean).join(' ') || t('You'));
+  const details = self ? [
+    [t('Username'), self.username && '@' + self.username, 'ltr'],
+    [t('Phone number'), self.phone, 'ltr'],
+    [t('Device name'), state.status.device_name, 'auto'],
+  ].filter(([, value]) => value) : [];
   $('#account').innerHTML = self
-    ? `${avatarHTML('user:' + self.id, [self.first_name, self.last_name].filter(Boolean).join(' '))}
-       <div><h4>${esc([self.first_name, self.last_name].filter(Boolean).join(' ') || 'You')}</h4>
-       <p>${esc(self.username ? '@' + self.username : '')}${self.phone ? ' · ' + esc(self.phone) : ''}</p></div>`
-    : '<div><h4>Not signed in</h4></div>';
+    ? `${avatarHTML('user:' + self.id, name)}
+       <div class="account-identity"><h4 dir="auto">${esc(name)}</h4>
+       ${details.length ? `<dl class="account-meta">${details.map(([label, value, dir]) =>
+         `<dt>${esc(label)}</dt><dd dir="${dir}">${esc(value)}</dd>`).join('')}</dl>` : ''}</div>`
+    : `<div><h4>${esc(t('Not signed in'))}</h4></div>`;
   hydrateAvatars($('#account'));
   const about = state.about;
   if (about) {
@@ -3642,12 +3667,7 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   $('#settings').querySelectorAll('.settings-jump').forEach((button) => {
-    button.addEventListener('click', () => {
-      const heading = document.getElementById(button.dataset.settingsTarget);
-      if (!heading) return;
-      heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: 'start', inline: 'nearest' });
-    });
+    button.addEventListener('click', () => focusSettingsSection(button.dataset.settingsTarget));
   });
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
@@ -3664,16 +3684,7 @@ function bindApp() {
     }, 180);
   });
 
-  // The outer openSettings draws the panel and loads the read-time choice; the
-  // privacy extras load on top of it. Shadowing it here would have skipped the
-  // read-time load, which is what the harness caught.
-  const openSettingsAndExtras = async () => {
-    openSettings();
-    loadGhost();
-    loadKeep();
-    loadPremium();
-  };
-  $('#btn-settings').addEventListener('click', openSettingsAndExtras);
+  $('#btn-settings').addEventListener('click', () => openSettingsAndExtras());
   [['#ghost-online', 'hide_online'], ['#ghost-read', 'hide_read'], ['#ghost-typing', 'hide_typing']].forEach(([sel]) => {
     $(sel).addEventListener('change', saveGhost);
   });
@@ -3775,14 +3786,20 @@ function validAccountSnapshot(data) {
     data.profiles.some((p) => p?.id === data.active);
 }
 
+const signInStates = new Set(['unconfigured', 'need_phone', 'need_code', 'need_password', 'need_signup']);
+
 function renderAccountSwitcher() {
   const list = $('#account-switch-rows');
   const items = (accountView.snapshot?.profiles || []).filter((p) => /^(primary|[a-f0-9]{32})$/.test(p?.id || ''));
   list.replaceChildren(...items.map((profile, i) => {
     const active = profile.id === accountView.snapshot.active;
-    const self = active && state.status?.self;
-    const name = (self ? [self.first_name, self.last_name].filter(Boolean).join(' ') : profile.label)
-      || t('Account') + ' ' + (i + 1);
+    const self = active && signedInAccount() && state.status.self;
+    const savedName = typeof profile.label === 'string' ? profile.label.trim() : '';
+    const name = (self && [self.first_name, self.last_name].filter(Boolean).join(' '))
+      || savedName || t('Account') + ' ' + (i + 1);
+    const needsSignIn = active && signInStates.has(state.status?.state);
+    // An inactive profile's missing cached name doesn't establish its sign-in state.
+    const detail = needsSignIn ? t('Finish signing in') : !self && !savedName ? t('No saved name') : '';
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'account-switch-row';
@@ -3798,7 +3815,16 @@ function renderAccountSwitcher() {
     label.className = 'account-switch-label';
     label.dir = 'auto';
     label.textContent = name;
-    row.append(icon, label);
+    const details = document.createElement('span');
+    details.className = 'account-switch-details';
+    details.append(label);
+    if (detail) {
+      const info = document.createElement('span');
+      info.className = 'account-switch-detail';
+      info.textContent = detail;
+      details.append(info);
+    }
+    row.append(icon, details);
     if (active) {
       const current = document.createElement('span');
       current.className = 'account-switch-current';
@@ -3818,6 +3844,7 @@ function openAccountSwitcher(origin) {
   const dialog = $('#account-switcher');
   if (dialog.open) return;
   dialog.dataset.origin = origin;
+  $('#account-switch-settings').hidden = origin !== 'rail' || !signedInAccount();
   $('#account-switch-status').textContent = '';
   renderAccountSwitcher();
   dialog.showModal();
@@ -3880,6 +3907,14 @@ function bindAccounts() {
     $('#btn-me').setAttribute('aria-label', t('Switch Telegram account'));
   }
   $('#account-switch-close').addEventListener('click', () => dialog.close());
+  $('#account-switch-settings').addEventListener('click', () => {
+    if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !signedInAccount()) return;
+    dialog.close();
+    // Settings' normal Escape/close path should return to the rail launcher,
+    // not a button inside the account switcher that is now hidden.
+    $('#btn-me').focus({ preventScroll: true });
+    openSettingsAndExtras('settings-account');
+  });
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();
   });

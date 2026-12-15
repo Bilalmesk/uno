@@ -429,8 +429,13 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details
-			if details.Bot && link.Start != nil {
-				out["bot_start"] = *link.Start
+			if details.Bot && link.Start != nil && *link.Start != "" {
+				attempt, err := s.mgr.PrepareLinkedBot(peer, *link.Start)
+				if err != nil {
+					fail(w, http.StatusBadGateway, errors.New("Could not prepare Start for that bot link."))
+					return
+				}
+				out["bot_attempt"] = attempt
 			}
 		}
 	}

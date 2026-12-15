@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/tg"
 
@@ -202,5 +203,79 @@ func TestCanceledBotStartCannotPost(t *testing.T) {
 	cancel() // Profile retired or request was canceled before this send.
 	if _, err := m.startPlainBot(ctx, api, "user:7", intro.Attempt); !errors.Is(err, context.Canceled) || len(api.ids) != 0 {
 		t.Fatalf("canceled request sent to the bot: %v %v", err, api.ids)
+	}
+}
+
+type linkedBotFixture struct {
+	requests []*tg.MessagesStartBotRequest
+	err      error
+}
+
+func (f *linkedBotFixture) MessagesStartBot(_ context.Context, req *tg.MessagesStartBotRequest) (tg.UpdatesClass, error) {
+	f.requests = append(f.requests, req)
+	return &tg.Updates{}, f.err
+}
+
+func TestLinkedBotStartIsExplicitAndBoundToExactTarget(t *testing.T) {
+	m, _ := botFixture(t)
+	api := &linkedBotFixture{}
+	ctx := context.Background()
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "user:7", MsgID: 10, Text: "Earlier chat"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, param := range []string{"", "bad param", "bad/param", "12345678901234567890123456789012345678901234567890123456789012345"} {
+		if _, err := m.prepareLinkedBot(api, "user:7", param); !errors.Is(err, ErrBotIntroStale) {
+			t.Fatalf("accepted invalid parameter %q: %v", param, err)
+		}
+	}
+	if _, err := m.prepareLinkedBot(api, "user:8", "case_A-1"); !errors.Is(err, ErrBotIntroStale) {
+		t.Fatalf("accepted ordinary user: %v", err)
+	}
+	attempt, err := m.prepareLinkedBot(api, "user:7", "case_A-1")
+	if err != nil || len(attempt) != 32 || len(api.requests) != 0 {
+		t.Fatalf("opening the link did not remain read-only: %v", err)
+	}
+	for _, tc := range []struct {
+		api         *linkedBotFixture
+		peer, token string
+	}{
+		{api, "user:8", attempt}, {api, "chat:7", attempt}, {&linkedBotFixture{}, "user:7", attempt},
+		{api, "user:7", "not-the-token"},
+	} {
+		if _, err := m.startLinkedBot(ctx, tc.api, tc.peer, tc.token); !errors.Is(err, ErrBotIntroStale) {
+			t.Fatalf("accepted stale or mismatched context: %v", err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := m.startLinkedBot(cancelled, api, "user:7", attempt); !errors.Is(err, context.Canceled) || len(api.requests) != 0 {
+		t.Fatalf("RPC started without a current context: %v", err)
+	}
+	api.err = errors.New("uncertain response")
+	if _, err := m.startLinkedBot(ctx, api, "user:7", attempt); err == nil {
+		t.Fatal("uncertain response presented as success")
+	}
+	reopened, err := m.prepareLinkedBot(api, "user:7", "case_A-1")
+	if err != nil || reopened != attempt || len(api.requests) != 1 {
+		t.Fatalf("reopening must not send or assign a new attempt: %v", err)
+	}
+	api.err = nil
+	if _, err := m.startLinkedBot(ctx, api, "user:7", reopened); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := m.startLinkedBot(ctx, api, "user:7", reopened); err != nil || !r.Already || len(api.requests) != 2 {
+		t.Fatalf("duplicate click sent another command: %+v, %v", r, err)
+	}
+	for _, req := range api.requests {
+		bot, botOK := req.Bot.(*tg.InputUser)
+		peer, peerOK := req.Peer.(*tg.InputPeerUser)
+		if !botOK || !peerOK || bot.UserID != 7 || peer.UserID != 7 || req.StartParam != "case_A-1" ||
+			req.RandomID <= 0 || req.RandomID != api.requests[0].RandomID {
+			t.Fatalf("incorrect Telegram request: %+v", req)
+		}
+	}
+	m.botStarts.items["link:"+attempt].expires = time.Now().Add(-time.Second)
+	if _, err := m.startLinkedBot(ctx, api, "user:7", attempt); !errors.Is(err, ErrBotIntroStale) {
+		t.Fatalf("accepted expired attempt: %v", err)
 	}
 }

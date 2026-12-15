@@ -11,6 +11,7 @@ const puppeteer = require('puppeteer-core');
       const page = await browser.newPage();
       await page.setViewport({ width, height: 860 });
       await page.evaluateOnNewDocument(l => localStorage.setItem('uno-lang', l), lang);
+      page.setDefaultTimeout(12000);
       const requests = [];
       page.on('request', r => {
         if (r.method() === 'POST') requests.push(new URL(r.url()).pathname);
@@ -21,6 +22,7 @@ const puppeteer = require('puppeteer-core');
       const row = '.msg[data-id="405"]';
       const bubble = row + ' .bubble .body';
       const menu = '#message-menu';
+      const menuVisible = () => page.waitForSelector(menu, {visible:true});
       await page.waitForSelector(bubble);
       await page.waitForFunction(() => state.status?.state === 'ready');
       const rightClick = async () => {
@@ -64,20 +66,78 @@ const puppeteer = require('puppeteer-core');
       await page.click(menu + ' [data-message-menu-action="select"]');
       assert.deepEqual(await page.evaluate(() => [...state.selection]), [405]);
       await page.click('#sel-bar [data-sel="cancel"]');
-      const nativeSelection = await page.$eval(row + ' .body', el => {
+      const edit = menu + ' [data-message-menu-action="edit"]';
+      await rightClick();
+      await menuVisible();
+      assert.equal(await page.$(edit), null, 'another person’s message cannot be edited');
+      assert.equal(await page.$(menu + ' [data-message-menu-action="copy"]'), null, 'no right-click copy without Telegram protection data');
+      await page.keyboard.press('Escape');
+      const own = '.msg[data-id="406"] .body';
+      const openOwnMenu = async () => {
+        await page.$eval(own, el => el.scrollIntoView({block:'center'}));
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await page.click(own, {button:'right'});
+        await page.waitForSelector(edit, {visible:true});
+        await page.waitForFunction(() => document.activeElement.dataset.messageMenuAction === 'reply');
+      };
+      await openOwnMenu();
+      assert.match(await page.$eval(edit, el => el.textContent), lang === 'ar' ? /تعديل/ : /^Edit$/);
+      await page.$eval(edit, el => el.click());
+      assert.equal(await page.evaluate(() => state.editing), null, 'script click does not open the editor');
+      await page.focus(edit);
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => state.editing), 406);
+      assert.equal(await page.$eval('#composer', el => el.value), 'photos come down as thumbnails first, full size when you open one');
+      assert.equal(await page.$eval('#composer', el => el === document.activeElement), true);
+      assert.match(await page.$eval('#edit-text', el => el.textContent), lang === 'ar' ? /تعديل الرسالة/ : /^Editing message/);
+      assert.equal(requests.length, initialPosts, 'preparing an edit neither submits nor sends anything');
+      await page.click('#edit-cancel');
+
+      await openOwnMenu();
+      await page.evaluate(() => {
+        // Change the selected record without painting the replacement yet.
+        state.messages = state.messages.map(m => m.msg_id === 406 ? {...m, text: 'a newer message revision'} : m);
+      });
+      await page.click(edit);
+      assert.equal(await page.evaluate(() => state.editing), null, 'an already-open menu cannot edit a changed revision');
+      assert.equal(await page.$eval(menu, el => el.hidden), true);
+
+      await openOwnMenu();
+      await page.evaluate(() => { state.messages.find(m => m.msg_id === 406).text = 'mutated in place'; });
+      await page.click(edit);
+      assert.equal(await page.evaluate(() => state.editing), null, 'an in-place revision also retires the existing edit action');
+
+      const scopeAtOpen = await page.evaluate(() => chatMenuScope());
+      await openOwnMenu();
+      await page.evaluate(() => { accountView.snapshot = {...accountView.snapshot, scope: 'b'.repeat(32)}; });
+      await page.click(edit);
+      assert.equal(await page.evaluate(() => state.editing), null, 'an identical visible row after account scope changed cannot edit');
+      await page.evaluate(scope => { accountView.snapshot = {...accountView.snapshot, scope}; }, scopeAtOpen);
+
+      await page.$eval(bubble, el => {
         const range = document.createRange();
         range.selectNodeContents(el);
         getSelection().removeAllRanges();
         getSelection().addRange(range);
-        const e = new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2});
-        el.dispatchEvent(e);
-        getSelection().removeAllRanges();
-        return !e.defaultPrevented;
+        window.addEventListener('contextmenu', e => { window.nativeSelectedText = !e.defaultPrevented; }, {once:true});
       });
-      assert.equal(nativeSelection, true, 'selected text keeps its native context menu');
-      const nativeInput = await page.$eval('#composer', el =>
-        el.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2})));
-      assert.equal(nativeInput, true, 'the input retains the native context menu');
+      await page.click(bubble, {button:'right'});
+      assert.equal(await page.evaluate(() => window.nativeSelectedText), true,
+        'a real right-click over selected text keeps the native menu');
+      await page.evaluate(() => getSelection().removeAllRanges());
+
+      const nativeContext = async selector => {
+        await page.$eval(selector, el => el.scrollIntoView({block:'center'}));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.evaluate(() => window.addEventListener('contextmenu', e => {
+          window.nativeMessageContext = e.isTrusted && !e.defaultPrevented;
+        }, {once:true}));
+        await page.click(selector, {button:'right'});
+        assert.equal(await page.evaluate(() => window.nativeMessageContext), true, selector + ' keeps its native context menu');
+        assert.equal(await page.$eval(menu, el => el.hidden), true);
+      };
+      await nativeContext('#composer');
+      await nativeContext('.msg[data-id="408"] .body a');
 
       const more = '.msg[data-id="411"] .msg-more';
       const menuReady = async () => {
@@ -151,6 +211,6 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Message bubble menus: exact local actions, keyboard and RTL, selected text, native input, no sends, and stale chat guards passed.');
+    console.log('Message bubble menus: local own-text edit, keyboard and RTL, native actions, no automatic sends, and stale scope checks passed.');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -18,6 +18,7 @@ import (
 
 	"uno/internal/config"
 	"uno/internal/devguard"
+	"uno/internal/diag"
 	"uno/internal/server"
 	"uno/internal/store"
 	"uno/internal/stream"
@@ -28,7 +29,17 @@ func main() {
 	addr := flag.String("addr", "", "listen address for standalone mode, e.g. 127.0.0.1:8787")
 	noOpen := flag.Bool("no-open", false, "do not open a browser window")
 	ipcMode := flag.Bool("ipc", false, "serve the shell over stdin/stdout instead of a socket")
+	logLevel := flag.String("log-level", "", "how much the core writes: error, warn, info or debug (default warn; UNO_LOG_LEVEL does the same)")
 	flag.Parse()
+
+	// Errors and warnings by default: a support log needs those, and debug
+	// chatter is what pushes a failure out of the window a paste copies.
+	wantLevel := *logLevel
+	if wantLevel == "" {
+		wantLevel = os.Getenv("UNO_LOG_LEVEL")
+	}
+	lvl, lvlErr := diag.ParseLevel(wantLevel)
+	diag.SetLevel(lvl)
 
 	dir, err := config.Dir()
 	if err != nil {
@@ -40,6 +51,10 @@ func main() {
 		log.SetOutput(logFile)
 	}
 	log.Printf("uno: starting, data in %s", dir)
+	if lvlErr != nil {
+		log.Printf("uno: %v; staying at %s", lvlErr, diag.Current())
+	}
+	log.Printf("uno: log level is %s", diag.Current())
 
 	// The installed desktop uses one active Telegram profile at a time.
 	// Standalone HTTP stays a primary-profile developer convenience.

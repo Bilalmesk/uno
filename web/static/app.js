@@ -3691,7 +3691,7 @@ function renderSettings() {
         const info = await api('/api/diagnostics');
         let tail = [];
         try { tail = (await api('/api/log')).lines || []; } catch (e) { tail = []; }
-        const text = JSON.stringify(info, null, 2) + '\n\n--- log ---\n' + tail.join('\n');
+        const text = diagnosticsText(info, tail);
         box.hidden = false;
         box.textContent = text;
         try { await navigator.clipboard.writeText(text); } catch (e) { /* shown above */ }
@@ -3703,6 +3703,40 @@ function renderSettings() {
   }
 }
 
+
+// diagnosticsText builds the paste that goes to a person, not to a log file.
+// What broke comes first: the last refused upload, the last failed thumbnail,
+// then the warnings and errors the core kept. A paste that opens with a
+// message sample is scrolled past, and the failure is what it was copied for.
+function diagnosticsText(info, logLines) {
+  info = info || {};
+  const lines = [];
+  const failures = info.failures || [];
+  lines.push('--- last failures ---');
+  if (!failures.length) lines.push('none');
+  for (const f of failures) {
+    lines.push([
+      f.op || 'operation',
+      'peer ' + (f.peer || 'unknown'),
+      (f.size || 0) + ' bytes',
+      f.mime || 'unknown type',
+      'request ' + (f.request_id || 'none'),
+      'at ' + (f.at || 'unknown'),
+    ].join(', ') + ': ' + (f.error || 'no error text'));
+  }
+  const errors = info.errors || [];
+  lines.push('--- last ' + errors.length + ' warnings and errors (of the last 50 kept) ---');
+  if (!errors.length) lines.push('none');
+  for (const e of errors) {
+    lines.push([e.at || 'unknown time', String(e.level || '').toUpperCase(), e.op || 'core',
+      e.peer ? 'peer=' + e.peer : '', e.msg || ''].filter(Boolean).join(' '));
+  }
+  lines.push('--- diagnostics ---');
+  lines.push(JSON.stringify(info, null, 2));
+  lines.push('--- log ---');
+  lines.push((logLines || []).join('\n'));
+  return lines.join('\n');
+}
 
 /* ---------- privacy extras (ghost mode) ---------- */
 

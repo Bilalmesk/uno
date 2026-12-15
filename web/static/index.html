@@ -425,16 +425,31 @@
     <div class="vault-downloads" id="vault-downloads"></div>
   </div>
   <dialog id="attachment-review" class="modal attachment-review" aria-labelledby="attachment-title">
-    <header><h3 id="attachment-title">Review attachment</h3></header>
+    <header class="attachment-head">
+      <div>
+        <h3 id="attachment-title">Review attachment</h3>
+        <p class="attachment-target"><span>Send to</span>: <bdi id="attachment-destination"></bdi></p>
+      </div>
+    </header>
     <form id="attachment-form" class="modal-body">
-      <div class="attachment-file" id="attachment-filename" dir="auto"></div>
-      <p class="attachment-target"><span>Send to</span>: <bdi id="attachment-destination"></bdi></p>
-      <label for="attachment-caption">Caption</label>
-      <textarea id="attachment-caption" rows="3" dir="auto"></textarea>
+      <div class="attachment-card">
+        <div id="attachment-preview" class="attachment-preview" aria-hidden="true"></div>
+        <div class="attachment-card-copy">
+          <div class="attachment-file" id="attachment-filename" dir="auto"></div>
+          <p id="attachment-details" dir="auto"></p>
+        </div>
+      </div>
+      <div class="attachment-picker-row">
+        <input id="attachment-replace-input" type="file" hidden>
+        <button type="button" class="ghost" id="attachment-choose">Replace file</button>
+        <button type="button" class="ghost" id="attachment-remove">Remove file</button>
+      </div>
+      <label class="attachment-caption-label" for="attachment-caption">Caption (optional)</label>
+      <textarea id="attachment-caption" rows="3" dir="auto" autofocus></textarea>
       <p id="attachment-error" role="status"></p>
       <div class="attachment-actions">
         <button type="button" class="ghost" id="attachment-cancel">Cancel</button>
-        <button type="submit" class="ghost" id="attachment-send">Send file</button>
+        <button type="submit" class="attachment-send" id="attachment-send">Send file</button>
       </div>
     </form>
   </dialog>

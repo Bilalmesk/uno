@@ -83,6 +83,9 @@ const AR = {
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
+  'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
+  'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
@@ -2151,6 +2154,97 @@ function touchDialog(key, msg) {
 // and conversation that opened the picker, and wait for an explicit send.
 let attachmentPicker = null;
 let pendingAttachment = null;
+let attachmentReplacement = null;
+let attachmentPreviewURL = '';
+
+function clearAttachmentPreview() {
+  $('#attachment-preview').replaceChildren();
+  if (attachmentPreviewURL) URL.revokeObjectURL(attachmentPreviewURL);
+  attachmentPreviewURL = '';
+}
+
+function renderAttachmentFile(file) {
+  clearAttachmentPreview();
+  const preview = $('#attachment-preview');
+  $('#attachment-choose').textContent = t(file ? 'Replace file' : 'Add file');
+  $('#attachment-filename').textContent = file?.name || t('No file selected');
+  $('#attachment-remove').hidden = !file;
+  if (!file) {
+    $('#attachment-details').textContent = t('Choose a file to review it before sending.');
+    return;
+  }
+
+  const unit = file.size >= 1000000 ? 'megabyte' : file.size >= 1000 ? 'kilobyte' : 'byte';
+  const amount = file.size / (unit === 'megabyte' ? 1000000 : unit === 'kilobyte' ? 1000 : 1);
+  $('#attachment-details').textContent = new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit, maximumFractionDigits: 1,
+  }).format(amount);
+
+  // Unsupported files still get a tile. Never render active document formats
+  // such as SVG or HTML, and never upload anything to display a preview.
+  const showFileIcon = () => {
+    preview.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/></svg>';
+  };
+  const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
+  const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+  const mime = file.type.toLowerCase();
+  if (!raster.has(mime) && !video.has(mime)) {
+    showFileIcon();
+    return;
+  }
+  const media = document.createElement(raster.has(mime) ? 'img' : 'video');
+  if (media.tagName === 'IMG') {
+    media.alt = '';
+  } else {
+    media.preload = 'metadata';
+    media.muted = true;
+    media.playsInline = true;
+  }
+  const url = URL.createObjectURL(file);
+  attachmentPreviewURL = url;
+  media.addEventListener('error', () => {
+    if (attachmentPreviewURL !== url) return;
+    clearAttachmentPreview();
+    showFileIcon();
+  }, { once: true });
+  media.src = url;
+  preview.append(media);
+}
+
+function bindAttachmentPreview() {
+  const picker = $('#attachment-replace-input');
+  $('#attachment-choose').addEventListener('click', () => {
+    const draft = pendingAttachment;
+    if (!draft || draft.sending || !isAttachmentTarget(draft.target)) return;
+    attachmentReplacement = draft;
+    picker.click();
+  });
+  picker.addEventListener('cancel', () => { attachmentReplacement = null; });
+  picker.addEventListener('change', () => {
+    const file = picker.files?.[0];
+    const draft = attachmentReplacement;
+    attachmentReplacement = null;
+    picker.value = '';
+    if (!file || !draft || pendingAttachment !== draft || draft.sending || !isAttachmentTarget(draft.target)) return;
+    if (file.size > MAX_UPLOAD) {
+      $('#attachment-error').textContent = t('Uno sends files up to 64 MiB.');
+      return;
+    }
+    draft.file = file;
+    $('#attachment-error').textContent = '';
+    renderAttachmentFile(file);
+    setAttachmentBusy(false);
+  });
+  $('#attachment-remove').addEventListener('click', () => {
+    const draft = pendingAttachment;
+    if (!draft || draft.sending || !isAttachmentTarget(draft.target)) return;
+    draft.file = null;
+    $('#attachment-error').textContent = '';
+    renderAttachmentFile(null);
+    setAttachmentBusy(false);
+    $('#attachment-choose').focus();
+  });
+}
 
 function attachmentTarget() {
   const account = state.status?.self?.id;
@@ -2166,7 +2260,10 @@ function isAttachmentTarget(target) {
 
 function discardAttachment() {
   attachmentPicker = null;
+  attachmentReplacement = null;
   pendingAttachment = null;
+  clearAttachmentPreview();
+  $('#attachment-details').textContent = '';
   const dialog = $('#attachment-review');
   if (dialog.open) dialog.close();
   $('#attachment-caption').value = '';
@@ -2188,10 +2285,7 @@ function reviewAttachment(file, target) {
   const originalDraft = $('#composer').value;
   pendingAttachment = { target, file, originalDraft, sending: false };
   $('#attachment-caption').value = originalDraft;
-  const size = new Intl.NumberFormat(dateLocale(), {
-    style: 'unit', unit: file.size >= 1048576 ? 'megabyte' : 'kilobyte', maximumFractionDigits: 1,
-  }).format(file.size >= 1048576 ? file.size / 1000000 : file.size / 1000);
-  $('#attachment-filename').textContent = file.name + ' · ' + size;
+  renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerOf(target.peer)?.title || target.peer;
   $('#attachment-error').textContent = '';
   $('#attachment-review').showModal();
@@ -2201,14 +2295,16 @@ function reviewAttachment(file, target) {
 function setAttachmentBusy(sending) {
   $('#attachment-caption').disabled = sending;
   $('#attachment-cancel').disabled = sending;
+  $('#attachment-choose').disabled = sending;
+  $('#attachment-remove').disabled = sending;
   const submit = $('#attachment-send');
-  submit.disabled = sending;
+  submit.disabled = sending || !pendingAttachment?.file;
   submit.textContent = t(sending ? 'Sending file…' : 'Send file');
 }
 
 async function sendAttachment() {
   const draft = pendingAttachment;
-  if (!draft || draft.sending) return;
+  if (!draft?.file || draft.sending) return;
   if (!isAttachmentTarget(draft.target)) {
     discardAttachment();
     toast(t('The conversation changed. Select the file again.'), true);
@@ -3274,6 +3370,7 @@ function bindApp() {
     e.target.value = '';
     if (f) reviewAttachment(f, target);
   });
+  bindAttachmentPreview();
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {
     e.preventDefault();

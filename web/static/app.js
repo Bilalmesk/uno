@@ -3857,16 +3857,27 @@ async function startCurrentBot() {
 
 /* ---------- composer ---------- */
 
+function textSendView(peer) {
+  const account = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
+  if (!peer || peer !== state.active || !account || accountView.changing) return null;
+  return () => !accountView.changing && signedInAccount() === account && chatMenuScope() === scope &&
+    state.active === peer && state.chatLoad === load;
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
-  if (!text || !state.active || state.selectMode) return;
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!text || !current || state.selectMode) return;
   if (state.editing) { await saveEdit(); return; }
+  const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   box.style.height = 'auto';
   const pending = {
-    peer_key: state.active,
+    peer_key: peer,
+    reply_to: replyTo,
     msg_id: -Date.now(),
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
@@ -3886,17 +3897,18 @@ async function sendMessage() {
     appendDOM([pending]);
     scrollToLatest();
   }
-  const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
     let tail;
-    if (data.message) {
-      tail = data.message;
+    if (message) {
+      tail = message;
     } else {
       // The core says the message went but had no copy to hand back. Keep the
       // bubble where it is and stop calling it pending; the copy that arrives
@@ -3914,10 +3926,13 @@ async function sendMessage() {
       state.pinBottom = true;
       renderMessages();
     }
-    state.replyTo = null;
-    $('#reply-bar').hidden = true;
-    touchDialog(state.active, data.message);
+    if ((state.replyTo || 0) === replyTo) {
+      state.replyTo = null;
+      $('#reply-bar').hidden = true;
+    }
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
     pending.pending = false;
@@ -3930,27 +3945,36 @@ async function sendMessage() {
 // retrySend puts a failed message on the wire again, in place.
 async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
-  if (!row || !row.failed) return;
+  if (!row?.failed) return;
+  const peer = row.peer_key;
+  const current = textSendView(peer);
+  if (!current) return;
   row.failed = false;
   row.pending = true;
   replaceRow(row);
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    if (data.message) state.messages.push(data.message);
-    if (dropped && data.message) {
+    row.pending = false;
+    row.local = !message;
+    const tail = message || row;
+    state.messages.push(tail);
+    if (dropped) {
       state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([data.message]);
+      appendDOM([tail]);
       scrollToLatest();
     } else {
       renderMessages();
     }
-    touchDialog(row.peer_key, data.message);
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);

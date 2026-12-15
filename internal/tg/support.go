@@ -1,0 +1,82 @@
+package tg
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/gotd/td/tgerr"
+
+	"uno/internal/diag"
+)
+
+func (m *Manager) SupportGeneration() uint64 { return m.support.Generation() }
+
+func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, peer string, bytes int64, elapsed time.Duration, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	var wait *WaitError
+	outcome := diag.SupportUnknown
+	switch {
+	case err == nil:
+		outcome = diag.SupportOK
+	case errors.Is(err, ErrUploadOffline):
+		outcome = diag.SupportOffline
+	case errors.Is(err, context.DeadlineExceeded):
+		outcome = diag.SupportTimeout
+	case errors.As(err, &wait), tgerr.Is(err, "FLOOD", "FLOOD_WAIT"):
+		outcome = diag.SupportLimited
+	case tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID"):
+		outcome = diag.SupportReference
+	default:
+		if _, ok := tgerr.As(err); ok {
+			outcome = diag.SupportRefused
+		}
+	}
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+	m.support.Record(generation, op, outcome, m.chatPseudonym(peer), bytes, elapsed, errText)
+}
+
+func (m *Manager) SupportOperations() diag.SupportSnapshot { return m.support.Snapshot() }
+
+// chatPseudonym is eight hex characters of a salted hash of the peer key. It
+// correlates two failures in the same chat inside one report, and it names
+// nothing outside this install: the salt never leaves the store.
+func (m *Manager) chatPseudonym(peer string) string {
+	if peer == "" {
+		return ""
+	}
+	salt, err := m.supportSalt()
+	if err != nil {
+		return ""
+	}
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(peer))
+	return hex.EncodeToString(mac.Sum(nil))[:8]
+}
+
+// supportSalt reads the install's pseudonym salt, making one on first use.
+func (m *Manager) supportSalt() ([]byte, error) {
+	const key = "support:pseudonym-salt"
+	if raw, ok := m.st.GetKV(key); ok && raw != "" {
+		if salt, err := hex.DecodeString(raw); err == nil && len(salt) >= 16 {
+			return salt, nil
+		}
+	}
+	salt := make([]byte, 32)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	if err := m.st.PutKV(key, hex.EncodeToString(salt)); err != nil {
+		return nil, err
+	}
+	return salt, nil
+}

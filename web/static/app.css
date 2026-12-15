@@ -821,7 +821,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   margin-inline-start: auto;
   white-space: nowrap;
 }
-#diagnostics {
+#support-report-preview {
   margin-top: 8px;
   padding: 8px;
   max-height: 220px;

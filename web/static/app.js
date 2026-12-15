@@ -56,6 +56,19 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Support report': 'تقرير الدعم',
+  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
+  'Copy reviewed report': 'نسخ التقرير بعد معاينته',
+  'The report contains only build details and summary counts for this profile. Review it before copying.': 'يتضمن التقرير معلومات الإصدار وملخّصات رقمية لهذا الحساب فقط. عاينه قبل نسخه.',
+  'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
+  'Report copied.': 'نُسخ التقرير.',
+  'Could not copy. You can select the preview instead.': 'تعذّر النسخ. يمكنك تحديد نص المعاينة بدلًا من ذلك.',
+  'Private log (separate from the report)': 'سجل خاص (منفصل عن التقرير)',
+  'The last 200 log lines can contain chat names and recent messages from this device, including other profiles.': 'قد تتضمن آخر ٢٠٠ سطر من السجل أسماء المحادثات ورسائل حديثة من هذا الجهاز، بما فيها بيانات حسابات أخرى.',
+  'I want to copy these private log lines separately.': 'أريد نسخ هذه الأسطر الخاصة من السجل بشكل منفصل.',
+  'Copy private log': 'نسخ السجل الخاص',
+  'Private log copied.': 'نُسخ السجل الخاص.',
+  'Could not copy the private log.': 'تعذّر نسخ السجل الخاص.',
   'Minimize': 'تصغير', 'Maximize': 'تكبير', 'Close': 'إغلاق',
   'Starting Uno…': 'جارٍ تشغيل Uno…', 'Try again': 'حاول مرة أخرى', 'Copy diagnostics': 'نسخ معلومات التشخيص',
   'an unofficial Telegram client': 'عميل تيليجرام غير رسمي',
@@ -3676,6 +3689,7 @@ function closeOverlays() {
   state.searchRequest++;
   $('#overlay').hidden = true;
   $('#settings').close();
+  invalidateSupportView();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
@@ -3857,49 +3871,37 @@ function renderSettings() {
   const about = state.about;
   if (about) {
     const commit = about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build';
+    invalidateSupportView();
     $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong> <span class="soon">${esc(commit)}</span><br/>
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <button type="button" class="link-btn" id="copy-diagnostics">${esc(t('Copy diagnostics'))}</button>
-      <label class="diag-log-choice"><input type="checkbox" id="diag-include-log"> ${esc(t('Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.'))}</label>
-      <span class="diag-note" id="diag-note">${esc(t('A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.'))}</span>
-      <pre id="diagnostics" hidden></pre>`;
-    $('#copy-diagnostics').addEventListener('click', async () => {
-      const box = $('#diagnostics');
-      try {
-        const info = await api('/api/diagnostics');
-        // The log is not in a paste unless it was asked for: it carries chat
-        // names and message text, and the failure it explains is already above.
-        let tail = null;
-        if ($('#diag-include-log').checked) {
-          try { tail = (await api('/api/log')).lines || []; } catch (e) { tail = null; }
-        }
-        const text = diagnosticsText(info, tail);
-        $('#diag-note').textContent = t(tail
-          ? 'Copied with the log, so the paste includes chat names and the text of recent messages.'
-          : 'Copied without the log, so the paste holds the failures and the kept warnings only.');
-        box.hidden = false;
-        box.textContent = text;
-        try { await navigator.clipboard.writeText(text); } catch (e) { /* shown above */ }
-      } catch (err) {
-        box.hidden = false;
-        box.textContent = 'Could not read diagnostics: ' + err.message;
-      }
-    });
+      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
+      <button type="button" class="link-btn" id="review-support-report">${esc(t('Review support report'))}</button>
+      <pre id="support-report-preview" dir="ltr" hidden></pre>
+      <button type="button" class="link-btn" id="copy-support-report" disabled>${esc(t('Copy reviewed report'))}</button>
+      <p id="support-report-status" role="status"></p>
+      <details id="private-log-details">
+        <summary>${esc(t('Private log (separate from the report)'))}</summary>
+        <p>${esc(t('The last 200 log lines can contain chat names and recent messages from this device, including other profiles.'))}</p>
+        <label class="diag-log-choice"><input type="checkbox" id="private-log-opt-in"> ${esc(t('I want to copy these private log lines separately.'))}</label>
+        <button type="button" class="link-btn" id="copy-private-log" disabled>${esc(t('Copy private log'))}</button>
+        <p id="private-log-status" role="status"></p>
+      </details>`;
+    bindSupportView($('#about'));
   }
 }
 
+let supportView = null;
 
-// diagnosticsText builds the paste that goes to a person, not to a log file.
-// What broke comes first: the last refused upload, the last failed thumbnail,
-// then the warnings and errors the core kept. A paste that opens with a
-// message sample is scrolled past, and the failure is what it was copied for.
+function invalidateSupportView() {
+  supportView?.invalidate();
+}
+
 // redactForPaste masks what must not travel: a media URL carries an access
 // hash, and a file reference or a session string is a credential too. The core
-// redacts at the point it keeps a failure; this is the same rule applied to
-// whatever arrives, so the paste cannot carry a URL even if a field is added
-// later.
+// redacts a failure where it keeps it; this is the same rule applied to
+// whatever arrives, so a field added later cannot leak by being unlisted.
 function redactForPaste(text) {
   return String(text == null ? '' : text)
     .replace(/\b(?:https?|tg):\/\/[^\s"'<>]+/gi, (u) => {
@@ -3912,38 +3914,142 @@ function redactForPaste(text) {
     .replace(/\b\d{12,}\b/g, '<redacted id>');
 }
 
-function diagnosticsText(info, logLines) {
-  info = info || {};
-  const lines = [];
-  const failures = info.failures || [];
-  lines.push('--- last failures ---');
-  if (!failures.length) lines.push('none');
-  for (const f of failures) {
-    lines.push([
-      f.op || 'operation',
-      'peer ' + (f.peer || 'unknown'),
-      (f.size || 0) + ' bytes',
-      f.mime || 'unknown type',
-      'request ' + (f.request_id || 'none'),
-      'at ' + (f.at || 'unknown'),
-    ].join(', ') + ': ' + redactForPaste(f.error || 'no error text'));
+function supportReportText(info) {
+  if (info?.schema !== 1 || !info.operations?.upload || !info.operations?.thumbnail) return null;
+  const known = (value, options) => options.includes(value) ? value : 'unknown';
+  const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 1000 ? n : null;
+  const bounded = (candidate, shape) => typeof candidate === 'string' && candidate.length <= 40 && shape.test(candidate) ? candidate : 'unknown';
+  const operation = row => ({
+    successes: count(row.successes),
+    failures: count(row.failures),
+    last_failure: row.last_failure && typeof row.last_failure === 'object' ? {
+      category: known(row.last_failure.category, ['offline', 'timeout', 'rate_limited', 'expired_reference', 'refused']),
+      elapsed: known(row.last_failure.elapsed, ['under_1s', '1s_to_10s', '10s_or_more']),
+      source_size: known(row.last_failure.source_size, ['small', 'medium', 'large']),
+      // The category says "refused"; this says which refusal, which is the
+      // difference between a report that can diagnose the fault and one that
+      // only counts it. It is masked on the way in and again here.
+      chat: typeof row.last_failure.chat === 'string' && /^[0-9a-f]{8}$/.test(row.last_failure.chat)
+        ? row.last_failure.chat : '',
+      bytes: Number.isSafeInteger(row.last_failure.bytes) && row.last_failure.bytes >= 0 && row.last_failure.bytes <= 1099511627776
+        ? row.last_failure.bytes : 'unknown',
+      error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()
+        ? redactForPaste(row.last_failure.error).slice(0, 300) : '',
+    } : null,
+  });
+  const report = {
+    version: bounded(info.version, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/),
+    revision: bounded(info.revision, /^[0-9a-f]{7,40}$/),
+    build: known(info.build, ['revision', 'development']),
+    platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
+    connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
+    counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    operations: {
+      upload: operation(info.operations.upload),
+      thumbnail: operation(info.operations.thumbnail),
+    },
+  };
+  return t('Support report') + '\n' + JSON.stringify(report, null, 2);
+}
+
+function bindSupportView(root) {
+  const review = $('#review-support-report', root);
+  const copy = $('#copy-support-report', root);
+  const preview = $('#support-report-preview', root);
+  const status = $('#support-report-status', root);
+  const logDetails = $('#private-log-details', root);
+  const logOpt = $('#private-log-opt-in', root);
+  const logCopy = $('#copy-private-log', root);
+  const logStatus = $('#private-log-status', root);
+  let revision = 0;
+  let logRevision = 0;
+  let reviewed = null;
+  const capture = () => ({ scope: accountView.snapshot?.scope || '', owner: signedInAccount(), revision });
+  const current = token => token.owner && token.owner === signedInAccount() &&
+    token.scope === (accountView.snapshot?.scope || '') && token.revision === revision &&
+    !accountView.changing && review.isConnected && $('#settings').open && !$('#settings-panel-updates').hidden;
+
+  function resetReport() {
+    reviewed = null;
+    review.disabled = false;
+    copy.disabled = true;
+    preview.textContent = '';
+    preview.hidden = true;
+    status.textContent = '';
   }
-  const errors = info.errors || [];
-  lines.push('--- last ' + errors.length + ' warnings and errors (of the last 50 kept) ---');
-  if (!errors.length) lines.push('none');
-  for (const e of errors) {
-    lines.push([e.at || 'unknown time', String(e.level || '').toUpperCase(), e.op || 'core',
-      e.peer ? 'peer=' + e.peer : '', redactForPaste(e.msg || '')].filter(Boolean).join(' '));
-  }
-  lines.push('--- diagnostics ---');
-  lines.push(redactForPaste(JSON.stringify(info, null, 2)));
-  if (logLines) {
-    lines.push('--- log ---');
-    lines.push(logLines.join('\n'));
-  } else {
-    lines.push('--- log not included: it carries chat names and message text, and is added only when asked for ---');
-  }
-  return lines.join('\n');
+
+  supportView = { invalidate() {
+    revision++;
+    resetReport();
+    logOpt.checked = false;
+    logCopy.disabled = true;
+    logDetails.open = false;
+    logStatus.textContent = '';
+  } };
+
+  review.addEventListener('click', async () => {
+    revision++;
+    resetReport();
+    const token = capture();
+    if (!current(token)) return;
+    review.disabled = true;
+    try {
+      const info = await api('/api/support-report');
+      if (!current(token)) return;
+      const text = supportReportText(info);
+      if (!text) throw new Error('unsupported report');
+      reviewed = { token, text };
+      preview.textContent = text;
+      preview.hidden = false;
+      copy.disabled = false;
+    } catch (_) {
+      if (current(token)) status.textContent = t('Support report unavailable. No private data was copied.');
+    } finally {
+      if (review.isConnected && token.revision === revision) review.disabled = false;
+    }
+  });
+
+  copy.addEventListener('click', async () => {
+    if (!reviewed || !current(reviewed.token)) return;
+    const selected = reviewed;
+    try {
+      await navigator.clipboard.writeText(selected.text);
+      if (current(selected.token)) status.textContent = t('Report copied.');
+    } catch (_) {
+      if (current(selected.token)) status.textContent = t('Could not copy. You can select the preview instead.');
+    }
+  });
+
+  // Raw logs are a separate, explicit action; report review/copy never
+  // fetches them, even when this local log option is checked.
+  logDetails.addEventListener('toggle', () => {
+    if (!logDetails.open) {
+      logRevision++;
+      logOpt.checked = false;
+      logCopy.disabled = true;
+    }
+  });
+  logOpt.addEventListener('change', () => {
+    logRevision++;
+    logCopy.disabled = !logOpt.checked;
+  });
+  logCopy.addEventListener('click', async () => {
+    const token = capture();
+    const logRequest = ++logRevision;
+    const wanted = () => current(token) && logRequest === logRevision && logDetails.open && logOpt.checked;
+    if (!wanted()) return;
+    logCopy.disabled = true;
+    try {
+      const result = await api('/api/log');
+      if (!wanted() || !Array.isArray(result?.lines)) return;
+      await navigator.clipboard.writeText(result.lines.filter(line => typeof line === 'string').slice(-200).join('\n'));
+      if (wanted()) logStatus.textContent = t('Private log copied.');
+    } catch (_) {
+      if (wanted()) logStatus.textContent = t('Could not copy the private log.');
+    } finally {
+      if (wanted()) logCopy.disabled = false;
+    }
+  });
 }
 
 /* ---------- privacy extras (ghost mode) ---------- */
@@ -4048,7 +4154,9 @@ function handleEvent(name, payload) {
   switch (name) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
+      const previousSupportOwner = signedInAccount();
       state.status = payload;
+      if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
@@ -5308,6 +5416,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   accountView.changing = busy;
+  if (busy) invalidateSupportView();
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;
@@ -5395,41 +5504,11 @@ function bootFailed(err) {
   $('#boot-error-text').textContent = err && err.message ? err.message : String(err);
 }
 
-async function copyDiagnostics(button) {
+function showBootSupportUnavailable() {
   const box = $('#boot-diagnostics-text');
-  let text = '';
-  // The shell can answer this even when the core is dead, which is exactly when
-  // it is needed.
-  try {
-    const info = await withTimeout(api('/__shell/info'), 4000, 'the shell did not answer');
-    const head = 'core: ' + info.core_path + (info.core_exists ? ' (present)' : ' (MISSING)') + '\nlog: ' + info.log_path;
-    text = head + '\n\n--- log ---\n' + (info.lines || []).join('\n');
-    state.logPath = info.log_path;
-  } catch (err) {
-    try {
-      const info = await withTimeout(api('/api/diagnostics'), 4000, 'the core did not answer');
-      text = JSON.stringify(info, null, 2);
-    } catch (err2) {
-      text = 'Neither the shell nor the core answered.';
-    }
-  }
-  if (box) {
-    box.hidden = false;
-    box.textContent = text;
-    try {
-      const range = document.createRange();
-      range.selectNodeContents(box);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-    } catch (e) { /* selection is a convenience */ }
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    if (button) button.textContent = 'Copied';
-  } catch (e) {
-    if (button) button.textContent = 'Selected below';
-  }
+  if (!box) return;
+  box.hidden = false;
+  box.textContent = t('Support report unavailable. No private data was copied.');
 }
 
 async function boot() {
@@ -5437,7 +5516,7 @@ async function boot() {
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');
-  if (diag) diag.addEventListener('click', (e) => copyDiagnostics(e.target));
+  if (diag) diag.addEventListener('click', showBootSupportUnavailable);
 
   // Subscribe before asking anything, so a core that answers a moment late is
   // seen when it does. Boot used to fetch once and give up for good, which made

@@ -205,7 +205,7 @@ func (f *fakeUpdater) Handle(_ context.Context, u tg.UpdatesClass) error {
 	return nil
 }
 
-func (f *fakeUpdater) Run(ctx context.Context, _ *tg.Client, _ int64, _ updates.AuthOptions) error {
+func (f *fakeUpdater) Run(ctx context.Context, _ updates.API, _ int64, _ updates.AuthOptions) error {
 	f.mu.Lock()
 	f.runs++
 	f.mu.Unlock()

@@ -442,7 +442,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 // raw updates and, while running, replays what was missed.
 type updateApplier interface {
 	Handle(ctx context.Context, u tg.UpdatesClass) error
-	Run(ctx context.Context, api *tg.Client, userID int64, opt updates.AuthOptions) error
+	Run(ctx context.Context, api updates.API, userID int64, opt updates.AuthOptions) error
 }
 
 // handleRawUpdates is the one door every update comes through. It keeps the
@@ -495,7 +495,7 @@ func (m *Manager) newUpdateManager() updateApplier {
 // its own manager and its own goroutine, so a drop ends one loop and the next
 // connection starts another; the fallback in handleRawUpdates covers the
 // moment in between.
-func (m *Manager) startUpdater(ctx context.Context, api *tg.Client, userID int64) {
+func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int64) {
 	factory := m.newUpdater
 	if factory == nil {
 		factory = m.newUpdateManager

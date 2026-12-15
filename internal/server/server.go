@@ -778,6 +778,16 @@ func tooLargeError() error {
 	return fmt.Errorf("that file is too large to send, Uno sends up to %d MB at a time", maxUploadBytes>>20)
 }
 
+func failUpload(w http.ResponseWriter, err error) {
+	if errors.Is(err, tg.ErrUploadOffline) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": err.Error(), "code": "upload_offline", "not_sent": true,
+		})
+		return
+	}
+	fail(w, http.StatusBadGateway, err)
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -815,7 +825,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		failUpload(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
@@ -877,7 +887,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		failUpload(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})

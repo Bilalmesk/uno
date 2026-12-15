@@ -1210,3 +1210,9 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bot-intro > button { min-width: 124px; margin-block-start: 6px; }
 .bot-intro-status { margin: 0; color: var(--text-2); font-size: 13px; }
 .bot-intro-status:empty { display: none; }
+
+/* The words on a play card sit in one column after the control and the shape,
+   so a title and its size line stack instead of sharing a line. */
+.bubble .play .play-text { display: flex; flex-direction: column; gap: 1px; min-inline-size: 0; text-align: start; }
+.bubble .play .play-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble .play .play-sub { text-align: start; }

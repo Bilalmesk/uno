@@ -1454,15 +1454,16 @@ function bubbleContent(m) {
       html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         <span class="play-ico">${ico}</span>
         <span class="wave" aria-hidden="true">${bars}</span>
-        ${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}
-        <span class="play-sub">${esc(sub || t('Play'))}</span>
+        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
       </button>`;
     } else {
       // A round video message is a video card: a poster with its length.
       const title = m.media_kind === 'round' ? t('Video message') : t('Video');
+      // The poster already carries the length and the size, so the row under it
+      // is the title alone: a size printed twice on one card is noise.
       html += `<button class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
         ${videoPoster(m, info, ico, length, size)}
-        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span><span class="play-sub">${esc(sub || t('Play'))}</span></span>
+        <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${length || size ? '' : `<span class="play-sub">${esc(t('Play'))}</span>`}</span>
       </button>`;
     }
   } else if (m.media_kind) {

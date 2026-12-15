@@ -113,6 +113,9 @@ const puppeteer = require('puppeteer-core');
       response = { status: 503, body: { error: 'native queue full', code: 'upload_busy', not_sent: true } };
       await sendAttachment();
       const busy = $('#attachment-error').textContent;
+      response = { status: 503, body: { error: 'no Telegram connection', code: 'upload_offline', not_sent: true } };
+      await sendAttachment();
+      const offline = $('#attachment-error').textContent;
       const caption = $('#attachment-caption').value;
       const optionsAfterFailure = $('#attachment-original')?.checked;
       setReader('abort');
@@ -131,7 +134,7 @@ const puppeteer = require('puppeteer-core');
       finishRead();
       await racing;
       return {
-        uncertain, busy, unreadable, caption, hasOriginalMode: !!original,
+        uncertain, busy, offline, unreadable, caption, hasOriginalMode: !!original,
         optionsAfterFailure, before, afterScope, after: requests.length,
         scopes: requests.map(r => r.account_scope),
         originalModes: requests.map(r => r.body.send_as_document ?? null),
@@ -141,16 +144,17 @@ const puppeteer = require('puppeteer-core');
     assert.match(native.uncertain, /Could not confirm the upload.*Check the chat/);
     assert.doesNotMatch(native.uncertain, /file (was not|wasn.t) sent/i);
     assert.match(native.busy, /file wasn.t sent/i, 'a known pre-send refusal is not an ambiguous result');
+    assert.match(native.offline, /isn.t connected to Telegram.*file wasn.t sent/i);
     assert.match(native.unreadable, /couldn.t read this file/i);
     assert.equal(native.caption, 'Keep this reviewed caption');
     assert.equal(native.optionsAfterFailure, native.hasOriginalMode ? true : undefined);
-    assert.equal(native.before, 2, 'only deliberate send attempts reached the bridge');
-    assert.equal(native.afterScope, 2, 'new profile scope must not inherit a reviewed upload');
-    assert.equal(native.after, 2, 'switching conversations while reading a file must not post it');
-    assert.deepEqual(native.scopes, ['synthetic-account-scope', 'synthetic-account-scope']);
+    assert.equal(native.before, 3, 'only deliberate send attempts reached the bridge');
+    assert.equal(native.afterScope, 3, 'new profile scope must not inherit a reviewed upload');
+    assert.equal(native.after, 3, 'switching conversations while reading a file must not post it');
+    assert.deepEqual(native.scopes, ['synthetic-account-scope', 'synthetic-account-scope', 'synthetic-account-scope']);
     const originalMode = native.hasOriginalMode ? true : null;
-    assert.deepEqual(native.originalModes, [originalMode, originalMode]);
-    assert.deepEqual(native.recipients, ['user:2', 'user:2']);
+    assert.deepEqual(native.originalModes, [originalMode, originalMode, originalMode]);
+    assert.deepEqual(native.recipients, ['user:2', 'user:2', 'user:2']);
     console.log('Attachment review: ambiguous HTTP/native results, typed busy/read failures, preview, original mode and pre-post scope guard passed.');
   } finally {
     await browser.close();

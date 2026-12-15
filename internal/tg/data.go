@@ -845,13 +845,20 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 	return nil
 }
 
+// ErrUploadOffline means the upload did not start because no client existed.
+var ErrUploadOffline = errors.New("Telegram is not connected")
+
 // SendFile uploads a local file and sends it to a chat.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return store.Message{}, ErrUploadOffline
+	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
-	up := uploader.NewUploader(m.client.API())
+	up := uploader.NewUploader(client.API())
 	file, err := up.FromPath(ctx, path)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("upload: %w", err)
@@ -867,7 +874,7 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		}
 	}
 	randomID := rand.Int63()
-	res, err := m.client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
+	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
 		Peer:     ip,
 		Media:    media,
 		Message:  caption,

@@ -18,6 +18,7 @@ const puppeteer = require('puppeteer-core');
       window.fetch = (url, init) => {
         const target = new URL(url, location.href);
         if (target.pathname === '/api/messages') {
+          if (target.searchParams.has('cached')) return Promise.resolve(Response.json({ messages: [] }));
           return new Promise((resolve) => pending.push({ target, resolve }));
         }
         if (target.pathname === '/api/read') {
@@ -80,7 +81,77 @@ const puppeteer = require('puppeteer-core');
       ],
       afterReset: 0,
     });
-    console.log('Chat history ignores stale loads and retains newer read receipts.');
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+    const preview = await page.evaluate(async () => {
+      const held = new Map();
+      const marked = [];
+      const original = window.fetch;
+      const message = (peer_key, msg_id, text) => ({ peer_key, msg_id, sender_key: peer_key, text, ts: 1700000000 });
+      const data = (...messages) => ({ messages });
+      const respond = (peer, cached, body, status = 200) => {
+        held.get(peer + ':' + cached).shift()(Response.json(body, { status }));
+      };
+      window.fetch = (url, init) => {
+        const target = new URL(url, location.href);
+        if (target.pathname === '/api/messages') {
+          const key = target.searchParams.get('peer') + ':' + target.searchParams.has('cached');
+          return new Promise((resolve) => {
+            if (!held.has(key)) held.set(key, []);
+            held.get(key).push(resolve);
+          });
+        }
+        if (target.pathname === '/api/read') {
+          marked.push(JSON.parse(init.body));
+          return Promise.resolve(Response.json({}));
+        }
+        return original(url, init);
+      };
+      const waitForBubble = async (id) => {
+        const until = Date.now() + 1000;
+        while (!document.querySelector(`#messages .msg[data-id="${id}"]`) && Date.now() < until) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+      const previewA = openPeer('user:1');
+      const a = message('user:1', 301, 'A from cache');
+      respond('user:1', true, data(a));
+      await waitForBubble(a.msg_id);
+      const beforeNetwork = document.querySelector('#messages .msg')?.textContent.includes('A from cache');
+      const readBeforeNetwork = marked.length;
+      const bubbleA = document.querySelector('#messages .msg');
+      respond('user:1', false, data(a));
+      await previewA;
+      const unchangedBubble = bubbleA === document.querySelector('#messages .msg');
+
+      const slowB = openPeer('user:2');
+      const expiredA = openPeer('user:1');
+      const b = message('user:2', 302, 'B from cache');
+      respond('user:2', true, data(b));
+      respond('user:1', true, data(a));
+      await waitForBubble(a.msg_id);
+      const wrongChat = document.querySelector('#messages').textContent.includes('B from cache');
+      respond('user:2', false, data(b));
+      await slowB;
+      respond('user:1', false, { error: 'Synthetic offline' }, 502);
+      await expiredA;
+      return {
+        beforeNetwork, readBeforeNetwork, unchangedBubble, wrongChat,
+        afterFailure: document.querySelector('#messages .msg')?.textContent.includes('A from cache'),
+        retryHint: [...document.querySelectorAll('.toast')].some((node) => node.textContent.includes('Reload history')),
+        marked,
+      };
+    });
+    assert.deepEqual(preview, {
+      beforeNetwork: true,
+      readBeforeNetwork: 0,
+      unchangedBubble: true,
+      wrongChat: false,
+      afterFailure: true,
+      retryHint: true,
+      marked: [{ peer: 'user:1', max_id: 301 }],
+    });
+    console.log('Chat history previews local messages, skips identical redraws, and ignores stale loads without marking previews read.');
   } finally {
     await browser.close();
   }

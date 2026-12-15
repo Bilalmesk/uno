@@ -1869,6 +1869,34 @@ function renderSettings() {
   }
 }
 
+
+/* ---------- privacy extras (ghost mode) ---------- */
+
+async function loadGhost() {
+  try {
+    const g = await api('/api/ghost');
+    $('#ghost-online').checked = !!g.hide_online;
+    $('#ghost-read').checked = !!g.hide_read;
+    $('#ghost-typing').checked = !!g.hide_typing;
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function saveGhost() {
+  const body = {
+    hide_online: $('#ghost-online').checked,
+    hide_read: $('#ghost-read').checked,
+    hide_typing: $('#ghost-typing').checked,
+  };
+  try {
+    await api('/api/ghost', { method: 'POST', body: JSON.stringify(body) });
+  } catch (err) {
+    toast(err.message, true);
+    loadGhost();
+  }
+}
+
 /* ---------- live events ---------- */
 
 // One place where a pushed update is applied, whether it arrived over the
@@ -2528,13 +2556,15 @@ function bindApp() {
     }, 180);
   });
 
-  $('#btn-settings').addEventListener('click', async () => {
+  const openSettings = async () => {
     renderSettings();
     $('#settings').hidden = false;
-  });
-  $('#btn-me').addEventListener('click', async () => {
-    renderSettings();
-    $('#settings').hidden = false;
+    loadGhost();
+  };
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-me').addEventListener('click', openSettings);
+  [['#ghost-online', 'hide_online'], ['#ghost-read', 'hide_read'], ['#ghost-typing', 'hide_typing']].forEach(([sel]) => {
+    $(sel).addEventListener('change', saveGhost);
   });
   $('#btn-logout').addEventListener('click', async () => {
     if (!confirm('Sign out of this account on this device?')) return;

@@ -327,6 +327,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 	}
 	m.setSelf(st.User)
 	m.setState(StateReady, "")
+	m.applyGhostOnline(ctx)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -615,6 +616,7 @@ func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) 
 		m.setSelf(u)
 	}
 	m.setState(StateReady, "")
+	m.applyGhostOnline(ctx)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

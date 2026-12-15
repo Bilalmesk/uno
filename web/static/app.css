@@ -684,3 +684,12 @@ body { padding-top: 34px; }
 /* Times and counts are digits and colons: isolate them so they are not reordered
    around Arabic text. Not direction: ltr, which would turn the margins around. */
 .meta, .row-time, .badge { unicode-bidi: isolate; }
+
+/* Settings: the privacy extras. The warning is not small print. */
+.extras { margin: 14px 0 4px; padding: 14px 14px 6px; border: 1px solid rgba(255, 170, 60, .4); border-radius: 12px; background: rgba(255, 170, 60, .06); }
+.extras h4 { margin: 0 0 8px; font-size: 13.5px; }
+.extras-warning { margin: 0 0 10px; font-size: 12.3px; line-height: 1.5; color: var(--text); }
+.extra-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); cursor: pointer; }
+.extra-row input { margin-top: 3px; flex: none; }
+.extra-row strong { display: block; font-size: 13px; }
+.extra-row em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); }

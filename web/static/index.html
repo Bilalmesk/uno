@@ -267,6 +267,20 @@
           <div><strong>Sign out</strong><p>Ends the session on this device. Your chats stay cached locally.</p></div>
           <button class="ghost" id="btn-logout">Sign out</button>
         </div>
+        <div class="setting-row">
+          <div>
+            <label for="read-time-privacy"><strong>Exact read time</strong></label>
+            <p id="read-time-note">Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.</p>
+            <p id="read-time-status" role="status"></p>
+          </div>
+          <div class="account-setting-controls">
+            <select id="read-time-privacy" aria-describedby="read-time-note read-time-status" disabled>
+              <option value="show">Use Telegram default</option>
+              <option value="hide">Follow Last Seen rules</option>
+            </select>
+            <button type="button" class="ghost" id="read-time-save" disabled>Save</button>
+          </div>
+        </div>
         <div class="about" id="about"></div>
       </div>
     </div>

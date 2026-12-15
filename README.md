@@ -50,6 +50,10 @@ To repair or remove Uno, rerun Setup or find Uno in Windows **Settings → Apps 
 
 The chat list takes the keyboard: arrows to move, Home and End to the ends, Enter or Space to open. Ctrl+K searches, Esc closes what is open. Message timestamps and read ticks were raised to a contrast ratio above 4.5:1 on every theme, and a test fails if a theme change drops below it.
 
+## Exact read time
+
+In **Settings → Exact read time**, you can ask Telegram to apply your Last Seen privacy rules to the exact time you read messages in private chats. This is an account setting, not a local toggle: Uno reads your current setting and writes nothing until you press **Save**. Choose **Use Telegram default** and save to undo the restriction. It does not hide read receipts, online status, or typing, and Uno does not store a separate copy of the account setting. [Telegram API reference](https://core.telegram.org/constructor/globalPrivacySettings).
+
 ## Themes
 
 Four, picked in Settings and remembered: Telegram Dark, Telegram Light, Uno's own blue-purple, and Graphite.

@@ -139,8 +139,9 @@ type Manager struct {
 	self  *Self
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
-	synthMu sync.Mutex
-	synth   map[int64]standIn
+	synthMu   sync.Mutex
+	synth     map[int64]standIn
+	botStarts botAttempts
 
 	phone           string
 	codeHash        string

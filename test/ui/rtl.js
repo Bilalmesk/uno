@@ -68,6 +68,33 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('the window controls stay where Windows puts them', tb === 'ltr', tb);
   await page.screenshot({ path: `${SHOT_DIR}/rtl-rtl-window.png` });
 
+
+  // The interface itself: English by default, Arabic when chosen, and the
+  // choice survives a reload because it is what the reload is for.
+  await page.reload({ waitUntil: 'networkidle2' });
+  await page.waitForSelector('.msg');
+  const english = await page.evaluate(() => ({ dir: document.documentElement.dir, placeholder: document.querySelector('#composer').placeholder }));
+  check('the window is English and left to right by default', english.dir === 'ltr' && english.placeholder === 'Write a message', JSON.stringify(english));
+  await page.evaluate(() => { localStorage.setItem('uno-lang', 'ar'); });
+  await page.reload({ waitUntil: 'networkidle2' });
+  await page.waitForSelector('.msg');
+  const ar = await page.evaluate(() => ({
+    dir: document.documentElement.dir, lang: document.documentElement.lang,
+    composer: document.querySelector('#composer').placeholder,
+    heading: document.querySelector('.list-title h2').textContent.trim(),
+    search: document.querySelector('#search').placeholder,
+    chips: Array.from(document.querySelectorAll('#folders .chip')).map((c) => c.textContent.trim()),
+    langSelect: document.querySelector('#lang').value,
+    time: (document.querySelector('.meta') || {}).textContent || '',
+  }));
+  check('choosing Arabic makes the window right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
+  check('the static interface is in Arabic', ar.composer === 'اكتب رسالة' && ar.heading === 'المحادثات' && ar.search === 'ابحث في المحادثات والرسائل', JSON.stringify(ar));
+  check('the folder chips are in Arabic', ar.chips.join('|') === 'الكل|غير المقروءة|المجموعات|القنوات', ar.chips.join('|'));
+  check('the language setting shows Arabic', ar.langSelect === 'ar', ar.langSelect);
+  check('times keep Latin digits, which is how Moroccan Arabic writes them', /\d/.test(ar.time) && !/[\u0660-\u0669]/.test(ar.time), ar.time);
+  await page.screenshot({ path: `${SHOT_DIR}/rtl-arabic-interface.png` });
+  await page.evaluate(() => { localStorage.removeItem('uno-lang'); });
+
   await browser.close();
   let failed = 0;
   for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }

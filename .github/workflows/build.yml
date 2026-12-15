@@ -1110,14 +1110,20 @@ jobs:
           }
           if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
           Start-Sleep -Seconds 3
+          # No wait here on purpose: a helper that returns has to mean the app
+          # has already gone, because the installer does not wait either.
           & $exe --quit
-          if (-not $proc.WaitForExit(20000)) {
-            Write-Error "the app ignored the quit request from outside"
+          $code = $LASTEXITCODE
+          $proc.Refresh()
+          if (-not $proc.HasExited) {
+            Write-Error "the app was still running the moment the quit helper returned (exit code $code)"
             Stop-Process -Id $proc.Id -Force
             exit 1
           }
+          if ($code -ne 0) { Write-Error "the quit helper reported failure: $code"; exit 1 }
           $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
           if ($text -notmatch "close: quitting, asked from outside") { Write-Error "the outside quit did not go through the close path"; exit 1 }
+          if ($text -notmatch "app gone: true") { Write-Error "the quit helper did not wait for the app to be gone"; exit 1 }
           Write-Host "the app closed when another process asked it to"
 
       # The taskbar caches icons by path, so a copy at a new path is a new

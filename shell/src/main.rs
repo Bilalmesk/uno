@@ -165,6 +165,7 @@ mod single_instance {
         fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
         fn GetLastError() -> u32;
         fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn SetEvent(handle: isize) -> i32;
         fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
@@ -172,6 +173,9 @@ mod single_instance {
     }
 
     const EVENT_MODIFY_STATE: u32 = 0x0002;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_ABANDONED: u32 = 0x80;
     const INFINITE: u32 = 0xffff_ffff;
     const QUIT_EVENT: &str = "Local\\uno-quit-request";
 
@@ -233,6 +237,32 @@ mod single_instance {
         unsafe {
             WaitForSingleObject(handle, INFINITE);
         }
+    }
+
+    /// Waits for the running Uno to be gone. It holds the single-instance
+    /// mutex for its whole life, so this handle becoming signalled is the
+    /// process having ended: a helper that returns means the app has exited,
+    /// not that it was asked to.
+    fn wait_for_exit(timeout_ms: u32) -> bool {
+        unsafe {
+            let handle = OpenMutexW(SYNCHRONIZE, 0, wide("Local\\uno-single-instance").as_ptr());
+            if handle == 0 {
+                return true; // Nothing is running.
+            }
+            let state = WaitForSingleObject(handle, timeout_ms);
+            CloseHandle(handle);
+            state == WAIT_OBJECT_0 || state == WAIT_ABANDONED
+        }
+    }
+
+    /// Asks a running Uno to quit and waits for it to be gone. True means the
+    /// app has exited; false means it did not answer in time, which is the
+    /// installer's cue to fall back to terminating it.
+    pub fn quit_running(timeout_ms: u32) -> bool {
+        if !request_quit() {
+            return true; // Nothing was running.
+        }
+        wait_for_exit(timeout_ms)
     }
 
     pub fn focus_existing() -> bool {
@@ -534,8 +564,14 @@ fn main() {
     // and returns, so the upgrade closes the app the way the close button
     // does instead of terminating it.
     if std::env::args().any(|arg| arg == "--quit") {
-        let asked = single_instance::request_quit();
-        log_line(&format!("close: quit asked from outside: {asked}"));
+        // The installer runs this and then replaces the files, so returning
+        // before the app has exited would be a handshake made of timing. This
+        // waits for the process to be gone and reports failure if it is not.
+        let closed = single_instance::quit_running(20_000);
+        log_line(&format!("close: quit asked from outside, app gone: {closed}"));
+        if !closed {
+            std::process::exit(1);
+        }
         return;
     }
 

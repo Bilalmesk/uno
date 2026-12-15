@@ -42,7 +42,22 @@ $profileFiles = @(
 foreach ($file in $profileFiles) { Set-Content -LiteralPath $file -Value 'synthetic' -NoNewline }
 $before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
 
+# An upgrade has to cope with a running app that cannot be asked to leave.
+# 0.1.49 predates the quit request, so this is the fallback path: the installer
+# terminates it. What has to hold is that the setup still finishes and nothing
+# of ours is left running afterwards.
+$oldShell = Join-Path $program 'uno-shell.exe'
+$running = Start-Process -FilePath $oldShell -PassThru
+for ($i = 0; $i -lt 45; $i++) {
+    Start-Sleep -Seconds 1
+    $running.Refresh()
+    if ($running.MainWindowHandle -ne [IntPtr]::Zero) { break }
+}
+if ($running.MainWindowHandle -eq [IntPtr]::Zero) { throw 'The previous version never showed a window' }
+Write-Host 'the previous version is running while the upgrade starts'
+
 Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
+Get-Process -Name 'uno-shell*','uno' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 foreach ($name in $files.Keys) {
     if ((Get-Content -LiteralPath (Join-Path $state $name) -Raw) -ne $files[$name]) {
         throw "Upgrade changed or removed $name"

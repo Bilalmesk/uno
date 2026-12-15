@@ -96,6 +96,43 @@ func TestPeerProfileUsesExactReadOnlyRPCAndKeepsLiveFieldsOutOfCache(t *testing.
 	}
 }
 
+func TestPeerProfileKeepsConfirmedDeletionWhenLoadedOrRefreshed(t *testing.T) {
+	m := dialogPageManager(t)
+	m.state, m.self = StateReady, &Self{ID: 2}
+	const key = "user:17"
+	if err := m.st.UpsertPeer(store.Peer{
+		Key: key, Kind: store.KindUser, ID: 17, AccessHash: 555, Title: "Previous fixture name",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				calls++
+				if _, ok := in.(*tg.UsersGetFullUserRequest); !ok {
+					t.Fatalf("unexpected RPC %T", in)
+				}
+				if err := m.cacheUserEntity(&tg.User{ID: 17, Deleted: true}); err != nil {
+					t.Fatal(err)
+				}
+				*out.(*tg.UsersUserFull) = tg.UsersUserFull{
+					FullUser: tg.UserFull{ID: 17},
+					Users:    []tg.UserClass{&tg.User{ID: 17, FirstName: "Previous fixture name"}},
+				}
+				return nil
+			}
+		}),
+	}})
+	want := PeerProfile{Peer: key, Kind: "deleted"}
+	for i := 0; i < 2; i++ {
+		got, err := m.ChatPeerProfile(t.Context(), key)
+		if got != want || err != nil || calls != 1 {
+			t.Errorf("profile read %d after deletion: got %+v, %v, with %d calls; want %+v and no repeated lookup", i+1, got, err, calls, want)
+		}
+	}
+}
+
 func TestCachedPeerProfileOmitsGeneratedNumericName(t *testing.T) {
 	const id int64 = 987654321012345678
 	p := store.Peer{Key: fmt.Sprintf("user:%d", id), Kind: store.KindUser, ID: id}

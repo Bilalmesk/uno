@@ -2101,6 +2101,9 @@ function showDeletedPeer(key, redrawDialogs = true) {
   if (!/^user:[1-9]\d*$/.test(key) || state.status?.state !== 'ready' ||
       accountView.changing || isDeletedPeer(state.peers[key])) return;
   const peer = rememberPeer({ key, kind: 'user', deleted: true });
+  // A dialog or history snapshot can confirm deletion before the live event.
+  // Close and scrub an already-open profile so its pending reply cannot repaint it.
+  if (peerProfileView?.peer === key) closePeerProfile();
   const title = peerTitle(peer);
   const row = state.dialogs.find(d => d.peer.key === key);
   if (row) {
@@ -4784,7 +4787,6 @@ async function savePremium() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
-  if (name === 'peer_deleted' && peerProfileView && payload?.peer_key === peerProfileView.peer) closePeerProfile();
   switch (name) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';

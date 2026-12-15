@@ -31,6 +31,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const before = (await page.$$('.msg')).length;
   await page.click('#composer');
   await page.type('#composer', 'checking the send path');
+  if (MODE === 'settle') {
+    const checkEnter = (options) => page.$eval('#composer', (el, init) => {
+      const before = 'checking the send path';
+      el.value = before;
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+      el.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, unchanged: el.value === before };
+    }, options);
+    const composing = await checkEnter({ isComposing: true });
+    check('IME confirmation keeps the draft and the default input behavior', composing.unchanged && !composing.prevented);
+    const endOfComposition = await checkEnter({ keyCode: 229 });
+    check('IME-processed Enter is ignored even after composition ends', endOfComposition.unchanged && !endOfComposition.prevented);
+    const repeated = await checkEnter({ repeat: true });
+    check('holding Enter after confirming a candidate cannot send', repeated.unchanged && repeated.prevented);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Enter');
+    await page.keyboard.up('Shift');
+    check('Shift+Enter still inserts a line break', await page.$eval('#composer', (el) => el.value.endsWith('\n')));
+  }
   await page.keyboard.press('Enter');
 
   // Straight after Enter, before the stub answers: the bubble must be there.

@@ -12,7 +12,6 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tgerr"
 
-	"uno/internal/download"
 	"uno/internal/store"
 )
 

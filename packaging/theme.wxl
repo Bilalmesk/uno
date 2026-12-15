@@ -68,4 +68,6 @@
   <String Id="FilesInUseRetryButton" Value="&amp;Retry" />
   <String Id="FilesInUseIgnoreButton" Value="&amp;Ignore" />
   <String Id="FilesInUseExitButton" Value="E&amp;xit" />
+  <String Id="InstallHeader" Value="Install Uno" />
+  <String Id="InstallText" Value="Uno installs into your own Windows account: a Start Menu entry and nothing else. It does not need an administrator, and it can be removed from Settings like any other app." />
 </WixLocalization>

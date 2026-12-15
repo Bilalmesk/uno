@@ -19,7 +19,9 @@
           LogoFile="packaging\uno-256.png"
           LicenseUrl=""
           ShowVersion="yes"
-          SuppressOptionsUI="no" />
+          SuppressOptionsUI="yes"
+          LaunchTarget="[LocalAppDataFolder]Uno\uno-shell.exe"
+          LaunchWorkingFolder="[LocalAppDataFolder]Uno" />
     </BootstrapperApplication>
 
     <Chain>

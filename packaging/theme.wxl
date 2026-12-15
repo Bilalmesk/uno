@@ -6,7 +6,9 @@
   <String Id="Title" Value="[WixBundleName]" />
   <String Id="CheckingForUpdatesLabel" Value="Checking for updates" />
   <String Id="UpdateButton" Value="&amp;Update to version [WixStdBAUpdateAvailable]" />
-  <String Id="InstallHeader" Value="Welcome" />
+  <String Id="InstallHeader" Value="Install Uno" />
+  <String Id="InstallText" Value="Uno installs for your Windows account and adds Start Menu and desktop shortcuts. If Uno is open, save your work before continuing." />
+  <String Id="InstallStep" Value="STEP 1 OF 3  /  REVIEW" />
   <String Id="InstallMessage" Value="Setup will install [WixBundleName] on your computer. Click Install to continue or Cancel to exit." />
   <String Id="InstallMessageOptions" Value="Setup will install [WixBundleName] on your computer. Click Install to continue, Options to set installation options, or Cancel to exit." />
   <String Id="InstallVersion" Value="Version [WixBundleVersion]" />
@@ -27,17 +29,23 @@
   <String Id="OptionsBrowseButton" Value="&amp;Browse" />
   <String Id="OptionsOkButton" Value="&amp;OK" />
   <String Id="OptionsCancelButton" Value="&amp;Cancel" />
-  <String Id="ProgressHeader" Value="Setup Progress" />
+  <String Id="ProgressHeader" Value="Applying changes" />
+  <String Id="ProgressStep" Value="STEP 2 OF 3  /  PROGRESS" />
   <String Id="ProgressLabel" Value="Processing:" />
   <String Id="OverallProgressPackageText" Value="Initializing..." />
   <String Id="ProgressCancelButton" Value="&amp;Cancel" />
-  <String Id="ModifyHeader" Value="Modify Setup" />
+  <String Id="ModifyHeader" Value="Manage Uno" />
+  <String Id="ModifyStep" Value="STEP 1 OF 3  /  REVIEW" />
+  <String Id="ModifyText" Value="Repair reinstalls the program files. Before uninstalling, save your work and close Uno, or confirm when Setup asks. Uninstall removes the app, shortcuts and this device’s saved Telegram session. It keeps your settings, cached chats and downloads." />
   <String Id="ModifyRepairButton" Value="&amp;Repair" />
   <String Id="ModifyUninstallButton" Value="&amp;Uninstall" />
   <String Id="ModifyCancelButton" Value="&amp;Cancel" />
   <String Id="SuccessHeader" Value="Setup Successful" />
   <String Id="SuccessCacheHeader" Value="Cache Successfully Completed" />
-  <String Id="SuccessInstallHeader" Value="Installation Successfully Completed" />
+  <String Id="SuccessInstallHeader" Value="Uno is ready" />
+  <String Id="SuccessStep" Value="STEP 3 OF 3  /  COMPLETE" />
+  <String Id="SuccessInstallText" Value="Open Uno now, or use the Start Menu when you’re ready." />
+  <String Id="SuccessUninstallText" Value="The saved Telegram session was removed from this device. Settings, cached chats and downloads were kept." />
   <String Id="SuccessLayoutHeader" Value="Layout Successfully Completed" />
   <String Id="SuccessModifyHeader" Value="Modify Successfully Completed" />
   <String Id="SuccessRepairHeader" Value="Repair Successfully Completed" />
@@ -61,13 +69,11 @@
   <String Id="FailureRestartButton" Value="&amp;Restart" />
   <String Id="FailureCloseButton" Value="&amp;Close" />
   <String Id="FilesInUseTitle" Value="Files In Use" />
-  <String Id="FilesInUseLabel" Value="The following applications are using files that need to be updated:" />
+  <String Id="FilesInUseLabel" Value="Save your work before Setup closes the applications listed below." />
   <String Id="FilesInUseNetfxCloseRadioButton" Value="Close the &amp;applications." />
   <String Id="FilesInUseCloseRadioButton" Value="Close the &amp;applications and attempt to restart them." />
   <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Do not close applications. A reboot will be required." />
   <String Id="FilesInUseRetryButton" Value="&amp;Retry" />
   <String Id="FilesInUseIgnoreButton" Value="&amp;Ignore" />
   <String Id="FilesInUseExitButton" Value="E&amp;xit" />
-  <String Id="InstallHeader" Value="Install Uno" />
-  <String Id="InstallText" Value="Uno installs into your own Windows account: a Start Menu entry and nothing else. It does not need an administrator, and it can be removed from Settings like any other app." />
 </WixLocalization>

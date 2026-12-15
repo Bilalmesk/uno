@@ -1,0 +1,57 @@
+param([Parameter(Mandatory)][string]$Candidate)
+
+$ErrorActionPreference = 'Stop'
+$logs = (New-Item -ItemType Directory -Force 'upgrade-logs').FullName
+$old = Join-Path $env:RUNNER_TEMP 'Uno-Setup-0.1.49.exe'
+$uri = 'https://github.com/Bilalmesk/uno/releases/download/v0.1.49/Uno-Setup-0.1.49.exe'
+$sha256 = '5C219F463CB77E20B8CC09BA153D1EB4A33DF05594BD41D58E0EE8E2E4B0B5F0'
+Invoke-WebRequest -Uri $uri -OutFile $old
+if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
+    throw 'Previous Setup does not match the pinned release checksum'
+}
+
+function Install-Quietly([string]$Setup, [string]$Log) {
+    $p = Start-Process -FilePath (Resolve-Path $Setup) -ArgumentList '/quiet','/norestart','/log',("`"$Log`"") -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode); see installer logs" }
+}
+
+Install-Quietly $old (Join-Path $logs 'previous.log')
+
+$program = Join-Path $env:LOCALAPPDATA 'Uno'
+$state = (New-Item -ItemType Directory -Force (Join-Path $env:APPDATA 'uno')).FullName
+$files = @{
+    'session.bin' = 'synthetic encrypted-session marker'
+    'session.json' = '{}'
+    'config.json' = '{"theme":"graphite"}'
+}
+foreach ($name in $files.Keys) { Set-Content -LiteralPath (Join-Path $state $name) -Value $files[$name] -NoNewline }
+$downloads = (New-Item -ItemType Directory -Force (Join-Path $state 'downloads')).FullName
+Set-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Value 'synthetic download' -NoNewline
+$before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
+
+Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
+foreach ($name in $files.Keys) {
+    if ((Get-Content -LiteralPath (Join-Path $state $name) -Raw) -ne $files[$name]) {
+        throw "Upgrade changed or removed $name"
+    }
+}
+if ((Get-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Raw) -ne 'synthetic download') {
+    throw 'Upgrade changed or removed a downloaded file'
+}
+
+foreach ($exe in @('uno.exe','uno-shell.exe')) {
+    $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
+    $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash
+    if ($expected -ne $actual) { throw "Upgrade did not install the new $exe" }
+}
+if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
+    throw 'Previous and upgraded core unexpectedly have the same hash'
+}
+if (Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue) {
+    throw 'Quiet setup opened Uno'
+}
+$entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+    ForEach-Object { Get-ItemProperty $_.PSPath } |
+    Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+if ($entry.Count -ne 1) { throw "Expected one Uno entry after upgrade, found $($entry.Count)" }
+Write-Host 'Upgrade preserved the synthetic session, settings and download and installed both candidate binaries.'

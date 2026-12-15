@@ -8,6 +8,8 @@ const state = {
   dialogs: [],
   peers: {},
   active: null,
+  chatLoad: 0,
+  readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
   readInbox: 0,
@@ -1127,8 +1129,28 @@ function scrollToLatest() {
   box.scrollTop = box.scrollHeight;
 }
 
+function resetConversation() {
+  state.chatLoad++;
+  state.active = null;
+  state.messages = [];
+  state.loadingOlder = false;
+  state.readOutbox = 0;
+  state.readInbox = 0;
+  state.readOutboxByPeer.clear();
+}
+
+function updateReadOutbox(key, boundary) {
+  const read = Math.max(state.readOutboxByPeer.get(key) || 0, boundary || 0);
+  state.readOutboxByPeer.set(key, read);
+  if (state.active === key) state.readOutbox = read;
+}
+
 async function openPeer(key) {
+  const load = ++state.chatLoad;
   state.active = key;
+  state.loadingOlder = false;
+  state.readOutbox = state.readOutboxByPeer.get(key) || 0;
+  state.readInbox = 0;
   state.messages = [];
   state.replyTo = null;
   state.editing = null;
@@ -1147,12 +1169,13 @@ async function openPeer(key) {
 
   try {
     const data = await api('/api/messages?peer=' + encodeURIComponent(key) + '&limit=50');
+    if (load !== state.chatLoad) return false;
     // The chat reads oldest at the top. The core returns newest first, so the
     // list is put in message-id order here, once. Everything downstream
     // depends on it: the paging cursor, the read marker and the order on
     // screen.
     state.messages = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
-    state.readOutbox = data.read_outbox || 0;
+    updateReadOutbox(key, data.read_outbox);
     state.readInbox = data.read_inbox || 0;
     Object.assign(state.peers, data.peers || {});
     state.hasMore = state.messages.length >= 50;
@@ -1161,20 +1184,25 @@ async function openPeer(key) {
     if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
     if (row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
+    return true;
   } catch (err) {
-    box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (load === state.chatLoad) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    return false;
   }
 }
 
 async function loadOlder() {
   if (state.loadingOlder || !state.hasMore || !state.active || !state.messages.length) return;
+  const load = state.chatLoad;
+  const key = state.active;
   state.loadingOlder = true;
   const box = $('#messages');
   const before = state.messages[0].msg_id;
   const marker = $('#load-more');
   if (marker) marker.hidden = false;
   try {
-    const data = await api(`/api/messages?peer=${encodeURIComponent(state.active)}&before=${before}&limit=50`);
+    const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
+    if (load !== state.chatLoad) return;
     const older = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
     Object.assign(state.peers, data.peers || {});
     if (!older.length) {
@@ -1186,11 +1214,13 @@ async function loadOlder() {
       box.scrollTop = box.scrollHeight - prevHeight;
     }
   } catch (err) {
-    toast(err.message, true);
+    if (load === state.chatLoad) toast(err.message, true);
   } finally {
-    state.loadingOlder = false;
-    const m2 = $('#load-more');
-    if (m2) m2.hidden = true;
+    if (load === state.chatLoad) {
+      state.loadingOlder = false;
+      const m2 = $('#load-more');
+      if (m2) m2.hidden = true;
+    }
   }
 }
 
@@ -1445,8 +1475,7 @@ function handleEvent(name, payload) {
       break;
     case 'reset':
       state.dialogs = [];
-      state.messages = [];
-      state.active = null;
+      resetConversation();
       renderDialogs();
       break;
     case 'delete': {
@@ -1460,9 +1489,9 @@ function handleEvent(name, payload) {
       break;
     }
     case 'read': {
-      if (!payload || payload.peer_key !== state.active) break;
-      state.readOutbox = Math.max(state.readOutbox || 0, payload.max_id || 0);
-      renderMessages();
+      if (!payload?.peer_key) break;
+      updateReadOutbox(payload.peer_key, payload.max_id);
+      if (payload.peer_key === state.active) renderMessages();
       break;
     }
     case 'typing': {
@@ -1600,9 +1629,9 @@ async function openLink(raw) {
   if (result && result.kind === 'telegram') {
     if (result.peer) {
       await refreshDialogs();
-      await openPeer(result.peer);
+      const opened = await openPeer(result.peer);
       // t.me/<channel>/<id> opens that message, not just the chat.
-      if (result.post) await jumpToMessage(result.post);
+      if (opened && result.post) await jumpToMessage(result.post);
     } else {
       await refreshDialogs();
       toast('Joined. The chat is in your list.');
@@ -1639,10 +1668,12 @@ function closeViewer() {
 // jumpToMessage loads until the message is on screen, then marks it. A link
 // that points into a long chat has to land on the message, not on the chat.
 async function jumpToMessage(id) {
+  const load = state.chatLoad;
   for (let i = 0; i < 20; i++) {
     if (state.messages.some((m) => m.msg_id === id)) break;
     if (!state.hasMore) break;
     await loadOlder();
+    if (load !== state.chatLoad) return;
   }
   const row = document.querySelector(`.msg[data-id="${id}"]`);
   if (!row) {
@@ -1862,8 +1893,7 @@ function bindApp() {
       state.status = status;
       closeOverlays();
       state.dialogs = [];
-      state.messages = [];
-      state.active = null;
+      resetConversation();
       renderLogin(status);
     } catch (err) { toast(err.message, true); }
   });

@@ -131,6 +131,7 @@ const AR = {
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
+  'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
@@ -812,6 +813,7 @@ function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
+  if (body?.not_sent === true) err.notSent = true;
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
@@ -3637,9 +3639,11 @@ async function sendAttachment() {
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
       : err?.status === 503 && err.code === 'upload_offline'
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
-        : err?.code === 'file_read_failed'
-          ? 'Uno couldn’t read this file. Select it again.'
-          : 'Could not confirm the upload. Check the chat before trying again.';
+        : err?.status === 502 && err.code === 'upload_not_submitted' && err.notSent
+          ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
+          : err?.code === 'file_read_failed'
+            ? 'Uno couldn’t read this file. Select it again.'
+            : 'Could not confirm the upload. Check the chat before trying again.';
     $('#attachment-error').textContent = t(message);
   }
 }

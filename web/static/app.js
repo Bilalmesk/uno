@@ -128,6 +128,8 @@ const AR = {
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
+  'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
@@ -219,6 +221,11 @@ const AR = {
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
+  'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
+  'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
+  'Full image unavailable': 'الصورة بالحجم الكامل غير متاحة',
+  'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
@@ -252,6 +259,7 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -326,12 +334,12 @@ const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body) {
+  request(path, method, body, onUploadProgress) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path });
+      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
@@ -360,6 +368,12 @@ window.__unoReply = (id, status, body, scope = '') => {
 
 window.__unoEvent = (name, data, scope = '') => {
   if (name !== 'core_exit' && (accountView.changing || scope !== (accountView.snapshot?.scope || ''))) return;
+  if (name === 'upload_progress') {
+    if (!scope || !Number.isSafeInteger(data?.request_id) || data.request_id <= 0) return;
+    const pending = bridge.pending.get(data.request_id);
+    if (pending?.path === '/api/upload-b64' && pending.scope === scope) pending.onUploadProgress?.(data);
+    return;
+  }
   handleEvent(name, data);
 };
 
@@ -378,7 +392,7 @@ function fileToBase64(file) {
 // spending a minute turning it into base64 first.
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
-async function api(path, { beforeUpload, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -396,7 +410,7 @@ async function api(path, { beforeUpload, ...options } = {}) {
       };
       // FileReader can outlive the chat/profile that approved this upload.
       beforeUpload?.();
-      return bridge.request('/api/upload-b64', 'POST', body);
+      return bridge.request('/api/upload-b64', 'POST', body, onUploadProgress);
     }
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
@@ -501,6 +515,12 @@ let mediaRequests = 0;
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, entry, resolve } = mediaQueue.shift();
+    if (entry.startAllowed && !entry.startAllowed()) {
+      if (mediaCache.get(path) === entry) mediaCache.delete(path);
+      resolve('');
+      continue;
+    }
+    entry.startAllowed = null;
     mediaRequests++;
     (async () => {
       const reply = await api(path);
@@ -527,12 +547,13 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false) {
+function mediaSrc(path, retry = false, startAllowed = null) {
   const old = mediaCache.get(path);
-  if (old && (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+  if (old && (!old.startAllowed || old.startAllowed()) &&
+      (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
     return old.promise;
   }
-  const entry = { until: 0 };
+  const entry = { until: 0, startAllowed };
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, entry, resolve });
     else mediaQueue.push({ path, entry, resolve });
@@ -560,6 +581,8 @@ async function showInlineImage(card, retry = false) {
   }
   image.src = src;
   image.hidden = false;
+  const opener = $('[data-view-image]', card);
+  if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
   if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
@@ -1737,15 +1760,33 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+
+function messageMenuActions(row, message) {
+  const actions = ['reply', 'react'];
+  // Don't add clipboard actions: the cache doesn't retain Telegram's
+  // content-protection flags. The existing editor still checks Telegram on save.
+  if (message.out === true && !message.media_kind && !message.ttl &&
+      typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
+    actions.push('edit');
+  }
+  actions.push('select');
+  return actions;
+}
 
 function messageMenuMessage(row) {
-  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
   const id = Number(row.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function messageMenuCurrent(target) {
+  return !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.account === signedInAccount() &&
+    target.load === state.chatLoad && target.peer === state.active;
 }
 
 function closeMessageMenu(restore = false) {
@@ -1756,14 +1797,16 @@ function closeMessageMenu(restore = false) {
   menu.hidden = true;
   menu.replaceChildren();
   target.trigger?.setAttribute('aria-expanded', 'false');
-  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
+  if (restore && messageMenuCurrent(target)) {
     const history = $('#messages');
     const row = target.row.isConnected ? target.row :
-      target.trigger && $(`.msg[data-id="${target.id}"]`, history);
+      (target.trigger || target.preview) && $(`.msg[data-id="${target.id}"]`, history);
     if (row && messageMenuMessage(row)) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
-      const trigger = target.trigger && $('.msg-more', row);
+      const trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
+        : target.trigger && $('.msg-more', row);
       if (trigger) trigger.focus({ preventScroll: true });
       else {
         row.tabIndex = -1;
@@ -1781,10 +1824,13 @@ function showMessageMenu(row, point, trigger = null) {
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
-  const actions = ['reply', 'react', 'select'];
+  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+    id: message.msg_id, peer: message.peer_key,
+    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
+  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
@@ -1812,15 +1858,16 @@ function bindMessageMenu() {
     });
   };
   history.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
-        !window.getSelection()?.isCollapsed) return;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
     const trigger = request && event.target.matches('.msg-more') ? event.target : null;
     const row = event.target === history ? visibleTarget() :
@@ -1840,11 +1887,13 @@ function bindMessageMenu() {
     const button = event.target.closest('[data-message-menu-action]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
-      target.peer === message.peer_key && target.id === message.msg_id;
     const action = button?.dataset.messageMenuAction;
     closeMessageMenu(true);
-    if (!valid) return;
+    if (!message || message !== target.message || !messageMenuCurrent(target) ||
+        messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
+      startEdit(message.msg_id, message);
+    }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
@@ -1882,6 +1931,59 @@ function bindMessageMenu() {
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
   }).observe(history, { childList: true, subtree: true });
+  bindVideoPreviewMenu(history);
+}
+
+function messageMenuVideoSave(row, message) {
+  if (!useBridge() || !accountView.snapshot?.scope || !videoSaveEligible(message) || videoSaves.size) return null;
+  const save = $('button[data-video-save]', row);
+  return save && !save.disabled && save.getAttribute('aria-disabled') !== 'true' &&
+    save.dataset.peer === message.peer_key && Number(save.dataset.msgId) === message.msg_id ? save : null;
+}
+
+function addVideoMessageMenuItem(menu, row, message, target) {
+  if (!messageMenuVideoSave(row, message)) return;
+  const account = signedInAccount(), media = message.media_json;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute('role', 'menuitem');
+  button.tabIndex = -1;
+  button.dataset.messageMenuAction = 'download';
+  button.textContent = t('Download video') + '…';
+  menu.insertBefore(button, menu.lastElementChild);
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!event.isTrusted || messageMenuTarget !== target) return;
+    const save = messageMenuMessage(row) === message && message.media_json === media &&
+      target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === state.active && account === signedInAccount()
+      ? messageMenuVideoSave(row, message) : null;
+    closeMessageMenu(true);
+    // The card and menu share the native picker and Telegram protection checks.
+    if (save) void saveVideo(save);
+  });
+}
+
+function bindVideoPreviewMenu(history) {
+  const open = (event, preview, point) => {
+    if (!event.isTrusted || !preview || preview.hidden || window.getSelection()?.isCollapsed === false) return;
+    const row = preview.closest('.msg'), message = messageMenuMessage(row);
+    if (!message || preview.dataset.peer !== message.peer_key || Number(preview.dataset.id) !== message.msg_id ||
+        !messageMenuVideoSave(row, message)) return;
+    if (showMessageMenu(row, point)) {
+      messageMenuTarget.preview = preview;
+      event.preventDefault();
+    }
+  };
+  const selector = '.play.video[data-kind="video"]';
+  history.addEventListener('contextmenu', event => {
+    open(event, event.target.closest(selector), { x: event.clientX, y: event.clientY });
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    open(event, event.target.matches(selector) ? event.target : null, null);
+  });
 }
 
 /* ---------- conversation ---------- */
@@ -2401,7 +2503,9 @@ function inlineImage(m, kind) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
   const label = t(photo ? 'Photo' : 'Sticker');
   return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
-    <img data-media="${esc(src)}" alt="${esc(label)}" hidden />
+    <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
+      <img data-media="${esc(src)}" alt="" hidden />
+    </button>
     <div class="inline-preview-fallback">
       <strong>${esc(label)}</strong>
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
@@ -2695,8 +2799,7 @@ async function doForward(toKey) {
   }
 }
 
-function startEdit(msgID) {
-  const target = state.messages.find((x) => x.msg_id === msgID);
+function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
   if (!target || !target.text) return;
   state.editing = msgID;
   state.replyTo = null;
@@ -2707,7 +2810,7 @@ function startEdit(msgID) {
   box.style.height = 'auto';
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
-  $('#edit-text').textContent = 'Editing message · Enter to save, Esc to cancel';
+  $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
 }
 
 function cancelEdit() {
@@ -3280,6 +3383,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -3342,6 +3446,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  closeViewer(false);
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
@@ -3953,7 +4058,18 @@ function isAttachmentTarget(target) {
     current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
 
+function showAttachmentTransfer(label, percent = null) {
+  const stage = $('#attachment-stage');
+  const meter = $('#attachment-progress');
+  $('#attachment-transfer').hidden = !label;
+  if (stage.textContent !== label) stage.textContent = label;
+  $('#attachment-percent').textContent = percent === null ? '' : percent + '%';
+  if (percent === null) meter.removeAttribute('value');
+  else meter.value = percent;
+}
+
 function discardAttachment() {
+  showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
@@ -3989,6 +4105,7 @@ function reviewAttachment(file, target) {
 }
 
 function setAttachmentBusy(sending) {
+  if (!sending) showAttachmentTransfer('');
   $('#attachment-caption').disabled = sending;
   $('#attachment-cancel').disabled = sending;
   $('#attachment-choose').disabled = sending;
@@ -4012,10 +4129,27 @@ async function sendAttachment() {
   form.append('file', draft.file);
   draft.sending = true;
   setAttachmentBusy(true);
+  showAttachmentTransfer(t(useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…'));
+  let acknowledged = -1;
+  let confirming = false;
   $('#attachment-error').textContent = '';
   try {
     const data = await api('/api/upload', {
       method: 'POST', body: form,
+      onUploadProgress({ stage, acked, total }) {
+        if (pendingAttachment !== draft || !draft.sending || !isAttachmentTarget(draft.target) || confirming ||
+            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_UPLOAD ||
+            !Number.isSafeInteger(acked) || acked < 0 || acked > total) return;
+        // Byte acknowledgements are not send receipts. Only the final response
+        // can close the dialog, clear the draft or report a failed send.
+        if (stage === 'confirming' && acked === total) {
+          confirming = true;
+          showAttachmentTransfer(t('Confirming send…'));
+        } else if (stage === 'uploading' && acked > acknowledged) {
+          acknowledged = acked;
+          showAttachmentTransfer(t('Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
+        }
+      },
       beforeUpload() {
         if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) {
           throw new Error('attachment review expired before upload');
@@ -4578,7 +4712,10 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
+      if (signedInAccount() !== previousSupportOwner) {
+        closeViewer(false);
+        invalidateSupportView();
+      }
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
@@ -5232,26 +5369,110 @@ async function downloadAction(id, action) {
   await refreshDownloads();
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const img = $('#viewer-img');
-  if (!box || !img) return;
-  img.removeAttribute('src');
-  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
-    if (src) img.src = src;
-  });
-  img.alt = m.text || 'photo';
-  // A caption if there is one; nothing otherwise. A clock in the corner of a
-  // photo viewer is noise, not information.
-  $('#viewer-name').textContent = m.text || '';
-  box.hidden = false;
+let viewerTarget = null;
+
+function viewerContextCurrent(target) {
+  return target && !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.load === state.chatLoad && target.peer === state.active;
 }
 
-function closeViewer() {
+function currentViewerMessage(target) {
+  if (!viewerContextCurrent(target)) return null;
+  return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
+    m.media_kind === target.kind && m.media_json === target.media &&
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+}
+
+function openViewer(m) {
   const box = $('#viewer');
-  if (box) box.hidden = true;
+  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
+  $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
+  $('#viewer-name').textContent = m.text || '';
+  box.hidden = false;
+  box.showModal();
+  void loadViewerImage(target);
+}
+
+async function loadViewerImage(target, retry = false) {
+  const box = $('#viewer');
   const img = $('#viewer-img');
-  if (img) img.src = '';
+  const feedback = $('#viewer-feedback');
+  const status = $('#viewer-status');
+  const retryButton = $('#viewer-retry');
+  if (viewerTarget !== target || !currentViewerMessage(target) ||
+      (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
+  box.dataset.state = 'loading';
+  img.hidden = true;
+  feedback.hidden = false;
+  status.textContent = t('Loading full image…');
+  retryButton.hidden = !retry;
+  retryButton.setAttribute('aria-disabled', 'true');
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // The small media queue can outlive a closed viewer. Do not start a full
+  // fetch after the person has left its photo, chat, or account.
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  if (viewerTarget !== target) return;
+  if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  if (!src) {
+    box.dataset.state = 'failed';
+    status.textContent = t('Full image unavailable');
+    retryButton.hidden = target.ttl || target.deleted;
+    retryButton.removeAttribute('aria-disabled');
+    return;
+  }
+  img.src = src;
+  img.hidden = false;
+  box.dataset.state = 'ready';
+  if (document.activeElement === retryButton) $('#viewer-close').focus();
+  status.textContent = '';
+  feedback.hidden = true;
+}
+
+function closeViewer(restore = true) {
+  const box = $('#viewer');
+  const target = viewerTarget;
+  if (!target && !box.open) return;
+  viewerTarget = null;
+  box.hidden = true;
+  if (box.open) box.close();
+  delete box.dataset.state;
+  const img = $('#viewer-img');
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#viewer-name').textContent = '';
+  $('#viewer-status').textContent = '';
+  if (restore && viewerContextCurrent(target)) {
+    const row = $(`#messages .msg[data-id="${target.id}"]`);
+    const freshOpener = currentViewerMessage(target) && row?.querySelector('[data-view-image]:not([hidden])');
+    (freshOpener || $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function bindPhotoViewer() {
+  const viewer = $('#viewer');
+  const history = $('#messages');
+  viewer.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
+    if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+  });
+  viewer.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeViewer();
+  });
+  // A reloaded or edited row can revoke or replace what the viewer opened.
+  // Never show the old response under a newer caption or in another account.
+  new MutationObserver(() => {
+    if (!viewerTarget) return;
+    const message = currentViewerMessage(viewerTarget);
+    if (!message) closeViewer(false);
+    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
+  }).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -5402,16 +5623,7 @@ function bindApp() {
     ev.stopPropagation();
     void saveVideo(button);
   });
-  // Photos open at full size; Escape and a click on the dimmed area close them.
-  const viewer = $('#viewer');
-  if (viewer) {
-    viewer.addEventListener('click', (e) => {
-      if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
-    });
-  }
+  bindPhotoViewer();
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
@@ -5421,10 +5633,10 @@ function bindApp() {
         void showInlineImage(retry.closest('.inline-preview'), true);
         return;
       }
-      const img = e.target.closest('.shot img[data-media], .inline-sticker img[data-media]');
-      if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
-      const row = img.closest('.msg');
-      const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
+      const opener = e.target.closest('[data-view-image]');
+      if (!opener || !e.isTrusted || opener.closest('.inline-preview')?.dataset.state !== 'ready') return;
+      const id = Number(opener.closest('.msg')?.dataset.id);
+      const m = state.messages.find(x => x.msg_id === id && x.peer_key === state.active);
       if (m) openViewer(m);
     });
   }
@@ -5718,7 +5930,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -5729,7 +5941,6 @@ function bindApp() {
     }
     if (e.key === 'Escape') {
       if (state.selectMode) {
-        if (!$('#viewer').hidden) return;
         const deletes = $('#sel-delete');
         if (!$('#overlay').hidden) {
           closeOverlays();
@@ -5844,6 +6055,7 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
+  if (busy) closeViewer(false);
   accountView.changing = busy;
   if (busy) {
     closePeerProfile();

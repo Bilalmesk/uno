@@ -11,6 +11,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -41,6 +43,56 @@ type Response struct {
 type Event struct {
 	Event string `json:"event"`
 	Data  any    `json:"data"`
+}
+
+// MaxFileSize is the largest file the interface hands to the core in one
+// request. The shell's pipe carries a request as a single line, and an upload
+// is base64 inside it, so this is what the line ceiling is sized for.
+const MaxFileSize = 64 << 20
+
+// maxLine is the most one request line may occupy. Base64 adds a third, plus
+// the JSON around it. A variable only so a test can shrink it.
+var maxLine = 96 << 20
+
+// errLineTooLong says a request line passed the ceiling and was dropped.
+var errLineTooLong = errors.New("ipc: request line too long")
+
+// readLine reads one newline-terminated line of at most max bytes. A longer
+// line is swallowed to its end and reported, so the caller can answer it and
+// carry on with the next request.
+func readLine(r *bufio.Reader, max int) ([]byte, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(buf)+len(chunk) > max {
+			for err == bufio.ErrBufferFull {
+				_, err = r.ReadSlice('\n')
+			}
+			return nil, errLineTooLong
+		}
+		buf = append(buf, chunk...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err == io.EOF {
+			if len(buf) == 0 {
+				return nil, io.EOF
+			}
+			return buf, nil
+		}
+		return buf, err
+	}
+}
+
+// humanSize is a size a person can read.
+func humanSize(n int) string {
+	if n >= 1<<20 {
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	if n >= 1<<10 {
+		return fmt.Sprintf("%d KB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // methodOf is the request's method with GET as the default.
@@ -127,10 +179,23 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		_ = write(resp)
 	}
 
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
+	reader := bufio.NewReaderSize(in, 1<<20)
+	for {
+		line, err := readLine(reader, maxLine)
+		if err == errLineTooLong {
+			// One oversized request is answered and dropped. It used to stop the
+			// reader, which ended Serve and with it the core process: sending a
+			// photo past about 6 MB killed the app.
+			_ = write(Response{Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
+			continue
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
@@ -156,5 +221,4 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			_ = write(Response{ID: req.ID, Status: 503, Error: "Uno is busy with something else; try again in a moment."})
 		}
 	}
-	return scanner.Err()
 }

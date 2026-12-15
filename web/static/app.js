@@ -70,12 +70,20 @@ function fileToBase64(file) {
   });
 }
 
+// The largest file Uno sends in one go. The core refuses anything past this,
+// so the interface says the same thing before reading the file instead of
+// spending a minute turning it into base64 first.
+const MAX_UPLOAD = 64 * 1024 * 1024;
+
 async function api(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
     if (options.body instanceof FormData) {
       const file = options.body.get('file');
+      if (file && file.size > MAX_UPLOAD) {
+        throw new Error(`That file is ${Math.round(file.size / (1024 * 1024))} MB. Uno sends up to 64 MB at a time.`);
+      }
       body = {
         peer: options.body.get('peer'),
         caption: options.body.get('caption') || '',

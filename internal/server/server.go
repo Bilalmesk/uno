@@ -31,7 +31,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.47"
+	Version = "0.1.48"
 	Commit  = "dev"
 )
 
@@ -628,8 +628,22 @@ func (s *Server) handleTyping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// maxUploadBytes is the largest file Uno will hand to Telegram in one request.
+// The shell's pipe carries an upload base64 inside a single line, so this also
+// sizes the interface's own refusal: it says the same number before reading the
+// file, instead of letting the core drop the request.
+const maxUploadBytes = 64 << 20
+
+// maxUploadB64 is that ceiling as base64, plus room for the JSON around it.
+const maxUploadB64 = maxUploadBytes/3*4 + 4096
+
+func tooLargeError() error {
+	return fmt.Errorf("that file is too large to send, Uno sends up to %d MB at a time", maxUploadBytes>>20)
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
@@ -686,6 +700,10 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DataB64 == "" {
 		fail(w, http.StatusBadRequest, errors.New("no file data"))
+		return
+	}
+	if len(req.DataB64) > maxUploadB64 {
+		fail(w, http.StatusRequestEntityTooLarge, tooLargeError())
 		return
 	}
 	raw, err := base64.StdEncoding.DecodeString(req.DataB64)

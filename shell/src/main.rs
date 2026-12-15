@@ -31,10 +31,6 @@ const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
 const ICON_16: &[u8] = include_bytes!("../../packaging/uno-16.rgba");
 const WINDOW_ICON: &[u8] = include_bytes!("../../packaging/uno-256.rgba");
-/// A two second clip, served only for the range probe below: it is how we find
-/// out whether a WebView asks for byte ranges on uno:// at all before any
-/// playback code is built on the assumption that it does.
-const PROBE_MP4: &[u8] = include_bytes!("../assets/probe.mp4");
 
 #[derive(Clone, Copy, Debug)]
 enum WindowCommand {
@@ -51,26 +47,6 @@ enum UserEvent {
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
-    /// Test-only: ask the page whether a video seeks over uno://.
-    RangeProbe,
-}
-
-/// A single `bytes=start-end` range, clamped to the body. Multipart ranges are
-/// not served: a player that needs several ranges at once is a player we are
-/// not supporting yet, and answering the first one is honest about that.
-fn parse_range(header: &str, total: usize) -> Option<(usize, usize)> {
-    let spec = header.strip_prefix("bytes=")?.split(',').next()?.trim();
-    let (start, end) = spec.split_once('-')?;
-    let start: usize = start.trim().parse().ok()?;
-    let end = if end.trim().is_empty() {
-        total.saturating_sub(1)
-    } else {
-        end.trim().parse().ok()?
-    };
-    if start >= total {
-        return None;
-    }
-    Some((start, end.min(total.saturating_sub(1))))
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -568,53 +544,12 @@ fn main() {
     // button drawn from Uno's own mark. The caption icon is still set below,
     // because that slot does draw the title bar icon.
 
-    let ipc_token_for_probe = ipc_token.clone();
     let ipc_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
-            let asked = request
-                .headers()
-                .get("Range")
-                .and_then(|value| value.to_str().ok())
-                .map(|value| value.to_string());
-            if path == "/media/probe.mp4" {
-                let total = PROBE_MP4.len();
-                match asked.as_deref().and_then(|header| parse_range(header, total)) {
-                    Some((start, end)) => {
-                        let body = PROBE_MP4[start..=end].to_vec();
-                        log_line(&format!(
-                            "range probe: served {start}-{end} of {total} for {:?}",
-                            asked
-                        ));
-                        return wry::http::Response::builder()
-                            .status(206)
-                            .header("Content-Type", "video/mp4")
-                            .header("Accept-Ranges", "bytes")
-                            .header("Content-Range", format!("bytes {start}-{end}/{total}"))
-                            .header("Content-Length", body.len().to_string())
-                            .header("Access-Control-Allow-Origin", "*")
-                            .body(body.into())
-                            .unwrap();
-                    }
-                    None => {
-                        log_line(&format!(
-                            "range probe: whole body of {total}, asked {:?}",
-                            asked
-                        ));
-                        return wry::http::Response::builder()
-                            .status(200)
-                            .header("Content-Type", "video/mp4")
-                            .header("Accept-Ranges", "bytes")
-                            .header("Content-Length", total.to_string())
-                            .header("Access-Control-Allow-Origin", "*")
-                            .body(PROBE_MP4.to_vec().into())
-                            .unwrap();
-                    }
-                }
-            }
             match asset(&path) {
                 Some((mime, body)) => wry::http::Response::builder()
                     .header("Content-Type", mime)
@@ -656,13 +591,6 @@ fn main() {
                     log_line("bridge: page token accepted");
                 }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                if path == "/__shell/range-probe" {
-                    log_line(&format!(
-                        "range probe: result {}",
-                        value.get("body").and_then(|v| v.as_str()).unwrap_or("")
-                    ));
-                    return;
-                }
                 if path.starts_with("/__shell/") {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let payload = match path {
@@ -754,21 +682,6 @@ fn main() {
             .ok();
     }
 
-    // Test hook, inert unless UNO_RANGE_PROBE is set: a video element is
-    // pointed at the probe clip over uno://, asked to load and then to seek,
-    // and the page reports what happened. That answers whether a WebView asks
-    // for byte ranges on this scheme before any playback code depends on it.
-    #[cfg(windows)]
-    if std::env::var("UNO_RANGE_PROBE").is_ok() {
-        log_line("range probe: armed");
-        let probe_proxy = proxy.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            log_line("range probe: asking the page");
-            let _ = probe_proxy.send_event(UserEvent::RangeProbe);
-        });
-    }
-
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -840,43 +753,6 @@ fn main() {
                     *control_flow = ControlFlow::Exit;
                 }
             },
-            Event::UserEvent(UserEvent::RangeProbe) => {
-                let token = ipc_token_for_probe.clone();
-                let script = format!(
-                    r#"(function(){{
-  var token = {token};
-  var say = function (text) {{
-    try {{ window.ipc.postMessage(JSON.stringify({{ path: '/__shell/range-probe', method: 'POST', body: text, token: token }})); }} catch (e) {{}}
-  }};
-  var v = document.createElement('video');
-  v.preload = 'auto';
-  v.muted = true;
-  v.src = 'uno://localhost/media/probe.mp4';
-  var stop = function (text) {{ say(text); v.removeAttribute('src'); v.load(); }};
-  var timer = setTimeout(function () {{
-    stop('timeout readyState=' + v.readyState + ' duration=' + v.duration + ' seekable=' + (v.seekable.length ? v.seekable.end(0) : 'none'));
-  }}, 15000);
-  v.addEventListener('error', function () {{
-    clearTimeout(timer);
-    stop('error code=' + (v.error ? v.error.code : '?') + ' message=' + (v.error ? v.error.message : ''));
-  }});
-  v.addEventListener('loadedmetadata', function () {{
-    say('metadata duration=' + v.duration + ' seekableEnd=' + (v.seekable.length ? v.seekable.end(0) : -1));
-    v.currentTime = Math.min(1.2, Math.max(0, v.duration - 0.1));
-  }});
-  v.addEventListener('seeked', function () {{
-    clearTimeout(timer);
-    stop('seeked to ' + v.currentTime.toFixed(2) + ' of ' + v.duration.toFixed(2) + ' seekableEnd=' + (v.seekable.length ? v.seekable.end(0) : -1));
-  }});
-  v.play().catch(function (e) {{ say('play rejected ' + e); }});
-}})();"#,
-                    token = serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".into())
-                );
-                match webview.evaluate_script(&script) {
-                    Ok(()) => log_line("range probe: script handed to the page"),
-                    Err(error) => log_line(&format!("range probe: the page refused the script: {error}")),
-                }
-            }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
                     .as_mut()

@@ -36,10 +36,10 @@ type Peer struct {
 	Verified   bool   `json:"verified"`
 	// Group marks a megagroup, which Telegram models as a channel but the
 	// interface must list with groups, not with broadcast channels.
-	Group      bool   `json:"group"`
-	Status     string `json:"status"`
-	StatusAt   int64  `json:"status_at"`
-	UpdatedAt  int64  `json:"updated_at"`
+	Group     bool   `json:"group"`
+	Status    string `json:"status"`
+	StatusAt  int64  `json:"status_at"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 // Dialog is one row in the chat list.
@@ -393,6 +393,25 @@ ORDER BY m.ts DESC LIMIT ?`, ftsQuery(query), limit)
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// WipeAccount drops everything the cache holds about the signed-in account:
+// chats, messages, their search rows, peers and media records. Signing out
+// calls it, because the next account must not inherit the previous one's
+// chats, and one account's private messages must not stay on disk after the
+// person has signed out.
+func (s *Store) WipeAccount() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("wipe account: %w", err)
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media"} {
+		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
+			return fmt.Errorf("wipe %s: %w", table, err)
+		}
+	}
+	return tx.Commit()
 }
 
 // MediaPath returns the cached file path for a media id, if downloaded.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -263,7 +264,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    m.cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.47",
+			AppVersion:     "0.1.48",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -633,6 +634,16 @@ func (m *Manager) Logout(ctx context.Context) error {
 	m.codeHash = ""
 	m.mu.Unlock()
 	m.Stop()
+	// The cache belongs to the account that is leaving. Without this the next
+	// account signed in on this machine saw the previous one's chats, and one
+	// account's messages stayed on disk after sign-out. The session is the
+	// line: nothing that can reach the account outlives it.
+	if err := m.st.WipeAccount(); err != nil {
+		log.Printf("uno: could not clear the local cache on logout: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(m.dir, "media")); err != nil {
+		log.Printf("uno: could not clear cached media on logout: %v", err)
+	}
 	m.setState(StateNeedPhone, "")
 	m.hub.Publish(Event{Type: "reset", Data: nil})
 	return nil

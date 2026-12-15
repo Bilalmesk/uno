@@ -202,3 +202,48 @@ func TestStoreReopensWithItsData(t *testing.T) {
 		t.Fatalf("messages after reopen = %d, %v", len(msgs), err)
 	}
 }
+
+// Signing out must leave nothing behind: the next account signed in on this
+// machine must not see the previous account's chats, and its messages must not
+// stay on disk. Every account-scoped table goes, and the store still works.
+func TestWipeAccountRemovesEverythingAboutTheAccount(t *testing.T) {
+	st := openTest(t)
+	if err := st.UpsertPeer(Peer{Key: "user:1", Kind: KindUser, ID: 1, Title: "Karim El Yaagoubi"}); err != nil {
+		t.Fatalf("upsert peer: %v", err)
+	}
+	if err := st.UpsertDialog(Dialog{PeerKey: "user:1", TopMessage: 1, OrderTS: 1700000001}); err != nil {
+		t.Fatalf("upsert dialog: %v", err)
+	}
+	putMessage(t, st, "user:1", 1, "a private message from the first account")
+	if err := st.SetMediaPath("m1", "/tmp/x.jpg", "image/jpeg", 10); err != nil {
+		t.Fatalf("set media: %v", err)
+	}
+	if _, err := st.Search("private", 10); err != nil {
+		t.Fatalf("search before wipe: %v", err)
+	}
+
+	if err := st.WipeAccount(); err != nil {
+		t.Fatalf("wipe account: %v", err)
+	}
+
+	if peers, _ := st.Peers(); len(peers) != 0 {
+		t.Fatalf("%d peers survived the wipe, want 0", len(peers))
+	}
+	if dialogs, _ := st.Dialogs(); len(dialogs) != 0 {
+		t.Fatalf("%d dialogs survived the wipe, want 0", len(dialogs))
+	}
+	if msgs, _ := st.Messages("user:1", 0, 50); len(msgs) != 0 {
+		t.Fatalf("%d messages survived the wipe, want 0", len(msgs))
+	}
+	if hits, _ := st.Search("private", 10); len(hits) != 0 {
+		t.Fatalf("%d search hits survived the wipe, want 0", len(hits))
+	}
+	if _, ok := st.MediaPath("m1"); ok {
+		t.Fatal("a media record survived the wipe")
+	}
+	// The cache still has to work for whoever signs in next.
+	putMessage(t, st, "user:2", 1, "the second account's message")
+	if msgs, _ := st.Messages("user:2", 0, 50); len(msgs) != 1 {
+		t.Fatalf("after the wipe the store returned %d messages, want 1", len(msgs))
+	}
+}

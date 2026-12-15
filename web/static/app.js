@@ -4600,8 +4600,8 @@ function handleEvent(name, payload) {
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
-      renderLogin(payload);
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
+      renderLogin(payload);
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;

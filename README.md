@@ -12,6 +12,10 @@ Uno is an unofficial Telegram client for Windows: a real desktop application, no
 
 Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (tao + wry) that owns the window, the icon, the Start Menu entry and the tray, and serves the interface from inside its own binary. `uno.exe` is the core: it speaks MTProto 2.0 through [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a local SQLite database, and talks to the shell over a pipe, one JSON message per line. There is no browser and no listening port in the packaged app. The interface is hand-written CSS and vanilla JavaScript, with no framework and no build step. Your API credentials and session are encrypted with Windows DPAPI, tied to your Windows account.
 
+## Sending attachments
+
+Select a file to see its filename, size, destination, and editable caption before sending. Selecting or cancelling never uploads anything. If Uno cannot confirm an upload, it leaves the file and caption in the review window and asks you to check the chat before retrying. The normal 64 MiB limit still applies.
+
 ## Downloading
 
 A download is a job in a durable queue, not a progress bar in a function. Each job is keyed by the file itself rather than by the message, so two episodes that a channel captioned identically cannot write one file, and a re-post of the same document resolves to the download that already exists instead of a second copy.

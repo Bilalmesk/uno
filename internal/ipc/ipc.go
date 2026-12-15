@@ -180,6 +180,10 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 	// answers" looked like from the window. /api/state is served without waiting
 	// for the ceiling at all: the state of the app must always be answerable.
 	sem := make(chan struct{}, 8)
+	// User-confirmed uploads have one independent slot. Avatar, history and
+	// thumbnail reads can occupy all normal slots, but must not prevent an
+	// explicit send from ever reaching its account-scoped handler.
+	uploads := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
@@ -273,17 +277,31 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			go handle(req)
 			continue
 		}
+		route, _, _ := strings.Cut(req.Path, "?")
+		isUpload := route == "/api/upload-b64" && methodOf(req) == http.MethodPost
+		slots := sem
+		if isUpload {
+			slots = uploads
+		}
 		select {
-		case sem <- struct{}{}:
+		case slots <- struct{}{}:
 			wg.Add(1)
-			go func(req Request) {
-				defer func() { <-sem }()
+			go func(req Request, slot chan struct{}) {
+				defer func() { <-slot }()
 				handle(req)
-			}(req)
+			}(req, slots)
 		default:
-			route, _, _ := strings.Cut(req.Path, "?")
+			if isUpload {
+				// This request never reached the handler or Telegram. The
+				// account scope stays in the refusal for the pending page.
+				log.Printf("ipc: refused id=%d %s: native upload already running", req.ID, route)
+				const message = "Another upload is in progress. This file was not sent."
+				body, _ := json.Marshal(map[string]any{"error": message, "code": "upload_busy", "not_sent": true})
+				_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
+				continue
+			}
 			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, route)
-			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 503, Error: "Uno is busy with something else; try again in a moment."})
+			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Error: "Uno is busy with something else; try again in a moment."})
 		}
 	}
 }

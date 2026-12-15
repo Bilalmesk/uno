@@ -57,6 +57,12 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('[data-folder="telegram:12"]', (el) => el.title), 'العائلة <script>');
     assert.equal(await page.$$('#folders script').then((els) => els.length), 0);
     assert.ok(!(await rows()).includes('chat:6'), 'archived chats leaked into All');
+    const count = tab => page.$eval(`[data-folder="${tab}"] .folder-badge`, el => el.hidden ? '' : el.textContent);
+    assert.equal(await count('telegram:12'), '2', 'mention and manual unread each count once');
+    assert.equal(await count('telegram:40'), '2', 'explicit inclusion is reflected in unread count');
+    assert.equal(await count('all'), '5', 'All counts chats, not messages, and excludes archived chats');
+    assert.equal(await count('archive'), '1');
+    assert.match(await page.$eval('[data-folder="telegram:12"]', el => el.getAttribute('aria-label')), /Unread chats: 2$/);
 
     await page.focus('[data-folder="telegram:12"]');
     await page.keyboard.press('Enter');
@@ -67,12 +73,18 @@ const puppeteer = require('puppeteer-core');
 
     await page.evaluate(() => handleEvent('dialog_meta', { peer_key: 'user:4', unread_mark: false }));
     assert.ok(!(await rows()).includes('user:4'), 'unread rule did not update');
+    assert.equal(await count('telegram:12'), '1');
+    assert.equal(await count('all'), '4');
+    await page.evaluate(() => handleEvent('dialog_meta', { peer_key: 'channel:5', folder: 1 }));
+    assert.equal(await count('telegram:12'), '', 'empty unread badges are hidden');
+    assert.equal(await page.$eval('[data-folder="telegram:12"]', el => el.hasAttribute('aria-label')), false);
+    assert.equal(await page.$eval('#folders :focus', el => el.dataset.folder), 'telegram:12', 'updates keep folder focus');
     await page.click('[data-folder="telegram:40"]');
     assert.deepEqual(await rows(), ['user:3', 'chat:6']);
     await page.click('[data-folder="telegram:15"]');
     assert.deepEqual(await rows(), ['user:10']);
     await page.click('[data-folder="archive"]');
-    assert.deepEqual(await rows(), ['chat:6', 'channel:7', 'chat:8']);
+    assert.deepEqual(await rows(), ['channel:5', 'chat:6', 'channel:7', 'chat:8']);
 
     await page.click('[data-folder="telegram:40"]');
     filters = [{ id: 0 }, filters[0]];

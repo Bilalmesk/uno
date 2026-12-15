@@ -79,6 +79,7 @@ p_site=$!
 sleep 1
 run node test/ui/site.js http://127.0.0.1:8666
 kill $p_site 2>/dev/null
+run node test/ui/avatar.js
 run node test/ui/contract.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

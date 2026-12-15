@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1043,24 +1044,25 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	return path, mimeFor(info, path), nil
 }
 
-// AvatarFile makes sure a peer's profile photo is on disk.
+// ErrNoProfilePhoto distinguishes peers without a photo from a temporary
+// failure that the window may retry.
+var ErrNoProfilePhoto = errors.New("no profile photo")
+
+// AvatarFile makes sure a peer's complete profile photo is on disk.
 func (m *Manager) AvatarFile(ctx context.Context, peerKey string, big bool) (string, error) {
 	p, err := m.st.GetPeer(peerKey)
-	if err != nil || p.PhotoID == 0 {
-		return "", fmt.Errorf("no profile photo")
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && p.PhotoID == 0) {
+		return "", ErrNoProfilePhoto
 	}
-	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(m.dir, "avatars")
+	// Old builds wrote directly to the final path and could leave a partial
+	// photo on disk. Refill a separate cache using complete-file publication.
+	dir := filepath.Join(m.dir, "avatars", "complete")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	// The key is the photo, not the person: a changed photo is a different
-	// file, so a new avatar can never be served from an old cache entry, and
-	// two peers who share a photo share the file. The size is in the key so the
-	// small list avatar and the big profile one do not collide.
 	size := "small"
 	if big {
 		size = "big"
@@ -1069,12 +1071,58 @@ func (m *Manager) AvatarFile(ctx context.Context, peerKey string, big bool) (str
 	if st, serr := os.Stat(path); serr == nil && st.Size() > 0 {
 		return path, nil
 	}
-	// No file_reference here, so this location never goes stale.
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client == nil {
+		return "", errors.New("Telegram is not connected yet")
+	}
+	var ip tg.InputPeerClass = &tg.InputPeerSelf{}
+	if !p.Self {
+		ip, err = m.inputPeer(peerKey)
+		if err != nil {
+			return "", err
+		}
+	}
+	// Telegram profile-photo locations do not use a file reference.
 	loc := &tg.InputPeerPhotoFileLocation{Peer: ip, PhotoID: p.PhotoID, Big: big}
-	if _, derr := m.client.Download(loc).ToPath(ctx, path); derr != nil {
-		return "", derr
+	err = writeCompleteAvatar(path, func(tmp string) error {
+		_, err := client.Download(loc).ToPath(ctx, tmp)
+		return err
+	})
+	if err != nil {
+		return "", err
 	}
 	return path, nil
+}
+
+func writeCompleteAvatar(path string, download func(string) error) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".avatar-*.part")
+	if err != nil {
+		return err
+	}
+	tmp := file.Name()
+	defer os.Remove(tmp)
+	if err = file.Close(); err != nil {
+		return err
+	}
+	if err = download(tmp); err != nil {
+		return err
+	}
+	info, err := os.Stat(tmp)
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return errors.New("Telegram returned an empty profile photo")
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		// Another request for the same photo may have finished first.
+		if complete, statErr := os.Stat(path); statErr == nil && complete.Size() > 0 {
+			return nil
+		}
+	}
+	return err
 }
 
 func fileLocation(info MediaInfo, thumb bool) (tg.InputFileLocationClass, error) {

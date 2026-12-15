@@ -998,10 +998,12 @@ func (s *Server) handleAvatarBase64(w http.ResponseWriter, r *http.Request) {
 	big := r.URL.Query().Get("big") == "1"
 	path, err := s.mgr.AvatarFile(ctx, peer, big)
 	if err != nil {
-		// Loud on purpose: the page falls back to initials, which looks
-		// deliberate, so a failure here is otherwise invisible.
-		log.Printf("uno: avatar for %s failed: %v", peer, err)
-		fail(w, http.StatusNotFound, err)
+		if errors.Is(err, tg.ErrNoProfilePhoto) {
+			fail(w, http.StatusNotFound, err)
+		} else {
+			log.Printf("uno: avatar for %s failed: %v", peer, err)
+			fail(w, http.StatusServiceUnavailable, errors.New("profile photo temporarily unavailable"))
+		}
 		return
 	}
 	writeFileBase64(w, path, "image/jpeg")

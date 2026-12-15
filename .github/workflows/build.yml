@@ -25,7 +25,9 @@ jobs:
   windows:
     name: Windows core and installer
     runs-on: windows-latest
-    needs: shell
+    # Gated on the advisory check: an artifact that would ship with a known,
+    # reachable advisory should not be built at all.
+    needs: [shell, audit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -1004,17 +1006,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
+      # The two tools are pinned like the compilers: an upstream release must
+      # not turn this red with no change here. To bump one on purpose, change
+      # the version below (govulncheck: golang.org/x/vuln tags; cargo-audit:
+      # crates.io), run the build on a branch, and read what it newly reports.
       # Known advisories in what the core links. This is a gate, not a report:
       # a published advisory in a dependency of a client that holds a session
       # key is something to see before a release, not after.
       - name: Look for known advisories in the Go dependencies
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
       - uses: dtolnay/rust-toolchain@1.100.1
       # The lockfile is committed and the shell builds with --locked, so this
       # audits exactly the versions that ship.
       - name: Look for known advisories in the shell's dependencies
         run: |
-          cargo install cargo-audit --locked
+          cargo install cargo-audit --locked --version 0.23.0
           cargo audit --file shell/Cargo.lock

@@ -4,7 +4,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.46" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.47" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Uno is already installed." />
 
     <!-- Both processes are closed before an upgrade or an uninstall touches the

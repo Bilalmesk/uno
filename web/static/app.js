@@ -98,6 +98,7 @@ const AR = {
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
+  'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',

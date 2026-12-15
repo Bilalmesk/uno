@@ -152,6 +152,115 @@
   --text-dim: var(--text-2);
 }
 
+/* Opt-in color themes. Existing theme IDs and the default stay unchanged. */
+[data-theme="parchment"] {
+  color-scheme: light;
+  --bg: #f7eedf;
+  --bg-2: #f3e7d7;
+  --panel: #fdf6ea;
+  --panel-2: #f4e8d8;
+  --line: #c5ad96;
+  --line-soft: #dfceba;
+  --text: #2e221d;
+  --text-2: #564339;
+  --muted: #675043;
+  --accent: #853d2b;
+  --accent-2: #653e70;
+  --accent-soft: #f5dccc;
+  --accent-foreground: #fffaf2;
+  --danger: #9f2940;
+  --ok: #37644e;
+  --deleted-foreground: #753f13;
+  --deleted-background: #fae7cd;
+  --bubble-in: #fff9ef;
+  --chat-bg: #f3e7d7;
+  --bubble-out: #f1d5b4;
+  --bubble-out-text: #39251a;
+  --bubble-out-meta: #564339;
+  --bubble-in-time: #675043;
+  --bubble-out-time: #584033;
+  --bubble-out-link: #703521;
+  --popup-bg: #fff9ef;
+  --popup-border: #c5ad96;
+  --popup-shadow: 0 10px 28px #52372926;
+  --shadow: 0 12px 35px #5237292b;
+  --fill-1: #53362810;
+  --fill-2: #53362819;
+  --fill-3: #53362826;
+  --code-surface: #5336280e;
+}
+
+[data-theme="tideline"] {
+  color-scheme: dark;
+  --bg: #10202c;
+  --bg-2: #0b1721;
+  --panel: #132735;
+  --panel-2: #1b3141;
+  --line: #4c7182;
+  --line-soft: #304f5f;
+  --text: #ecf9fc;
+  --text-2: #c0d7e0;
+  --muted: #9bbac8;
+  --accent: #82def0;
+  --accent-2: #6bc7df;
+  --accent-soft: #214151;
+  --accent-foreground: #08212b;
+  --danger: #ff98a9;
+  --ok: #8ce0b5;
+  --bubble-in: #1a3141;
+  --chat-bg: #0d1b28;
+  --bubble-out: #235060;
+  --bubble-out-text: #f1fcff;
+  --bubble-out-meta: #d1eef5;
+  --bubble-in-time: #b3d1db;
+  --bubble-out-time: #d1eef5;
+  --bubble-out-link: #9fedfb;
+  --popup-bg: #1b3141;
+  --popup-border: #4c7182;
+}
+
+[data-theme="fern"] {
+  color-scheme: dark;
+  --bg: #16231e;
+  --bg-2: #0e1b16;
+  --panel: #1b3027;
+  --panel-2: #263c31;
+  --line: #577363;
+  --line-soft: #395343;
+  --text: #eff9ef;
+  --text-2: #c6dfcb;
+  --muted: #a5bfae;
+  --accent: #c6df91;
+  --accent-2: #9ac86e;
+  --accent-soft: #354932;
+  --accent-foreground: #172613;
+  --danger: #ff9da2;
+  --ok: #a4e6aa;
+  --bubble-in: #263b30;
+  --chat-bg: #101e17;
+  --bubble-out: #3d5937;
+  --bubble-out-text: #f5faed;
+  --bubble-out-meta: #ebf7d9;
+  --bubble-in-time: #c7e0cb;
+  --bubble-out-time: #ebf7d9;
+  --bubble-out-link: #eff7a9;
+  --popup-bg: #263c31;
+  --popup-border: #577363;
+}
+
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) :is(.primary, .send, .badge, .bubble .play-ico) {
+  color: var(--accent-foreground);
+}
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) .msg.out .bubble :is(a, .mention) {
+  color: var(--bubble-out-link);
+}
+
+[data-theme="parchment"] .deleted-mark {
+  color: var(--deleted-foreground);
+  background: var(--deleted-background);
+  border-color: #b17b4e;
+}
+
 * { box-sizing: border-box; }
 
 /* Author display rules would otherwise win over the UA rule for [hidden]. */

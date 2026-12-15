@@ -350,7 +350,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .folders { display: flex; gap: 6px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
 .folders::-webkit-scrollbar { display: none; }
-.folders .chip { flex: 0 0 auto; max-inline-size: 13rem; overflow: hidden; text-overflow: ellipsis; }
+.folders .chip { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; max-inline-size: 13rem; min-block-size: 32px; }
+.folder-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.folder-badge { flex: none; padding: 1px 5px; border-radius: 99px; color: var(--text); background: var(--panel-2); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.folders .chip.active .folder-badge { background: var(--panel); }
 .chip { padding: 6px 12px; border-radius: 99px; font-size: 12.5px; color: var(--text-2); background: transparent; border: 1px solid transparent; transition: background .16s, color .16s; white-space: nowrap; }
 .chip:hover { background: var(--panel); }
 .chip.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(91, 140, 255, .3); }

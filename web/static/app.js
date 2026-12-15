@@ -64,7 +64,7 @@ const AR = {
   'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
   'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات',
-  'Chat folders': 'مجلدات المحادثات', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
+  'Chat folders': 'مجلدات المحادثات', 'Unread chats': 'المحادثات غير المقروءة', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
@@ -720,15 +720,15 @@ function dialogUnread(d) {
   return d.unread > 0 || d.unread_mark || d.unread_mentions > 0;
 }
 
-function matchesFolder(d, folder, now) {
+function matchesFolder(d, folder, now, tab = state.folder) {
   const archived = d.dialog.folder === 1;
   const category = folderCategory(d.peer);
   if (!folder) {
-    if (state.folder === 'archive') return archived;
+    if (tab === 'archive') return archived;
     if (archived) return false;
-    if (state.folder === 'unread') return dialogUnread(d.dialog);
-    if (state.folder === 'groups') return category === 'group';
-    if (state.folder === 'channels') return category === 'channel';
+    if (tab === 'unread') return dialogUnread(d.dialog);
+    if (tab === 'groups') return category === 'group';
+    if (tab === 'channels') return category === 'channel';
     return true;
   }
   const key = d.peer.key;
@@ -752,7 +752,8 @@ function renderFolderChips() {
   // Telegram may place All Chats after a custom folder. Preserve that order.
   const synced = state.chatFolders.filters;
   let tabs;
-  if (synced.some((f) => f.id > 0)) {
+  const hasCustom = synced.some((f) => f.id > 0);
+  if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
       : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
@@ -775,14 +776,21 @@ function renderFolderChips() {
       chip.className = 'chip';
       chip.dataset.folder = id;
       chip.dir = 'auto';
-      chip.textContent = title; // Telegram titles are text, never markup.
       chip.title = title;
+      const label = document.createElement('span');
+      label.className = 'folder-label';
       if (icon && /\p{Extended_Pictographic}/u.test(icon)) {
         const glyph = document.createElement('span');
         glyph.setAttribute('aria-hidden', 'true');
         glyph.textContent = icon + ' ';
-        chip.prepend(glyph);
+        label.append(glyph);
       }
+      label.append(document.createTextNode(title)); // Telegram titles are text, never markup.
+      const badge = document.createElement('bdi');
+      badge.className = 'folder-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.hidden = true;
+      chip.append(label, badge);
       return chip;
     }));
     bar.dataset.layout = layout;
@@ -793,10 +801,24 @@ function renderFolderChips() {
         || chips.find((chip) => chip.dataset.folder === state.folder))?.focus({ preventScroll: true });
     }
   }
+  // Use the same membership rules as the list and count each unread chat
+  // once. The count describes local synced chats, including while offline.
+  const unread = hasCustom ? state.dialogs.filter((d) => dialogUnread(d.dialog)) : [];
+  const byTab = new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f]));
+  const now = Date.now() / 1000;
+  const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en');
   for (const chip of $$('.chip', bar)) {
-    const active = chip.dataset.folder === state.folder;
+    const tab = chip.dataset.folder;
+    const active = tab === state.folder;
     chip.classList.toggle('active', active);
     chip.setAttribute('aria-pressed', String(active));
+    const badge = chip.querySelector('.folder-badge');
+    const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
+    badge.hidden = !count;
+    const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
+    if (count && badge.textContent !== display) badge.textContent = display;
+    if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
+    else chip.removeAttribute('aria-label');
   }
 }
 

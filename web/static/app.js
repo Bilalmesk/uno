@@ -93,6 +93,43 @@ const AR = {
   'Read the release notes on GitHub.': 'اقرأ ملاحظات الإصدار على GitHub.',
   'Open release on GitHub': 'افتح الإصدار على GitHub',
   'Check once a day for new versions': 'التحقق مرة يوميًا من الإصدارات الجديدة',
+  'Use Telegram default': 'استخدام إعداد تيليجرام الافتراضي',
+  'Follow Last Seen rules': 'اتّباع قواعد آخر ظهور',
+  'This app uses the Telegram API and is part of the Telegram ecosystem.': 'يستخدم هذا التطبيق واجهة تيليجرام وهو جزء من منظومته.',
+  'Media Vault': 'خزنة الوسائط',
+  'Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.':
+    'ابحث عن الأفلام والمسلسلات بالعنوان. لا يرسل Uno عنوان البحث إلى TMDB إلا عند اختيارك «بحث». ولا تُرسل رسائلك وملفاتك في تيليجرام.',
+  'TMDB API key or Read Access Token': 'مفتاح TMDB أو رمز الوصول للقراءة',
+  'Save': 'حفظ',
+  'Remove': 'إزالة',
+  'Open TMDB API settings': 'فتح إعدادات واجهة TMDB',
+  'This product uses the TMDB API but is not endorsed or certified by TMDB.': 'يستخدم هذا المنتج واجهة TMDB، لكنه غير معتمد أو موثّق من TMDB.',
+  'Made by': 'صُنع بواسطة',
+  'Licensed': 'الرخصة',
+  'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
+    'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
+  'Copy diagnostics': 'نسخ معلومات التشخيص',
+  'Privacy extras': 'خيارات الخصوصية الإضافية',
+  "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
+    'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
+  'Hide that I am online': 'إخفاء أنني متصل',
+  'Uno tells Telegram you are offline and never says you are online. It cannot stop Telegram showing you as online for a while after other activity, sending a message in particular.':
+    'يخبر Uno تيليجرام أنك غير متصل، ولا يقول إنك متصل أبدًا. لكنه لا يمنع تيليجرام من إظهارك متصلًا لفترة قصيرة بعد نشاط آخر، وإرسال رسالة على وجه الخصوص.',
+  'Hide that I read messages': 'إخفاء أنني قرأت الرسائل',
+  'Uno does not tell Telegram a chat was read. The chat shows as read here only: it stays unread on your other devices and for the other person, and they may still guess you saw it from what you do next.':
+    'لا يخبر Uno تيليجرام بأن المحادثة قُرئت. تظهر المحادثة مقروءة هنا فقط: تبقى غير مقروءة على أجهزتك الأخرى وعند الطرف الآخر، وقد يستنتج من تصرّفك التالي أنك رأيتها.',
+  'Keep messages the other person deletes': 'الاحتفاظ بالرسائل التي يحذفها الطرف الآخر',
+  "Uno keeps its own copy and shows the message marked as deleted, with any media it had already downloaded. This is local: the other person still sees it gone, and messages with a self-destruct timer are never kept, because the timer is their choice and Telegram's terms name defeating it.":
+    'يحتفظ Uno بنسخة عنده ويعرض الرسالة موسومة كمحذوفة، مع أي وسائط كان قد نزّلها. هذا محلي فقط: الطرف الآخر يراها محذوفة كما هي، والرسائل ذات مؤقّت التدمير الذاتي لا تُحفظ أبدًا، لأن المؤقّت اختياره هو، وشروط تيليجرام تذكر صراحةً إبطاله.',
+  'Premium look, on this device only': 'مظهر بريميوم، على هذا الجهاز فقط',
+  "Draws a premium badge beside your own name. It does not make the account premium: nothing is sent to Telegram, no limit moves, a larger upload still fails on the server, and premium media and stickers still come back as what your account may see. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.":
+    'يرسم شارة بريميوم بجانب اسمك. وهي لا تجعل الحساب بريميوم: لا يُرسل شيء إلى تيليجرام، ولا يتغيّر أي حدّ، والرفع الأكبر يفشل على الخادم كما هو، ووسائط ومِلصقات بريميوم تعود كما يسمح بها حسابك. المادة 1.4 من شروط واجهة برمجة تيليجرام (core.telegram.org/api/terms) تحظر تقديم البرنامج كأنه بريميوم، لذا يبقى هذا مظهرًا محليًا لا أكثر.',
+  'Keep the text an edit replaced': 'الاحتفاظ بالنص الذي استبدله التعديل',
+  'When a message is edited, the wording before the edit stays readable. Only the last version is kept, and only on this device.':
+    'عند تعديل رسالة، يبقى نصّها السابق مقروءًا. تُحفظ النسخة الأخيرة فقط، وعلى هذا الجهاز فقط.',
+  'Hide that I am typing': 'إخفاء أنني أكتب',
+  'Uno does not send the typing action. Nothing else about sending changes.':
+    'لا يرسل Uno حالة الكتابة. ولا يتغيّر أي شيء آخر في الإرسال.',
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
   'Ends the session on this device. Your chats stay cached locally.': 'ينهي الجلسة على هذا الجهاز. تبقى محادثاتك محفوظة محليًا.',
   'Exact read time': 'وقت القراءة الدقيق',
@@ -2280,11 +2317,10 @@ function renderSettings() {
   if (about) {
     const commit = about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build';
     $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong> <span class="soon">${esc(commit)}</span><br/>
-      Made by ${esc(about.author)}. Licensed ${esc(about.license)}.<br/>
-      ${esc(about.telegram)}<br/>
-      Uno is not affiliated with Telegram. It uses the Telegram API and is part of the
-      Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.
-      <button type="button" class="link-btn" id="copy-diagnostics">Copy diagnostics</button>
+      ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
+      ${esc(t(about.telegram))}<br/>
+      ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
+      <button type="button" class="link-btn" id="copy-diagnostics">${esc(t('Copy diagnostics'))}</button>
       <pre id="diagnostics" hidden></pre>`;
     $('#copy-diagnostics').addEventListener('click', async () => {
       const box = $('#diagnostics');

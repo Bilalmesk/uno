@@ -45,7 +45,7 @@ A download is a job in a durable queue, not a progress bar in a function. Each j
 
 Open a channel and press the series button in its header. Uno reads the channel's captions and file names and groups what it finds: series, seasons, episodes, quality, and the holes.
 
-![The series view: seasons, episodes with their quality, and a missing episode named](docs/assets/vault.png)
+![The series view: seasons, episodes with their quality, and a missing episode named](docs/assets/demo-vault.webp)
 
 The Arabic side is the reason this exists, because the tools in this space read Latin scene names and stop there. Uno reads الحلقة and الحلقه, tatweel inside the word, Arabic-Indic digits, season ordinals written as words, and captions that carry two episodes at once. "الحلقة 7 - 1080p" reads as episode 7 at 1080p, not as a range from 7 to 1080. A season with episode 5 absent says so.
 

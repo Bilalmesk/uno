@@ -486,6 +486,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .chat-head { display: flex; align-items: center; gap: 13px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); background: var(--bg-2); }
 .chat-head .avatar { width: 40px; height: 40px; font-size: 14px; }
+/* The heading stays a heading while one real button covers avatar and title. */
+.peer-profile-entry { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; gap: 13px; border-radius: 9px; }
+.peer-profile-trigger { position: absolute; inset: 0; inline-size: 100%; border: 0; background: transparent; border-radius: inherit; cursor: pointer; }
+.peer-profile-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.peer-profile-entry:hover .chat-head-text h3 { text-decoration: underline; text-underline-offset: .2em; }
 .chat-head-text { flex: 1; min-width: 0; }
 /* The header's buttons sit in a row. They had no rule and stacked in a column,
    which made the header three buttons tall. */
@@ -1444,3 +1449,26 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .msg-more:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .msg-more:hover { background: var(--panel); color: var(--text); }
 .msg.out .msg-more { order: -1; }
+
+/* Read-only chat profile; keep the data in this modal's lifetime only. */
+.peer-profile { --profile-secondary: color-mix(in srgb, var(--muted) 70%, var(--text)); color: var(--text); inline-size: min(456px, calc(100vw - 24px)); padding: 0; }
+.peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto; }
+.peer-profile-identity { display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding-block-end: 12px; }
+.peer-profile .peer-profile-photo { inline-size: 58px; block-size: 58px; flex: 0 0 58px; font-size: 21px; }
+.peer-profile-identity-text { min-inline-size: 0; }
+.peer-profile-identity h4 { margin: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.peer-profile-identity p { margin: .25rem 0 0; color: var(--profile-secondary); font-size: 13px; }
+.peer-profile-rows { display: grid; gap: 0; margin: 0; }
+.peer-profile-rows > div { border-block-start: 1px solid var(--line-soft); padding-block: 10px; }
+.peer-profile-rows dt { color: var(--profile-secondary); font-size: 12px; font-weight: 600; }
+.peer-profile-rows dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer-profile-rows dd[dir="auto"] { unicode-bidi: plaintext; }
+.peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
+.peer-profile-status:empty { display: none; }
+.peer-profile-rows[hidden] { display: none; }
+@media (max-width: 480px) {
+  .peer-profile-entry { gap: 8px; }
+  .peer-profile .modal-body, .peer-profile > header { padding-inline: 14px; }
+  .peer-profile .peer-profile-photo { inline-size: 48px; block-size: 48px; flex-basis: 48px; font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { .peer-profile { animation: none; } }

@@ -29,6 +29,19 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   });
   page.on('dialog', async (d) => { await d.accept(); });
 
+  // The fixture sends one typing update shortly after the SSE connection
+  // opens. Hold that real HTTP request until this test is ready to observe
+  // it, rather than racing the five-second label against unrelated clicks.
+  let initialEvents;
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    if (!initialEvents && new globalThis.URL(req.url()).pathname === '/api/events') {
+      initialEvents = req;
+      return;
+    }
+    void req.continue().catch(err => errors.push(String(err)));
+  });
+
   await page.goto(URL, { waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg', { timeout: 8000 });
   check('messages render', (await page.$$('.msg')).length > 0);
@@ -103,9 +116,15 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('the unread divider sits before the first unread message', unreadDiv === 'Unread messages' && Number(unreadBefore) > 404, `${unreadDiv} before ${unreadBefore}`);
 
   // typing: the other side's update shows in the header, and typing sends a ping
-  await page.waitForFunction(() => document.querySelector('#chat-sub').textContent.includes('typing'), { timeout: 6000 }).catch(() => {});
-  const typingLabel = await page.$eval('#chat-sub', (el) => el.textContent);
-  check('an incoming typing update shows in the chat header', /typing/.test(typingLabel), typingLabel);
+  if (!initialEvents) throw new Error('Chat did not connect to the event stream');
+  const typingSeen = page.waitForFunction(() => {
+    const label = document.querySelector('#chat-sub')?.textContent;
+    return label?.includes('typing') ? label : false;
+  }, { timeout: 6000 }).then(handle => handle.jsonValue()).catch(() => null);
+  await initialEvents.continue();
+  const typingLabel = await typingSeen;
+  check('an incoming typing update shows in the chat header', Boolean(typingLabel),
+    typingLabel || await page.$eval('#chat-sub', el => el.textContent));
 
   await page.click('#composer');
   await page.type('#composer', 'x');
@@ -115,9 +134,10 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.$eval('#composer', (el) => { el.value = ''; });
 
   // online status shows once the typing window expires
-  await new Promise((r) => setTimeout(r, 5600));
-  const subtitle = await page.$eval('#chat-sub', (el) => el.textContent);
-  check('online status replaces the handle in the header', subtitle === 'online', subtitle);
+  const online = await page.waitForFunction(() => document.querySelector('#chat-sub')?.textContent === 'online',
+    { timeout: 7500 }).then(() => true).catch(() => false);
+  check('online status replaces the handle in the header', online,
+    online ? 'online' : await page.$eval('#chat-sub', el => el.textContent));
 
   // drafts survive switching chats
   await page.click('#composer');

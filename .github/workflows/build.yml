@@ -188,6 +188,17 @@ jobs:
           if ($same) { Write-Error "the installed shortcut shows the generic application icon"; exit 1 }
           Write-Host "the installed shortcut carries a real icon"
 
+      - name: What identity the shortcut carries
+        shell: pwsh
+        run: |
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lnk) { Write-Error "no Uno shortcut was installed"; exit 1 }
+          $shell = New-Object -ComObject Shell.Application
+          $item = $shell.Namespace($lnk.DirectoryName).ParseName($lnk.Name)
+          $aumid = $item.ExtendedProperty('System.AppUserModel.ID')
+          Write-Host "shortcut: $($lnk.FullName)"
+          Write-Host "shortcut identity: '$aumid'"
+
       - name: Uninstall and check the data policy
         shell: pwsh
         run: |

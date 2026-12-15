@@ -311,6 +311,30 @@ fn set_app_id() {
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
     }
+    // Read it back, so the log says what Windows thinks this process is rather
+    // than what the code intended to set.
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoTaskMemFree(p: *mut core::ffi::c_void);
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn GetCurrentProcessExplicitAppUserModelID(appid: *mut *mut u16) -> i32;
+    }
+    unsafe {
+        let mut raw: *mut u16 = core::ptr::null_mut();
+        let hr = GetCurrentProcessExplicitAppUserModelID(&mut raw);
+        let mut text = String::from("(none)");
+        if hr == 0 && !raw.is_null() {
+            let mut len = 0;
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            text = String::from_utf16_lossy(core::slice::from_raw_parts(raw, len));
+            CoTaskMemFree(raw as *mut core::ffi::c_void);
+        }
+        log_line(&format!("identity: this process is {text}"));
+    }
 }
 
 #[cfg(not(windows))]

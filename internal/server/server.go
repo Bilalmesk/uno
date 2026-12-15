@@ -40,26 +40,23 @@ var (
 	Commit  = "dev"
 )
 
-type uploadFileFunc func(ctx context.Context, peer, path, name, mime, caption string, sendAsDocument bool) (store.Message, error)
-
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg      config.Config
-	dir      string
-	st       *store.Store
-	mgr      *tg.Manager
-	sendFile uploadFileFunc
-	hub      *tg.Hub
-	stream   *stream.Server
-	updates  *update.Client
-	tmdb     *tmdb.Client
-	tmdbMu   sync.Mutex
-	mux      *http.ServeMux
+	cfg     config.Config
+	dir     string
+	st      *store.Store
+	mgr     *tg.Manager
+	hub     *tg.Hub
+	stream  *stream.Server
+	updates *update.Client
+	tmdb    *tmdb.Client
+	tmdbMu  sync.Mutex
+	mux     *http.ServeMux
 }
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, sendFile: mgr.SendFile, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -741,15 +738,6 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	peer := r.FormValue("peer")
 	caption := r.FormValue("caption")
-	var sendAsDocument bool
-	if raw := r.FormValue("send_as_document"); raw != "" {
-		var err error
-		sendAsDocument, err = strconv.ParseBool(raw)
-		if err != nil {
-			fail(w, http.StatusBadRequest, errors.New("send_as_document must be a boolean"))
-			return
-		}
-	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -777,7 +765,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	msg, err := s.sendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption, sendAsDocument)
+	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
@@ -789,12 +777,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 // JSON rather than multipart.
 func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Peer           string `json:"peer"`
-		Caption        string `json:"caption"`
-		Filename       string `json:"filename"`
-		Mime           string `json:"mime"`
-		DataB64        string `json:"data_b64"`
-		SendAsDocument bool   `json:"send_as_document"`
+		Peer     string `json:"peer"`
+		Caption  string `json:"caption"`
+		Filename string `json:"filename"`
+		Mime     string `json:"mime"`
+		DataB64  string `json:"data_b64"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -840,7 +827,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	msg, err := s.sendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.SendAsDocument)
+	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return

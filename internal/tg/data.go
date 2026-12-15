@@ -789,28 +789,22 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 }
 
 // SendFile uploads a local file and sends it to a chat.
-func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
+func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, sendAsDocument bool) (store.Message, error) {
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
-	up := uploader.NewUploader(m.client.API())
-	file, err := up.FromPath(ctx, path)
+	client := m.connectedClient()
+	if client == nil {
+		return store.Message{}, errors.New("Telegram is not connected yet")
+	}
+	file, err := uploadNamedFile(ctx, uploader.NewUploader(client.API()), path, name)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("upload: %w", err)
 	}
-	var media tg.InputMediaClass
-	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
-		media = &tg.InputMediaUploadedPhoto{File: file}
-	} else {
-		media = &tg.InputMediaUploadedDocument{
-			File:       file,
-			MimeType:   mime,
-			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
-		}
-	}
+	media, kind := uploadedFileMedia(file, name, mime, sendAsDocument)
 	randomID := rand.Int63()
-	res, err := m.client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
+	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
 		Peer:     ip,
 		Media:    media,
 		Message:  caption,
@@ -824,11 +818,34 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	kind := "document"
-	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
-		kind = "photo"
-	}
 	return m.standInMessage(peerKey, randomID, caption, kind, `{"name":`+strconv.Quote(name)+`,"mime":`+strconv.Quote(mime)+`}`, 0), nil
+}
+
+// uploadNamedFile streams the original bytes and puts the real filename on
+// Telegram's input file, not the temporary server staging path.
+func uploadNamedFile(ctx context.Context, up *uploader.Uploader, path, name string) (tg.InputFileClass, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return up.Upload(ctx, uploader.NewUpload(name, file, stat.Size()))
+}
+
+func uploadedFileMedia(file tg.InputFileClass, name, mime string, sendAsDocument bool) (tg.InputMediaClass, string) {
+	if !sendAsDocument && strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+		return &tg.InputMediaUploadedPhoto{File: file}, "photo"
+	}
+	return &tg.InputMediaUploadedDocument{
+		File:       file,
+		MimeType:   mime,
+		ForceFile:  sendAsDocument,
+		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
+	}, "file"
 }
 
 // ForwardMessages copies messages from one chat to another.

@@ -168,12 +168,18 @@
             <p id="chat-sub">—</p>
           </div>
           <div class="chat-head-actions">
+            <button class="icon-btn" id="btn-chat-search" title="Search in this chat" aria-label="Search in this chat">
+              <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+            </button>
             <button class="icon-btn" id="btn-refresh" title="Reload history">
               <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
             </button>
           </div>
         </header>
 
+        <div class="search-context-bar" id="search-context" hidden>
+          <span>Cached search result</span><button type="button" class="link-btn" id="search-latest">Back to latest</button>
+        </div>
         <div class="messages" id="messages">
           <div class="load-more" id="load-more" hidden>Loading older messages…</div>
         </div>

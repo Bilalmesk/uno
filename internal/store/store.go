@@ -363,7 +363,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	return err
 }
 
-// Messages returns up to limit cached messages for a peer, oldest-last, using
+// Messages returns up to limit cached messages for a peer, oldest first, using
 // before as an exclusive upper bound on message id for paging backwards.
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -384,6 +384,39 @@ FROM messages WHERE peer_key = ?`
 	if err != nil {
 		return nil, err
 	}
+	msgs, err := scanMessages(rows)
+	// The query walks backwards while the chat reads forwards.
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+	return msgs, err
+}
+
+// MessagesAround returns a bounded, chronological cache window around a
+// message in one chat. If that exact message is gone, it returns no window.
+func (s *Store) MessagesAround(peerKey string, id int, radius int) ([]Message, error) {
+	if radius < 1 || radius > 100 {
+		radius = 20
+	}
+	rows, err := s.db.Query(`
+WITH earlier AS (
+  SELECT * FROM messages WHERE peer_key = ? AND msg_id < ? ORDER BY msg_id DESC LIMIT ?
+), later AS (
+  SELECT * FROM messages WHERE peer_key = ? AND msg_id >= ? ORDER BY msg_id ASC LIMIT ?
+), window AS (
+  SELECT * FROM earlier UNION ALL SELECT * FROM later
+)
+SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions
+FROM window
+WHERE EXISTS (SELECT 1 FROM messages WHERE peer_key = ? AND msg_id = ?)
+ORDER BY msg_id ASC`, peerKey, id, radius, peerKey, id, radius+1, peerKey, id)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+func scanMessages(rows *sql.Rows) ([]Message, error) {
 	defer rows.Close()
 	var out []Message
 	for rows.Next() {
@@ -395,15 +428,7 @@ FROM messages WHERE peer_key = ?`
 		m.Out = isOut == 1
 		out = append(out, m)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Reverse in place: the query walks backwards to get the newest page, the
-	// chat reads forwards.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // GetMessage returns a single cached message.
@@ -425,17 +450,29 @@ type SearchHit struct {
 
 // Search runs a full-text query over cached messages.
 func (s *Store) Search(query string, limit int) ([]SearchHit, error) {
+	return s.SearchPeer(query, "", limit)
+}
+
+// SearchPeer restricts cached full-text search to one chat when peerKey is set.
+func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 40
 	}
-	rows, err := s.db.Query(`
+	q := `
 SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts,
        COALESCE(p.title, '')
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
 LEFT JOIN peers p ON p.key = m.peer_key
-WHERE messages_fts MATCH ?
-ORDER BY m.ts DESC LIMIT ?`, ftsQuery(query), limit)
+WHERE messages_fts MATCH ?`
+	args := []any{ftsQuery(query)}
+	if peerKey != "" {
+		q += " AND m.peer_key = ?"
+		args = append(args, peerKey)
+	}
+	q += " ORDER BY m.ts DESC, m.peer_key, m.msg_id DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

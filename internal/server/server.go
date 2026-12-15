@@ -455,12 +455,28 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 
-	msgs, err := s.st.Messages(peer, before, limit)
+	var msgs []store.Message
+	var err error
+	rawAround := r.URL.Query().Get("around")
+	if rawAround != "" {
+		id, parseErr := strconv.Atoi(rawAround)
+		if parseErr != nil || id <= 0 {
+			fail(w, http.StatusBadRequest, errors.New("around must be a positive message id"))
+			return
+		}
+		msgs, err = s.st.MessagesAround(peer, id, 20)
+		if err == nil && len(msgs) == 0 {
+			fail(w, http.StatusNotFound, errors.New("that message is no longer in the cache"))
+			return
+		}
+	} else {
+		msgs, err = s.st.Messages(peer, before, limit)
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	if s.mgr.Status().State == tg.StateReady {
+	if rawAround == "" && s.mgr.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := s.mgr.History(ctx, peer, before, limit); ferr == nil {
@@ -979,7 +995,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"hits": []store.SearchHit{}})
 		return
 	}
-	hits, err := s.st.Search(q, 40)
+	hits, err := s.st.SearchPeer(q, r.URL.Query().Get("peer"), 40)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return

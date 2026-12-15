@@ -36,6 +36,96 @@ const state = {
 
 /* ---------- helpers ---------- */
 
+/* ---------- language ---------- */
+
+// The interface speaks English or Arabic. Strings are keyed by their English
+// text, so a string with no Arabic entry shows in English instead of breaking.
+// Changing the language reloads the page: nothing half-translated is left on
+// screen, and nothing needs to remember which words were already swapped.
+const LANGS = { en: 'English', ar: 'العربية' };
+const AR = {
+  'Minimize': 'تصغير', 'Maximize': 'تكبير', 'Close': 'إغلاق',
+  'Starting Uno…': 'جارٍ تشغيل Uno…', 'Try again': 'حاول مرة أخرى', 'Copy diagnostics': 'نسخ معلومات التشخيص',
+  'an unofficial Telegram client': 'عميل تيليجرام غير رسمي',
+  'Connect your developer key': 'اربط مفتاح المطور الخاص بك',
+  'Open my.telegram.org/apps': 'افتح my.telegram.org/apps',
+  'API ID': 'معرّف API', 'API hash': 'مفتاح API (hash)', 'Save and connect': 'حفظ واتصال',
+  'Your phone number': 'رقم هاتفك', 'Phone': 'الهاتف', 'Send login code': 'أرسل رمز الدخول',
+  'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
+  'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
+  'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
+  'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
+  'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
+  'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
+  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
+  'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Account': 'الحساب',
+  'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
+  'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات', 'Retry': 'إعادة المحاولة',
+  'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
+  'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
+  'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
+  'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
+  'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
+  'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
+  'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
+  'Theme': 'المظهر', 'Colour scheme for the whole window.': 'ألوان النافذة كاملة.',
+  'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
+  'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
+  'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
+  'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  // dynamic strings
+  'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
+  'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
+  'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
+  'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
+  'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
+  'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
+};
+const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
+function pickLang() {
+  let saved = '';
+  try { saved = localStorage.getItem('uno-lang') || ''; } catch (e) { /* ignore */ }
+  if (LANGS[saved]) return saved;
+  return /^ar\b/i.test(navigator.language || '') ? 'ar' : 'en';
+}
+const LANG = pickLang();
+function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
+function dateLocale() { return MONTH_LOCALE[LANG]; }
+
+// applyLocale translates what is already in the document and sets the
+// direction. Text is matched after collapsing whitespace.
+function applyLocale() {
+  const root = document.documentElement;
+  root.lang = LANG;
+  root.dir = LANG === 'ar' ? 'rtl' : 'ltr';
+  if (LANG === 'en') return;
+  const norm = (x) => x.replace(/\s+/g, ' ').trim();
+  const table = {};
+  Object.keys(AR).forEach((k) => { table[norm(k)] = AR[k]; });
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((n) => {
+    const p = n.parentElement;
+    if (!p || /^(SCRIPT|STYLE)$/.test(p.tagName)) return;
+    const key = norm(n.nodeValue);
+    if (key && table[key]) n.nodeValue = n.nodeValue.replace(n.nodeValue.trim(), table[key]);
+  });
+  document.querySelectorAll('[title],[placeholder],[aria-label]').forEach((el) => {
+    ['title', 'placeholder', 'aria-label'].forEach((a) => {
+      const v = el.getAttribute(a);
+      if (v && table[norm(v)]) el.setAttribute(a, table[norm(v)]);
+    });
+  });
+}
+
+
 // The packaged app has no server: the shell owns a webview and a pipe to the
 // core. When that bridge exists, requests go through it; otherwise the same
 // code runs against the standalone HTTP mode used in development and tests.
@@ -154,7 +244,7 @@ function avatarStyle(key) {
 
 function timeOf(ts) {
   if (!ts) return '';
-  return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts * 1000).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 function dayOf(ts) {
@@ -163,9 +253,9 @@ function dayOf(ts) {
   const y = new Date();
   y.setDate(today.getDate() - 1);
   const same = (a, b) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return 'Today';
-  if (same(d, y)) return 'Yesterday';
-  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  if (same(d, today)) return t('Today');
+  if (same(d, y)) return t('Yesterday');
+  return d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 
 function bytes(n) {
@@ -637,7 +727,7 @@ function renderDialogs() {
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   const rows = state.dialogs.filter(matchesFolder);
   if (!rows.length) {
-    list.innerHTML = `<div class="hit-empty">No chats here yet.</div>`;
+    list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
     return;
   }
   const available = (key) => rows.some((d) => d.peer.key === key);
@@ -651,7 +741,7 @@ function renderDialogs() {
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}"${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, d.peer.title)}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(d.peer.title || 'Unnamed')}</span>${verified}${pin}</div>
+        <div class="row-top"><span class="row-name">${esc(d.peer.title || t('Unnamed'))}</span>${verified}${pin}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
@@ -816,7 +906,7 @@ function peerSubtitle(peer) {
 
 function renderChatHead(peer) {
   $('#chat-avatar').outerHTML = avatarHTML(peer.key, peer.title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
-  $('#chat-title').textContent = peer.title || 'Unnamed';
+  $('#chat-title').textContent = peer.title || t('Unnamed');
   $('#chat-sub').textContent = peerSubtitle(peer);
   hydrateAvatars($('#chat'));
 }
@@ -907,7 +997,7 @@ function bubbleContent(m) {
       <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
   }
   if (m.text) {
-    html += `<span class="body">${renderText(m)}</span>`;
+    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
   } else if (!m.media_kind) {
     // Nothing arrived for this message: an empty bubble reads as a glitch, so
     // it says what it is instead.
@@ -1029,10 +1119,10 @@ function startForward(msgID) {
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
-        <div class="hit-title">${esc(d.peer.title || 'Unnamed')}</div>
+        <div class="hit-title">${esc(d.peer.title || t('Unnamed'))}</div>
         <div class="hit-text">${esc(d.peer.kind)}</div>
       </button>`).join('');
-  $('#palette-results').innerHTML = rows || '<div class="hit-empty">No other chats yet.</div>';
+  $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
   $$('#palette-results .hit').forEach((b) => b.addEventListener('click', () => doForward(b.dataset.forwardTo)));
   $('#palette-input').focus();
 }
@@ -1044,7 +1134,7 @@ async function doForward(toKey) {
   try {
     await api('/api/forward', { method: 'POST', body: JSON.stringify({ from: state.active, to: toKey, ids: [id] }) });
     const row = state.dialogs.find((d) => d.peer.key === toKey);
-    toast('Forwarded' + (row ? ' to ' + row.peer.title : ''));
+    toast(t('Forwarded') + (row ? ' to ' + row.peer.title : ''));
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -1092,7 +1182,7 @@ async function saveEdit() {
     const edited = state.messages.find((m) => m.msg_id === id);
     if (edited) replaceRow(edited);
     else renderMessages();
-    toast('Edited');
+    toast(t('Edited'));
   } catch (err) {
     toast(err.message, true);
   }
@@ -1107,7 +1197,7 @@ async function deleteMessage(msgID, forEveryone = true) {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
-    toast('Deleted');
+    toast(t('Deleted'));
   } catch (err) {
     toast(err.message, true);
   }
@@ -1157,7 +1247,7 @@ function ctxBefore(idx) {
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
-    html += '<div class="divider unread"><span>Unread messages</span></div>';
+    html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
     ctx.unreadMarked = true;
   }
   const day = dayOf(m.ts);
@@ -1178,7 +1268,7 @@ function messageMarkup(m, ctx) {
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
-        ${m.failed ? '<button class="retry" data-act="retry">Not sent. Retry</button>' : ''}
+        ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
         <div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
@@ -1245,7 +1335,7 @@ function renderMessages(forceFrom) {
   state.memFrom = from;
   state.memTo = to;
   if (!len) {
-    html = `<div class="hit-empty">No messages cached yet. Scroll or press reload to fetch history.</div>`;
+    html = `<div class="hit-empty">${esc(t('No messages cached yet. Scroll or press reload to fetch history.'))}</div>`;
   }
   box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
   hydrateAvatars(box);
@@ -1459,7 +1549,7 @@ async function openPeer(key, around = 0) {
   $('#app').classList.add('reading');
   renderDialogs();
   const box = $('#messages');
-  box.innerHTML = `<div class="hit-empty">Loading…</div>`;
+  box.innerHTML = `<div class="hit-empty">${esc(t('Loading…'))}</div>`;
 
   try {
     const params = new URLSearchParams({ peer: key, limit: '50' });
@@ -1715,7 +1805,7 @@ async function runSearch(q) {
     const data = await api('/api/search?' + params);
     if (request !== state.searchRequest) return;
     const hits = data.hits || [];
-    if (!hits.length) { box.innerHTML = `<div class="hit-empty">Nothing cached matches that.</div>`; return; }
+    if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
     box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
       <div class="hit-title">${esc(h.title || h.peer_key)}</div>
       <div class="hit-text">${esc(h.text)}</div>
@@ -2198,11 +2288,11 @@ function openExternal(url) {
   // Web links go to the browser, mail and phone links go to the mail and phone
   // apps. Anything else is not a thing this app opens.
   if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) {
-    toast('That link cannot be opened.', true);
+    toast(t('That link cannot be opened.'), true);
     return;
   }
   if (useBridge()) {
-    bridge.request('/__shell/open', 'POST', { url }).catch(() => toast('Could not open that link.', true));
+    bridge.request('/__shell/open', 'POST', { url }).catch(() => toast(t('Could not open that link.'), true));
     return;
   }
   window.open(url, '_blank', 'noopener');
@@ -2344,12 +2434,12 @@ function bindApp() {
     const ids = Array.from(state.selection);
     const act = b.dataset.sel;
     if (act === 'cancel') { stopSelect(); return; }
-    if (!ids.length) { toast('Select a message first', true); return; }
+    if (!ids.length) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
     if (act === 'copy') {
       const text = state.messages.filter((m) => ids.includes(m.msg_id) && m.text).map((m) => m.text).join('\n');
-      if (!text) { toast('Nothing to copy', true); return; }
-      try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (err) { toast('Could not copy', true); }
+      if (!text) { toast(t('Nothing to copy'), true); return; }
+      try { await navigator.clipboard.writeText(text); toast(t('Copied')); } catch (err) { toast(t('Could not copy'), true); }
       stopSelect();
       return;
     }
@@ -2360,7 +2450,7 @@ function bindApp() {
       state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
       renderMessages();
       stopSelect();
-      toast('Deleted');
+      toast(t('Deleted'));
     } catch (err) { toast(err.message, true); }
   });
 
@@ -2396,7 +2486,7 @@ function bindApp() {
     if (btn.dataset.act === 'copy') {
       const m = state.messages.find((x) => x.msg_id === id);
       if (m && m.text) {
-        navigator.clipboard.writeText(m.text).then(() => toast('Copied'), () => toast('Could not copy', true));
+        navigator.clipboard.writeText(m.text).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
       }
     }
   });
@@ -2457,6 +2547,15 @@ function bindApp() {
       renderLogin(status);
     } catch (err) { toast(err.message, true); }
   });
+
+  const langSel = $('#lang');
+  if (langSel) {
+    langSel.value = LANG;
+    langSel.addEventListener('change', (e) => {
+      try { localStorage.setItem('uno-lang', e.target.value); } catch (err) { /* ignore */ }
+      location.reload();
+    });
+  }
 
   const savedTheme = localStorage.getItem('uno-theme') || 'telegram-dark';
   document.documentElement.dataset.theme = savedTheme;
@@ -2599,4 +2698,5 @@ async function boot() {
   $('#boot').hidden = true;
 }
 
+applyLocale();
 boot();

@@ -112,7 +112,7 @@ Last updated: 14 December 2026, v0.1.0.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Themes | done | Midnight, Graphite, Daylight; stored locally |
-| Language selection | missing | Telegram langpacks |
+| Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | missing | |
 | Keyboard shortcut editor | missing | |
 | Proxy / MTProxy | missing | gotd supports it; no UI |

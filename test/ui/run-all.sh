@@ -48,6 +48,10 @@ p8=$(start_stub 8908); sleep 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 kill $p8 2>/dev/null
 
+p9=$(start_stub 8909); sleep 1
+run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
+kill $p9 2>/dev/null
+
 run node test/ui/contract.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

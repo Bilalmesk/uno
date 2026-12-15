@@ -206,6 +206,19 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 	return nil, fmt.Errorf("unsupported peer kind %q", p.Kind)
 }
 
+// messagePeer supports Saved Messages even before Telegram lists that dialog.
+// The shortcut must refer to this manager's signed-in account, never a stored
+// account from a different profile.
+func (m *Manager) messagePeer(key string) (tg.InputPeerClass, error) {
+	m.mu.Lock()
+	self := m.self
+	m.mu.Unlock()
+	if self != nil && self.ID > 0 && key == fmt.Sprintf("user:%d", self.ID) {
+		return &tg.InputPeerSelf{}, nil
+	}
+	return m.inputPeer(key)
+}
+
 // reactionsToJSON turns Telegram's reaction counts into the shape the interface
 // renders: one entry per emoji with its count and whether this account chose it.
 func reactionsToJSON(rs tg.MessageReactions) string {
@@ -736,7 +749,7 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	if m.client == nil {
 		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
@@ -769,7 +782,7 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +813,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
@@ -1058,7 +1071,7 @@ func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return err
 	}

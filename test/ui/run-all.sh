@@ -26,8 +26,10 @@ run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
+run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
+run node test/ui/peer-profile.js http://127.0.0.1:8901/
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/signout-cache-warning.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1
@@ -40,6 +42,7 @@ run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
 kill $p2 2>/dev/null
@@ -67,10 +70,12 @@ p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
 kill $p7 2>/dev/null
 

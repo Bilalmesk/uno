@@ -24,14 +24,18 @@ const second = 'b'.repeat(32);
           localStorage.setItem(prefs, lang);
           const ready = { state: 'ready', configured: true, self: { id: active === 'primary' ? 41 : 42, first_name: 'Fixture' } };
           const report = {
-            schema: 1, version: '0.1.56', revision: '1abcdef', build: 'revision',
+            // The version the fixture core reports. The test asserts it against
+            // the version the stub reads from the core, so a missed bump goes
+            // red here instead of drifting a version behind.
+            schema: 1, version: '0.1.59', revision: '1abcdef', build: 'revision',
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
-                chat: '9f2c1ab4', bytes: 4194304,
+                chat: '9f2c1ab4', bytes: 4194304, rpc_code: 400, rpc_name: 'FILE_PART_INVALID',
                 error: 'FILE_PART_INVALID: part 2 of 4 at https://cdn.example/file/AQAD1234567890abcdefg/x.png'} },
               thumbnail: { successes: 0, failures: 1, last_failure: {category: 'expired_reference', elapsed: 'under_1s', source_size: 'unknown',
-                chat: '01ab77cd', bytes: 0, error: 'FILE_REFERENCE_EXPIRED'} },
+                chat: '01ab77cd', bytes: 0, rpc_code: 400, rpc_name: 'PRIVATE_SYNTHETIC_RPC_NAME',
+                error: 'FILE_REFERENCE_EXPIRED: open /fixture/Private Name/user-123_7.jpg: permission denied'} },
             },
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
@@ -49,7 +53,7 @@ const second = 'b'.repeat(32);
             }
             if (req.path === '/api/state') return reply(200, ready);
             if (req.path === '/api/dialogs') return reply(200, { dialogs: [] });
-            if (req.path === '/api/about') return reply(200, {name:'Uno', version:'0.1.56', author:'Fixture', license:'GPL', telegram:''});
+            if (req.path === '/api/about') return reply(200, {name:'Uno', version:'0.1.58', author:'Fixture', license:'GPL', telegram:''});
             if (req.path === '/api/support-report') {
               const respond = () => {
                 fixture.release = null;
@@ -86,6 +90,7 @@ const second = 'b'.repeat(32);
           await page.waitForSelector('#support-report-preview', { visible: true });
           const text = await preview();
           assert.match(text, lang === 'en' ? /^Support report/ : /^تقرير الدعم/);
+          assert.equal(JSON.parse(text.slice(text.indexOf('{'))).version, coreVersion, 'the report named a version the core does not carry');
           assert.equal(JSON.parse(text.slice(text.indexOf('{'))).counts.peers, peers);
           assert.doesNotMatch(text, /PRIVATE_SYNTHETIC|data_dir|phone/);
           // The category alone cannot say why an upload failed; the error text
@@ -95,6 +100,16 @@ const second = 'b'.repeat(32);
           assert.equal(/user:1|user:2|user:41|user:42/.test(text), false, 'a raw peer id reached the reviewed report');
           assert.match(text, /"bytes": 4194304/, 'the failed upload lost its size');
           assert.match(text, /FILE_REFERENCE_EXPIRED/, 'the failed thumbnail lost its error text');
+          // A refusal Telegram named travels as its code and exact name beside
+          // the text: countable, and still explained when nobody anticipated it.
+          assert.match(text, /"rpc_code": 400/, 'the refused upload lost its code');
+          assert.match(text, /"rpc_name": "FILE_PART_INVALID"/, 'the refused upload lost its name');
+          assert.equal(text.includes('PRIVATE_SYNTHETIC_RPC_NAME'), false, 'a server-supplied refusal name reached the report');
+          // A local path names the file it could not open, which can be a
+          // chat's own name; the reason stays and the path does not.
+          assert.match(text, /permission denied/, 'the local failure lost its reason');
+          assert.equal(/Private Name|user-123_7\.jpg|\/fixture/.test(text), false, 'a private path reached the reviewed report');
+          assert.match(text, /<redacted path>/, 'the private path was not masked');
           assert.equal(text.includes('AQAD1234567890abcdefg'), false, 'an access hash reached the reviewed report');
           assert.match(text, /https:\/\/cdn\.example\/<redacted>/, 'the media URL was not masked down to its host');
           assert.equal(await read(), before, 'review wrote to clipboard instead of only showing the preview');
@@ -104,6 +119,11 @@ const second = 'b'.repeat(32);
         };
 
         await page.goto(url, { waitUntil: 'domcontentloaded' });
+        // The fixture reports the version the core carries, read from the stub,
+        // which reads it from internal/server/server.go. A fixture left behind
+        // by a version bump goes red here rather than drifting a version back.
+        const coreVersion = await page.evaluate(() => fetch('/test/version').then(r => r.json()).then(b => b.version));
+        assert.match(coreVersion, /^[0-9]+\.[0-9]+\.[0-9]+$/, 'the stub did not report a core version');
         await open();
         await write('clipboard before review');
         const first = await capture(3, 'clipboard before review');

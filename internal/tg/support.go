@@ -42,7 +42,15 @@ func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, pee
 	if err != nil {
 		errText = err.Error()
 	}
-	m.support.Record(generation, op, outcome, m.chatPseudonym(peer), bytes, elapsed, errText)
+	// The code and name are kept only when diag's allowlist names them; they
+	// ride next to the redacted text so a known refusal is countable and an
+	// unknown one still carries its reason.
+	var code int
+	var name string
+	if rpc, ok := tgerr.As(err); ok && rpc != nil {
+		code, name = rpc.Code, rpc.Type
+	}
+	m.support.Record(generation, op, outcome, m.chatPseudonym(peer), bytes, elapsed, errText, code, name)
 }
 
 func (m *Manager) SupportOperations() diag.SupportSnapshot { return m.support.Snapshot() }

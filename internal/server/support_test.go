@@ -2,13 +2,16 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
 	"uno/internal/diag"
@@ -42,11 +45,15 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 	if err := first.st.TouchDialog(peer.Key, 1, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	// The error text is Telegram's, not the user's: it is what names the
-	// refusal, so it travels, masked. The marker stays the private value the
-	// report must never carry.
+	// A refusal Telegram named travels as redacted text plus its allowlisted
+	// code and name, so a known refusal is countable and an unknown one still
+	// says what it was. What must never travel: the wrapper around it, a local
+	// path that names the file by a chat's name, a server-supplied refusal name
+	// the allowlist does not know, a media URL's path, or the peer itself.
 	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, "user:123", 12001, 40*time.Millisecond,
-		errors.New("FILE_PART_INVALID: refused at https://cdn.example/file/AQAD1234567890abcdefg/x.png"))
+		fmt.Errorf("synthetic private wrapper: %w", tgerr.New(400, "FILE_PART_INVALID")))
+	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportThumbnail, "user:123", 301, time.Second,
+		&fs.PathError{Op: "open", Path: "/fixture/Private Name/user-123_7.jpg", Err: fs.ErrPermission})
 
 	read := func(api http.Handler, path string) supportReport {
 		t.Helper()
@@ -55,6 +62,11 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 		body := rec.Body.String()
 		if rec.Code != http.StatusOK || strings.Contains(body, marker) || strings.Contains(body, "AQAD1234567890abcdefg") || strings.Contains(body, "user:123") {
 			t.Fatal("support response included private input or was unavailable")
+		}
+		for _, private := range []string{"Private Name", "user-123_7.jpg", "/fixture"} {
+			if strings.Contains(body, private) {
+				t.Fatalf("support response carried a private value: %s", private)
+			}
 		}
 		for _, field := range []string{`"status"`, `"self"`, `"data_dir"`, `"sample_messages"`, `"errors"`, `"request_id"`, `"log"`} {
 			if strings.Contains(body, field) {
@@ -69,11 +81,28 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 	}
 	one, two := read(first.api, "/api/support-report"), read(other.api, "/api/support-report")
 	_ = read(first.api, "/api/diagnostics") // The compatibility path is typed too.
-	if one.Counts == nil || one.Counts.Dialogs != 1 || one.Counts.Peers != 1 || one.Operations.Upload.Last == nil ||
-		one.Operations.Upload.Last.Category != diag.SupportUnknown || one.Operations.Upload.Last.Source != "small" ||
-		len(one.Operations.Upload.Last.Chat) != 8 || one.Operations.Upload.Last.Bytes != 12001 ||
-		!strings.Contains(one.Operations.Upload.Last.Error, "FILE_PART_INVALID") {
+	upload := one.Operations.Upload.Last
+	if one.Counts == nil || one.Counts.Dialogs != 1 || one.Counts.Peers != 1 || upload == nil ||
+		upload.Category != diag.SupportRefused || upload.Source != "small" ||
+		len(upload.Chat) != 8 || upload.Bytes != 12001 ||
+		!strings.Contains(upload.Error, "FILE_PART_INVALID") ||
+		upload.RPCCode != 400 || upload.RPCName != "FILE_PART_INVALID" {
 		t.Fatal("first report did not retain useful, safe evidence")
+	}
+	thumb := one.Operations.Thumbnail.Last
+	if thumb == nil || thumb.Category != diag.SupportUnknown || thumb.RPCCode != 0 || thumb.RPCName != "" ||
+		!strings.Contains(thumb.Error, "permission denied") || !strings.Contains(thumb.Error, "<redacted path>") {
+		t.Fatal("a local failure lost its reason or gained a typed refusal it did not have")
+	}
+	// A refusal name the allowlist does not know never reaches the typed field,
+	// and its code still does. The redacted text keeps the name, because that is
+	// the only place a failure nobody anticipated can be diagnosed.
+	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, "user:123", 900, time.Second,
+		tgerr.New(400, "PRIVATE_SYNTHETIC_RPC_NAME"))
+	unknown := read(first.api, "/api/support-report").Operations.Upload.Last
+	if unknown == nil || unknown.RPCCode != 400 || unknown.RPCName != "" ||
+		!strings.Contains(unknown.Error, "PRIVATE_SYNTHETIC_RPC_NAME") {
+		t.Fatal("an unknown refusal name was typed, or its code or its reason was lost")
 	}
 	if two.Counts == nil || (two.Counts.Dialogs+two.Counts.Peers) != 0 || two.Operations.Upload.Failures != 0 {
 		t.Fatal("second profile inherited report values")

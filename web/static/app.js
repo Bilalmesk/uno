@@ -59,7 +59,6 @@ const AR = {
   'Support report': 'تقرير الدعم',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
-  'The report contains only build details and summary counts for this profile. Review it before copying.': 'يتضمن التقرير معلومات الإصدار وملخّصات رقمية لهذا الحساب فقط. عاينه قبل نسخه.',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
   'Report copied.': 'نُسخ التقرير.',
   'Could not copy. You can select the preview instead.': 'تعذّر النسخ. يمكنك تحديد نص المعاينة بدلًا من ذلك.',
@@ -114,10 +113,13 @@ const AR = {
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
-  'Save video…': 'حفظ الفيديو…', 'Saving video…': 'جارٍ حفظ الفيديو…',
+  'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
   'Uno could not confirm that the video was saved.': 'لم يتمكن Uno من تأكيد حفظ الفيديو.',
   'The video could not be saved.': 'تعذر حفظ الفيديو.',
+  'Telegram does not allow saving this video.': 'لا يسمح تيليجرام بحفظ هذا الفيديو.',
+  'That video is no longer available to save.': 'لم يعد هذا الفيديو متاحًا للحفظ.',
+  'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -126,11 +128,14 @@ const AR = {
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
+  'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
+  'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
 
@@ -209,11 +214,18 @@ const AR = {
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Chat folder position': 'موضع مجلدات المحادثات',
+  'Folder actions': 'إجراءات المجلد', 'Open folder': 'فتح المجلد',
+  'Folder layout settings…': 'إعدادات موضع المجلدات…',
   'Show folders above the chat list or in the side rail on this device.': 'اعرض المجلدات فوق قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
   'Above chats': 'فوق المحادثات', 'Side rail': 'الشريط الجانبي',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
+  'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
+  'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
+  'Full image unavailable': 'الصورة بالحجم الكامل غير متاحة',
+  'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
@@ -244,21 +256,37 @@ const AR = {
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
-  'Message buttons': 'أزرار الرسالة', 'The bot did not answer.': 'لم يستجب البوت.',
+  'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
+  'Buffering video…': 'جارٍ تخزين الفيديو مؤقتًا…',
   'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
+
+// Read-only profile strings sit together rather than in the message actions.
+Object.assign(AR, {
+  'View chat profile': 'عرض ملف المحادثة', 'Chat profile': 'ملف المحادثة',
+  'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
+  'Mutual contact': 'جهة اتصال مشتركة', 'Telegram bot': 'بوت تيليجرام',
+  'Basic group': 'مجموعة أساسية', 'Supergroup': 'مجموعة فائقة', 'Telegram channel': 'قناة تيليجرام',
+  'Your account': 'حسابك', 'Verified': 'موثّق', 'Deleted account': 'حساب محذوف',
+  'Biography': 'النبذة', 'Description': 'الوصف',
+  'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
+  'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
+  'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -307,12 +335,12 @@ const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body) {
+  request(path, method, body, onUploadProgress) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path });
+      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
@@ -341,6 +369,12 @@ window.__unoReply = (id, status, body, scope = '') => {
 
 window.__unoEvent = (name, data, scope = '') => {
   if (name !== 'core_exit' && (accountView.changing || scope !== (accountView.snapshot?.scope || ''))) return;
+  if (name === 'upload_progress') {
+    if (!scope || !Number.isSafeInteger(data?.request_id) || data.request_id <= 0) return;
+    const pending = bridge.pending.get(data.request_id);
+    if (pending?.path === '/api/upload-b64' && pending.scope === scope) pending.onUploadProgress?.(data);
+    return;
+  }
   handleEvent(name, data);
 };
 
@@ -359,7 +393,7 @@ function fileToBase64(file) {
 // spending a minute turning it into base64 first.
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
-async function api(path, { beforeUpload, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -377,7 +411,7 @@ async function api(path, { beforeUpload, ...options } = {}) {
       };
       // FileReader can outlive the chat/profile that approved this upload.
       beforeUpload?.();
-      return bridge.request('/api/upload-b64', 'POST', body);
+      return bridge.request('/api/upload-b64', 'POST', body, onUploadProgress);
     }
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
@@ -485,6 +519,12 @@ let mediaRequests = 0;
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, entry, resolve } = mediaQueue.shift();
+    if (entry.startAllowed && !entry.startAllowed()) {
+      if (mediaCache.get(path) === entry) mediaCache.delete(path);
+      resolve('');
+      continue;
+    }
+    entry.startAllowed = null;
     mediaRequests++;
     (async () => {
       const reply = await api(path);
@@ -511,12 +551,13 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false) {
+function mediaSrc(path, retry = false, startAllowed = null) {
   const old = mediaCache.get(path);
-  if (old && (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+  if (old && (!old.startAllowed || old.startAllowed()) &&
+      (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
     return old.promise;
   }
-  const entry = { until: 0 };
+  const entry = { until: 0, startAllowed };
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, entry, resolve });
     else mediaQueue.push({ path, entry, resolve });
@@ -544,6 +585,8 @@ async function showInlineImage(card, retry = false) {
   }
   image.src = src;
   image.hidden = false;
+  const opener = $('[data-view-image]', card);
+  if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
   if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
@@ -816,6 +859,7 @@ function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
+  if (body?.not_sent === true) err.notSent = true;
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
@@ -1028,6 +1072,27 @@ function matchesFolder(d, folder, now, tab = state.folder) {
     || (d.peer.contact === true ? !!folder.contacts : d.peer.contact === false && !!folder.non_contacts);
 }
 
+// Reveal an item without scrolling its ancestors or moving focus.
+function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
+  if (!item || !strip.clientWidth || !strip.clientHeight) return;
+  const bounds = strip.getBoundingClientRect();
+  const selected = item.getBoundingClientRect();
+  const nearest = (start, end, viewStart, size) =>
+    start < viewStart ? start - viewStart : Math.max(0, end - viewStart - size);
+  const left = bounds.left + strip.clientLeft + inset;
+  const top = bounds.top + strip.clientTop + inset;
+  const x = axis === 'vertical' ? 0 : nearest(selected.left, selected.right, left, strip.clientWidth - 2 * inset);
+  const y = axis === 'horizontal' ? 0 : nearest(selected.top, selected.bottom, top, strip.clientHeight - 2 * inset);
+  if (x || y) strip.scrollBy(x, y);
+}
+
+// Moving or showing the strip must not hide the currently applied filter.
+function revealSelectedFolder(bar) {
+  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+  const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
+  revealStripItem(bar, chip, { axis });
+}
+
 function setFolderPosition(position) {
   const side = position === 'side';
   const rail = $('#folder-rail');
@@ -1040,6 +1105,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
+  revealSelectedFolder(folders);
 }
 
 function renderFolderChips() {
@@ -1064,6 +1130,7 @@ function renderFolderChips() {
 
   const layout = JSON.stringify(tabs);
   if (bar.dataset.layout !== layout) {
+    closeFolderMenu(true);
     const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
     const scroll = bar.scrollLeft;
     bar.replaceChildren(...tabs.map(([id, title, icon]) => {
@@ -1071,6 +1138,8 @@ function renderFolderChips() {
       chip.type = 'button';
       chip.className = 'chip';
       chip.dataset.folder = id;
+      chip.setAttribute('aria-haspopup', 'menu');
+      chip.setAttribute('aria-expanded', 'false');
       chip.dir = 'auto';
       chip.title = title;
       const label = document.createElement('span');
@@ -1116,6 +1185,124 @@ function renderFolderChips() {
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+}
+
+let folderMenuTarget = null;
+const folderMenuActions = {
+  open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
+  settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
+};
+
+function validFolderMenuTarget(target) {
+  return target && target.chip.isConnected && !accountView.changing &&
+    !$('#app').hidden && state.status?.state === 'ready' && target.scope === chatMenuScope();
+}
+
+function closeFolderMenu(restore = false) {
+  const target = folderMenuTarget;
+  if (!target) return;
+  folderMenuTarget = null;
+  $('#folder-menu').hidden = true;
+  target.chip.setAttribute('aria-expanded', 'false');
+  if (restore && validFolderMenuTarget(target) && target.chip.getClientRects().length) {
+    target.chip.focus({ preventScroll: true });
+  }
+}
+
+function showFolderMenu(chip, point) {
+  const target = { chip, scope: chatMenuScope() };
+  if (!validFolderMenuTarget(target) || !target.scope) return false;
+  closeFolderMenu();
+  folderMenuTarget = target;
+  chip.setAttribute('aria-expanded', 'true');
+  const menu = $('#folder-menu');
+  menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
+  $('#folder-menu-title').textContent = chip.title;
+  const actions = chip.dataset.folder === state.folder ? ['settings'] : ['open', 'settings'];
+  $('#folder-menu-actions').innerHTML = actions.map(action => {
+    const [label, icon] = folderMenuActions[action];
+    return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${esc(t(label))}</span>
+    </button>`;
+  }).join('');
+  menu.style.left = menu.style.top = '0px';
+  menu.hidden = false;
+  const bounds = chip.getBoundingClientRect();
+  const rtl = document.documentElement.dir === 'rtl';
+  const x = point?.x ?? (rtl ? bounds.right : bounds.left);
+  const y = point?.y ?? bounds.bottom;
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const top = y + h > innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
+  $('[role="menuitem"]', menu).focus({ preventScroll: true });
+  return true;
+}
+
+function bindFolderMenu() {
+  const bar = $('#folders');
+  const menu = $('#folder-menu');
+  bar.addEventListener('contextmenu', event => {
+    const chip = event.target.closest('.chip[data-folder]');
+    if (!chip) return;
+    const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
+    if (showFolderMenu(chip, point)) event.preventDefault();
+  });
+  bar.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const chip = event.target.closest('.chip[data-folder]');
+    if (chip && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && showFolderMenu(chip)) {
+      event.preventDefault();
+    }
+  });
+  menu.addEventListener('click', event => {
+    const button = event.target.closest('[data-folder-action]');
+    if (!event.isTrusted || !button) return;
+    const target = folderMenuTarget;
+    closeFolderMenu(true);
+    if (!validFolderMenuTarget(target)) return;
+    if (button.dataset.folderAction === 'open') {
+      // Reuse ordinary chip activation, including its placement/scroll behavior.
+      target.chip.click();
+    } else if (button.dataset.folderAction === 'settings') {
+      openSettingsAndExtras();
+      $('#folder-position').focus();
+    }
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Tab' || event.key === 'Escape') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      closeFolderMenu(true);
+      return;
+    }
+    const buttons = $$('[role="menuitem"]', menu);
+    const index = buttons.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % buttons.length; break;
+      case 'ArrowUp': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeFolderMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeFolderMenu(false);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!bar.contains(event.target) && !menu.contains(event.target)) closeFolderMenu(false);
+  });
+  bar.addEventListener('scroll', () => closeFolderMenu(true), { passive: true });
+  window.addEventListener('resize', () => closeFolderMenu(true));
 }
 
 function applyChatFolders(snapshot) {
@@ -1335,6 +1522,7 @@ function renderSkeletons(count = 9) {
 function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
+  if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
@@ -1576,15 +1764,33 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+
+function messageMenuActions(row, message) {
+  const actions = ['reply', 'react'];
+  // Don't add clipboard actions: the cache doesn't retain Telegram's
+  // content-protection flags. The existing editor still checks Telegram on save.
+  if (message.out === true && !message.media_kind && !message.ttl &&
+      typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
+    actions.push('edit');
+  }
+  actions.push('select');
+  return actions;
+}
 
 function messageMenuMessage(row) {
-  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
   const id = Number(row.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function messageMenuCurrent(target) {
+  return !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.account === signedInAccount() &&
+    target.load === state.chatLoad && target.peer === state.active;
 }
 
 function closeMessageMenu(restore = false) {
@@ -1595,14 +1801,16 @@ function closeMessageMenu(restore = false) {
   menu.hidden = true;
   menu.replaceChildren();
   target.trigger?.setAttribute('aria-expanded', 'false');
-  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
+  if (restore && messageMenuCurrent(target)) {
     const history = $('#messages');
     const row = target.row.isConnected ? target.row :
-      target.trigger && $(`.msg[data-id="${target.id}"]`, history);
+      (target.trigger || target.preview) && $(`.msg[data-id="${target.id}"]`, history);
     if (row && messageMenuMessage(row)) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
-      const trigger = target.trigger && $('.msg-more', row);
+      const trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
+        : target.trigger && $('.msg-more', row);
       if (trigger) trigger.focus({ preventScroll: true });
       else {
         row.tabIndex = -1;
@@ -1620,10 +1828,13 @@ function showMessageMenu(row, point, trigger = null) {
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
-  const actions = ['reply', 'react', 'select'];
+  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+    id: message.msg_id, peer: message.peer_key,
+    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
+  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
@@ -1651,15 +1862,16 @@ function bindMessageMenu() {
     });
   };
   history.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
-        !window.getSelection()?.isCollapsed) return;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
     const trigger = request && event.target.matches('.msg-more') ? event.target : null;
     const row = event.target === history ? visibleTarget() :
@@ -1679,11 +1891,13 @@ function bindMessageMenu() {
     const button = event.target.closest('[data-message-menu-action]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
-      target.peer === message.peer_key && target.id === message.msg_id;
     const action = button?.dataset.messageMenuAction;
     closeMessageMenu(true);
-    if (!valid) return;
+    if (!message || message !== target.message || !messageMenuCurrent(target) ||
+        messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
+      startEdit(message.msg_id, message);
+    }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
@@ -1721,6 +1935,59 @@ function bindMessageMenu() {
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
   }).observe(history, { childList: true, subtree: true });
+  bindVideoPreviewMenu(history);
+}
+
+function messageMenuVideoSave(row, message) {
+  if (!useBridge() || !accountView.snapshot?.scope || !videoSaveEligible(message) || videoSaves.size) return null;
+  const save = $('button[data-video-save]', row);
+  return save && !save.disabled && save.getAttribute('aria-disabled') !== 'true' &&
+    save.dataset.peer === message.peer_key && Number(save.dataset.msgId) === message.msg_id ? save : null;
+}
+
+function addVideoMessageMenuItem(menu, row, message, target) {
+  if (!messageMenuVideoSave(row, message)) return;
+  const account = signedInAccount(), media = message.media_json;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute('role', 'menuitem');
+  button.tabIndex = -1;
+  button.dataset.messageMenuAction = 'download';
+  button.textContent = t('Download video') + '…';
+  menu.insertBefore(button, menu.lastElementChild);
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!event.isTrusted || messageMenuTarget !== target) return;
+    const save = messageMenuMessage(row) === message && message.media_json === media &&
+      target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === state.active && account === signedInAccount()
+      ? messageMenuVideoSave(row, message) : null;
+    closeMessageMenu(true);
+    // The card and menu share the native picker and Telegram protection checks.
+    if (save) void saveVideo(save);
+  });
+}
+
+function bindVideoPreviewMenu(history) {
+  const open = (event, preview, point) => {
+    if (!event.isTrusted || !preview || preview.hidden || window.getSelection()?.isCollapsed === false) return;
+    const row = preview.closest('.msg'), message = messageMenuMessage(row);
+    if (!message || preview.dataset.peer !== message.peer_key || Number(preview.dataset.id) !== message.msg_id ||
+        !messageMenuVideoSave(row, message)) return;
+    if (showMessageMenu(row, point)) {
+      messageMenuTarget.preview = preview;
+      event.preventDefault();
+    }
+  };
+  const selector = '.play.video[data-kind="video"]';
+  history.addEventListener('contextmenu', event => {
+    open(event, event.target.closest(selector), { x: event.clientX, y: event.clientY });
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    open(event, event.target.matches(selector) ? event.target : null, null);
+  });
 }
 
 /* ---------- conversation ---------- */
@@ -1909,6 +2176,146 @@ function renderChatHead(peer) {
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
+  $('#btn-peer-profile').dataset.peer = peer.key;
+}
+
+/* ---------- chat profile ---------- */
+
+let peerProfileView = null;
+const peerProfileTypes = {
+  self: 'Your account', user: 'Telegram user', bot: 'Telegram bot', group: 'Basic group',
+  supergroup: 'Supergroup', channel: 'Telegram channel', deleted: 'Deleted account',
+};
+
+function peerProfileCurrent(view) {
+  return peerProfileView === view && !accountView.changing && signedInAccount() === view.account &&
+    chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer;
+}
+
+function cachedPeerProfile(peer) {
+  const kind = peer.deleted === true ? 'deleted' : peer.self || peer.key === savedMessagesKey() ? 'self'
+    : peer.bot ? 'bot' : peer.kind === 'chat' ? 'group' : peer.kind === 'channel'
+      ? (peer.group ? 'supergroup' : 'channel') : 'user';
+  if (kind === 'deleted') return {kind};
+  return {
+    kind, name: peer.title, username: peer.username, verified: peer.verified === true,
+    contact: kind === 'user' && peer.contact === true, avatar: Boolean(peer.photo_id),
+  };
+}
+
+function paintPeerProfile(profile, view, status = '') {
+  const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
+  const deleted = kind === 'deleted';
+  const suppliedName = typeof profile.name === 'string' ? profile.name.trim() : '';
+  const userKey = /^user:([1-9][0-9]*)$/.exec(view.peer);
+  // Both the immediate preview and an offline reply can come from the
+  // dialog cache. Never draw its generated "User <id>" as a profile name.
+  const placeholder = profile.live !== true && userKey && suppliedName === 'User ' + userKey[1];
+  const name = deleted ? t(peerProfileTypes.deleted) : suppliedName && !placeholder ? suppliedName : t('Unnamed');
+  $('#peer-profile-name').textContent = name;
+  const relationship = kind === 'user' && profile.contact === true
+    ? (profile.mutual === true ? 'Mutual contact' : 'Telegram contact') : peerProfileTypes[kind];
+  $('#peer-profile-kind').textContent = (deleted ? '' : t(relationship)) +
+    (!deleted && profile.verified === true ? ' · ' + t('Verified') : '');
+  $('#peer-profile-kind').hidden = deleted;
+  const photo = $('#peer-profile-photo');
+  photo.setAttribute('style', avatarStyle(view.peer));
+  photo.replaceChildren(initials(name));
+  // Reuse the exact chat's already displayed photo. Don't fetch or cache a
+  // separate image just because the person looked at its profile.
+  if (!deleted && profile.avatar === true) {
+    const header = $('#chat-avatar');
+    const existing = header?.dataset.avatarShown === view.peer && $('img', header);
+    if (existing) photo.replaceChildren(existing.cloneNode());
+  }
+  const rows = $('#peer-profile-rows');
+  rows.replaceChildren();
+  const add = (label, value, dir = 'auto') => {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = t(label);
+    const dd = document.createElement('dd');
+    dd.dir = dir;
+    dd.textContent = value;
+    row.append(dt, dd);
+    rows.append(row);
+  };
+  if (!deleted) {
+    if (typeof profile.username === 'string' && /^[a-z0-9_]{1,64}$/i.test(profile.username)) {
+      add('Username', '@' + profile.username, 'ltr');
+    }
+    if (profile.live === true) {
+      add(kind === 'user' || kind === 'self' ? 'Biography' : 'Description', profile.about);
+      if (kind === 'user' && profile.contact === true && typeof profile.phone === 'string' && /^\+[0-9]{5,15}$/.test(profile.phone)) {
+        add('Phone number', profile.phone, 'ltr');
+      }
+      const fmt = new Intl.NumberFormat(dateLocale());
+      if (['group', 'supergroup', 'channel'].includes(kind) &&
+          Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
+        add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+      }
+      if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
+        add('Online now', fmt.format(profile.online_count));
+      }
+    }
+  }
+  rows.hidden = !rows.childElementCount;
+  $('#peer-profile-status').textContent = status ? t(status) : '';
+}
+
+function closePeerProfile() {
+  peerProfileView = null;
+  const dialog = $('#peer-profile');
+  if (dialog.open) dialog.close();
+  $('#peer-profile-name').replaceChildren();
+  $('#peer-profile-photo').replaceChildren();
+  $('#peer-profile-kind').replaceChildren();
+  $('#peer-profile-rows').replaceChildren();
+  $('#peer-profile-status').replaceChildren();
+}
+
+async function openPeerProfile() {
+  const trigger = $('#btn-peer-profile');
+  const peer = state.active && peerOf(state.active);
+  const account = signedInAccount();
+  const dialog = $('#peer-profile');
+  if (dialog.open || accountView.changing || !account || !peer || trigger.dataset.peer !== state.active ||
+      $('#chat-pane').hidden) return;
+  const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope() };
+  const cached = cachedPeerProfile(peer);
+  peerProfileView = view;
+  const savedNotice = 'Showing saved details. Live profile information is unavailable.';
+  paintPeerProfile(cached, view, cached.kind === 'deleted' ? '' : 'Loading profile details…');
+  dialog.showModal();
+  if (cached.kind === 'deleted') return;
+  try {
+    const profile = await withTimeout(api('/api/peer-profile?peer=' + encodeURIComponent(view.peer), {cache: 'no-store'}), 8500, savedNotice);
+    if (!peerProfileCurrent(view) || !dialog.open) return;
+    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) {
+      paintPeerProfile(cached, view, savedNotice);
+      return;
+    }
+    paintPeerProfile(profile, view, profile.live === true ? '' : savedNotice);
+  } catch {
+    if (peerProfileCurrent(view) && dialog.open) paintPeerProfile(cached, view, savedNotice);
+  }
+}
+
+function bindPeerProfile() {
+  const dialog = $('#peer-profile');
+  $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
+  $('#peer-profile-close').addEventListener('click', closePeerProfile);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
+  // This read-only panel has one tab stop. Don't let a native WebView
+  // move window focus out of the dialog when Tab reaches the boundary.
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    $('#peer-profile-close').focus({preventScroll: true});
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
 
 // The core prepares the whole Telegram file before this window receives a
@@ -2022,7 +2429,9 @@ async function playVideo(btn) {
     clearTimeout(openTimer);
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    player.pause();
     player.removeAttribute('src');
+    player.load();
     player.replaceWith(opener);
     toggle.remove();
     setStatus(text);
@@ -2036,7 +2445,8 @@ async function playVideo(btn) {
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
   player.addEventListener('ended', updateToggle);
-  player.addEventListener('playing', () => setStatus(''));
+  player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
+  player.addEventListener('playing', () => { if (visible()) setStatus(''); });
   player.addEventListener('canplay', () => {
     clearTimeout(openTimer);
     if (!visible()) return;
@@ -2159,7 +2569,9 @@ function inlineImage(m, kind) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
   const label = t(photo ? 'Photo' : 'Sticker');
   return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
-    <img data-media="${esc(src)}" alt="${esc(label)}" hidden />
+    <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
+      <img data-media="${esc(src)}" alt="" hidden />
+    </button>
     <div class="inline-preview-fallback">
       <strong>${esc(label)}</strong>
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
@@ -2171,12 +2583,33 @@ function inlineImage(m, kind) {
 
 const videoSaves = new Set();
 
+function videoSaveEligible(m) {
+  return m && m.media_kind === 'video' && Number.isSafeInteger(m.msg_id) &&
+    m.msg_id > 0 && m.msg_id <= 2147483647 && !m.ttl && !m.deleted;
+}
+
 function videoSaveControl(m) {
-  if (!useBridge() || m.media_kind !== 'video' || m.msg_id <= 0 || m.ttl || m.deleted) return '';
+  if (!useBridge() || !videoSaveEligible(m)) return '';
   const info = mediaInfoOf(m);
-  const format = typeof info.name === 'string' && /.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
-  return `<button type="button" class="ghost save-video" data-video-save data-peer="${esc(m.peer_key)}"
-    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}">${esc(t('Save video…'))}</button>`;
+  const format = typeof info.name === 'string' && /\.([a-z0-9]{2,4})$/i.exec(info.name)?.[1].toLowerCase();
+  const scope = accountView.snapshot?.scope || '';
+  const busy = videoSaves.has(`${scope}|${m.peer_key}|${m.msg_id}`);
+  return `<button type="button" class="video-download" data-video-save data-peer="${esc(m.peer_key)}"
+    data-msg-id="${m.msg_id}" data-format="${esc(format || '')}"${busy ? ' aria-busy="true" aria-disabled="true"' : ''}>
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3"/></svg>
+    <span>${esc(t(busy ? 'Waiting for video save…' : 'Download video'))}</span>
+  </button>`;
+}
+
+function paintVideoSave(button, busy) {
+  if (busy) {
+    button.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-disabled', 'true');
+  } else {
+    button.removeAttribute('aria-busy');
+    button.removeAttribute('aria-disabled');
+  }
+  $('span', button).textContent = t(busy ? 'Waiting for video save…' : 'Download video');
 }
 
 async function saveVideo(button) {
@@ -2184,13 +2617,14 @@ async function saveVideo(button) {
   const msgID = Number(button.dataset.msgId);
   const scope = accountView.snapshot?.scope || '';
   const key = `${scope}|${peer}|${msgID}`;
-  if (!scope || accountView.changing || state.selectMode || peer !== state.active ||
-      !Number.isSafeInteger(msgID) || msgID <= 0 || videoSaves.size) return;
+  const message = state.messages.find((m) => m.peer_key === peer && m.msg_id === msgID);
+  if (!useBridge() || !scope || accountView.changing || state.selectMode || peer !== state.active ||
+      !videoSaveEligible(message) || videoSaves.size) return;
+  const load = state.chatLoad;
   videoSaves.add(key);
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  button.textContent = t('Saving video…');
-  const current = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  paintVideoSave(button, true);
+  const sameChat = () => accountView.snapshot?.scope === scope && !accountView.changing && state.active === peer;
+  const current = () => sameChat() && load === state.chatLoad && state.status?.state === 'ready';
   try {
     const result = await api('/api/video/save', {
       method: 'POST', body: JSON.stringify({peer, msg_id:msgID, format:button.dataset.format}),
@@ -2198,12 +2632,13 @@ async function saveVideo(button) {
     if (current() && result?.ok) toast(t('Video saved.'));
     else if (current() && !result?.cancelled) toast(t('Uno could not confirm that the video was saved.'), true);
   } catch (err) {
-    if (current()) toast(err.message || t('The video could not be saved.'), true);
+    if (current()) toast(t(err.message || 'The video could not be saved.'), true);
   } finally {
     videoSaves.delete(key);
-    button.disabled = false;
-    button.removeAttribute('aria-busy');
-    button.textContent = t('Save video…');
+    if (sameChat()) {
+      const live = $('#messages').querySelector(`.msg[data-id="${msgID}"] [data-video-save]`);
+      if (live?.dataset.peer === peer) paintVideoSave(live, false);
+    }
   }
 }
 
@@ -2244,7 +2679,9 @@ function bubbleContent(m) {
       </button>`;
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
-      html += `<div class="video-surface">
+      const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
+      const save = videoSaveControl(m);
+      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}">
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
@@ -2252,6 +2689,7 @@ function bubbleContent(m) {
           <span class="video-status" role="status"></span>
           <button type="button" class="video-wait-cancel" hidden>${esc(t('Stop waiting'))}</button>
         </div>
+        ${save ? `<div class="video-actions">${save}</div>` : ''}
       </div>`;
     }
   } else if (m.media_kind) {
@@ -2266,7 +2704,6 @@ function bubbleContent(m) {
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
-  html += videoSaveControl(m);
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
@@ -2432,8 +2869,7 @@ async function doForward(toKey) {
   }
 }
 
-function startEdit(msgID) {
-  const target = state.messages.find((x) => x.msg_id === msgID);
+function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
   if (!target || !target.text) return;
   state.editing = msgID;
   state.replyTo = null;
@@ -2444,7 +2880,7 @@ function startEdit(msgID) {
   box.style.height = 'auto';
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
-  $('#edit-text').textContent = 'Editing message · Enter to save, Esc to cancel';
+  $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
 }
 
 function cancelEdit() {
@@ -2532,54 +2968,118 @@ function ctxBefore(idx) {
   return ctx;
 }
 
-function inlineKeyboardHTML(m) {
-  if (state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return '';
+const pendingInlineActions = new Set();
+
+function inlineButtonAccount() {
+  const account = signedInAccount();
+  return account && !accountView.changing ? JSON.stringify([account, accountView.snapshot?.scope || '']) : '';
+}
+
+function inlineButtonKey(account, peer, id, row, col, proof) {
+  return JSON.stringify([account, peer, id, row, col, proof]);
+}
+
+function inlineButtonRows(m) {
+  if (!m || state.searchTarget || m.deleted || m.ttl || m.pending || m.failed || !m.inline_buttons) return [];
   let rows;
-  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return ''; }
-  if (!Array.isArray(rows)) return '';
-  const html = rows.slice(0, 24).map((row) => {
-    if (!Array.isArray(row)) return '';
-    const buttons = row.slice(0, 24).map((b) => {
+  try { rows = JSON.parse(m.inline_buttons); } catch (_) { return []; }
+  return Array.isArray(rows) ? rows.slice(0, 24).filter(Array.isArray).map(row => row.slice(0, 24)) : [];
+}
+
+function supportedInlineURL(url) {
+  return typeof url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(url);
+}
+
+function inlineCallbackIdentity(b) {
+  const row = b.row ?? 0, col = b.col ?? 0;
+  if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
+      || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return null;
+  return { row, col, proof: b.proof };
+}
+
+function inlineKeyboardHTML(m) {
+  let waiting = false;
+  const account = inlineButtonAccount();
+  const html = inlineButtonRows(m).map((row) => {
+    const buttons = row.map((b) => {
       if (!b || typeof b.text !== 'string' || !b.text.trim()) return '';
-      if (typeof b.url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(b.url)) {
-        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${esc(b.text)}</button>`;
+      const label = `<bdi class="inline-key-label">${esc(b.text)}</bdi>`;
+      if (supportedInlineURL(b.url)) {
+        const indicator = '<svg class="inline-key-link" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 11l6-6M6 5h5v5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        return `<button type="button" class="inline-key" data-inline-url="${esc(b.url)}">${label}${indicator}</button>`;
       }
-      const row = b.row ?? 0, col = b.col ?? 0;
-      if (!/^[a-f0-9]{64}$/.test(b.proof || '') || !Number.isInteger(row)
-        || row < 0 || row >= 24 || !Number.isInteger(col) || col < 0 || col >= 24) return '';
-      return `<button type="button" class="inline-key" data-inline-row="${row}" data-inline-col="${col}" data-inline-proof="${esc(b.proof)}">${esc(b.text)}</button>`;
+      const action = inlineCallbackIdentity(b);
+      if (!action) return '';
+      const busy = pendingInlineActions.has(inlineButtonKey(account, m.peer_key, m.msg_id, action.row, action.col, action.proof));
+      waiting ||= busy;
+      return `<button type="button" class="inline-key" data-inline-row="${action.row}" data-inline-col="${action.col}"
+        data-inline-proof="${esc(action.proof)}"${busy ? ' aria-busy="true" aria-disabled="true"' : ''}>${label}</button>`;
     }).join('');
     return buttons ? `<div class="inline-key-row">${buttons}</div>` : '';
   }).join('');
-  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}</div>` : '';
+  return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}
+    <span class="inline-key-status" role="status"${waiting ? '' : ' hidden'}>${esc(t('Waiting for the bot…'))}</span></div>` : '';
+}
+
+function setInlineButtonWaiting(btn, waiting) {
+  if (waiting) {
+    btn.setAttribute('aria-busy', 'true');
+    btn.setAttribute('aria-disabled', 'true');
+  } else {
+    btn.removeAttribute('aria-busy');
+    btn.removeAttribute('aria-disabled');
+  }
+  const keyboard = btn.closest('.inline-keyboard');
+  const status = keyboard?.querySelector('.inline-key-status');
+  if (status) status.hidden = !keyboard.querySelector('.inline-key[aria-busy="true"]');
 }
 
 async function activateInlineButton(btn) {
-  if (btn.disabled || state.searchTarget || state.selectMode || !state.active) return;
+  if (btn.disabled || btn.getAttribute('aria-disabled') === 'true' || state.searchTarget || state.selectMode || !state.active) return;
   const row = btn.closest('.msg');
   if (!row || !row.isConnected) return;
   const id = Number(row.dataset.id);
   const peer = state.active;
   const load = state.chatLoad;
-  const current = () => state.active === peer && state.chatLoad === load &&
-    state.messages.some((m) => m.peer_key === peer && m.msg_id === id && !m.deleted && !m.ttl);
-  if (!current()) return;
+  const account = inlineButtonAccount();
+  if (!account || !Number.isSafeInteger(id) || id <= 0) return;
+  const sameChat = () => inlineButtonAccount() === account && state.active === peer;
+  const message = () => state.messages.find((m) => m.peer_key === peer && m.msg_id === id);
   const url = btn.dataset.inlineUrl;
+  const action = inlineCallbackIdentity({
+    row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof: btn.dataset.inlineProof,
+  });
+  const exactButton = () => inlineButtonRows(message()).some(r => r.some((b) => {
+    if (!b || typeof b.text !== 'string' || !b.text.trim()) return false;
+    if (url) return supportedInlineURL(url) && b.url === url;
+    const a = inlineCallbackIdentity(b);
+    return action && a && a.proof === action.proof && a.row === action.row && a.col === action.col && !supportedInlineURL(b.url);
+  }));
+  const current = () => sameChat() && state.chatLoad === load && !state.selectMode &&
+    $('#app').classList.contains('reading') && exactButton();
+  if (!current()) return;
   if (url) { await openLink(url); return; }
-  const proof = btn.dataset.inlineProof;
-  if (!proof) return;
-  btn.disabled = true;
-  btn.setAttribute('aria-busy', 'true');
+  if (!action) return;
+  // Keep the operation busy across message redraws and reopening this same
+  // chat. Its eventual answer still belongs only to the original view.
+  const key = inlineButtonKey(account, peer, id, action.row, action.col, action.proof);
+  if (pendingInlineActions.has(key)) return;
+  pendingInlineActions.add(key);
+  setInlineButtonWaiting(btn, true);
   try {
-    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({
-      peer, msg_id: id, row: Number(btn.dataset.inlineRow), col: Number(btn.dataset.inlineCol), proof,
-    }) });
-    if (current() && typeof result.message === 'string' && result.message) toast(result.message);
+    const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({ peer, msg_id: id, ...action }) });
+    if (current() && typeof result?.message === 'string' && result.message) toast(result.message);
   } catch (err) {
     if (current()) toast(err.message || t('The bot did not answer.'), true);
   } finally {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
+    pendingInlineActions.delete(key);
+    if (sameChat()) {
+      const liveRow = $('#messages').querySelector(`.msg[data-id="${id}"]`);
+      if (liveRow) for (const button of $$('.inline-key[data-inline-proof]', liveRow)) {
+        if (button.dataset.inlineProof === action.proof && Number(button.dataset.inlineRow) === action.row &&
+            Number(button.dataset.inlineCol) === action.col) setInlineButtonWaiting(button, false);
+      }
+    }
   }
 }
 
@@ -2662,6 +3162,8 @@ function messageBox() {
 function renderMessages(forceFrom) {
   const box = $('#messages');
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
+  const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
+    ? document.activeElement.dataset : null;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const wasScroll = box.scrollTop;
   // An edit or deletion can change the height of rows above the reader.
@@ -2733,6 +3235,10 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
+  } else if (focusedDownload?.peer === state.active) {
+    const next = $$('.video-download', box).find((b) =>
+      b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
+    next?.focus({ preventScroll: true });
   }
 }
 
@@ -2947,6 +3453,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -3013,11 +3520,13 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  closeViewer(false);
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
+  closePeerProfile();
   const current = () => load === state.chatLoad;
   const changes = [];
   state.pendingHistory = around ? null : changes;
@@ -3627,7 +4136,18 @@ function isAttachmentTarget(target) {
     current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
 
+function showAttachmentTransfer(label, percent = null) {
+  const stage = $('#attachment-stage');
+  const meter = $('#attachment-progress');
+  $('#attachment-transfer').hidden = !label;
+  if (stage.textContent !== label) stage.textContent = label;
+  $('#attachment-percent').textContent = percent === null ? '' : percent + '%';
+  if (percent === null) meter.removeAttribute('value');
+  else meter.value = percent;
+}
+
 function discardAttachment() {
+  showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
@@ -3663,6 +4183,7 @@ function reviewAttachment(file, target) {
 }
 
 function setAttachmentBusy(sending) {
+  if (!sending) showAttachmentTransfer('');
   $('#attachment-caption').disabled = sending;
   $('#attachment-cancel').disabled = sending;
   $('#attachment-choose').disabled = sending;
@@ -3686,10 +4207,27 @@ async function sendAttachment() {
   form.append('file', draft.file);
   draft.sending = true;
   setAttachmentBusy(true);
+  showAttachmentTransfer(t(useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…'));
+  let acknowledged = -1;
+  let confirming = false;
   $('#attachment-error').textContent = '';
   try {
     const data = await api('/api/upload', {
       method: 'POST', body: form,
+      onUploadProgress({ stage, acked, total }) {
+        if (pendingAttachment !== draft || !draft.sending || !isAttachmentTarget(draft.target) || confirming ||
+            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_UPLOAD ||
+            !Number.isSafeInteger(acked) || acked < 0 || acked > total) return;
+        // Byte acknowledgements are not send receipts. Only the final response
+        // can close the dialog, clear the draft or report a failed send.
+        if (stage === 'confirming' && acked === total) {
+          confirming = true;
+          showAttachmentTransfer(t('Confirming send…'));
+        } else if (stage === 'uploading' && acked > acknowledged) {
+          acknowledged = acked;
+          showAttachmentTransfer(t('Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
+        }
+      },
       beforeUpload() {
         if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) {
           throw new Error('attachment review expired before upload');
@@ -3715,9 +4253,11 @@ async function sendAttachment() {
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
       : err?.status === 503 && err.code === 'upload_offline'
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
-        : err?.code === 'file_read_failed'
-          ? 'Uno couldn’t read this file. Select it again.'
-          : 'Could not confirm the upload. Check the chat before trying again.';
+        : err?.status === 502 && err.code === 'upload_not_submitted' && err.notSent
+          ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
+          : err?.code === 'file_read_failed'
+            ? 'Uno couldn’t read this file. Select it again.'
+            : 'Could not confirm the upload. Check the chat before trying again.';
     $('#attachment-error').textContent = t(message);
   }
 }
@@ -3764,6 +4304,7 @@ async function runSearch(q) {
 }
 
 function closeOverlays() {
+  closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
   $('#settings').close();
@@ -3794,19 +4335,7 @@ function savedMessagesKey() {
 // Reveal the selection in its own strip. Global scrollIntoView can also
 // scroll the dialog or its panel when the window changes size.
 function revealSettingsTab(list, tab) {
-  if (!tab || !list.clientWidth || !list.clientHeight) return;
-  const strip = list.getBoundingClientRect();
-  const item = tab.getBoundingClientRect();
-  const focusInset = 4; // The 2px outline plus its 2px offset.
-  const left = strip.left + list.clientLeft + focusInset;
-  const top = strip.top + list.clientTop + focusInset;
-  const nearest = (min, max, start, size) => {
-    if (min < start) return min - start;
-    return Math.max(0, max - start - size);
-  };
-  const x = nearest(item.left, item.right, left, list.clientWidth - 2 * focusInset);
-  const y = nearest(item.top, item.bottom, top, list.clientHeight - 2 * focusInset);
-  if (x || y) list.scrollBy(x, y);
+  revealStripItem(list, tab, { inset: 4 }); // The 2px outline plus its 2px offset.
 }
 
 // Panels keep their existing controls mounted so a tab change never discards
@@ -3989,7 +4518,30 @@ function redactForPaste(text) {
       return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
     })
     .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
-    .replace(/\b\d{12,}\b/g, '<redacted id>');
+    .replace(/\b\d{12,}\b/g, '<redacted id>')
+    // A local failure names the file it could not open, and that name can be a
+    // chat's own. The path goes; the operation and the reason stay. This
+    // mirrors maskPaths in internal/diag/redact.go.
+    .replace(/(^|[\s"'([{=,;])(?:[A-Za-z]:[\\/]|\/)(?=[^\s\/])[^"'\n]*?(?=:\s|["'\n]|\)|\]|,|$)/g,
+      (m, lead) => lead + '<redacted path>');
+}
+
+// Mirrors supportRPC in internal/diag/support.go, which is the allowlist of
+// record: a refusal travels as a code and an exact name, or not at all. The
+// name has to be checked here too, because gotd derives it from the server's
+// own text and a report is pasted into a chat window.
+const SUPPORT_RPC_CODES = [303, 400, 401, 403, 404, 406, 420, 500];
+const SUPPORT_RPC_NAMES = [
+  'FILE_PART_INVALID', 'FILE_PARTS_INVALID', 'FILE_PART_LENGTH_INVALID', 'FILE_PART_MISSING',
+  'FILE_REFERENCE_EXPIRED', 'FILE_REFERENCE_INVALID', 'FILE_ID_INVALID', 'MEDIA_INVALID',
+  'PHOTO_INVALID_DIMENSIONS', 'CHAT_WRITE_FORBIDDEN', 'PEER_ID_INVALID', 'OFFSET_INVALID',
+  'LIMIT_INVALID', 'LOCATION_INVALID', 'FLOOD_WAIT', 'FLOOD_PREMIUM_WAIT', 'SLOWMODE_WAIT',
+];
+function supportRPC(failure) {
+  const code = failure.rpc_code;
+  const name = failure.rpc_name;
+  if (!SUPPORT_RPC_CODES.includes(code) || !SUPPORT_RPC_NAMES.includes(name)) return {};
+  return { rpc_code: code, rpc_name: name };
 }
 
 function supportReportText(info) {
@@ -4013,6 +4565,9 @@ function supportReportText(info) {
         ? row.last_failure.bytes : 'unknown',
       error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()
         ? redactForPaste(row.last_failure.error).slice(0, 300) : '',
+      // The code and name sit beside the text, never in place of it: a known
+      // refusal is countable, and an unknown one still says what it was.
+      ...supportRPC(row.last_failure),
     } : null,
   });
   const report = {
@@ -4229,14 +4784,19 @@ async function savePremium() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  if (name === 'peer_deleted' && peerProfileView && payload?.peer_key === peerProfileView.peer) closePeerProfile();
   switch (name) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
+      if (signedInAccount() !== previousSupportOwner) {
+        closeViewer(false);
+        invalidateSupportView();
+      }
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
+      if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -4298,6 +4858,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      closePeerProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
       const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';
@@ -4898,26 +5459,110 @@ async function downloadAction(id, action) {
   await refreshDownloads();
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const img = $('#viewer-img');
-  if (!box || !img) return;
-  img.removeAttribute('src');
-  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
-    if (src) img.src = src;
-  });
-  img.alt = m.text || 'photo';
-  // A caption if there is one; nothing otherwise. A clock in the corner of a
-  // photo viewer is noise, not information.
-  $('#viewer-name').textContent = m.text || '';
-  box.hidden = false;
+let viewerTarget = null;
+
+function viewerContextCurrent(target) {
+  return target && !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.load === state.chatLoad && target.peer === state.active;
 }
 
-function closeViewer() {
+function currentViewerMessage(target) {
+  if (!viewerContextCurrent(target)) return null;
+  return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
+    m.media_kind === target.kind && m.media_json === target.media &&
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+}
+
+function openViewer(m) {
   const box = $('#viewer');
-  if (box) box.hidden = true;
+  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
+  $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
+  $('#viewer-name').textContent = m.text || '';
+  box.hidden = false;
+  box.showModal();
+  void loadViewerImage(target);
+}
+
+async function loadViewerImage(target, retry = false) {
+  const box = $('#viewer');
   const img = $('#viewer-img');
-  if (img) img.src = '';
+  const feedback = $('#viewer-feedback');
+  const status = $('#viewer-status');
+  const retryButton = $('#viewer-retry');
+  if (viewerTarget !== target || !currentViewerMessage(target) ||
+      (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
+  box.dataset.state = 'loading';
+  img.hidden = true;
+  feedback.hidden = false;
+  status.textContent = t('Loading full image…');
+  retryButton.hidden = !retry;
+  retryButton.setAttribute('aria-disabled', 'true');
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // The small media queue can outlive a closed viewer. Do not start a full
+  // fetch after the person has left its photo, chat, or account.
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  if (viewerTarget !== target) return;
+  if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  if (!src) {
+    box.dataset.state = 'failed';
+    status.textContent = t('Full image unavailable');
+    retryButton.hidden = target.ttl || target.deleted;
+    retryButton.removeAttribute('aria-disabled');
+    return;
+  }
+  img.src = src;
+  img.hidden = false;
+  box.dataset.state = 'ready';
+  if (document.activeElement === retryButton) $('#viewer-close').focus();
+  status.textContent = '';
+  feedback.hidden = true;
+}
+
+function closeViewer(restore = true) {
+  const box = $('#viewer');
+  const target = viewerTarget;
+  if (!target && !box.open) return;
+  viewerTarget = null;
+  box.hidden = true;
+  if (box.open) box.close();
+  delete box.dataset.state;
+  const img = $('#viewer-img');
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#viewer-name').textContent = '';
+  $('#viewer-status').textContent = '';
+  if (restore && viewerContextCurrent(target)) {
+    const row = $(`#messages .msg[data-id="${target.id}"]`);
+    const freshOpener = currentViewerMessage(target) && row?.querySelector('[data-view-image]:not([hidden])');
+    (freshOpener || $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function bindPhotoViewer() {
+  const viewer = $('#viewer');
+  const history = $('#messages');
+  viewer.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
+    if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+  });
+  viewer.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeViewer();
+  });
+  // A reloaded or edited row can revoke or replace what the viewer opened.
+  // Never show the old response under a newer caption or in another account.
+  new MutationObserver(() => {
+    if (!viewerTarget) return;
+    const message = currentViewerMessage(viewerTarget);
+    if (!message) closeViewer(false);
+    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
+  }).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -4996,6 +5641,7 @@ function bindLinks() {
 
 function bindApp() {
   unoUpdates.bind();
+  bindPeerProfile();
   const vaultBtn = $('#btn-vault');
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
@@ -5067,16 +5713,7 @@ function bindApp() {
     ev.stopPropagation();
     void saveVideo(button);
   });
-  // Photos open at full size; Escape and a click on the dimmed area close them.
-  const viewer = $('#viewer');
-  if (viewer) {
-    viewer.addEventListener('click', (e) => {
-      if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
-    });
-  }
+  bindPhotoViewer();
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
@@ -5086,19 +5723,23 @@ function bindApp() {
         void showInlineImage(retry.closest('.inline-preview'), true);
         return;
       }
-      const img = e.target.closest('.shot img[data-media], .inline-sticker img[data-media]');
-      if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
-      const row = img.closest('.msg');
-      const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
+      const opener = e.target.closest('[data-view-image]');
+      if (!opener || !e.isTrusted || opener.closest('.inline-preview')?.dataset.state !== 'ready') return;
+      const id = Number(opener.closest('.msg')?.dataset.id);
+      const m = state.messages.find(x => x.msg_id === id && x.peer_key === state.active);
       if (m) openViewer(m);
     });
   }
-  $('#folders').addEventListener('click', (e) => {
+  const folders = $('#folders');
+  // A narrow open chat can temporarily hide the folder strip. Reveal the
+  // selected folder when the chat list returns, without moving focus.
+  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    chip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    revealSelectedFolder(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {
@@ -5379,7 +6020,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -5390,7 +6031,6 @@ function bindApp() {
     }
     if (e.key === 'Escape') {
       if (state.selectMode) {
-        if (!$('#viewer').hidden) return;
         const deletes = $('#sel-delete');
         if (!$('#overlay').hidden) {
           closeOverlays();
@@ -5505,8 +6145,12 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
+  if (busy) closeViewer(false);
   accountView.changing = busy;
-  if (busy) invalidateSupportView();
+  if (busy) {
+    closePeerProfile();
+    invalidateSupportView();
+  }
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;
@@ -5635,6 +6279,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();
         bindLinks();

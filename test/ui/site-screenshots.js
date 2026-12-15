@@ -72,9 +72,35 @@ const seed = 1731589200;
     async function openDemo(locale) {
       const p = await browser.newPage();
       p.on('pageerror', e => errors.push(String(e)));
+      p.on('response', report => {
+        if (report.status() >= 400) errors.push(report.status() + ' ' + report.url());
+      });
       await p.evaluateOnNewDocument(({locale, people, story, seed, avatars, group, vault, account}) => {
         localStorage.setItem('uno-lang', locale);
-        const fetchStub = window.fetch.bind(window);
+        const fetchStatic = window.fetch.bind(window);
+        const audit = window.demoCaptureAudit = { requests: [], toasts: [] };
+        const unexpected = (method, url) => {
+          const message = 'Unmodelled demo request: ' + method + ' ' + url.pathname;
+          audit.requests.push(message);
+          return Response.json({error:message}, {status:501});
+        };
+        // This fictional library is idle. Do not fall through to a real
+        // event stream (or the static server's 404) for a screenshot.
+        window.EventSource = class extends EventTarget {
+          constructor(target) {
+            super();
+            const url = new URL(target, location.href);
+            if (url.origin !== location.origin || url.pathname !== '/api/events') unexpected('SSE', url);
+          }
+          close() {}
+        };
+        new MutationObserver(records => {
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if (node instanceof Element && node.matches('#toasts .toast.bad')) audit.toasts.push(node.textContent);
+            }
+          }
+        }).observe(document, {subtree:true, childList:true});
         const peers = {};
         for (const contact of people) {
           peers[contact.key] = { key: contact.key, kind: 'user', id: Number(contact.key.split(':')[1]), title: contact.title, photo_id: 1 };
@@ -94,7 +120,17 @@ const seed = 1731589200;
         }));
         window.fetch = async (target, options) => {
           const url = new URL(target, location.href);
+          const method = (options?.method || 'GET').toUpperCase();
+          if (url.origin !== location.origin) return unexpected(method, url);
+          if (url.pathname === '/api/read' && method === 'POST') {
+            const receipt = JSON.parse(options.body);
+            if ([group, vault].includes(receipt.peer) && receipt.max_id > 0) return Response.json({ok:true});
+            return unexpected(method, url);
+          }
+          if (url.pathname.startsWith('/api/') && method !== 'GET') return unexpected(method, url);
           switch (url.pathname) {
+            case '/api/about': return Response.json({name:'Uno', version:'dev'});
+            case '/api/premium': return Response.json({enabled:false});
             case '/api/state':
               return Response.json({state:'ready', self:{id:90, first_name:'Uno', last_name:'Demo', photo_id:1}, configured:true});
             case '/api/dialogs': return Response.json({dialogs:items, peers});
@@ -108,7 +144,7 @@ const seed = 1731589200;
               return Response.json({messages, peers, read_outbox:204});
             }
             case '/api/vault':
-              if (url.searchParams.get('peer') !== vault) return new Response(null, {status:404});
+              if (url.searchParams.get('peer') !== vault) return unexpected(method, url);
               return Response.json({
                 scan:{complete:true,watermark_id:871},
                 series:[
@@ -125,25 +161,18 @@ const seed = 1731589200;
             case '/api/downloads': return Response.json({jobs:[]});
             case '/api/avatar-b64': {
               const image = avatars[url.searchParams.get('peer')];
-              return image ? Response.json({mime:'image/png', data:image.split(',')[1]}) : new Response(null, {status:404});
+              return image ? Response.json({mime:'image/png', data:image.split(',')[1]}) : unexpected(method, url);
             }
-            default: return fetchStub(target, options);
+            default: return url.pathname.startsWith('/api/') ? unexpected(method, url) : fetchStatic(target, options);
           }
         };
       }, {locale, people, story, seed, avatars, group, vault, account});
       await p.goto(new URL('/#peer=' + group, base), {waitUntil:'networkidle2'});
       await p.waitForSelector('.msg[data-id="204"]');
-      // Older builds use initials for the account button; the signed-in demo
-      // account uses the Uno mark. This never modifies a working installation.
-      await p.evaluate(src => {
-        const rail = document.querySelector('#btn-me');
-        if (rail.querySelector('img')) return;
-        const photo = new Image();
-        photo.alt = '';
-        photo.src = src;
-        Object.assign(photo.style, {width:'100%', height:'100%', borderRadius:'50%', objectFit:'cover', display:'block'});
-        rail.replaceChildren(photo);
-      }, avatars[account]);
+      await p.waitForFunction(src => {
+        const photo = document.querySelector('#btn-me img');
+        return photo?.src === src && photo.complete && photo.naturalWidth > 0;
+      }, {}, avatars[account]);
       await checkContacts(p);
       const actual = await p.$$eval('.msg .avatar', nodes => nodes.map(node => ({
         peer: node.dataset.avatar, name: node.closest('.msg').querySelector('.sender')?.textContent,
@@ -176,19 +205,34 @@ const seed = 1731589200;
       ]);
     }
 
+    async function capture(page, quality) {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const audit = await page.evaluate(() => ({
+        ...window.demoCaptureAudit,
+        visibleError: document.querySelector('#toasts .toast.bad')?.textContent || '',
+      }));
+      assert.deepEqual(audit, {requests:[], toasts:[], visibleError:''}, 'Do not capture a failed demo state.');
+      assert.deepEqual(errors, [], 'Fix asset loading or page errors before capturing screenshots.');
+      return page.screenshot({type:'webp', quality});
+    }
+
     const english = await openDemo('en');
-    await english.screenshot({path:path.join(root, 'demo-chat.webp'), type:'webp', quality:90});
+    const chatShot = await capture(english, 90);
     await english.evaluate(peer => openPeer(peer), vault);
     await english.waitForFunction(peer => document.querySelector('#chat-avatar')?.dataset.avatar === peer, {}, vault);
     await english.click('#btn-vault');
     await english.waitForSelector('.vault-series');
     await checkContacts(english);
-    await english.screenshot({path:path.join(root, 'demo-vault.webp'), type:'webp', quality:92});
+    assert.match(await english.$eval('#vault-body', el => el.textContent), /Midnight Express.*3 missing/s);
+    const vaultShot = await capture(english, 92);
 
     const arabic = await openDemo('ar');
     assert.equal(await arabic.$eval('html', el => el.dir), 'rtl');
-    await arabic.screenshot({path:path.join(root, 'demo-arabic.webp'), type:'webp', quality:90});
+    const arabicShot = await capture(arabic, 90);
     assert.deepEqual(errors, []);
+    for (const [name, shot] of [['chat', chatShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
+      fs.writeFileSync(path.join(root, 'demo-' + name + '.webp'), shot);
+    }
     console.log('Captured three demos with unique contacts and matching avatars in English, Arabic, and Vault.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

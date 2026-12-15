@@ -898,6 +898,10 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 // ErrUploadOffline means the upload did not start because no client existed.
 var ErrUploadOffline = errors.New("Telegram is not connected")
 
+// ErrUploadNotSubmitted means the file was never submitted to the chat. File
+// parts may have been staged on Telegram, but MessagesSendMedia was not called.
+var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat")
+
 // SendFile uploads a local file and sends it to a chat.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
 	client := m.connectedClient()
@@ -907,12 +911,20 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	// Saved Messages needs InputPeerSelf even before a local dialog exists.
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
-		return store.Message{}, err
+		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
 	up := uploader.NewUploader(client.API())
+	var progress *uploadTracker
+	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			progress = &uploadTracker{report: report, total: info.Size()}
+			up.WithProgress(progress)
+			report(UploadProgress{Stage: "uploading", Total: progress.total})
+		}
+	}
 	file, err := up.FromPath(ctx, path)
 	if err != nil {
-		return store.Message{}, fmt.Errorf("upload: %w", err)
+		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
 	}
 	var media tg.InputMediaClass
 	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
@@ -923,6 +935,14 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 			MimeType:   mime,
 			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	}
+	// Only a successful FromPath and a live context allow this transition.
+	// All uploader workers have returned. The final RPC is still outstanding.
+	if progress != nil && progress.acked == progress.total {
+		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
 	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{

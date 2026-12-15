@@ -13,23 +13,68 @@ type logoutCleanupTasks uint8
 const (
 	wipeLogoutRows logoutCleanupTasks = 1 << iota
 	wipeLogoutMedia
+	wipeLogoutSession
+	wipeLogoutAll = wipeLogoutRows | wipeLogoutMedia | wipeLogoutSession
 )
 
 type logoutCache struct {
-	wipeRows  func() error
-	wipeMedia func() error
+	wipeRows    func() error
+	wipeMedia   func() error
+	wipeSession func() error
 }
 
 func (m *Manager) logoutCache() logoutCache {
 	return logoutCache{
 		wipeRows: m.st.WipeAccount,
+		wipeSession: func() error {
+			// Run has drained, but an already-leased pool caller may still be
+			// inside a disk operation started before cancellation. Do not wait
+			// indefinitely: leave the session task pending for a scoped retry.
+			if !m.sessionIO.TryLock() {
+				return errors.New("the saved sign-in is still in use")
+			}
+			defer m.sessionIO.Unlock()
+			return removeLogoutSession(m.sessionPath, m.legacySessionPath)
+		},
 		wipeMedia: func() error {
 			return os.RemoveAll(filepath.Join(m.dir, "media"))
 		},
 	}
 }
 
+// Remove only the configured session files, never the app credentials or an
+// account directory. Check both because the loader falls back to the legacy
+// file when the protected file is missing.
+func removeLogoutSession(path, legacy string) error {
+	var result error
+	for _, name := range []string{path, legacy} {
+		if name == "" {
+			continue
+		}
+		info, err := os.Lstat(name)
+		if err == nil {
+			if info.IsDir() {
+				// A session belongs in a file; never remove directories.
+				err = errors.New("the saved sign-in is not a file")
+			} else {
+				err = os.Remove(name)
+			}
+		}
+		if err != nil && !os.IsNotExist(err) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
 func (c logoutCache) run(tasks logoutCleanupTasks) logoutCleanupTasks {
+	if tasks&wipeLogoutSession != 0 {
+		if err := c.wipeSession(); err != nil {
+			log.Printf("uno: could not remove the saved sign-in on logout (%T)", err)
+		} else {
+			tasks &^= wipeLogoutSession
+		}
+	}
 	if tasks&wipeLogoutRows != 0 {
 		if err := c.wipeRows(); err != nil {
 			log.Printf("uno: could not clear the local cache on logout (%T)", err)
@@ -99,13 +144,13 @@ func (m *Manager) logout(ctx context.Context, endSession func(context.Context) e
 	m.self = nil
 	m.phone = ""
 	m.codeHash = ""
-	// Stop granting access to cached chats as soon as Telegram confirmed
-	// sign-out, even while the local database/files are being cleaned up.
+	// Stop granting local access at once, even while the client drains
+	// and the local database/files are being cleaned up.
 	m.state, m.err = StateNeedPhone, ""
+	m.logoutCleanup = wipeLogoutAll
 	m.mu.Unlock()
-	m.Stop()
 
-	m.setLogoutCleanup(cache.run(wipeLogoutRows | wipeLogoutMedia))
+	m.finishLogoutCleanup(wipeLogoutAll, cache)
 	m.hub.Publish(Event{Type: "reset", Data: nil})
 	return nil
 }
@@ -127,13 +172,26 @@ func (m *Manager) retryLogoutCleanup(ctx context.Context, cache logoutCache) err
 	}
 	m.mu.Lock()
 	tasks := m.logoutCleanup
-	eligible := tasks != 0 && m.state == StateNeedPhone && m.self == nil && m.client == nil && m.cancel == nil
+	// A previous bounded stop may still be draining the same cancelled run.
+	// Never let an old cleanup stop, or delete a session for, a new login.
+	draining := m.runContext != nil && m.runContext.Err() != nil
+	eligible := tasks != 0 && m.state == StateNeedPhone && m.self == nil &&
+		((m.client == nil && m.cancel == nil) || draining)
 	m.mu.Unlock()
 	if !eligible {
 		return ErrLogoutCleanupUnavailable
 	}
-	m.setLogoutCleanup(cache.run(tasks))
+	m.finishLogoutCleanup(tasks, cache)
 	return nil
+}
+
+func (m *Manager) finishLogoutCleanup(tasks logoutCleanupTasks, cache logoutCache) {
+	// gotd can still write its session while stopping. If it has not finished,
+	// delete nothing yet and keep the work available for an explicit retry.
+	if m.stop(false) {
+		tasks = cache.run(tasks)
+	}
+	m.setLogoutCleanup(tasks)
 }
 
 func (m *Manager) setLogoutCleanup(tasks logoutCleanupTasks) {

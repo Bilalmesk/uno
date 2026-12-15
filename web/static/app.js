@@ -89,6 +89,11 @@ const AR = {
   'Read the release notes on GitHub.': 'اقرأ ملاحظات الإصدار على GitHub.',
   'Open release on GitHub': 'افتح الإصدار على GitHub',
   'Check once a day for new versions': 'التحقق مرة يوميًا من الإصدارات الجديدة',
+  'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
+  'Ends the session on this device. Your chats stay cached locally.': 'ينهي الجلسة على هذا الجهاز. تبقى محادثاتك محفوظة محليًا.',
+  'Exact read time': 'وقت القراءة الدقيق',
+  'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',

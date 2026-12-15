@@ -1,88 +1,192 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// Copy diagnostics exists so one paste can explain a failure. The paste has to
-// open with what broke: the last refused upload and the last failed thumbnail,
-// then the warnings and errors, and only then the message sample and the log.
-// A paste that opens with a sample is scrolled past, and the failure that it
-// was copied for is at the bottom where nobody reads it.
+const url = process.argv[2] || 'http://127.0.0.1:8901/';
+const second = 'b'.repeat(32);
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
-    headless: true, args: ['--no-sandbox'],
+    headless: true, args: ['--no-sandbox', '--disable-gpu'],
   });
   try {
-    const page = await browser.newPage();
-    await page.setViewport({ width: 1100, height: 800 });
-    const errors = [];
-    page.on('pageerror', e => errors.push(String(e)));
-    await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForFunction(() => state.status?.state === 'ready');
+    for (const lang of ['en', 'ar']) {
+      const context = await browser.createBrowserContext();
+      try {
+        await context.overridePermissions(new URL(url).origin, ['clipboard-read', 'clipboard-sanitized-write']);
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', err => errors.push(err.message));
+        await page.evaluateOnNewDocument((lang, second) => {
+          const active = sessionStorage.supportFixtureProfile || 'primary';
+          const scope = active === 'primary' ? 'a'.repeat(32) : second;
+          const prefs = active === 'primary' ? 'uno-lang' : 'uno-profile:' + active + ':uno-lang';
+          localStorage.setItem(prefs, lang);
+          const ready = { state: 'ready', configured: true, self: { id: active === 'primary' ? 41 : 42, first_name: 'Fixture' } };
+          const report = {
+            schema: 1, version: '0.1.56', revision: '1abcdef', build: 'revision',
+            platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
+            operations: {
+              upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
+                peer: 'user:1', bytes: 4194304,
+                error: 'FILE_PART_INVALID: part 2 of 4 at https://cdn.example/file/AQAD1234567890abcdefg/x.png'} },
+              thumbnail: { successes: 0, failures: 1, last_failure: {category: 'expired_reference', elapsed: 'under_1s', source_size: 'unknown',
+                peer: 'user:2', bytes: 0, error: 'FILE_REFERENCE_EXPIRED'} },
+            },
+            data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
+          };
+          window.supportFixture = { paths: [], scope, ready, delay: false, old: false };
+          const fixture = window.supportFixture;
+          window.ipc = { postMessage(raw) {
+            const req = JSON.parse(raw);
+            const reply = (status, body) => queueMicrotask(() => window.__unoReply(req.id, status, body, req.account_scope));
+            fixture.paths.push(req.path);
+            if (req.path === '/api/accounts/bootstrap') return reply(200, { active, scope, profiles: [{id:'primary'}, {id:second}] });
+            if (req.account_scope !== scope) return reply(409, {});
+            if (req.path === '/api/accounts/select') {
+              sessionStorage.supportFixtureProfile = req.body.id;
+              return reply(200, { reload: true });
+            }
+            if (req.path === '/api/state') return reply(200, ready);
+            if (req.path === '/api/dialogs') return reply(200, { dialogs: [] });
+            if (req.path === '/api/about') return reply(200, {name:'Uno', version:'0.1.56', author:'Fixture', license:'GPL', telegram:''});
+            if (req.path === '/api/support-report') {
+              const respond = () => {
+                fixture.release = null;
+                if (fixture.old === 'missing') return reply(404, {});
+                return reply(200, fixture.old === 'invalid' ? { status: { private: 'PRIVATE_SYNTHETIC' }, log: ['PRIVATE_SYNTHETIC'] } : report);
+              };
+              if (fixture.delay) { fixture.release = respond; return; }
+              return respond();
+            }
+            if (req.path === '/api/log') {
+              if (fixture.delayLog) {
+                fixture.releaseLog = () => reply(200, { lines: ['synthetic stale private log'] });
+                return;
+              }
+              return reply(200, { lines: ['synthetic explicit local log'] });
+            }
+            return reply(200, {});
+          } };
+        }, lang, second);
+        const read = () => page.evaluate(() => navigator.clipboard.readText());
+        const write = text => page.evaluate(text => navigator.clipboard.writeText(text), text);
+        const paths = () => page.evaluate(() => window.supportFixture.paths);
+        const preview = () => page.$eval('#support-report-preview', el => el.textContent);
+        const copy = () => page.click('#copy-support-report');
+        const review = () => page.click('#review-support-report');
+        const open = async () => {
+          await page.waitForSelector('#btn-settings', { visible: true });
+          await page.click('#btn-settings');
+          await page.click('#settings-tab-updates');
+          await page.waitForSelector('#review-support-report', { visible: true });
+        };
+        const capture = async (peers, before) => {
+          await review();
+          await page.waitForSelector('#support-report-preview', { visible: true });
+          const text = await preview();
+          assert.match(text, lang === 'en' ? /^Support report/ : /^تقرير الدعم/);
+          assert.equal(JSON.parse(text.slice(text.indexOf('{'))).counts.peers, peers);
+          assert.doesNotMatch(text, /PRIVATE_SYNTHETIC|data_dir|phone/);
+          // The category alone cannot say why an upload failed; the error text
+          // can, and it travels masked.
+          assert.match(text, /FILE_PART_INVALID: part 2 of 4/, 'the refused upload lost its error text');
+          assert.match(text, /"peer": "user:1"/, 'the failed upload lost its peer');
+          assert.match(text, /"bytes": 4194304/, 'the failed upload lost its size');
+          assert.match(text, /FILE_REFERENCE_EXPIRED/, 'the failed thumbnail lost its error text');
+          assert.equal(text.includes('AQAD1234567890abcdefg'), false, 'an access hash reached the reviewed report');
+          assert.match(text, /https:\/\/cdn\.example\/<redacted>/, 'the media URL was not masked down to its host');
+          assert.equal(await read(), before, 'review wrote to clipboard instead of only showing the preview');
+          await copy();
+          await page.waitForFunction(text => navigator.clipboard.readText().then(copied => copied === text), {}, text);
+          return text;
+        };
 
-    const info = await page.evaluate(() => api('/api/diagnostics'));
-    // The default paste carries no log and no message sample: the log is asked
-    // for, and the sample is gone.
-    const text = await page.evaluate((i) => diagnosticsText(i, null), info);
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await open();
+        await write('clipboard before review');
+        const first = await capture(3, 'clipboard before review');
+        assert.equal(await page.$eval('#private-log-opt-in', el => el.checked), false);
+        assert.ok(!(await paths()).some(path => path === '/api/log' || path.startsWith('/__shell/')));
 
-    assert.match(text, /^--- last failures ---\n/,
-      'the paste does not open with the failures');
-    const uploadAt = text.indexOf('request up-1750000000');
-    const thumbAt = text.indexOf('request thumb-user:2-411');
-    const errorsAt = text.indexOf('--- last 2 warnings and errors');
-    const sampleAt = text.indexOf('a sample message');
-    const logAt = text.indexOf('--- log ---');
-    assert.ok(uploadAt > 0, 'the refused upload is missing from the paste');
-    assert.ok(thumbAt > 0, 'the failed thumbnail is missing from the paste');
-    assert.ok(uploadAt < thumbAt, 'the upload does not come before the thumbnail');
-    assert.ok(thumbAt < errorsAt, 'the failures do not come before the errors');
-    assert.equal(sampleAt, -1, 'a message sample is in the default paste');
-    assert.equal(logAt, -1, 'the log is in the default paste without being asked for');
-    assert.match(text, /--- log not included/, 'the paste does not say the log was left out');
-    assert.match(text, /peer user:1, 4194304 bytes, image\/png/,
-      'the upload entry does not carry the peer, size and type');
-    assert.match(text, /FILE_PART_INVALID: part 2 of 4 was refused/,
-      'the server’s own words about the refusal are missing');
-    assert.match(text, /ERROR upload peer=user:1 refused/,
-      'the kept error line is missing or lost its level and operation');
-    assert.match(text, /log level is|"log_level": "warn"/,
-      'the paste does not say which log level produced it');
-    assert.equal(text.includes('AQAD1234567890abcdefg'), false,
-      'an access hash from a media URL reached the paste');
-    assert.match(text, /https:\/\/cdn\.example\/<redacted>/,
-      'the media URL was not masked down to its host');
+        for (const mode of ['missing', 'invalid']) {
+          await page.evaluate(mode => { window.supportFixture.old = mode; }, mode);
+          await review();
+          await page.waitForFunction(() => Boolean(document.querySelector('#support-report-status').textContent));
+          assert.equal(await page.$eval('#copy-support-report', el => el.disabled), true);
+          assert.equal(await read(), first, 'older core changed the clipboard');
+          assert.ok(!(await paths()).some(path => path === '/api/diagnostics' || path === '/api/log' || path.startsWith('/__shell/')));
+        }
 
-    // The person pasting it is told what is in it, so it is a decision. The
-    // button lives in Updates and about, so open that panel first.
-    await page.click('#btn-settings');
-    await page.click('#settings-tab-updates');
-    await page.waitForSelector('#copy-diagnostics', { visible: true });
-    const note = await page.$('.diag-note');
-    assert.ok(note, 'the diagnostics panel does not say what a paste contains');
-    const noteText = await page.evaluate(el => el.textContent, note);
-    assert.match(noteText, /masked/i, 'the note does not say that links are masked');
-    assert.match(noteText, /nothing else about your messages/i, 'the note does not say the paste carries nothing else about messages');
-    const box = await page.$('#diag-include-log');
-    assert.ok(box, 'there is no way to ask for the log');
-    assert.equal(await page.evaluate(el => el.checked, box), false, 'the log is included by default');
+        await page.evaluate(() => { window.supportFixture.old = false; window.supportFixture.delay = true; });
+        await review();
+        await page.waitForFunction(() => Boolean(window.supportFixture.release));
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => { window.supportFixture.release(); window.supportFixture.delay = false; });
+        await open();
+        assert.equal(await page.$eval('#support-report-preview', el => el.hidden), true, 'closed preview was resurrected');
+        assert.equal(await read(), first);
 
-    // The same text is what the button puts on the clipboard, so the two paths
-    // cannot drift apart.
-    // Asked for, the log is added, and the panel says which paste was copied.
-    const withLog = await page.evaluate((i) => diagnosticsText(i, ['a log line']), info);
-    assert.match(withLog, /--- log ---\na log line/, 'the log was not added when asked for');
+        // A reauthorization within the same scope also invalidates late data.
+        await page.evaluate(() => { window.supportFixture.delay = true; });
+        await review();
+        await page.waitForFunction(() => Boolean(window.supportFixture.release));
+        await page.evaluate(() => {
+          const fixture = window.supportFixture;
+          window.__unoEvent('state', { state: 'need_phone', configured: true }, fixture.scope);
+          window.__unoEvent('state', fixture.ready, fixture.scope);
+          fixture.release();
+          fixture.delay = false;
+        });
+        await page.waitForFunction(() => !document.querySelector('#app').hidden);
+        assert.equal(await page.$eval('#support-report-preview', el => el.hidden), true, 'old authorization restored a preview');
+        assert.equal(await read(), first);
 
-    // A core that has nothing to report still says so in the same shape, so an
-    // empty section reads as "nothing failed" and not as a broken paste.
-    const empty = await page.evaluate(() => diagnosticsText({ failures: [], errors: [] }, []));
-    assert.match(empty, /^--- last failures ---\nnone\n/);
-    assert.match(empty, /--- last 0 warnings and errors[^\n]*---\nnone\n/);
+        if (await page.$eval('#settings', el => el.open)) await page.keyboard.press('Escape');
+        await page.click('#btn-me');
+        await page.waitForSelector(`#account-switch-rows [data-profile="${second}"]`, { visible: true });
+        await Promise.all([page.waitForNavigation({ waitUntil:'domcontentloaded' }), page.click(`#account-switch-rows [data-profile="${second}"]`)]);
+        await open();
+        assert.equal(await page.$eval('#copy-support-report', el => el.disabled), true);
+        const secondCopy = await capture(8, first);
+        assert.notEqual(secondCopy, first);
+        assert.ok(!(await paths()).some(path => path === '/api/log' || path.startsWith('/__shell/')));
 
-    assert.deepEqual(errors, [], 'the page raised an error while building the paste');
-    console.log('PASS diagnostics paste: the last refused upload and failed thumbnail come first, then the kept errors, and the log only when it is asked for.');
+        // An explicitly requested private log still exists as a separate action.
+        await page.click('#private-log-details summary');
+        assert.match(await page.$eval('#private-log-details p', el => el.textContent),
+          lang === 'en' ? /including other profiles/ : /حسابات أخرى/);
+        await page.click('#private-log-opt-in');
+        await copy();
+        assert.ok(!(await paths()).includes('/api/log'), 'report copy used the separate private log option');
+        await page.click('#copy-private-log');
+        await page.waitForFunction(() => navigator.clipboard.readText().then(text => text === 'synthetic explicit local log'));
+        assert.equal((await paths()).filter(path => path === '/api/log').length, 1);
+        await page.waitForSelector('#copy-private-log:not([disabled])');
+        await page.evaluate(() => { window.supportFixture.delayLog = true; });
+        await page.click('#copy-private-log');
+        await page.waitForFunction(() => Boolean(window.supportFixture.releaseLog));
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => window.supportFixture.releaseLog());
+        assert.equal(await read(), 'synthetic explicit local log', 'closed view copied late private log text');
+        await open();
+        assert.equal(await page.$eval('#private-log-details', el => el.open), false);
+        assert.equal(await page.$eval('#private-log-opt-in', el => el.checked), false, 'raw opt-in survived a closed view');
+        assert.equal(await page.$eval('#copy-private-log', el => el.disabled), true);
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => bootFailed(new Error('synthetic failure')));
+        await page.click('#boot-diagnostics');
+        await page.waitForSelector('#boot-diagnostics-text', { visible: true });
+        assert.equal(await read(), 'synthetic explicit local log', 'boot fallback wrote to clipboard');
+        assert.ok(!(await paths()).some(path => path === '/api/diagnostics' || path.startsWith('/__shell/')));
+        assert.equal((await paths()).filter(path => path === '/api/log').length, 2);
+        assert.deepEqual(errors, []);
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('Support report reviews before copying in English and Arabic, rejects legacy data and stale views, and never fetches the separate raw log automatically.');
   } finally {
     await browser.close();
   }
-})().catch((err) => {
-  console.error('FAIL diagnostics paste:', err && err.message ? err.message : err);
-  process.exit(1);
-});
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -330,6 +330,15 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .file-sub { font-size: 11.5px; color: var(--muted); }
 .msg.out .bubble .file-sub { color: rgba(255, 255, 255, .7); }
 .bubble.pending { opacity: .6; }
+/* A video or a voice note is a card until it is played: nothing is downloaded
+   until then, so a chat full of videos does not pull them all at once. */
+.bubble .play { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 210px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.bubble .play-ico { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; font-size: 13px; }
+.bubble .play-title { display: block; font-size: 13px; font-weight: 600; }
+.bubble .play-sub { display: block; font-size: 11.5px; color: var(--muted); }
+.msg.out .bubble .play-sub { color: rgba(255, 255, 255, .7); }
+.bubble video.player { max-width: min(420px, 100%); border-radius: 11px; display: block; }
+.bubble audio.player { width: 260px; max-width: 100%; }
 
 .jump { position: absolute; right: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
 

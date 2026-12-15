@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 
 	"uno/internal/config"
 	"uno/internal/store"
+	"uno/internal/stream"
 	"uno/internal/tg"
 	"uno/web"
 )
@@ -31,23 +33,24 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.48"
+	Version = "0.1.49"
 	Commit  = "dev"
 )
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg config.Config
-	dir string
-	st  *store.Store
-	mgr *tg.Manager
-	hub *tg.Hub
-	mux *http.ServeMux
+	cfg    config.Config
+	dir    string
+	st     *store.Store
+	mgr    *tg.Manager
+	hub    *tg.Hub
+	stream *stream.Server
+	mux    *http.ServeMux
 }
 
 // New builds the server and registers every route.
-func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, mux: http.NewServeMux()}
+func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -74,6 +77,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
+	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST /api/probe-result", s.handleProbeResult)
 	s.mux.HandleFunc("GET /api/avatar", s.handleAvatar)
 	// The window talks to the core over a pipe that carries JSON, not bytes,
 	// so the same two files are also served encoded. Without these the page
@@ -130,7 +135,25 @@ func decode(r *http.Request, v any) error {
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.Status())
+	status := s.mgr.Status()
+	if !probeEnabled() {
+		writeJSON(w, http.StatusOK, status)
+		return
+	}
+	// The build's playback probe needs the page to know it is a probe. The flag
+	// only ever appears when the process was started for one.
+	raw, err := json.Marshal(status)
+	if err != nil {
+		writeJSON(w, http.StatusOK, status)
+		return
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		writeJSON(w, http.StatusOK, status)
+		return
+	}
+	out["media_probe"] = true
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +282,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Logout(ctx); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
+	}
+	// The account is gone, so every media URL handed out for it dies with it.
+	if s.stream != nil {
+		s.stream.Invalidate()
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
 }
@@ -753,6 +780,113 @@ func mimeOf(h *multipart.FileHeader) string {
 		}
 	}
 	return "application/octet-stream"
+}
+
+// MediaID is the key a media item is minted under. It names the chat and the
+// message, never a path, so a URL built from it cannot reach another file.
+func MediaID(peer string, msgID int) string { return fmt.Sprintf("%s|%d", peer, msgID) }
+
+// ParseMediaID splits a minted key back into the chat and message it names.
+func ParseMediaID(id string) (string, int, bool) {
+	i := strings.LastIndex(id, "|")
+	if i <= 0 || i == len(id)-1 {
+		return "", 0, false
+	}
+	msgID, err := strconv.Atoi(id[i+1:])
+	if err != nil || msgID == 0 {
+		return "", 0, false
+	}
+	return id[:i], msgID, true
+}
+
+// probeClip is the two second clip the build's own playback probe plays. It is
+// embedded so the probe needs nothing on disk to prove a video seeks.
+//
+//go:embed testdata/probe.mp4
+var probeClip []byte
+
+// probeEnabled says whether this build was started to check playback.
+func probeEnabled() bool { return os.Getenv("UNO_MEDIA_PROBE") == "1" }
+
+// handlePlay gives the window a URL it can actually play from.
+//
+// The page cannot play media over uno:// at all: the web view refuses to load
+// media from that scheme (Media load rejected by URL safety check). So the core
+// makes the file available and mints a one-item token for it on the loopback
+// media server, which answers byte ranges and therefore seeks.
+func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
+	if s.stream == nil {
+		fail(w, http.StatusServiceUnavailable, errors.New("playback is not available in this build"))
+		return
+	}
+	if r.URL.Query().Get("probe") == "1" {
+		s.handleProbeMedia(w, r)
+		return
+	}
+	peer := r.URL.Query().Get("peer")
+	msgID, err := strconv.Atoi(r.URL.Query().Get("id"))
+	if peer == "" || err != nil || msgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and id are required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
+	defer cancel()
+	path, mime, err := s.mgr.MediaFile(ctx, peer, msgID, false)
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	var size int64
+	if st, serr := os.Stat(path); serr == nil {
+		size = st.Size()
+	}
+	url := s.stream.Mint(MediaID(peer, msgID))
+	if url == "" {
+		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
+}
+
+// handleProbeMedia serves the embedded clip for the build's playback probe. It
+// exists only when the process was started with UNO_MEDIA_PROBE=1, so a shipped
+// app has no such route.
+func (s *Server) handleProbeMedia(w http.ResponseWriter, r *http.Request) {
+	if !probeEnabled() {
+		fail(w, http.StatusNotFound, errors.New("no such route"))
+		return
+	}
+	path := filepath.Join(s.dir, "probe-clip.mp4")
+	if err := os.WriteFile(path, probeClip, 0o600); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.stream.RegisterFixture("probe", path, "video/mp4")
+	url := s.stream.Mint("probe")
+	if url == "" {
+		fail(w, http.StatusInternalServerError, errors.New("could not prepare the probe clip"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": "video/mp4", "size": len(probeClip)})
+}
+
+// handleProbeResult records what the page's player managed to do. The build
+// reads this line out of the core's log, so the check is on playback, not on
+// the server compiling.
+func (s *Server) handleProbeResult(w http.ResponseWriter, r *http.Request) {
+	if !probeEnabled() {
+		fail(w, http.StatusNotFound, errors.New("no such route"))
+		return
+	}
+	var body struct {
+		Result string `json:"result"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	log.Printf("media probe: result %s", body.Result)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {

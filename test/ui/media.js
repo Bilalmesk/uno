@@ -43,6 +43,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(300);
   check('escape closes the viewer', await page.$eval('#viewer', (el) => el.hidden));
 
+  // Playback. The card must turn into a real player, the player must point at
+  // the URL the core handed out (never at uno://, which the web view refuses
+  // for media), and the file must actually load: a player element that never
+  // gets a duration is a player that never played.
+  const cards = await page.$$eval('.play', (els) => els.map((e) => ({ kind: e.dataset.kind, id: e.dataset.id })));
+  check('a video and a voice note render as play cards', cards.length === 2, JSON.stringify(cards));
+
+  const videoCard = await page.$('.play[data-kind="video"]');
+  if (videoCard) await videoCard.click();
+  await sleep(1200);
+  const player = await page.$eval('.bubble video.player', (v) => ({ src: v.getAttribute('src') || '', dur: v.duration, ready: v.readyState })).catch(() => null);
+  check('pressing play turns the card into a video player', !!player, JSON.stringify(player));
+  check('the player points at the core\'s loopback server, not uno://', !!player && /^http:\/\/127\.0\.0\.1:\d+\//.test(player.src), player && player.src);
+  check('the video actually loaded and knows its duration', !!player && player.dur > 0 && player.ready >= 1, JSON.stringify(player));
+
+  const voiceCard = await page.$('.play[data-kind="voice"]');
+  if (voiceCard) await voiceCard.click();
+  await sleep(900);
+  const audio = await page.$eval('.bubble audio.player', (a) => ({ src: a.getAttribute('src') || '', dur: a.duration })).catch(() => null);
+  check('a voice note becomes an audio player', !!audio, JSON.stringify(audio));
+
+  await page.screenshot({ path: `${SHOT_DIR}/playback.png` });
   await browser.close();
   let failed = 0;
   for (const r of results) { if (!r.ok) failed++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`); }

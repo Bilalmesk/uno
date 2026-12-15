@@ -62,9 +62,15 @@ MESSAGES = [
   {**msg(410, now-20, 'and file:///C:/Windows/System32/calc.exe here', sender="user:1"), "entities": '[{"t": "url", "o": 4, "l": 37}]'},
   # A photo, so the image path and the viewer are exercised rather than assumed.
   msg(411, now-10, "", kind="photo", mj='{"w": 320, "h": 200}'),
+  # A video and a voice note, so playback is exercised: the card has to turn
+  # into a real player, and the player has to load the URL the core hands out.
+  msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4"}'),
+  msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2}'),
 ]
 
 STATS = {"typing": 0}
+CLIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip.mp4")
+CLIP_SIZE = os.path.getsize(CLIP)
 
 
 
@@ -146,6 +152,21 @@ class H(http.server.SimpleHTTPRequestHandler):
             # plain route serves, at the same size, so a click lands on it.
             png = _make_png()
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
+            return
+        if p == '/api/play':
+            # The core answers with a URL on its loopback media server. Here the
+            # stub is that server, so the page gets a real URL to play from and
+            # the harness proves the card turns into a working player.
+            port = self.server.server_address[1]
+            return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE})
+        if p == '/clip.mp4':
+            clip = open(CLIP, 'rb').read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Content-Length', str(len(clip)))
+            self.end_headers()
+            self.wfile.write(clip)
             return
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return

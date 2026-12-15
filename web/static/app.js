@@ -769,6 +769,63 @@ function renderChatHead(peer) {
   hydrateAvatars($('#chat'));
 }
 
+// playMedia asks the core for a URL it can play from, then puts a real player
+// in place of the card. The URL comes from the core's loopback media server:
+// the page cannot play anything over uno://, because the web view refuses media
+// from that scheme outright.
+async function playMedia(btn) {
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = '1';
+  const sub = btn.querySelector('.play-sub');
+  const original = sub ? sub.textContent : '';
+  if (sub) sub.textContent = 'Preparing…';
+  try {
+    const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
+    const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
+    player.className = 'player';
+    player.controls = true;
+    player.autoplay = true;
+    if (btn.dataset.kind !== 'voice') player.playsInline = true;
+    player.src = info.url;
+    btn.replaceWith(player);
+  } catch (err) {
+    delete btn.dataset.busy;
+    if (sub) sub.textContent = err.message || 'That media could not be played.';
+    else btn.title = err.message || '';
+    if (!sub) console.warn('play failed', original);
+  }
+}
+
+// The build's playback probe: play a two second clip the core serves, seek in
+// it, and report what happened. It runs only when the core says it was started
+// for a probe, which a shipped app never is.
+async function runMediaProbe() {
+  const report = (result) => api('/api/probe-result', { method: 'POST', body: JSON.stringify({ result }) }).catch(() => {});
+  try {
+    const info = await api('/api/play?probe=1');
+    const v = document.createElement('video');
+    v.muted = true;
+    v.preload = 'auto';
+    v.src = info.url;
+    v.style.position = 'fixed';
+    v.style.left = '-9999px';
+    document.body.appendChild(v);
+    await new Promise((resolve, reject) => {
+      v.addEventListener('loadedmetadata', resolve, { once: true });
+      v.addEventListener('error', () => reject(new Error('load failed ' + (v.error ? v.error.message : 'unknown'))), { once: true });
+      setTimeout(() => reject(new Error('metadata did not load')), 15000);
+    });
+    v.currentTime = 1.2;
+    await new Promise((resolve, reject) => {
+      v.addEventListener('seeked', resolve, { once: true });
+      setTimeout(() => reject(new Error('seek did not finish')), 15000);
+    });
+    await report('seeked to ' + v.currentTime.toFixed(2));
+  } catch (err) {
+    await report('failed: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.media_kind === 'photo') {
@@ -778,6 +835,17 @@ function bubbleContent(m) {
   } else if (m.media_kind === 'sticker') {
     const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
     html += `<img data-media="${src}" data-alt="sticker" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
+  } else if (m.media_kind === 'video' || m.media_kind === 'voice') {
+    // Nothing is downloaded until the person presses play: a chat full of
+    // videos must not start pulling every one of them.
+    let info = {};
+    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
+    const title = m.media_kind === 'video' ? 'Video' : 'Voice message';
+    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+    html += `<button class="play" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
+      <span class="play-ico">${m.media_kind === 'video' ? '▶' : '♪'}</span>
+      <span class="play-text"><span class="play-title">${esc(title)}</span><span class="play-sub">${esc(sub || 'press play')}</span></span>
+    </button>`;
   } else if (m.media_kind) {
     let info = {};
     try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
@@ -1624,6 +1692,16 @@ function bindLinks() {
 /* ---------- wiring ---------- */
 
 function bindApp() {
+  const playBox = $('#messages');
+  if (playBox) {
+    playBox.addEventListener('click', (ev) => {
+      const btn = ev.target.closest && ev.target.closest('.play');
+      if (!btn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      playMedia(btn);
+    });
+  }
   // Photos open at full size; Escape and a click on the dimmed area close them.
   const viewer = $('#viewer');
   if (viewer) {
@@ -1911,6 +1989,7 @@ async function boot() {
     bootFailed(lastErr);
     return;
   }
+  if (state.status.media_probe) runMediaProbe();
   setBootStep('Connecting to Telegram…');
   if (state.status.state === 'ready') {
     setBootStep('Loading your chats…');

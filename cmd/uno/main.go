@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"uno/internal/ipc"
 	"uno/internal/server"
 	"uno/internal/store"
+	"uno/internal/stream"
 	"uno/internal/tg"
 )
 
@@ -76,9 +78,25 @@ func main() {
 	mgr.Start()
 	defer mgr.Stop()
 
+	// Playback needs a real HTTP origin: the window will not play media over
+	// uno:// at all. This listener is loopback-only, on a port the system picks,
+	// and every request needs a token minted for one item in this session.
+	media, err := stream.New(func(ctx context.Context, id string) (string, string, error) {
+		peer, msgID, ok := server.ParseMediaID(id)
+		if !ok {
+			return "", "", fmt.Errorf("unknown media")
+		}
+		return mgr.MediaFile(ctx, peer, msgID, false)
+	})
+	if err != nil {
+		log.Printf("uno: playback is unavailable: %v", err)
+	} else {
+		defer media.Close()
+	}
+
 	if *ipcMode {
 		// No socket at all: the shell owns the window and talks over stdio.
-		srv := server.New(cfg, dir, st, mgr, hub)
+		srv := server.New(cfg, dir, st, mgr, hub, media)
 		if err := ipc.Serve(srv.Handler(), hub, os.Stdin, os.Stdout); err != nil {
 			log.Printf("uno: ipc closed: %v", err)
 		}
@@ -106,7 +124,7 @@ func main() {
 		os.Exit(0)
 	}()
 
-	srv := server.New(cfg, dir, st, mgr, hub)
+	srv := server.New(cfg, dir, st, mgr, hub, media)
 	if err := srv.Serve(ln); err != nil {
 		log.Fatalf("uno: server stopped: %v", err)
 	}

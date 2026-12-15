@@ -760,9 +760,11 @@ fn main() {
     // for byte ranges on this scheme before any playback code depends on it.
     #[cfg(windows)]
     if std::env::var("UNO_RANGE_PROBE").is_ok() {
+        log_line("range probe: armed");
         let probe_proxy = proxy.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(6));
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            log_line("range probe: asking the page");
             let _ = probe_proxy.send_event(UserEvent::RangeProbe);
         });
     }
@@ -870,7 +872,10 @@ fn main() {
 }})();"#,
                     token = serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".into())
                 );
-                let _ = webview.evaluate_script(&script);
+                match webview.evaluate_script(&script) {
+                    Ok(()) => log_line("range probe: script handed to the page"),
+                    Err(error) => log_line(&format!("range probe: the page refused the script: {error}")),
+                }
             }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child

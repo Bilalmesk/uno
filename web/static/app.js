@@ -109,6 +109,10 @@ const AR = {
   'Use Telegram default': 'استخدام إعداد تيليجرام الافتراضي',
   'Follow Last Seen rules': 'اتّباع قواعد آخر ظهور',
   'This app uses the Telegram API and is part of the Telegram ecosystem.': 'يستخدم هذا التطبيق واجهة تيليجرام وهو جزء من منظومته.',
+  'deleted': 'محذوفة',
+  'was:': 'كان:',
+  'The other person deleted this message. Uno kept its own copy.': 'حذف الطرف الآخر هذه الرسالة، واحتفظ Uno بنسخته منها.',
+  'What this message said before it was edited': 'ما كانت تقوله هذه الرسالة قبل تعديلها',
   'Media Vault': 'خزنة الوسائط',
   'Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.':
     'ابحث عن الأفلام والمسلسلات بالعنوان. لا يرسل Uno عنوان البحث إلى TMDB إلا عند اختيارك «بحث». ولا تُرسل رسائلك وملفاتك في تيليجرام.',
@@ -1261,7 +1265,7 @@ function waveform(seed, seconds) {
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
-    html += '<span class="deleted-mark" title="The other person deleted this message. Uno kept its own copy.">deleted</span>';
+    html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
   if (m.media_kind === 'photo') {
@@ -1312,7 +1316,7 @@ function bubbleContent(m) {
   if (m.text) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
-      html += `<span class="superseded" title="What this message said before it was edited">was: ${esc(m.prev_text)}</span>`;
+      html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
   } else if (!m.media_kind) {
     // Nothing arrived for this message: an empty bubble reads as a glitch, so

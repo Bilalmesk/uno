@@ -1024,7 +1024,11 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
 
 /* A video shows a poster and its length on the media, not only in a line of text. */
-.bubble .play.video { display: block; padding: 0; }
+.bubble .play.video { display: block; padding: 0; inline-size: 100%; }
+/* The poster runs to the bubble edge in both directions: the bubble's own padding
+   is removed for a video card, the same way it is for a photo. */
+.bubble.media:has(.play.video) { padding: 0; }
+.bubble.media:has(.play.video) .play-text { padding: 6px 10px 4px; }
 .bubble .play.video .poster { position: relative; display: grid; place-items: center; inline-size: 100%; min-inline-size: 230px; aspect-ratio: 16 / 9; border-radius: 12px; background: linear-gradient(135deg, #2b2c3c, #3d3f56); }
 .bubble .play.video .poster-dur { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, .5); padding: 1px 6px; border-radius: 8px; }
 .bubble .play.video .play-text { padding: 6px 8px 2px; }

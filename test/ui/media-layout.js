@@ -62,6 +62,26 @@ const puppeteer = require('puppeteer-core');
         };
       });
       assert.equal(video.poster, true, `${lang} ${width}: a video has no poster`);
+      // The poster must run to the bubble edge in both directions, the way a photo
+      // does; in Arabic it used to keep the bubble's padding and look inset.
+      const poster = await page.evaluate(() => {
+        const m = document.querySelector('.msg[data-id="412"]');
+        const bubble = m.querySelector('.bubble').getBoundingClientRect();
+        const tile = m.querySelector('.poster').getBoundingClientRect();
+        return { left: Math.round(tile.left - bubble.left), right: Math.round(bubble.right - tile.right) };
+      });
+      assert.ok(poster.left <= 1 && poster.right <= 1, `${lang} ${width}: the video poster is inset ${poster.left}/${poster.right}px inside the bubble`);
+      // A deleted mark and the superseded prefix are interface words, so they are
+      // Arabic in the Arabic interface like everything else.
+      const marks = await page.evaluate(() => ({
+        deleted: document.querySelector('.deleted-mark')?.textContent || '',
+        superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
+      }));
+      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark is missing`);
+      if (lang === 'ar') {
+        assert.ok(/[\u0600-\u06FF]/.test(marks.deleted), `ar: the deleted mark is still English: ${marks.deleted}`);
+        assert.ok(/[\u0600-\u06FF]/.test(marks.superseded), `ar: the superseded prefix is still English: ${marks.superseded}`);
+      }
       assert.ok(/2s/.test(video.dur), `${lang} ${width}: a video has no length on the media: "${video.dur}"`);
       assert.ok(!/video\//.test(video.sub), `${lang} ${width}: a video shows a content type: ${video.sub}`);
       assert.equal(video.metaDir, 'ltr', `${lang} ${width}: a time must keep its digits first`);

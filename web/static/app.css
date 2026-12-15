@@ -314,6 +314,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .msg.out .avatar { display: none; }
 
 .bubble { padding: 8px 11px; border-radius: 16px; max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
+/* Even at the default wide setting, leave a gutter and
+   wrap text inside either a narrow window or a right-to-left conversation. */
+[data-wide-messages] .msg { max-inline-size: min(820px, 90%); }
+[data-wide-messages] .msg .bubble { max-inline-size: 720px; min-inline-size: 0; }
+[data-wide-messages] .msg .avatar { flex-shrink: 0; }
 .msg.out .bubble { background: var(--bubble-out); border-color: transparent; color: var(--bubble-out-text, #fff); }
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }

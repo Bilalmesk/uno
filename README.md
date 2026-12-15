@@ -58,6 +58,10 @@ The chat list takes the keyboard: arrows to move, Home and End to the ends, Ente
 
 In **Settings → Exact read time**, you can ask Telegram to apply your Last Seen privacy rules to the exact time you read messages in private chats. This is an account setting, not a local toggle: Uno reads your current setting and writes nothing until you press **Save**. Choose **Use Telegram default** and save to undo the restriction. It does not hide read receipts, online status, or typing, and Uno does not store a separate copy of the account setting. [Telegram API reference](https://core.telegram.org/constructor/globalPrivacySettings).
 
+## Message width
+
+**Settings → Wider message bubbles** gives long messages more room without changing what Telegram sends or stores. It is on by default, is saved only on this device, and applies in English and Arabic. Turn it off to restore the normal message width.
+
 ## Themes
 
 Four, picked in Settings and remembered: Telegram Dark, Telegram Light, Uno's own blue-purple, and Graphite.

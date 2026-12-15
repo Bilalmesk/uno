@@ -128,6 +128,8 @@ const AR = {
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
+  'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
@@ -312,12 +314,12 @@ const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body) {
+  request(path, method, body, onUploadProgress) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path });
+      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
@@ -346,6 +348,12 @@ window.__unoReply = (id, status, body, scope = '') => {
 
 window.__unoEvent = (name, data, scope = '') => {
   if (name !== 'core_exit' && (accountView.changing || scope !== (accountView.snapshot?.scope || ''))) return;
+  if (name === 'upload_progress') {
+    if (!scope || !Number.isSafeInteger(data?.request_id) || data.request_id <= 0) return;
+    const pending = bridge.pending.get(data.request_id);
+    if (pending?.path === '/api/upload-b64' && pending.scope === scope) pending.onUploadProgress?.(data);
+    return;
+  }
   handleEvent(name, data);
 };
 
@@ -364,7 +372,7 @@ function fileToBase64(file) {
 // spending a minute turning it into base64 first.
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
-async function api(path, { beforeUpload, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -382,7 +390,7 @@ async function api(path, { beforeUpload, ...options } = {}) {
       };
       // FileReader can outlive the chat/profile that approved this upload.
       beforeUpload?.();
-      return bridge.request('/api/upload-b64', 'POST', body);
+      return bridge.request('/api/upload-b64', 'POST', body, onUploadProgress);
     }
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
@@ -3798,7 +3806,18 @@ function isAttachmentTarget(target) {
     current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
 
+function showAttachmentTransfer(label, percent = null) {
+  const stage = $('#attachment-stage');
+  const meter = $('#attachment-progress');
+  $('#attachment-transfer').hidden = !label;
+  if (stage.textContent !== label) stage.textContent = label;
+  $('#attachment-percent').textContent = percent === null ? '' : percent + '%';
+  if (percent === null) meter.removeAttribute('value');
+  else meter.value = percent;
+}
+
 function discardAttachment() {
+  showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
@@ -3834,6 +3853,7 @@ function reviewAttachment(file, target) {
 }
 
 function setAttachmentBusy(sending) {
+  if (!sending) showAttachmentTransfer('');
   $('#attachment-caption').disabled = sending;
   $('#attachment-cancel').disabled = sending;
   $('#attachment-choose').disabled = sending;
@@ -3857,10 +3877,27 @@ async function sendAttachment() {
   form.append('file', draft.file);
   draft.sending = true;
   setAttachmentBusy(true);
+  showAttachmentTransfer(t(useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…'));
+  let acknowledged = -1;
+  let confirming = false;
   $('#attachment-error').textContent = '';
   try {
     const data = await api('/api/upload', {
       method: 'POST', body: form,
+      onUploadProgress({ stage, acked, total }) {
+        if (pendingAttachment !== draft || !draft.sending || !isAttachmentTarget(draft.target) || confirming ||
+            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_UPLOAD ||
+            !Number.isSafeInteger(acked) || acked < 0 || acked > total) return;
+        // Byte acknowledgements are not send receipts. Only the final response
+        // can close the dialog, clear the draft or report a failed send.
+        if (stage === 'confirming' && acked === total) {
+          confirming = true;
+          showAttachmentTransfer(t('Confirming send…'));
+        } else if (stage === 'uploading' && acked > acknowledged) {
+          acknowledged = acked;
+          showAttachmentTransfer(t('Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
+        }
+      },
       beforeUpload() {
         if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) {
           throw new Error('attachment review expired before upload');

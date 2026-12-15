@@ -881,6 +881,14 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
 	up := uploader.NewUploader(client.API())
+	var progress *uploadTracker
+	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			progress = &uploadTracker{report: report, total: info.Size()}
+			up.WithProgress(progress)
+			report(UploadProgress{Stage: "uploading", Total: progress.total})
+		}
+	}
 	file, err := up.FromPath(ctx, path)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
@@ -897,6 +905,11 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	}
 	if err := ctx.Err(); err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	}
+	// Only a successful FromPath and a live context allow this transition.
+	// All uploader workers have returned. The final RPC is still outstanding.
+	if progress != nil && progress.acked == progress.total {
+		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
 	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{

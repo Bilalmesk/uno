@@ -90,6 +90,17 @@ const AR = {
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
+  'Telegram profile': 'الملف الشخصي في تيليجرام', 'Update your name and bio.': 'حدّث اسمك ونبذتك.',
+  'Edit my profile': 'تعديل ملفي الشخصي', 'Bio': 'النبذة',
+  'Your name is visible on Telegram. Who can see your bio depends on your Telegram privacy settings.': 'يظهر اسمك في تيليجرام. تعتمد رؤية نبذتك على إعدادات الخصوصية في تيليجرام.',
+  '{used} of {limit} characters': '{used} من {limit} حرفًا',
+  'Loading your Telegram profile…': 'جارٍ تحميل ملفك الشخصي من تيليجرام…',
+  'Could not load your Telegram profile.': 'تعذّر تحميل ملفك الشخصي من تيليجرام.',
+  'Saving your Telegram profile…': 'جارٍ حفظ ملفك الشخصي في تيليجرام…',
+  'Enter a valid first and last name.': 'أدخل اسمًا أول صالحًا واسم عائلة صالحًا إن أردت إضافته.',
+  'The bio is too long or contains unsupported characters.': 'النبذة طويلة جدًا أو تتضمن أحرفًا غير مدعومة.',
+  'Could not confirm the save. Reopen your profile to check Telegram before trying again.': 'تعذّر تأكيد الحفظ. أعد فتح ملفك الشخصي للتحقق من تيليجرام قبل المحاولة مجددًا.',
+  'Profile saved to Telegram.': 'تم حفظ الملف الشخصي في تيليجرام.',
   'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
   'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي. أعد المحاولة قبل إعادة التشغيل أو تبديل الحساب.',
   'Retry local sign-out cleanup': 'إعادة محاولة إكمال تسجيل الخروج على هذا الجهاز',
@@ -3950,6 +3961,172 @@ function closeOverlays() {
   }
 }
 
+/* ---------- my Telegram profile ---------- */
+
+// This editor belongs to the signed-in account only. Drafts live in this
+// dialog, never in local storage or the account/peer cache.
+let myProfileEdit = null;
+const myProfileFields = { first_name: 'my-profile-first', last_name: 'my-profile-last', bio: 'my-profile-bio' };
+
+function myProfileCurrent(target) {
+  return myProfileEdit === target && $('#my-profile').open && $('#settings').open &&
+    !accountView.changing && target.account === signedInAccount() && target.scope === chatMenuScope();
+}
+
+function myProfilePayload(data, target) {
+  return data?.account_id === target.account && Object.keys(myProfileFields).every(key => typeof data[key] === 'string') &&
+    Number.isInteger(data.name_limit) && data.name_limit >= 1 && data.name_limit <= 64 &&
+    Number.isInteger(data.bio_limit) && data.bio_limit >= 1 && data.bio_limit <= 1024;
+}
+
+function clearMyProfile() {
+  myProfileEdit = null;
+  $('#my-profile').close();
+  for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
+  $('#my-profile-limit').textContent = '';
+  $('#my-profile-status').textContent = '';
+}
+
+function myProfileChanges(target) {
+  const patch = { account_id: target.account };
+  for (const [field, id] of Object.entries(myProfileFields)) {
+    const value = $('#' + id).value;
+    if (value !== target.before[field] && value.trim() !== target.before[field]) patch[field] = value.trim();
+  }
+  return patch;
+}
+
+function myProfilePaint(target) {
+  if (!myProfileCurrent(target)) return;
+  const fields = $('#my-profile-fields');
+  const save = $('#my-profile-save');
+  const cancel = $('#my-profile-cancel');
+  fields.setAttribute('aria-busy', String(target.loading || target.saving));
+  fields.disabled = !target.before || target.saving || target.uncertain;
+  cancel.disabled = target.saving;
+  $('#my-profile-retry').hidden = !!target.before || target.loading;
+  save.disabled = true;
+  if (!target.before) return;
+  const patch = myProfileChanges(target);
+  const used = [...$('#my-profile-bio').value.trim()].length;
+  $('#my-profile-limit').textContent = t('{used} of {limit} characters')
+    .replace('{used}', String(used)).replace('{limit}', String(target.before.bio_limit));
+  if (fields.disabled) return;
+  save.disabled = Object.keys(patch).length === 1;
+}
+
+async function loadMyProfile(target) {
+  if (!myProfileCurrent(target) || target.loading || target.before) return;
+  target.loading = true;
+  const status = $('#my-profile-status');
+  status.textContent = t('Loading your Telegram profile…');
+  myProfilePaint(target);
+  try {
+    const data = await withTimeout(api('/api/profile/self'), 14000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid profile response');
+    target.before = data;
+    for (const [field, id] of Object.entries(myProfileFields)) {
+      const control = $('#' + id);
+      control.value = data[field];
+      if (field !== 'bio') control.maxLength = data.name_limit;
+    }
+    status.textContent = '';
+  } catch (_) {
+    if (myProfileCurrent(target)) status.textContent = t('Could not load your Telegram profile.');
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.loading = false;
+      myProfilePaint(target);
+      if (target.before && document.activeElement === $('#my-profile-title')) $('#my-profile-first').focus();
+    }
+  }
+}
+
+async function saveMyProfile(target) {
+  if (!myProfileCurrent(target) || !target.before || target.saving || target.uncertain) return;
+  const patch = myProfileChanges(target);
+  if (Object.keys(patch).length === 1) return;
+  const status = $('#my-profile-status');
+  const invalidName = ['first_name', 'last_name'].find(field => Object.hasOwn(patch, field) && (
+    (field === 'first_name' && !patch[field]) || patch[field].length > target.before.name_limit ||
+    /[\p{Cc}\u2028\u2029]/u.test(patch[field])
+  ));
+  if (invalidName) {
+    status.textContent = t('Enter a valid first and last name.');
+    $('#' + myProfileFields[invalidName]).focus();
+    return;
+  }
+  if (Object.hasOwn(patch, 'bio') && ([...patch.bio].length > target.before.bio_limit ||
+      /[\p{Cc}\u2028\u2029]/u.test(patch.bio))) {
+    status.textContent = t('The bio is too long or contains unsupported characters.');
+    $('#my-profile-bio').focus();
+    return;
+  }
+  target.saving = true;
+  status.textContent = t('Saving your Telegram profile…');
+  myProfilePaint(target);
+  status.focus();
+  try {
+    const data = await withTimeout(api('/api/profile/self', { method: 'PUT', body: JSON.stringify(patch) }), 22000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid save response');
+    // Never refresh unrelated account data or copy a Telegram bio into
+    // app-wide state. Only the confirmed matching self header gets updated.
+    state.status.self = { ...state.status.self, first_name: data.first_name, last_name: data.last_name };
+    renderSettings();
+    clearMyProfile();
+    toast(t('Profile saved to Telegram.'));
+  } catch (err) {
+    if (!myProfileCurrent(target)) return;
+    if (err.code === 'profile_invalid_name' || err.code === 'profile_invalid_bio') {
+      status.textContent = t(err.code === 'profile_invalid_name' ? 'Enter a valid first and last name.'
+        : 'The bio is too long or contains unsupported characters.');
+    } else {
+      target.uncertain = true;
+      status.textContent = t('Could not confirm the save. Reopen your profile to check Telegram before trying again.');
+    }
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.saving = false;
+      myProfilePaint(target);
+      if (target.uncertain) $('#my-profile-cancel').focus();
+    }
+  }
+}
+
+function bindMyProfile() {
+  const dialog = $('#my-profile');
+  const settings = $('#settings');
+  $('#my-profile-open').addEventListener('click', event => {
+    const account = signedInAccount();
+    const scope = chatMenuScope();
+    if (!event.isTrusted || !settings.open || dialog.open || accountView.changing || !account || !scope) return;
+    myProfileEdit = { account, scope, before: null, loading: false, saving: false, uncertain: false };
+    dialog.showModal();
+    $('#my-profile-title').focus();
+    void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-save').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void saveMyProfile(myProfileEdit);
+  });
+  $('#my-profile-retry').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-cancel').addEventListener('click', () => clearMyProfile());
+  $('#my-profile-form').addEventListener('submit', event => event.preventDefault());
+  $('#my-profile-form').addEventListener('input', () => {
+    if (myProfileEdit) myProfilePaint(myProfileEdit);
+  });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!myProfileEdit?.saving) clearMyProfile();
+  });
+  settings.addEventListener('close', () => {
+    if (!settings.open && dialog.open) clearMyProfile();
+  });
+}
+
 /* ---------- settings ---------- */
 
 const readTimeSettings = { request: 0, account: '', saved: null };
@@ -4424,6 +4601,7 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       renderLogin(payload);
+      if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -5476,6 +5654,7 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
@@ -5689,7 +5868,10 @@ function setAccountSwitchBusy(busy) {
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;
-  if (busy) $('#account-switch-status').focus();
+  if (busy) {
+    if (myProfileEdit) clearMyProfile();
+    $('#account-switch-status').focus();
+  }
 }
 
 async function chooseAccount(id) {

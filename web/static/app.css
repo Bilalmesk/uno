@@ -1430,3 +1430,26 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .msg-more:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .msg-more:hover { background: var(--panel); color: var(--text); }
 .msg.out .msg-more { order: -1; }
+
+/* Editing a Telegram profile is separate from the device settings panel. */
+.my-profile {
+  inline-size: min(480px, calc(100% - 24px)); max-inline-size: none;
+  max-block-size: calc(100% - 24px); padding: clamp(14px, 4vw, 24px);
+  color: var(--text); background: var(--panel); overflow: auto;
+}
+.my-profile form { display: grid; gap: 14px; }
+.my-profile h2, .my-profile p { margin: 0; }
+.my-profile header p { margin-block-start: 6px; color: var(--text-2); line-height: 1.45; }
+.my-profile fieldset { display: grid; min-inline-size: 0; gap: 10px; margin: 0; padding: 0; border: 0; }
+.my-profile-names { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 10px; }
+.my-profile label { min-inline-size: 0; display: grid; gap: 5px; font-weight: 600; }
+.my-profile input, .my-profile textarea {
+  min-inline-size: 0; inline-size: 100%; padding: 8px 10px; font: inherit; font-weight: 400;
+  color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px;
+}
+.my-profile textarea { resize: vertical; }
+.my-profile #my-profile-limit, .my-profile #my-profile-status { color: var(--text-2); font-size: 12px; }
+.my-profile #my-profile-status:empty, .my-profile #my-profile-limit:empty { display: none; }
+.my-profile-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.my-profile-actions button { min-block-size: 38px; padding-inline: 12px; }
+.my-profile-actions button:disabled { opacity: .55; cursor: default; }

@@ -561,6 +561,10 @@
       </div>
       <label class="attachment-caption-label" for="attachment-caption">Caption (optional)</label>
       <textarea id="attachment-caption" rows="3" dir="auto" autofocus></textarea>
+      <div id="attachment-transfer" hidden>
+        <div><span id="attachment-stage" aria-live="polite"></span><bdi id="attachment-percent"></bdi></div>
+        <progress id="attachment-progress" max="100" aria-labelledby="attachment-stage"></progress>
+      </div>
       <p id="attachment-error" role="status"></p>
       <div class="attachment-actions">
         <button type="button" class="ghost" id="attachment-cancel">Cancel</button>
@@ -569,11 +573,17 @@
     </form>
   </dialog>
 
-  <div id="viewer" class="viewer" hidden>
-    <img id="viewer-img" alt="" />
-    <button id="viewer-close" aria-label="Close the photo">&#10005;</button>
-    <span id="viewer-name"></span>
-  </div>
+  <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
+    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
+    <div id="viewer-stage" class="viewer-stage">
+      <img id="viewer-img" alt="" hidden />
+      <div id="viewer-feedback" class="viewer-feedback" hidden>
+        <p id="viewer-status" role="status"></p>
+        <button type="button" id="viewer-retry" hidden>Retry full image</button>
+      </div>
+    </div>
+    <p id="viewer-name" dir="auto"></p>
+  </dialog>
   <script src="/updates.js"></script>
   <script src="/app.js"></script>
 </body>

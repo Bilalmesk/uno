@@ -1266,28 +1266,29 @@ func (m *Manager) onAnyTyping(ctx context.Context, e tg.Entities, t tg.AnyTyping
 }
 
 func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channelID int64, ids []int) error {
-	// A channel delete names its channel, so the chat is known exactly. A
-	// private-chat delete names only ids, and every chat numbers its own
-	// messages, so the chat is looked up and only used when exactly one chat
-	// holds that id.
+	// Channel/supergroup deletes name their channel. Private chats and basic
+	// groups share a separate account-wide message ID sequence.
 	peerKey := ""
 	if channelID != 0 {
 		peerKey = fmt.Sprintf("channel:%d", channelID)
 	}
 	keep := m.Keep().KeepDeleted
+	if !keep && peerKey == "" {
+		// Batch the removal, including search entries, without any per-ID peer lookup.
+		if err := m.st.DeleteCommonMessages(ids); err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": "", "ids": ids}})
+		}
+		return nil
+	}
 	kept := map[string][]int{}
 	gone := map[string][]int{}
 	var unresolved []int
 	note := func(into map[string][]int, key string, id int) { into[key] = append(into[key], id) }
 	for _, id := range ids {
 		key := peerKey
-		if !keep && key == "" {
-			// Keeping is off, so there is nothing to attribute: a private-chat
-			// delete names ids and the interface clears them from the chat on
-			// screen. This is the common path and it costs no query.
-			unresolved = append(unresolved, id)
-			continue
-		}
 		if key == "" {
 			peers, err := m.st.PeersForMessage(id)
 			if err != nil || len(peers) != 1 {
@@ -1323,8 +1324,7 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list}})
 	}
 	if len(unresolved) > 0 {
-		// No chat named, so the interface clears these from whichever chat is on
-		// screen, which is what it did before keeping existed.
+		// Without a named peer, the UI only considers common-sequence chats.
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": "", "ids": unresolved}})
 	}
 	return nil

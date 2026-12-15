@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
@@ -40,8 +41,8 @@ func (s *Store) ClearUnread(peerKey string) error {
 }
 
 // DeleteMessage removes one message from the cache and the search index. The
-// chat is part of the key: every chat numbers its own messages, so deleting by
-// id alone wipes the same number out of every conversation.
+// chat is part of the key: a channel or supergroup can share a numeric ID
+// with other channels or the account-wide sequence.
 func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
 		return err
@@ -49,6 +50,38 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 	_, err := s.db.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
 	return err
 }
+
+// DeleteCommonMessages removes account-wide message IDs only from private
+// chats and basic groups. Channels and supergroups have independent IDs.
+// Keeping the row and FTS changes in one transaction avoids stale search hits.
+func (s *Store) DeleteCommonMessages(ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for len(ids) > 0 {
+		n := min(len(ids), 128)
+		args := make([]any, n)
+		for i, id := range ids[:n] {
+			args[i] = id
+		}
+		filter := " WHERE msg_id IN (?" + strings.Repeat(",?", n-1) + ") AND " + commonMessagePeers
+		if _, err = tx.Exec("DELETE FROM messages_fts"+filter, args...); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM messages"+filter, args...); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	return tx.Commit()
+}
+
+const commonMessagePeers = "(peer_key GLOB 'user:*' OR peer_key GLOB 'chat:*')"
 
 func maxInt(a, b int) int {
 	if a > b {
@@ -91,12 +124,10 @@ func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at 
 	return err
 }
 
-// PeersForMessage lists the cached chats that hold this message id. A delete in
-// a private chat names ids and not the chat, and every chat numbers its own
-// messages, so this is how the chat is found again. More than one answer means
-// it cannot be attributed safely.
+// PeersForMessage lists cached chats in the common ID sequence, excluding
+// channels and supergroups. More than one answer is unsafe to attribute.
 func (s *Store) PeersForMessage(msgID int) ([]string, error) {
-	rows, err := s.db.Query(`SELECT peer_key FROM messages WHERE msg_id = ?`, msgID)
+	rows, err := s.db.Query("SELECT peer_key FROM messages WHERE msg_id = ? AND "+commonMessagePeers, msgID)
 	if err != nil {
 		return nil, err
 	}

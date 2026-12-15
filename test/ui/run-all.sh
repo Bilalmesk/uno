@@ -63,6 +63,7 @@ kill $p10 2>/dev/null
 
 p11=$(start_stub 8911); sleep 1
 run node test/ui/keep.js http://127.0.0.1:8911/#peer=user:1
+run node test/ui/delete-scope.js http://127.0.0.1:8911/#peer=user:1
 kill $p11 2>/dev/null
 
 # The product site is a static page, so it needs only a file server. It is

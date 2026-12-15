@@ -59,7 +59,6 @@ const AR = {
   'Support report': 'تقرير الدعم',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
-  'The report contains only build details and summary counts for this profile. Review it before copying.': 'يتضمن التقرير معلومات الإصدار وملخّصات رقمية لهذا الحساب فقط. عاينه قبل نسخه.',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
   'Report copied.': 'نُسخ التقرير.',
   'Could not copy. You can select the preview instead.': 'تعذّر النسخ. يمكنك تحديد نص المعاينة بدلًا من ذلك.',
@@ -3911,7 +3910,30 @@ function redactForPaste(text) {
       return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
     })
     .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
-    .replace(/\b\d{12,}\b/g, '<redacted id>');
+    .replace(/\b\d{12,}\b/g, '<redacted id>')
+    // A local failure names the file it could not open, and that name can be a
+    // chat's own. The path goes; the operation and the reason stay. This
+    // mirrors maskPaths in internal/diag/redact.go.
+    .replace(/(^|[\s"'([{=,;])(?:[A-Za-z]:[\\/]|\/)(?=[^\s\/])[^"'\n]*?(?=:\s|["'\n]|\)|\]|,|$)/g,
+      (m, lead) => lead + '<redacted path>');
+}
+
+// Mirrors supportRPC in internal/diag/support.go, which is the allowlist of
+// record: a refusal travels as a code and an exact name, or not at all. The
+// name has to be checked here too, because gotd derives it from the server's
+// own text and a report is pasted into a chat window.
+const SUPPORT_RPC_CODES = [303, 400, 401, 403, 404, 406, 420, 500];
+const SUPPORT_RPC_NAMES = [
+  'FILE_PART_INVALID', 'FILE_PARTS_INVALID', 'FILE_PART_LENGTH_INVALID', 'FILE_PART_MISSING',
+  'FILE_REFERENCE_EXPIRED', 'FILE_REFERENCE_INVALID', 'FILE_ID_INVALID', 'MEDIA_INVALID',
+  'PHOTO_INVALID_DIMENSIONS', 'CHAT_WRITE_FORBIDDEN', 'PEER_ID_INVALID', 'OFFSET_INVALID',
+  'LIMIT_INVALID', 'LOCATION_INVALID', 'FLOOD_WAIT', 'FLOOD_PREMIUM_WAIT', 'SLOWMODE_WAIT',
+];
+function supportRPC(failure) {
+  const code = failure.rpc_code;
+  const name = failure.rpc_name;
+  if (!SUPPORT_RPC_CODES.includes(code) || !SUPPORT_RPC_NAMES.includes(name)) return {};
+  return { rpc_code: code, rpc_name: name };
 }
 
 function supportReportText(info) {
@@ -3935,6 +3957,9 @@ function supportReportText(info) {
         ? row.last_failure.bytes : 'unknown',
       error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()
         ? redactForPaste(row.last_failure.error).slice(0, 300) : '',
+      // The code and name sit beside the text, never in place of it: a known
+      // refusal is countable, and an unknown one still says what it was.
+      ...supportRPC(row.last_failure),
     } : null,
   });
   const report = {

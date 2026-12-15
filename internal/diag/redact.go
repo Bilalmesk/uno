@@ -53,5 +53,57 @@ func Redact(s string) string {
 		return "<redacted " + strconv.Itoa(len(t)) + " chars>"
 	})
 	s = numberPattern.ReplaceAllString(s, "<redacted id>")
-	return s
+	return maskPaths(s)
+}
+
+// maskPaths removes an absolute path from the text. A local I/O failure names
+// the file it could not open, and that name can be a chat's own: a photo saved
+// under a contact's name. The operation and the reason stay; the path goes.
+func maskPaths(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		start := pathStart(s, i)
+		if start < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		b.WriteString(s[i:start])
+		b.WriteString("<redacted path>")
+		i = pathStop(s, start)
+	}
+	return b.String()
+}
+
+// pathStart finds the next absolute path: a slash, or a drive letter and a
+// separator, where a path can begin. A slash inside a URL is not a path start,
+// because the character before it is part of the scheme or host.
+func pathStart(s string, i int) int {
+	for ; i < len(s); i++ {
+		if i > 0 && strings.IndexByte(" \t\"'([{=,;", s[i-1]) < 0 {
+			continue
+		}
+		if s[i] == '/' && i+1 < len(s) && s[i+1] != '/' && s[i+1] != ' ' {
+			return i
+		}
+		if i+2 < len(s) && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z') &&
+			s[i+1] == ':' && (s[i+2] == '\\' || s[i+2] == '/') {
+			return i
+		}
+	}
+	return -1
+}
+
+// pathStop is where the path ends: a colon and a space before the reason, a
+// quote, a bracket, a comma or the end of the text.
+func pathStop(s string, start int) int {
+	for i := start + 1; i < len(s); i++ {
+		switch s[i] {
+		case ':', '"', '\'', '\n', '<', '>', '|', ')', ']', ',':
+			if s[i] == ':' && i+1 < len(s) && s[i+1] != ' ' {
+				continue
+			}
+			return i
+		}
+	}
+	return len(s)
 }

@@ -87,6 +87,83 @@ jobs:
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
         run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.58.exe
+      # The setup exe is what a person downloads, so its icon is the first thing
+      # they see. The released 0.1.58 bootstrapper did carry all nine frames, and
+      # a report that it did not is worth answering with bytes rather than a
+      # squint. This reads the icon group out of the built bootstrapper and fails
+      # when a frame is missing.
+      - name: The setup exe carries all nine icon frames
+        shell: pwsh
+        run: |
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          public class IconGroup {
+            static uint U32(byte[] d, int o) { return BitConverter.ToUInt32(d, o); }
+            static ushort U16(byte[] d, int o) { return BitConverter.ToUInt16(d, o); }
+            public static List<string> Frames(string path) {
+              byte[] d = System.IO.File.ReadAllBytes(path);
+              int pe = (int)U32(d, 0x3c);
+              int nsec = U16(d, pe + 6);
+              int optsz = U16(d, pe + 20);
+              int magic = U16(d, pe + 24);
+              int dd = pe + 24 + (magic == 0x10b ? 96 : 112);
+              uint rva = U32(d, dd + 16);
+              int baseOff = pe + 24 + optsz;
+              List<int[]> sects = new List<int[]>();
+              for (int i = 0; i < nsec; i++) {
+                int o = baseOff + 40 * i;
+                sects.Add(new int[] { (int)U32(d, o + 12), (int)U32(d, o + 8), (int)U32(d, o + 20) });
+              }
+              Func<uint, int> off = r => {
+                foreach (int[] s in sects) { if (r >= (uint)s[0] && r < (uint)(s[0] + s[1])) return s[2] + (int)(r - (uint)s[0]); }
+                throw new Exception("resource rva outside every section");
+              };
+              int root = off(rva);
+              List<string> found = new List<string>();
+              int named = U16(d, root + 12), ids = U16(d, root + 14);
+              for (int i = 0; i < named + ids; i++) {
+                int e = root + 16 + 8 * i;
+                uint name = U32(d, e), ptr = U32(d, e + 4);
+                if ((ptr & 0x80000000) == 0) continue;
+                if ((name & 0x7fffffff) != 14) continue;
+                int tdir = root + (int)(ptr & 0x7fffffff);
+                int n2 = U16(d, tdir + 12), i2 = U16(d, tdir + 14);
+                for (int k = 0; k < n2 + i2; k++) {
+                  int e2 = tdir + 16 + 8 * k;
+                  uint ptr2 = U32(d, e2 + 4);
+                  if ((ptr2 & 0x80000000) == 0) continue;
+                  int ndir = root + (int)(ptr2 & 0x7fffffff);
+                  int n3 = U16(d, ndir + 12), i3 = U16(d, ndir + 14);
+                  for (int m = 0; m < n3 + i3; m++) {
+                    int e3 = ndir + 16 + 8 * m;
+                    uint ptr3 = U32(d, e3 + 4);
+                    if ((ptr3 & 0x80000000) != 0) continue;
+                    int leaf = root + (int)ptr3;
+                    int data = off(U32(d, leaf));
+                    int count = U16(d, data + 4);
+                    for (int f = 0; f < count; f++) {
+                      int o = data + 6 + 14 * f;
+                      int w = d[o] == 0 ? 256 : d[o];
+                      int h = d[o + 1] == 0 ? 256 : d[o + 1];
+                      found.Add(w + "x" + h);
+                    }
+                  }
+                }
+              }
+              return found;
+            }
+          }
+          "@
+          $exe = Get-ChildItem dist\Uno-Setup-*.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error "no setup exe was built"; exit 1 }
+          $frames = [IconGroup]::Frames($exe.FullName)
+          Write-Host "setup icon frames: $($frames -join ', ')"
+          foreach ($want in @("16x16","20x20","24x24","32x32","40x40","48x48","64x64","128x128","256x256")) {
+            if ($frames -notcontains $want) { Write-Error "the setup exe has no $want icon frame"; exit 1 }
+          }
+          Write-Host "the setup exe carries all nine frames"
+
       # An icon that Windows refuses looks like a generic window glyph, and the
       # only way anyone noticed was a person squinting at a screenshot. This
       # asks Windows for the icon it actually associates with the exe and
@@ -955,6 +1032,65 @@ jobs:
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { exit 1 }
           Write-Host "the window opened, the page carried its token, and the core answered"
+
+      # The close button is the only way most people leave, and a close that
+      # leaves the process running is an app that looks closed and is not. The
+      # answer to the tray prompt comes from UNO_CLOSE_ANSWER, so the whole
+      # path runs with no person in front of the runner.
+      - name: Closing the window quits when the answer is no
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          Get-Process -Name "uno-shell*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $env:UNO_DEV_PROBE = "1"
+          $env:UNO_CLOSE_ANSWER = "no"
+          $proc = Start-Process -FilePath $exe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
+          Start-Sleep -Seconds 3
+          $sent = $proc.CloseMainWindow()
+          Write-Host "CloseMainWindow returned $sent"
+          if (-not $proc.WaitForExit(20000)) {
+            Write-Error "the process was still running twenty seconds after the window was closed"
+            Stop-Process -Id $proc.Id -Force
+            exit 1
+          }
+          $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          if ($text -notmatch "close: quitting") { Write-Error "the close path never reported a quit"; exit 1 }
+          Write-Host "the process exited after the window was closed"
+
+      - name: Closing the window keeps it in the tray when the answer is yes
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $env:UNO_DEV_PROBE = "1"
+          $env:UNO_CLOSE_ANSWER = "yes"
+          $proc = Start-Process -FilePath $exe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
+          Start-Sleep -Seconds 3
+          $proc.CloseMainWindow() | Out-Null
+          Start-Sleep -Seconds 5
+          $proc.Refresh()
+          $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          $running = -not $proc.HasExited
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          if (-not $running) { Write-Error "a yes to the tray prompt ended the process"; exit 1 }
+          if ($text -notmatch "close: hiding to the tray") { Write-Error "the close path never reported hiding"; exit 1 }
+          Write-Host "the process stayed alive with the window hidden"
 
       # The taskbar caches icons by path, so a copy at a new path is a new
       # cache entry. If the copy shows the mark, the cache was hiding it all

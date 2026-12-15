@@ -91,6 +91,45 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#tmdb-credential', el => el.value), '');
       await page.close();
     }
-    console.log('Settings layout passed at desktop and compact widths, including RTL and section keyboard navigation.');
+    for (const [lang, theme, start] of [['en', 'telegram-light', 1024], ['ar', 'telegram-dark', 550]]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      await page.setViewport({ width: start, height: 700 });
+      await page.evaluateOnNewDocument((lang, theme) => {
+        localStorage.setItem('uno-lang', lang);
+        localStorage.setItem('uno-theme', theme);
+      }, lang, theme);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.click('#btn-settings');
+      await page.click('#settings-tab-vault');
+      await page.type('#tmdb-credential', 'synthetic resize draft');
+      const route = new URL(page.url()).hash;
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'tmdb-credential');
+      await page.setViewport({ width: 360, height: 560 });
+      await page.waitForFunction(() => {
+        const nav = document.querySelector('#settings [role="tablist"]');
+        const selected = nav.querySelector('[aria-selected="true"]');
+        const n = nav.getBoundingClientRect(), s = selected.getBoundingClientRect();
+        return s.left >= n.left + 3 && s.right <= n.right - 3;
+      }, { timeout: 3000 });
+      assert.deepEqual(await page.evaluate(() => ({
+        active: document.activeElement.id,
+        panel: document.querySelector('#settings [role="tabpanel"]:not([hidden])').id,
+        tab: document.querySelector('#settings [role="tab"][aria-selected="true"]').id,
+        draft: document.querySelector('#tmdb-credential').value,
+      })), {
+        active: 'tmdb-credential', panel: 'settings-panel-vault', tab: 'settings-tab-vault', draft: 'synthetic resize draft',
+      });
+      assert.equal(new URL(page.url()).hash, route);
+      await page.focus('#settings-tab-vault');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowRight');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-updates');
+      assert.equal(await page.$eval('#settings-panel-updates', el => el.hidden), false);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
+      await context.close();
+    }
+    console.log('Settings layout passed at desktop and compact widths, including RTL, section navigation, and visible selected tabs after resize.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

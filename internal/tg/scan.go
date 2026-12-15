@@ -62,7 +62,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 			return scanned, err
 		}
 
-		messages := res.GetMessages()
+		messages := historyMessages(res)
 		if len(messages) == 0 {
 			break
 		}
@@ -104,6 +104,21 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 		return scanned, err
 	}
 	return scanned, nil
+}
+
+// historyMessages pulls the message list out of whichever shape the server
+// answered with. The interface does not carry a getter, so the three concrete
+// answers are handled here.
+func historyMessages(res tg.MessagesMessagesClass) []tg.MessageClass {
+	switch v := res.(type) {
+	case *tg.MessagesMessages:
+		return v.Messages
+	case *tg.MessagesMessagesSlice:
+		return v.Messages
+	case *tg.MessagesChannelMessages:
+		return v.Messages
+	}
+	return nil
 }
 
 // messageFile pulls the file name and size out of a message's document, which

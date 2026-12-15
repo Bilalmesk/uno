@@ -1090,3 +1090,47 @@ jobs:
           name: release-manifest
           path: release-manifest.txt
           retention-days: 30
+
+  # The release itself, so a tag build that passed is a download and not a
+  # promise. It runs only for a tag, only after the twelve gates above passed
+  # through the manifest, and it refuses rather than overwrite: a release that
+  # already exists for this tag is somebody else's decision, not this job's.
+  # A run that dies before this step can still be finished by hand with
+  # gh release create; this job is the normal path, not the only one.
+  publish:
+    name: The release is published with both installers
+    runs-on: ubuntu-latest
+    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit, manifest]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: dist
+      - name: Publish, unless this tag already has a release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "a release for $tag already exists; leaving it alone"
+            exit 1
+          fi
+          args=(--title "Uno ${tag#v}" --verify-tag)
+          notes="releases/$tag.md"
+          if [ -f "$notes" ]; then
+            args+=(--notes-file "$notes")
+          else
+            echo "no notes file at $notes; using the generated notes"
+            args+=(--generate-notes)
+          fi
+          gh release create "$tag" "${args[@]}" \
+            dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt

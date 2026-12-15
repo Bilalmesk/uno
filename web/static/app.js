@@ -1262,7 +1262,9 @@ function renderMessages(forceFrom) {
 // It does nothing when the window is not at the newest message: those are added
 // when the reader comes back down.
 function appendDOM(msgs) {
-  if (!msgs.length || state.memTo < state.messages.length) return false;
+  // msgs are already the last messages in state.messages; the window has to
+  // reach the one just before them, or they belong to rows it has dropped.
+  if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   const ctx = state.msgCtx || newMsgCtx();

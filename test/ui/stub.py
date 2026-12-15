@@ -138,7 +138,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split('?')[0]
         if p == '/api/state':
-            return self._json({'app': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
+            return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
@@ -147,6 +147,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            if MODE == 'app-inline':
+                keyboard = json.dumps([
+                    [{"text": "Choose <A>", "row": 0, "col": 1, "proof": "a" * 64},
+                     {"text": "Open reference", "url": "https://t.me/reference/12"},
+                     {"text": "Unsafe URL", "url": "https://example.invalid/unsafe"}],
+                    [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
+                ])
+                msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
         if p == '/api/ghost': return self._json(GHOST)
         if p == '/api/keep': return self._json(KEEP)
@@ -272,6 +280,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "media_kind": "", "media_json": "", "entities": "", "out": True,
                 "reply_to": body.get("reply_to", 0), "edit_ts": 0, "reactions": ""}})
             return
+        if route == '/api/bot-button' and MODE == 'app-inline':
+            STATS.setdefault("bot_buttons", []).append(json.loads(raw or b'{}'))
+            return self._json({"message": "Choice saved <b>details</b>", "url": "https://example.invalid/ignored"})
         if route == '/api/open-link':
             try:
                 STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))

@@ -904,13 +904,62 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .react-picker button { font-size: 17px; line-height: 1; padding: 4px 6px; border-radius: 8px; background: none; border: 0; cursor: pointer; }
 .react-picker button:hover { background: var(--fill-2); }
-.msg.selected .bubble { outline: 2px solid rgba(90, 160, 255, 0.65); outline-offset: 2px; }
-.sel-bar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 8px 14px; font-size: 12.5px;
-  background: rgba(90, 160, 255, 0.10); border-top: 1px solid rgba(90, 160, 255, 0.25);
+.chat-pane.selection-mode > .composer,
+.chat-pane.selection-mode :is(.msg-actions, .msg-more) { display: none; }
+.chat-pane.selection-mode .bubble { pointer-events: none; }
+.chat-pane.selection-mode .msg:has(.select-check:not([hidden])) { cursor: pointer; }
+.msg.selected .bubble {
+  outline: 2px solid var(--control-focus, var(--accent));
+  outline-offset: 2px;
 }
-.sel-bar .link-btn { padding: 2px 4px; }
+.select-check {
+  display: grid; place-items: center; flex: none; align-self: center;
+  inline-size: 24px; block-size: 24px; padding: 3px; border-radius: 50%;
+  border: 1px solid var(--control-text, var(--text-2)); background: var(--panel);
+  color: var(--control-text, var(--text-2));
+}
+.select-check svg { width: 100%; height: 100%; visibility: hidden; }
+.select-check[aria-checked="true"] { border-color: currentColor; }
+.select-check[aria-checked="true"] svg { visibility: visible; }
+.sel-bar {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 5px 12px; flex-wrap: wrap; padding: 6px clamp(8px, 2vw, 16px);
+  background: var(--bg-2); border-block-start: 1px solid var(--line);
+  font-size: 13px; color: var(--text);
+}
+#sel-count { font-weight: 650; white-space: nowrap; }
+.sel-actions { display: flex; gap: 4px; max-inline-size: 100%; flex-wrap: wrap; }
+.sel-bar button, .sel-bar summary {
+  display: block; list-style: none; min-block-size: 32px; padding: 4px 8px;
+  align-content: center; border: 1px solid transparent; border-radius: 7px;
+  color: var(--control-text, var(--text-2)); font-size: inherit; text-align: start;
+}
+.sel-bar summary { cursor: pointer; }
+.sel-bar summary::-webkit-details-marker { display: none; }
+.sel-bar svg { display: none; width: 18px; height: 18px; }
+@media (max-width: 400px) {
+  .sel-actions > button:not([data-sel="cancel"]), .sel-actions summary {
+    display: grid; min-inline-size: 32px; padding-inline: 5px; justify-items: center;
+  }
+  .sel-actions :is(button, summary) > span { display: none; }
+  .sel-actions :is(button, summary) > svg { display: block; }
+}
+.sel-bar button:not(:disabled):hover, .sel-bar summary:not([aria-disabled="true"]):hover {
+  background: var(--fill-1); color: var(--text);
+}
+.sel-bar button:disabled, .sel-bar summary[aria-disabled="true"] { opacity: .5; cursor: default; }
+.sel-bar [data-sel="cancel"] { border-color: var(--line); color: var(--text); }
+:is(.sel-bar button, .sel-bar summary, .select-check):focus-visible {
+  outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px;
+}
+#sel-delete { position: relative; }
+.sel-delete-choices {
+  position: absolute; z-index: 4; inset: auto 0 calc(100% + 4px) auto;
+  inset-inline: auto -48px; min-inline-size: max-content; padding: 4px;
+  background: var(--popup-bg); border: 1px solid var(--popup-border);
+  border-radius: 9px; box-shadow: var(--popup-shadow);
+}
+.sel-delete-choices button { width: 100%; }
 
 /* Date separator: centred between days, not a pill floating on the right. */
 .divider {

@@ -96,7 +96,7 @@ func Add(l Level, op, peer, msg string) {
 	if l > LevelWarn {
 		return
 	}
-	e := Entry{At: time.Now(), Level: l.String(), Op: op, Peer: peer, Msg: msg}
+	e := Entry{At: time.Now(), Level: l.String(), Op: op, Peer: peer, Msg: Redact(msg)}
 	mu.Lock()
 	defer mu.Unlock()
 	ring = append(ring, e)
@@ -147,10 +147,13 @@ const (
 var failures = map[string]Failure{}
 
 // Fail records a failure, replacing any earlier one for the same operation.
+// The error text is redacted here, at the point it is kept, so a paste cannot
+// carry a media URL's access hash even if the interface changes later.
 func Fail(f Failure) {
 	if f.At.IsZero() {
 		f.At = time.Now()
 	}
+	f.Err = Redact(f.Err)
 	mu.Lock()
 	defer mu.Unlock()
 	failures[f.Op] = f

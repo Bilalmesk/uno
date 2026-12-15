@@ -491,17 +491,16 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			for _, m := range msgs {
-				text := m.Text
-				if len(text) > 60 {
-					text = text[:60]
-				}
-				media := m.MediaJSON
-				if len(media) > 120 {
-					media = media[:120]
-				}
+				// Cut on rune boundaries and say how much was dropped, so a
+				// half-shown Arabic or emoji message reads as cut rather than as
+				// the message that was actually sent.
+				text, textDropped := cutRunes(diag.Redact(m.Text), 60)
+				media, mediaDropped := cutRunes(diag.Redact(m.MediaJSON), 120)
 				sample = append(sample, map[string]any{
 					"peer": m.PeerKey, "id": m.MsgID, "text": text,
-					"media_kind": m.MediaKind, "media": media,
+					"text_dropped": textDropped,
+					"media_kind":   m.MediaKind, "media": media,
+					"media_dropped": mediaDropped,
 				})
 				if len(sample) >= 12 {
 					break
@@ -931,6 +930,17 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	diag.Clear(diag.OpUpload)
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+// cutRunes shortens text to at most n characters on a rune boundary, and says
+// how many characters were dropped. A paste that shows half an Arabic word
+// with no note reads as a rendering fault rather than as a cut sample.
+func cutRunes(text string, n int) (string, int) {
+	r := []rune(text)
+	if len(r) <= n {
+		return text, 0
+	}
+	return string(r[:n]), len(r) - n
 }
 
 // recordUploadFailure keeps the last refused upload with the facts that tell

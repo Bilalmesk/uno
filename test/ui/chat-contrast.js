@@ -32,7 +32,7 @@ function contrast(a, b) {
     const page = await browser.newPage();
     await page.goto(process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1', { waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg.out .tick.read');
-    for (const theme of ['telegram-light', 'telegram-dark', 'uno', 'graphite']) {
+    for (const theme of ['telegram-light', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern']) {
       const targets = await page.evaluate((choice) => {
         document.documentElement.dataset.theme = choice;
         return ['.msg:not(.out) .meta', '.msg.out .meta', '.msg.out .tick.read', '.msg.out .tick:not(.read)'].map((selector) => {

@@ -347,7 +347,12 @@ func (m *Manager) Start() {
 			m.catchUpFellBack("too many updates were missed to replay them")
 		},
 		OnLoadUserStateFailed: func() {
-			m.catchUpFellBack("the stored update state was gone")
+			// A first run has no state and nothing to miss, so it must stay
+			// quiet. A store that already holds chats and has lost its update
+			// state is a returning user who may have missed something.
+			if dialogs, err := m.st.Dialogs(); err == nil && len(dialogs) > 0 {
+				m.catchUpFellBack("the stored update state was gone")
+			}
 		},
 		OnChannelGap: func(gap updates.ChannelGap) {
 			m.catchUpFellBack("a channel was too far behind to replay")

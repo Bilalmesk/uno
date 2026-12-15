@@ -26,6 +26,7 @@ import (
 	"uno/internal/store"
 	"uno/internal/stream"
 	"uno/internal/tg"
+	"uno/internal/update"
 	"uno/web"
 )
 
@@ -39,18 +40,19 @@ var (
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg    config.Config
-	dir    string
-	st     *store.Store
-	mgr    *tg.Manager
-	hub    *tg.Hub
-	stream *stream.Server
-	mux    *http.ServeMux
+	cfg     config.Config
+	dir     string
+	st      *store.Store
+	mgr     *tg.Manager
+	hub     *tg.Hub
+	stream  *stream.Server
+	updates *update.Client
+	mux     *http.ServeMux
 }
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -100,6 +102,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/about", s.handleAbout)
+	s.mux.HandleFunc("GET /api/updates/latest", s.handleLatestUpdate)
+	s.mux.HandleFunc("GET /api/updates/current", s.handleInstalledRelease)
 
 	if sub, err := fs.Sub(web.FS, "static"); err == nil {
 		s.mux.Handle("GET /", http.FileServer(http.FS(sub)))

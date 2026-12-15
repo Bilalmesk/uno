@@ -77,6 +77,12 @@ const AR = {
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'ألوان النافذة كاملة.',
+  'Uno was updated': 'تم تحديث Uno', 'Uno update available': 'يتوفر تحديث لـ Uno',
+  'What’s new': 'ما الجديد', 'View update': 'عرض التحديث', 'Dismiss': 'تجاهل',
+  'Check for updates': 'التحقق من التحديثات', 'Checking for Uno updates…': 'جارٍ التحقق من تحديثات Uno…',
+  'Uno is up to date.': 'Uno محدّث.', 'Could not check for Uno updates.': 'تعذّر التحقق من تحديثات Uno.',
+  'Read the release notes on GitHub.': 'اقرأ ملاحظات الإصدار على GitHub.',
+  'Open release on GitHub': 'افتح الإصدار على GitHub',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
@@ -2287,6 +2293,7 @@ async function enterApp() {
   }
   await refreshDialogs();
   try { state.about = await api('/api/about'); } catch (e) {}
+  unoUpdates.start(state.about?.version);
 }
 
 /* ---------- links ---------- */
@@ -2548,6 +2555,7 @@ function bindLinks() {
 /* ---------- wiring ---------- */
 
 function bindApp() {
+  unoUpdates.bind();
   const vaultBtn = $('#btn-vault');
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
@@ -2833,7 +2841,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open) return;
+    if ($('#attachment-review').open || $('#update-details').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();

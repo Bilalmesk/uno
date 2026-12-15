@@ -26,6 +26,7 @@ use wry::WebViewBuilder;
 const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
+const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
 const TRAY_ICON: &[u8] = include_bytes!("../../packaging/uno-32.rgba");
@@ -54,6 +55,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/" | "/index.html" => Some(("text/html", INDEX_HTML)),
         "/app.css" => Some(("text/css", APP_CSS)),
         "/app.js" => Some(("text/javascript", APP_JS)),
+        "/updates.js" => Some(("text/javascript", UPDATES_JS)),
         "/mark.png" => Some(("image/png", MARK_PNG)),
         "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
         // Anything else is a real miss. Answering a missing file with the page

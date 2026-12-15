@@ -323,11 +323,32 @@
             <button type="button" class="ghost" id="read-time-save" disabled>Save</button>
           </div>
         </div>
+        <div class="setting-row">
+          <div><strong>Updates</strong><p id="update-check-status" role="status"></p></div>
+          <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
+        </div>
         <div class="about" id="about"></div>
       </div>
     </div>
   </div>
 
+  <aside id="update-notice" class="update-notice" aria-label="Uno updates" hidden>
+    <strong id="update-notice-title" role="status"></strong>
+    <div class="update-actions">
+      <button type="button" class="ghost" id="update-notice-open">View update</button>
+      <button type="button" class="ghost" id="update-dismiss">Dismiss</button>
+    </div>
+  </aside>
+  <dialog id="update-details" class="modal update-details" aria-labelledby="update-details-title">
+    <header>
+      <h3 id="update-details-title">What’s new</h3>
+      <button type="button" class="icon-btn" id="update-close" aria-label="Close">×</button>
+    </header>
+    <div class="modal-body">
+      <div id="update-details-notes" dir="auto"></div>
+      <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
+    </div>
+  </dialog>
   <div id="toasts" class="toasts"></div>
 
   <!-- A photo opened at full size. The list shows the thumbnail; this shows the
@@ -365,6 +386,7 @@
     <button id="viewer-close" aria-label="Close the photo">&#10005;</button>
     <span id="viewer-name"></span>
   </div>
+  <script src="/updates.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

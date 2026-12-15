@@ -81,6 +81,11 @@ const AR = {
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
+  'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
+  'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
+  'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
+  'File': 'ملف', 'Audio': 'صوت', 'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
+  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Send original as a file': 'إرسال الصورة الأصلية كملف',
@@ -394,33 +399,86 @@ function avatarHTML(key, title, cls = '') {
   return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
 }
 
-// Pictures come back from the core encoded, because the window's pipe carries
-// JSON and not bytes. Each one is fetched once and kept as a data URL, so a
-// re-render does not ask Telegram for the same photo again.
+// Keep thumbnail requests below the native pipe's eight-request ceiling.
 const mediaCache = new Map();
-function mediaSrc(path) {
-  if (!mediaCache.has(path)) {
-    mediaCache.set(path, api(path)
-      .then((r) => (r && r.data ? `data:${r.mime || 'image/jpeg'};base64,${r.data}` : ''))
-      .catch((err) => { console.warn('uno: picture failed', path, err); return ''; }));
+const mediaQueue = [];
+let mediaRequests = 0;
+
+function drainMediaQueue() {
+  while (mediaRequests < 2 && mediaQueue.length) {
+    const { path, entry, resolve } = mediaQueue.shift();
+    mediaRequests++;
+    (async () => {
+      const reply = await api(path);
+      const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
+      const src = `data:${mime};base64,${reply.data}`;
+      const probe = new Image();
+      probe.src = src;
+      await probe.decode();
+      return src;
+    })().catch(() => '').then((src) => {
+      // Do not permanently cache a failure, but avoid hammering the pipe if
+      // the same chat is redrawn. An explicit retry bypasses the cooldown.
+      entry.until = src ? Infinity : Date.now() + 10000;
+      resolve(src);
+      for (const [key, candidate] of mediaCache) {
+        if (mediaCache.size <= 48) break;
+        if (candidate.until) mediaCache.delete(key);
+      }
+    }).finally(() => {
+      mediaRequests--;
+      drainMediaQueue();
+    });
   }
-  return mediaCache.get(path);
 }
 
-// Fill in every picture in a freshly rendered list.
-function hydrateImages(root) {
-  $$('[data-media]', root).forEach(async (el) => {
-    if (el.dataset.loaded) return;
-    el.dataset.loaded = '1';
-    const src = await mediaSrc(el.dataset.media);
-    if (src) {
-      el.src = src;
-      el.classList.remove('missing');
-    } else {
-      el.classList.add('missing');
-      el.alt = el.dataset.alt || 'Picture unavailable';
-    }
+function mediaSrc(path, retry = false) {
+  const old = mediaCache.get(path);
+  if (old && (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+    return old.promise;
+  }
+  const entry = { until: 0 };
+  entry.promise = new Promise((resolve) => {
+    if (retry) mediaQueue.unshift({ path, entry, resolve });
+    else mediaQueue.push({ path, entry, resolve });
   });
+  mediaCache.set(path, entry);
+  drainMediaQueue();
+  return entry.promise;
+}
+
+async function showInlineImage(card, retry = false) {
+  if (card.dataset.state === 'loading') return;
+  card.dataset.state = 'loading';
+  const image = $('img[data-media]', card);
+  const status = $('.inline-preview-status', card);
+  const button = $('[data-retry-media]', card);
+  status.textContent = t('Loading preview…');
+  button.hidden = true;
+  const src = await mediaSrc(image.dataset.media, retry);
+  if (!card.isConnected) return;
+  if (!src) {
+    card.dataset.state = 'failed';
+    status.textContent = t('Preview unavailable');
+    button.hidden = false;
+    return;
+  }
+  image.src = src;
+  image.hidden = false;
+  $('.inline-preview-fallback', card).hidden = true;
+  card.dataset.state = 'ready';
+}
+
+const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected || isIntersecting) observer.unobserve(target);
+    if (target.isConnected && isIntersecting) void showInlineImage(target);
+  }
+}, { rootMargin: '240px' });
+
+function hydrateImages(root) {
+  $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
 }
 
 // A full chat list can have hundreds of avatars while the Windows pipe only
@@ -1307,28 +1365,41 @@ function waveform(seed, seconds) {
   return out;
 }
 
+function mediaInfoOf(m) {
+  try {
+    const info = JSON.parse(m.media_json || '{}');
+    return info && typeof info === 'object' && !Array.isArray(info) ? info : {};
+  } catch (err) { return {}; }
+}
+
+function inlineImage(m, kind) {
+  const photo = kind === 'photo';
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
+  const label = t(photo ? 'Photo' : 'Sticker');
+  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
+    <img data-media="${esc(src)}" alt="${esc(label)}" hidden />
+    <div class="inline-preview-fallback">
+      <strong>${esc(label)}</strong>
+      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
+      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+    </div>
+    ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
+  </div>`;
+}
+
 function bubbleContent(m) {
   let html = '';
   if (m.deleted) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
-  if (m.media_kind === 'photo') {
-    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}&thumb=1`;
-    // No link wrapper: clicking a photo must not navigate anywhere. The time sits
-    // on the picture the way Telegram draws it, so the bubble has no strip under
-    // the image and no padding around it.
-    html += `<div class="shot"><img data-media="${src}" data-alt="photo" alt="photo" loading="lazy" />`;
-    html += `<span class="meta shot-time">${tickFor(m)}</span></div>`;
-    timeOverlaid = true;
-  } else if (m.media_kind === 'sticker') {
-    const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`;
-    html += `<img data-media="${src}" data-alt="sticker" alt="sticker" style="max-width:150px;background:none" loading="lazy" />`;
+  if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
+    html += inlineImage(m, m.media_kind);
+    timeOverlaid = m.media_kind === 'photo';
   } else if (m.media_kind === 'video' || m.media_kind === 'voice') {
     // Nothing is downloaded until the person presses play: a chat full of
     // videos must not start pulling every one of them.
-    let info = {};
-    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
+    const info = mediaInfoOf(m);
     // A person wants a size and a length, not a content type.
     const sub = [info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
     const ico = m.media_kind === 'video'
@@ -1351,14 +1422,18 @@ function bubbleContent(m) {
       </button>`;
     }
   } else if (m.media_kind) {
-    let info = {};
-    try { info = JSON.parse(m.media_json || '{}'); } catch (e) { info = {}; }
-    const name = info.name || (m.media_kind === 'video' ? 'Video' : m.media_kind === 'voice' ? 'Voice message' : 'File');
-    const sub = [info.mime, info.size ? bytes(info.size) : '', info.duration ? info.duration + 's' : ''].filter(Boolean).join(' · ');
+    const info = mediaInfoOf(m);
+    const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', page: 'Link preview', geo: 'Location',
+      contact: 'Contact', poll: 'Poll', dice: 'Dice', unsupported: 'Unsupported attachment', file: 'File' };
+    const label = t(Object.hasOwn(labels, m.media_kind) ? labels[m.media_kind] : 'Unsupported attachment');
+    const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
+    const extension = m.media_kind === 'file' && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
+    const sub = [extension || (name !== label ? label : ''), info.size > 0 ? bytes(info.size) : '',
+      info.duration > 0 ? info.duration + 's' : ''].filter(Boolean).join(' · ');
     html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div><div class="file-name">${esc(name)}</div><div class="file-sub">${esc(sub || m.media_kind)}</div></div></div>`;
+      <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
   }
-  if (m.text) {
+  if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
@@ -1366,7 +1441,7 @@ function bubbleContent(m) {
   } else if (!m.media_kind) {
     // Nothing arrived for this message: an empty bubble reads as a glitch, so
     // it says what it is instead.
-    html += '<span class="body missing-text">This message could not be shown.</span>';
+    html += `<span class="body missing-text">${esc(t('This message could not be shown.'))}</span>`;
   }
   const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
   if (!timeOverlaid) html += `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
@@ -3399,8 +3474,14 @@ function bindApp() {
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
-      const img = e.target.closest('.bubble img');
-      if (!img) return;
+      if (state.selectMode) return;
+      const retry = e.target.closest('[data-retry-media]');
+      if (retry) {
+        void showInlineImage(retry.closest('.inline-preview'), true);
+        return;
+      }
+      const img = e.target.closest('.bubble img[data-media]');
+      if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
       const row = img.closest('.msg');
       const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
       if (m) openViewer(m);

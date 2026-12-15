@@ -1634,6 +1634,18 @@ function renderMessages(forceFrom) {
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const wasScroll = box.scrollTop;
+  // An edit or deletion can change the height of rows above the reader.
+  // Keep a visible message in place, not its old absolute scroll coordinate.
+  const anchors = [];
+  if (!atBottom && !state.pinBottom && typeof forceFrom !== 'number') {
+    const top = box.getBoundingClientRect().top;
+    const bottom = top + box.clientHeight;
+    for (const row of box.querySelectorAll('.msg')) {
+      const rect = row.getBoundingClientRect();
+      if (rect.top >= bottom) break;
+      if (rect.bottom > top) anchors.push({ id: row.dataset.id, top: rect.top });
+    }
+  }
   const len = state.messages.length;
   let from;
   let to;
@@ -1665,6 +1677,12 @@ function renderMessages(forceFrom) {
     state.pinBottom = false;
   } else {
     box.scrollTop = wasScroll;
+    for (const anchor of anchors) {
+      const row = box.querySelector(`.msg[data-id="${CSS.escape(anchor.id)}"]`);
+      if (!row) continue;
+      box.scrollTop += row.getBoundingClientRect().top - anchor.top;
+      break;
+    }
   }
 }
 
@@ -1816,7 +1834,6 @@ function scrollToLatest() {
     renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
     return;
   }
-  state.pinBottom = true;
   box.scrollTop = box.scrollHeight;
 }
 

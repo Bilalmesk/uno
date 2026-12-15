@@ -151,6 +151,37 @@ const puppeteer = require('puppeteer-core');
       retryHint: true,
       marked: [{ peer: 'user:1', max_id: 301 }],
     });
+    const viewport = await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      state.searchTarget = 0;
+      state.hasMore = false;
+      state.messages = Array.from({ length: 50 }, (_, i) => ({
+        msg_id: 1000 + i, peer_key: state.active, out: true,
+        text: 'Synthetic history row ' + i, ts: 1700000000 + i,
+      }));
+      state.pinBottom = true;
+      renderMessages();
+      const anchor = () => box.querySelector('.msg[data-id="1024"]');
+      const top = () => anchor().getBoundingClientRect().top;
+      box.scrollTop += top() - box.getBoundingClientRect().top - 15;
+      const before = top();
+      appendMessage({ ...state.messages[18], text: 'Expanded older edit\n'.repeat(20) });
+      const driftAfterEdit = top() - before;
+      scrollToLatest();
+      renderMessages();
+      const latestGap = box.scrollHeight - box.scrollTop - box.clientHeight;
+      // Using Jump must not force the next redraw to the bottom after the
+      // reader has deliberately gone back into history.
+      scrollToLatest();
+      box.scrollTop += top() - box.getBoundingClientRect().top - 15;
+      const beforeSecondEdit = top();
+      appendMessage({ ...state.messages[18], text: 'Short again' });
+      const driftAfterJump = top() - beforeSecondEdit;
+      return { driftAfterEdit, latestGap, driftAfterJump };
+    });
+    assert.ok(Math.abs(viewport.driftAfterEdit) <= 2, 'History moved after an edit above the viewport: ' + viewport.driftAfterEdit);
+    assert.ok(viewport.latestGap <= 2, 'A redraw must still follow the newest messages when at the bottom');
+    assert.ok(Math.abs(viewport.driftAfterJump) <= 2, 'Jump must not pin a later history redraw');
     console.log('Chat history previews local messages, skips identical redraws, and ignores stale loads without marking previews read.');
   } finally {
     await browser.close();

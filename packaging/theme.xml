@@ -6,7 +6,7 @@
     <!-- Uno's installer window. Every page name and control name below is the
          one WixStandardBootstrapperApplication looks up: rename any of them and
          the window renders without that button or that progress bar. -->
-    <Window Width="560" Height="380" HexStyle="100a0000" HexBgColor="0A0C11" FontId="0">#(loc.Caption)</Window>
+    <Window Width="560" Height="380" HexStyle="100a0000" FontId="0">#(loc.Caption)</Window>
     <Font Id="0" Height="-12" Weight="500" Foreground="E9EDF5" Background="0A0C11">Segoe UI</Font>
     <Font Id="1" Height="-28" Weight="600" Foreground="E9EDF5" Background="0A0C11">Segoe UI</Font>
     <Font Id="2" Height="-20" Weight="600" Foreground="E9EDF5" Background="0A0C11">Segoe UI</Font>

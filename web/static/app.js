@@ -2628,13 +2628,15 @@ function bindApp() {
     }, 180);
   });
 
-  const openSettings = async () => {
-    renderSettings();
-    $('#settings').hidden = false;
+  // The outer openSettings draws the panel and loads the read-time choice; the
+  // privacy extras load on top of it. Shadowing it here would have skipped the
+  // read-time load, which is what the harness caught.
+  const openSettingsAndExtras = async () => {
+    openSettings();
     loadGhost();
   };
-  $('#btn-settings').addEventListener('click', openSettings);
-  $('#btn-me').addEventListener('click', openSettings);
+  $('#btn-settings').addEventListener('click', openSettingsAndExtras);
+  $('#btn-me').addEventListener('click', openSettingsAndExtras);
   [['#ghost-online', 'hide_online'], ['#ghost-read', 'hide_read'], ['#ghost-typing', 'hide_typing']].forEach(([sel]) => {
     $(sel).addEventListener('change', saveGhost);
   });

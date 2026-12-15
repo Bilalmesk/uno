@@ -1,12 +1,27 @@
 # Uno
 
-Uno is an unofficial Telegram client for Windows: a real desktop application, not a web page in a window. It speaks MTProto itself, keeps its own local cache, plays video and voice, and adds something Telegram does not have, a view of a channel that is full of series and films, grouped into seasons, episodes and quality, with the episodes that are missing named as missing.
+**Chats and media, at home on Windows.** Uno is an unofficial Telegram desktop client with cached chat search, attachment review, English and Arabic interfaces, and a Vault for organizing a channel’s media.
 
-> Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.
+[Download for Windows](https://github.com/Bilalmesk/uno/releases/latest) · [Product walkthrough](https://bilalmesk.github.io/uno/) · [Feature status](docs/PARITY.md)
 
-**Author:** Bilal ([@Bilalmesk](https://github.com/Bilalmesk)) · **Licence:** GPL-3.0
+![Uno’s actual chat interface with fictional sample conversations involving Bilal, Karim, Hamza, and Youssef](docs/assets/demo-chat.webp)
 
----
+*The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault, Arabic layout, and illustrated TV characters.*
+
+## Start here
+
+1. Download **Uno-Setup** from the [latest Windows release](https://github.com/Bilalmesk/uno/releases/latest).
+2. Create your own Telegram API ID and hash at [my.telegram.org/apps](https://my.telegram.org/apps).
+3. Open Uno and sign in with those credentials and your Telegram account.
+
+| If you want to… | Use this |
+|---|---|
+| Find a cached message | Search by chat or across the local cache, then jump to the message. |
+| Check a file before sending | Review its destination, filename, and caption before uploading. |
+| Organize a media channel | Open the [Vault](#the-vault) for series, seasons, episodes, qualities, and gaps. |
+| Customize your workspace | Choose English or Arabic, a theme, and your preferred message width. |
+
+Uno uses the Telegram API and is not affiliated with or endorsed by Telegram. **Author:** [Bilal Meskine](https://github.com/Bilalmesk) · **License:** GPL-3.0.
 
 ## What it is
 

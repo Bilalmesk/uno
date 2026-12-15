@@ -30,6 +30,14 @@ type SupportFailure struct {
 	Category SupportOutcome `json:"category"`
 	Elapsed  string         `json:"elapsed"`
 	Source   string         `json:"source_size"`
+	// The facts a category cannot carry. A category says "refused"; the error
+	// string says which refusal, and that is what makes the report useful for
+	// the upload and thumbnail faults this exists to explain. The text is
+	// redacted where it is kept, so a media URL's access hash cannot ride out
+	// in it.
+	Peer  string `json:"peer,omitempty"`
+	Bytes int64  `json:"bytes"`
+	Error string `json:"error,omitempty"`
 }
 
 type SupportSummary struct {
@@ -57,7 +65,7 @@ func (c *ProfileSupport) Generation() uint64 {
 	return c.generation
 }
 
-func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, bytes int64, elapsed time.Duration) {
+func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome SupportOutcome, peer string, bytes int64, elapsed time.Duration, errText string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if generation != c.generation {
@@ -100,7 +108,10 @@ func (c *ProfileSupport) Record(generation uint64, op SupportOperation, outcome 
 		bucket = "1s_to_10s"
 	}
 	summary.Failures = min(SupportLimit, summary.Failures+1)
-	summary.Last = &SupportFailure{Category: outcome, Elapsed: bucket, Source: size}
+	summary.Last = &SupportFailure{
+		Category: outcome, Elapsed: bucket, Source: size,
+		Peer: peer, Bytes: bytes, Error: Redact(errText),
+	}
 }
 
 func (c *ProfileSupport) Snapshot() SupportSnapshot {

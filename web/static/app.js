@@ -3875,6 +3875,22 @@ function invalidateSupportView() {
   supportView?.invalidate();
 }
 
+// redactForPaste masks what must not travel: a media URL carries an access
+// hash, and a file reference or a session string is a credential too. The core
+// redacts a failure where it keeps it; this is the same rule applied to
+// whatever arrives, so a field added later cannot leak by being unlisted.
+function redactForPaste(text) {
+  return String(text == null ? '' : text)
+    .replace(/\b(?:https?|tg):\/\/[^\s"'<>]+/gi, (u) => {
+      const i = u.indexOf('://');
+      const rest = u.slice(i + 3);
+      const host = rest.split(/[/?#]/)[0];
+      return host ? u.slice(0, i + 3) + host + '/<redacted>' : '<redacted url>';
+    })
+    .replace(/[A-Za-z0-9_\-+/]{24,}={0,2}/g, (t) => (/\d/.test(t) ? '<redacted ' + t.length + ' chars>' : t))
+    .replace(/\b\d{12,}\b/g, '<redacted id>');
+}
+
 function supportReportText(info) {
   if (info?.schema !== 1 || !info.operations?.upload || !info.operations?.thumbnail) return null;
   const known = (value, options) => options.includes(value) ? value : 'unknown';
@@ -3887,6 +3903,14 @@ function supportReportText(info) {
       category: known(row.last_failure.category, ['offline', 'timeout', 'rate_limited', 'expired_reference', 'refused']),
       elapsed: known(row.last_failure.elapsed, ['under_1s', '1s_to_10s', '10s_or_more']),
       source_size: known(row.last_failure.source_size, ['small', 'medium', 'large']),
+      // The category says "refused"; this says which refusal, which is the
+      // difference between a report that can diagnose the fault and one that
+      // only counts it. It is masked on the way in and again here.
+      peer: bounded(row.last_failure.peer, /^[a-z]+:[0-9]{1,20}$/),
+      bytes: Number.isSafeInteger(row.last_failure.bytes) && row.last_failure.bytes >= 0 && row.last_failure.bytes <= 1099511627776
+        ? row.last_failure.bytes : 'unknown',
+      error: typeof row.last_failure.error === 'string' && row.last_failure.error.trim()
+        ? redactForPaste(row.last_failure.error).slice(0, 300) : '',
     } : null,
   });
   const report = {

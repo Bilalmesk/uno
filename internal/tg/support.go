@@ -12,7 +12,7 @@ import (
 
 func (m *Manager) SupportGeneration() uint64 { return m.support.Generation() }
 
-func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, bytes int64, elapsed time.Duration, err error) {
+func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, peer string, bytes int64, elapsed time.Duration, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
@@ -34,7 +34,11 @@ func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, byt
 			outcome = diag.SupportRefused
 		}
 	}
-	m.support.Record(generation, op, outcome, bytes, elapsed)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+	m.support.Record(generation, op, outcome, peer, bytes, elapsed, errText)
 }
 
 func (m *Manager) SupportOperations() diag.SupportSnapshot { return m.support.Snapshot() }

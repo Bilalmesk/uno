@@ -42,7 +42,7 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 	if err := first.st.TouchDialog(peer.Key, 1, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, 12001, 40*time.Millisecond, errors.New(marker))
+	first.mgr.RecordSupport(first.mgr.SupportGeneration(), diag.SupportUpload, "user:1", 12001, 40*time.Millisecond, errors.New(marker))
 
 	read := func(api http.Handler, path string) supportReport {
 		t.Helper()

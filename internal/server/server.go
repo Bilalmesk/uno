@@ -789,7 +789,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
-	s.mgr.RecordSupport(generation, diag.SupportUpload, header.Size, time.Since(started), err)
+	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
@@ -855,7 +855,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
-	s.mgr.RecordSupport(generation, diag.SupportUpload, int64(len(raw)), time.Since(started), err)
+	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)

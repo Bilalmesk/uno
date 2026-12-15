@@ -1110,10 +1110,12 @@ jobs:
           }
           if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
           Start-Sleep -Seconds 3
-          # No wait here on purpose: a helper that returns has to mean the app
-          # has already gone, because the installer does not wait either.
-          & $exe --quit
-          $code = $LASTEXITCODE
+          # Wait for the helper, never for the app: the helper is what has to
+          # mean the app is gone, because the installer waits for the helper
+          # and nothing else. PowerShell does not wait on a GUI program with &,
+          # which is why this is Start-Process -Wait.
+          $helper = Start-Process -FilePath $exe -ArgumentList '--quit' -Wait -PassThru
+          $code = $helper.ExitCode
           $proc.Refresh()
           if (-not $proc.HasExited) {
             Write-Error "the app was still running the moment the quit helper returned (exit code $code)"

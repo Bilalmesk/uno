@@ -1,0 +1,124 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'], defaultViewport: {width:1200,height:800},
+  });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.evaluateOnNewDocument(() => {
+      const a = {key:'user:11',kind:'user',title:'First draft fixture'};
+      const b = {key:'user:22',kind:'user',title:'Second draft fixture'};
+      localStorage.setItem('uno-draft:user:22','Existing second draft');
+      const fixture = window.draftTest = {posts:[], timers:new Map(), hold:false};
+      const timer = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
+      let count = 0;
+      // Hold the regular debounce so the test does not depend on CDP click timing.
+      window.setTimeout = (callback, duration, ...args) => {
+        if (!fixture.hold || duration !== 250) return timer(callback,duration,...args);
+        const id = --count;
+        fixture.timers.set(id, () => callback(...args));
+        return id;
+      };
+      window.clearTimeout = id => id < 0 ? fixture.timers.delete(id) : cancel(id);
+      fixture.release = () => {
+        const tasks = [...fixture.timers.values()];
+        fixture.timers.clear();
+        for (const task of tasks) task();
+      };
+      window.confirm = () => true;
+      window.ipc = {postMessage(raw) {
+        const req = JSON.parse(raw), url = new URL(req.path, location.href);
+        const reply = (body, status=200) => queueMicrotask(() => window.__unoReply(req.id,status,body,req.account_scope));
+        if (req.method === 'POST') fixture.posts.push(req.path);
+        if (url.pathname === '/api/accounts/bootstrap') return reply({active:'primary',scope:'a'.repeat(32),
+          profiles:[{id:'primary',label:'Primary fixture'}]});
+        if (url.pathname === '/api/auth/logout') { fixture.finishLogout = () => reply({state:'need_phone',configured:true}); return; }
+        if (url.pathname === '/api/state') return reply({state:'ready',configured:true,self:{id:90,first_name:'Fixture'}});
+        if (url.pathname === '/api/dialogs') return reply({dialogs:[a,b].map((p,i) => ({
+          peer:p,dialog:{peer_key:p.key,order_ts:10-i,unread:0},
+        }))});
+        if (url.pathname === '/api/messages') {
+          const peer = url.searchParams.get('peer');
+          return reply({messages:[{peer_key:peer,sender_key:peer,msg_id:peer===a.key?61:71,ts:1765800000,text:'Fixture history'}]});
+        }
+        return reply({});
+      }};
+    });
+    await page.goto(process.argv[2], {waitUntil:'networkidle2'});
+    const open = async (peer,id) => {
+      const row = '#chatlist [data-peer="' + peer + '"]';
+      await page.waitForSelector(row);
+      await page.click(row);
+      await page.waitForSelector('.msg[data-id="' + id + '"]');
+    };
+    const type = async text => {
+      await page.evaluate(() => { window.draftTest.hold=true; });
+      await page.focus('#composer');
+      await page.keyboard.down('Control');
+      await page.keyboard.press('KeyA');
+      await page.keyboard.up('Control');
+      await page.keyboard.press('Backspace');
+      if (text) await page.type('#composer',text);
+      await page.evaluate(() => { window.draftTest.hold=false; });
+    };
+    const composer = () => page.$eval('#composer', el => el.value);
+    const stored = key => page.evaluate(key => localStorage.getItem(key),key);
+    const release = () => page.evaluate(() => window.draftTest.release());
+    const aKey = 'uno-draft:user:11';
+
+    await open('user:11',61);
+    await type('Fresh text before switching');
+    assert.equal(await stored(aKey),null);
+    await open('user:22',71);
+    await release();
+    assert.equal(await composer(),'Existing second draft');
+    assert.equal(await stored('uno-draft:user:22'),'Existing second draft');
+    await open('user:11',61);
+    assert.equal(await composer(),'Fresh text before switching','leaving must save the pending draft to its original chat');
+
+    await type('');
+    await open('user:22',71);
+    await release();
+    await open('user:11',61);
+    assert.equal(await composer(),'','an intentional empty draft clears the old saved draft before switching');
+
+    await page.evaluate(() => localStorage.setItem('uno-draft:user:11','Existing profile draft'));
+    await type('Do not copy this across profiles');
+    const newKey = 'uno-profile:' + 'b'.repeat(32) + ':uno-draft:user:11';
+    await page.evaluate(() => {
+      window.firstDraftAccount = accountView.snapshot;
+      accountView.snapshot = {...accountView.snapshot, active:'b'.repeat(32), scope:'b'.repeat(32)};
+    });
+    await open('user:22',71);
+    await release();
+    assert.equal(await stored(aKey),'Existing profile draft');
+    assert.equal(await stored(newKey),null,'a retired draft cannot write under a new profile with the same user ID');
+
+    await page.evaluate(() => { accountView.snapshot = window.firstDraftAccount; });
+    await open('user:11',61);
+    await type('Do not save this after confirming sign-out');
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    await page.click('#settings-tab-account');
+    await page.click('#btn-logout');
+    await page.waitForFunction(() => typeof window.draftTest.finishLogout === 'function');
+    await release();
+    assert.equal(await stored(aKey),'Existing profile draft','confirmed sign-out cancels, rather than flushing, the debounce');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#settings').open);
+    await type('Do not start a new autosave during sign-out');
+    await release();
+    assert.equal(await stored(aKey),'Existing profile draft','the composer cannot restart draft autosave while confirmed sign-out is pending');
+    await page.evaluate(() => window.draftTest.finishLogout());
+    await page.waitForFunction(() => state.status?.state === 'need_phone');
+    assert.equal(await stored(aKey),'Existing profile draft','existing persisted draft policy is unchanged');
+    assert.ok(!(await page.evaluate(() => window.draftTest.posts)).some(p => /^\/api\/(draft|send|edit|upload)/.test(p)));
+    assert.deepEqual(errors,[]);
+    console.log('Rapid draft navigation, deliberate clearing, same-ID profile isolation and sign-out cancellation passed.');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode=1; });

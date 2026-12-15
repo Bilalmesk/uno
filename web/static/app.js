@@ -1087,8 +1087,7 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 }
 
 // Moving or showing the strip must not hide the currently applied filter.
-function revealSelectedFolder(bar) {
-  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
   const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
   revealStripItem(bar, chip, { axis });
 }
@@ -1105,7 +1104,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealSelectedFolder(folders);
+  revealFolderChip(folders);
 }
 
 function renderFolderChips() {
@@ -1188,6 +1187,7 @@ function renderFolderChips() {
 }
 
 let folderMenuTarget = null;
+let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
@@ -1265,7 +1265,10 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
-    } else if (button.dataset.folderAction === 'settings') {
+    } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
+      // Folder sync can replace the invoking button while Settings is open.
+      // Use its identity, not its DOM node, to return to the same folder.
+      folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
       $('#folder-position').focus();
     }
@@ -2018,8 +2021,36 @@ function draftKey() {
   return profileKey('uno-draft:' + (state.active || ''));
 }
 
+let pendingDraftSave = null;
+let draftSignOutPending = false;
+
+function cancelDraftSave() {
+  if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
+  pendingDraftSave = null;
+}
+
+function flushDraftSave() {
+  const draft = pendingDraftSave;
+  cancelDraftSave();
+  if (!draft || accountView.changing || state.editing || state.searchTarget ||
+      draft.peer !== state.active || draft.load !== state.chatLoad ||
+      draft.account !== signedInAccount() || draft.scope !== chatMenuScope() ||
+      draft.key !== draftKey()) return;
+  saveDraft();
+}
+
+function scheduleDraftSave() {
+  cancelDraftSave();
+  const account = signedInAccount();
+  if (!state.active || !account || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
+  const draft = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), key: draftKey() };
+  draft.timer = setTimeout(() => { if (pendingDraftSave === draft) flushDraftSave(); }, 250);
+  pendingDraftSave = draft;
+}
+
 function saveDraft() {
-  if (!state.active || state.editing) return;
+  cancelDraftSave();
+  if (!state.active || state.editing || draftSignOutPending) return;
   const text = $('#composer').value;
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
@@ -3453,6 +3484,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  cancelDraftSave();
   closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
@@ -3521,6 +3553,9 @@ function applyHistory(key, data, changes) {
 
 async function openPeer(key, around = 0, linked = null) {
   closeViewer(false);
+  // Save only an outstanding draft for the view being left, before the
+  // composer or its local storage key can belong to the next chat.
+  flushDraftSave();
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
@@ -3857,16 +3892,27 @@ async function startCurrentBot() {
 
 /* ---------- composer ---------- */
 
+function textSendView(peer) {
+  const account = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
+  if (!peer || peer !== state.active || !account || accountView.changing) return null;
+  return () => !accountView.changing && signedInAccount() === account && chatMenuScope() === scope &&
+    state.active === peer && state.chatLoad === load;
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
-  if (!text || !state.active || state.selectMode) return;
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!text || !current || state.selectMode) return;
   if (state.editing) { await saveEdit(); return; }
+  const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   box.style.height = 'auto';
   const pending = {
-    peer_key: state.active,
+    peer_key: peer,
+    reply_to: replyTo,
     msg_id: -Date.now(),
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
@@ -3886,17 +3932,18 @@ async function sendMessage() {
     appendDOM([pending]);
     scrollToLatest();
   }
-  const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
     let tail;
-    if (data.message) {
-      tail = data.message;
+    if (message) {
+      tail = message;
     } else {
       // The core says the message went but had no copy to hand back. Keep the
       // bubble where it is and stop calling it pending; the copy that arrives
@@ -3914,10 +3961,13 @@ async function sendMessage() {
       state.pinBottom = true;
       renderMessages();
     }
-    state.replyTo = null;
-    $('#reply-bar').hidden = true;
-    touchDialog(state.active, data.message);
+    if ((state.replyTo || 0) === replyTo) {
+      state.replyTo = null;
+      $('#reply-bar').hidden = true;
+    }
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
     pending.pending = false;
@@ -3930,27 +3980,36 @@ async function sendMessage() {
 // retrySend puts a failed message on the wire again, in place.
 async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
-  if (!row || !row.failed) return;
+  if (!row?.failed) return;
+  const peer = row.peer_key;
+  const current = textSendView(peer);
+  if (!current) return;
   row.failed = false;
   row.pending = true;
   replaceRow(row);
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    if (data.message) state.messages.push(data.message);
-    if (dropped && data.message) {
+    row.pending = false;
+    row.local = !message;
+    const tail = message || row;
+    state.messages.push(tail);
+    if (dropped) {
       state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([data.message]);
+      appendDOM([tail]);
       scrollToLatest();
     } else {
       renderMessages();
     }
-    touchDialog(row.peer_key, data.message);
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);
@@ -4053,8 +4112,13 @@ function reviewPastedImage(event) {
 // conversation to open the same review as the file picker.
 function bindAttachmentDrop() {
   const pane = $('#chat-pane');
+  let dragTarget = null;
   const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
-  const reset = () => pane.removeAttribute('data-file-drop');
+  const clearCue = () => pane.removeAttribute('data-file-drop');
+  const endDrag = () => {
+    dragTarget = null;
+    clearCue();
+  };
   const targetFor = event => {
     if (!(event.target instanceof Element) || !pane.contains(event.target) ||
         !event.target.closest('#messages, .composer') || pendingAttachment ||
@@ -4064,28 +4128,44 @@ function bindAttachmentDrop() {
   window.addEventListener('dragover', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    const target = targetFor(event);
-    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
-    if (target) {
+    const candidate = targetFor(event);
+    // Pin the chat that shows the first drop cue. A new chat can redraw
+    // beneath a pointer that is still holding the original file.
+    if (candidate && !dragTarget) dragTarget = candidate;
+    const accepted = candidate && isAttachmentTarget(dragTarget);
+    event.dataTransfer.dropEffect = accepted ? 'copy' : 'none';
+    if (accepted) {
       if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
-    } else reset();
+    } else clearCue();
   });
   window.addEventListener('drop', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    reset();
-    const target = targetFor(event);
-    if (!target) return;
+    const candidate = targetFor(event);
+    const intended = dragTarget;
+    endDrag();
+    if (!candidate || !intended) return;
+    if (!isAttachmentTarget(intended)) {
+      toast(t('The conversation changed. Select the file again.'), true);
+      return;
+    }
     const files = event.dataTransfer.files;
     if (files.length !== 1) {
       if (files.length) toast(t('Drop one file at a time.'), true);
       return;
     }
-    reviewAttachment(files[0], target);
+    reviewAttachment(files[0], intended);
   });
-  window.addEventListener('dragend', reset);
-  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
-  window.addEventListener('blur', reset);
+  window.addEventListener('dragend', endDrag);
+  window.addEventListener('dragleave', event => {
+    if (event.relatedTarget) return;
+    clearCue();
+    // A removed row can generate dragleave with no related target while
+    // the pointer is still inside. Only leaving the viewport ends this drag.
+    if (event.clientX <= 0 || event.clientY <= 0 ||
+        event.clientX >= innerWidth || event.clientY >= innerHeight) endDrag();
+  });
+  window.addEventListener('blur', clearCue);
 }
 
 function bindAttachmentPreview() {
@@ -4303,11 +4383,30 @@ async function runSearch(q) {
   }
 }
 
+function restoreFolderSettingsFocus(target) {
+  if (!target || accountView.changing || !target.account || signedInAccount() !== target.account ||
+      chatMenuScope() !== target.scope || $('#app').hidden) return;
+  const bar = $('#folders');
+  const chips = $$('.chip', bar).filter(chip => chip.getClientRects().length);
+  const chip = chips.find(chip => chip.dataset.folder === target.id) ||
+    chips.find(chip => chip.dataset.folder === state.folder);
+  if (chip) {
+    chip.focus({ preventScroll: true });
+    revealFolderChip(bar, chip);
+  } else {
+    $('#btn-settings').focus({ preventScroll: true });
+  }
+}
+
 function closeOverlays() {
   closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
-  $('#settings').close();
+  const settings = $('#settings');
+  const folderReturn = settings.open ? folderSettingsReturn : null;
+  folderSettingsReturn = null;
+  settings.close();
+  restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
@@ -5732,14 +5831,18 @@ function bindApp() {
   }
   const folders = $('#folders');
   // A narrow open chat can temporarily hide the folder strip. Reveal the
-  // selected folder when the chat list returns, without moving focus.
-  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  // focused chip if there is one; otherwise reveal the selected folder when
+  // the chat list returns. Never scroll keyboard focus back out of view.
+  new ResizeObserver(() => {
+    const focused = document.activeElement;
+    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+  }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    revealSelectedFolder(folders);
+    revealFolderChip(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {
@@ -5753,12 +5856,10 @@ function bindApp() {
     $('#composer').focus();
   });
   const composer = $('#composer');
-  let draftTimer = null;
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(saveDraft, 250);
+    scheduleDraftSave();
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
@@ -5967,7 +6068,9 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    draftSignOutPending = true;
+    cancelDraftSave();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;
@@ -5976,6 +6079,7 @@ function bindApp() {
       resetConversation();
       renderLogin(status);
     } catch (err) { toast(t(err.message), true); }
+    finally { draftSignOutPending = false; }
   });
 
   const langSel = $('#lang');

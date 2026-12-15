@@ -970,3 +970,14 @@ body { padding-top: 34px; }
   .settings-card .setting-row { flex-wrap: wrap; gap: 8px; padding-block: 10px; }
   .settings-card .account-setting-controls { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }
 }
+
+/* Arabic layout, English text: a paragraph's direction comes from its own first
+   strong character, so English keeps its full stops on the right and Arabic
+   keeps its punctuation on the left. Without this, English inside the RTL
+   container has its end punctuation moved to the start of the line. */
+html[dir="rtl"] p, html[dir="rtl"] li, html[dir="rtl"] .extra-row strong,
+html[dir="rtl"] .extra-row em, html[dir="rtl"] .setting-row p,
+html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
+  unicode-bidi: plaintext;
+  text-align: start;
+}

@@ -18,6 +18,26 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#settings .settings-body', node => node.scrollWidth <= node.clientWidth), true);
       assert.equal(await page.$eval('html', node => node.dir), lang === 'ar' ? 'rtl' : 'ltr');
       assert.equal(await page.$eval('#settings-appearance', node => node.textContent), lang === 'ar' ? 'المظهر' : 'Appearance');
+      if (lang === 'ar') {
+        // Every sentence in Settings must be Arabic. Latin is allowed only for the
+        // account identity, the version strings and the TMDB attribution, so a new
+        // English string cannot slip in unnoticed the way the privacy block did.
+        const allowed = [/@Bilalmesk/, /^\+?[\d\s]+$/, /^Uno [\d.]/, /^dev build$/, /TMDB API/, /^File not found$/];
+        const latin = await page.evaluate(() => {
+          const out = [];
+          const walk = document.createTreeWalker(document.querySelector('#settings'), NodeFilter.SHOW_TEXT);
+          while (walk.nextNode()) {
+            const text = walk.currentNode.nodeValue.replace(/\s+/g, ' ').trim();
+            if (text.length <= 20) continue;
+            if (/[\u0600-\u06FF]/.test(text)) continue;
+            if (!/[A-Za-z]{3,}/.test(text)) continue;
+            out.push(text);
+          }
+          return out;
+        });
+        const unexplained = latin.filter(text => !allowed.some(r => r.test(text)));
+        assert.deepEqual(unexplained, [], 'Settings still shows English in Arabic: ' + unexplained.join(' | '));
+      }
       assert.equal(await page.$eval('#settings input#wide-messages', node => node.checked), false);
       const hash = new URL(page.url()).hash;
       for (const id of ['settings-privacy', 'tmdb-heading', 'settings-updates', 'settings-appearance']) {

@@ -2165,9 +2165,9 @@ function handleEvent(name, payload) {
     case 'delete': {
       const ids = (payload && payload.ids) || [];
       if (!ids.length) break;
-      // A delete names ids only when it does not name a chat. Ids are per
-      // chat, so it clears the chat on screen and nothing else.
-      if (payload.peer_key && payload.peer_key !== state.active) break;
+      // A delete without a peer only applies to the common ID sequence.
+      // Channels and supergroups can have an unrelated message with that ID.
+      if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.

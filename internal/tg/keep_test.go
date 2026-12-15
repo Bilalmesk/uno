@@ -2,6 +2,8 @@ package tg
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -132,7 +134,7 @@ func TestUnattributableDeleteIsStillPublishedAsARemoval(t *testing.T) {
 	if err := st.UpsertMessage(store.Message{PeerKey: "user:9", MsgID: 21, TS: 1, Text: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	// Keeping is off: the common path publishes the ids without a lookup.
+	// Keeping is off: the common path removes the rows without a peer lookup.
 	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{21, 22}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,5 +150,27 @@ func TestUnattributableDeleteIsStillPublishedAsARemoval(t *testing.T) {
 		}
 	default:
 		t.Fatal("no event was published for an unattributable delete")
+	}
+}
+
+func TestCommonDeleteWithoutKeepRemovesOnlyTheAffectedCachedMessage(t *testing.T) {
+	m, st := keepManager(t)
+	for _, peer := range []string{"user:8", "channel:9"} {
+		if err := st.UpsertMessage(store.Message{PeerKey: peer, MsgID: 31, TS: 1, Text: "collision fixture"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{31}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage("user:8", 31); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("private message is still cached after deletion: %v", err)
+	}
+	if _, err := st.GetMessage("channel:9", 31); err != nil {
+		t.Fatalf("same-numbered channel message should stay cached: %v", err)
+	}
+	hits, err := st.Search("collision fixture", 10)
+	if err != nil || len(hits) != 1 || hits[0].PeerKey != "channel:9" {
+		t.Fatalf("search after deletion = %+v, %v; want only the channel copy", hits, err)
 	}
 }

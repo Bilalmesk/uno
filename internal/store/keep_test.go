@@ -97,6 +97,7 @@ func TestPeersForMessageFindsTheChatAndReportsAmbiguity(t *testing.T) {
 	st := keepStore(t)
 	put(t, st, Message{PeerKey: "user:1", MsgID: 5, TS: 1, Text: "a"})
 	put(t, st, Message{PeerKey: "user:2", MsgID: 5, TS: 1, Text: "b"})
+	put(t, st, Message{PeerKey: "channel:9", MsgID: 5, TS: 1, Text: "independent sequence"})
 	peers, err := st.PeersForMessage(5)
 	if err != nil {
 		t.Fatal(err)

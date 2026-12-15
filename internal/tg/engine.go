@@ -32,19 +32,19 @@ const floodKey = "download.flood_until"
 // account rather than the socket and a queue of half-finished files is worse
 // for the person than one finished file at a time.
 type Queue struct {
-	m    *Manager
-	gate download.Gate
+	m *Manager
 }
 
 // NewQueue builds a queue runner and puts back any pause that was in force when
 // the app last closed.
 func NewQueue(m *Manager) *Queue {
 	q := &Queue{m: m}
+	// One pause for every bulk request, put back if the app closed mid-throttle.
 	if raw, ok := m.st.GetKV(floodKey); ok {
 		if until, err := strconv.ParseInt(raw, 10, 64); err == nil && until > 0 {
 			t := time.Unix(until, 0)
 			if time.Until(t) > 0 {
-				q.gate.Restore(t, "flood wait from an earlier run")
+				m.gate.Restore(t, "flood wait from an earlier run")
 			}
 		}
 	}
@@ -61,7 +61,7 @@ func (q *Queue) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		if !q.gate.Wait(func() bool { return ctx.Err() != nil }) {
+		if !q.m.gate.Wait(func() bool { return ctx.Err() != nil }) {
 			return
 		}
 		if q.m.connectedClient() == nil {
@@ -109,8 +109,8 @@ func (q *Queue) run(ctx context.Context, dl store.Download) {
 	// A throttle is not a failure of the file: every stream waits, the pause is
 	// written down, and the file comes back when it expires.
 	if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
-		q.gate.Note(wait, "flood wait")
-		until, _ := q.gate.Until()
+		q.m.gate.Note(wait, "flood wait")
+		until, _ := q.m.gate.Until()
 		_ = q.m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
 		_ = q.m.st.SetDownloadState(dl.ID, store.DownloadFailed, "Telegram is rate limiting downloads, retrying", until.Unix())
 		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{

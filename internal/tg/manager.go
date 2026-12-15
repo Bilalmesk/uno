@@ -20,6 +20,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/config"
+	"uno/internal/download"
 	"uno/internal/secret"
 	"uno/internal/store"
 )
@@ -148,6 +149,12 @@ type Manager struct {
 	lastSyncAt      int64
 	lastSyncErr     string
 	skippedEntities int
+
+	// gate is the one pause shared by every request that talks to Telegram for
+	// bulk data: downloads and channel scans. Telegram throttles per method on
+	// the client, so sleeping in one place while another keeps sending just
+	// extends the throttle.
+	gate download.Gate
 
 	client      *telegram.Client
 	dispatcher  *tg.UpdateDispatcher

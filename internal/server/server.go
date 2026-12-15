@@ -73,6 +73,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
+	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)

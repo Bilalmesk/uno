@@ -8,6 +8,7 @@ import (
 
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
@@ -142,5 +143,44 @@ func TestSyncDialogPagesDoesNotCacheAfterCancellation(t *testing.T) {
 	dlgs, err := m.st.Dialogs()
 	if err != nil || len(dlgs) != 1 || dlgs[0].PeerKey != "channel:2" {
 		t.Fatalf("expected only first page after cancellation, got %+v, %v", dlgs, err)
+	}
+}
+
+// A throttle between chat-list pages is a pause, not a partial list. The stub
+// answers a full first page, throttles the second request once, then serves the
+// short last page: every chat must end up cached, the same page must be asked
+// for twice, and the pause must be written down.
+func TestSyncDialogPagesWaitsOutAFloodWait(t *testing.T) {
+	m := dialogPageManager(t)
+	calls := 0
+	var offsets []int
+	err := m.syncDialogPages(context.Background(), dialogquery.QueryFunc(func(_ context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		calls++
+		switch calls {
+		case 1:
+			p := dialogPage(103, 4)
+			p.Count = 103
+			return p, nil
+		case 2:
+			offsets = append(offsets, req.OffsetID)
+			return nil, tgerr.New(420, "FLOOD_WAIT_0")
+		default:
+			offsets = append(offsets, req.OffsetID)
+			p := dialogPage(3, 1)
+			p.Count = 103
+			return p, nil
+		}
+	}))
+	if err != nil {
+		t.Fatalf("the chat list gave up on a throttle: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3 (page, throttled, same page again)", calls)
+	}
+	if len(offsets) != 2 || offsets[0] != offsets[1] {
+		t.Fatalf("the retry asked for a different page: %v", offsets)
+	}
+	if _, ok := m.st.GetKV(floodKey); !ok {
+		t.Fatal("the pause was not written down")
 	}
 }

@@ -11,8 +11,10 @@ import (
 	"github.com/gotd/td/session"
 )
 
-// entropyValue mixes Uno into the key derivation so another program running as
-// the same user cannot simply unprotect these blobs by name.
+// entropyValue is mixed into the protection so Uno's blobs are not interchangeable
+// with another program's. It is a constant in this binary, so it is not a secret
+// and it does not stop another program running as the same user from unprotecting
+// them: the platform's user-bound key is what does that.
 var entropyValue = []byte("uno.credentials.v1")
 
 // Save writes data to name inside dir, encrypted.

@@ -67,7 +67,7 @@ MESSAGES = [
   msg(411, now-10, "", kind="photo", mj='{"w": 320, "h": 200}'),
   # A video and a voice note, so playback is exercised: the card has to turn
   # into a real player, and the player has to load the URL the core hands out.
-  msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4"}'),
+  msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2}'),
 ]
 

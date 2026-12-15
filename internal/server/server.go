@@ -82,6 +82,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
+	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
@@ -629,6 +630,28 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {
+	var req tg.InlineButtonPress
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Peer == "" || req.MsgID <= 0 || req.Row < 0 || req.Col < 0 || len(req.Proof) != 64 {
+		fail(w, http.StatusBadRequest, errors.New("That bot button request was not valid."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	text, err := s.mgr.PressInlineButton(ctx, req)
+	if err != nil {
+		code := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStaleInlineButton) {
+			code = http.StatusConflict
+		}
+		fail(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": text})
 }
 
 // handleReact adds or removes this account's reaction to one message.

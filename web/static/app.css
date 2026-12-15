@@ -819,6 +819,18 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 
 /* Reactions and multi-select. */
+/* Bot menu buttons stay visually grouped by their original rows. */
+.inline-keyboard { display: grid; gap: 4px; clear: both; margin-top: 6px; }
+.inline-key-row { display: flex; gap: 4px; flex-wrap: wrap; }
+.inline-key {
+  flex: 1 1 0; min-width: 0; min-height: 30px; max-width: 100%; padding: 4px 8px;
+  border: 1px solid currentColor; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; font-size: .88em; cursor: pointer; overflow-wrap: anywhere;
+}
+.inline-key:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.inline-key:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.inline-key:disabled { cursor: wait; opacity: .7; }
+
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .reaction {
   display: inline-flex; align-items: center; gap: 4px;

@@ -444,6 +444,9 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	// delete can tell a recall from a timer running out: a timed message is
 	// never kept (see Store.MarkDeleted).
 	sm.TTL = ttlOf(msg.Media)
+	if sm.TTL == 0 {
+		sm.InlineButtons = m.messageInlineMarkup(peerKey, msg)
+	}
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind

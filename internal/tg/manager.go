@@ -161,6 +161,7 @@ type Manager struct {
 	gate download.Gate
 
 	client            *telegram.Client
+	inlineButtonKey   [32]byte
 	dispatcher        *tg.UpdateDispatcher
 	cancel            context.CancelFunc
 	runContext        context.Context
@@ -306,6 +307,7 @@ func (m *Manager) Start() {
 	})
 	m.mu.Lock()
 	m.client = client
+	m.inlineButtonKey = newInlineButtonKey()
 	m.mu.Unlock()
 
 	m.setState(StateConnecting, "")

@@ -2819,8 +2819,10 @@ function bindApp() {
   });
 
   const wideMessages = $('#wide-messages');
-  let wide = true;
-  try { wide = localStorage.getItem('uno-wide-messages') !== '0'; } catch (e) { /* default on */ }
+  // Off until it is asked for: a layout that changes under someone on update
+  // reads as a bug, whatever the setting is called.
+  let wide = false;
+  try { wide = localStorage.getItem('uno-wide-messages') === '1'; } catch (e) { /* default off */ }
   wideMessages.checked = wide;
   document.documentElement.toggleAttribute('data-wide-messages', wide);
   wideMessages.addEventListener('change', () => {

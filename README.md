@@ -60,7 +60,7 @@ In **Settings → Exact read time**, you can ask Telegram to apply your Last See
 
 ## Message width
 
-**Settings → Wider message bubbles** gives long messages more room without changing what Telegram sends or stores. It is on by default, is saved only on this device, and applies in English and Arabic. Turn it off to restore the normal message width.
+**Settings → Wider message bubbles** gives long messages more room without changing what Telegram sends or stores. It is off by default, because a layout should not change under you when the app updates; turn it on and it stays on for this device, in English and Arabic alike.
 
 ## Themes
 

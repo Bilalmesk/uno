@@ -58,7 +58,7 @@ const AR = {
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
-  'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Account': 'الحساب',
+  'Chats': 'المحادثات', 'Search (Ctrl+K)': 'بحث (Ctrl+K)', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
   'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات', 'Retry': 'إعادة المحاولة',
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
@@ -1924,7 +1924,7 @@ async function runSearch(q) {
 function closeOverlays() {
   state.searchRequest++;
   $('#overlay').hidden = true;
-  $('#settings').hidden = true;
+  $('#settings').close();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
@@ -1944,11 +1944,14 @@ function signedInAccount() {
 }
 
 function openSettings() {
+  const dialog = $('#settings');
+  if (dialog.open) return;
   renderSettings();
-  $('#settings').hidden = false;
+  dialog.showModal();
   loadReadTimePrivacy();
   loadTMDBSettings();
 }
+
 
 async function loadReadTimePrivacy() {
   const request = ++readTimeSettings.request;
@@ -2908,6 +2911,10 @@ function bindApp() {
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => { if (state.active) openPeer(state.active); });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
+  $('#settings').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeOverlays();
+  });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
@@ -2990,7 +2997,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open) return;
+    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();

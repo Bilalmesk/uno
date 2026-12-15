@@ -235,11 +235,10 @@
   </div>
 
   <!-- Settings -->
-  <div id="settings" class="overlay" hidden>
-    <div class="modal">
+  <dialog id="settings" class="modal settings-dialog" aria-labelledby="settings-title">
       <header>
-        <h3>Settings</h3>
-        <button class="icon-btn" id="settings-close">×</button>
+        <h3 id="settings-title">Settings</h3>
+        <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
       </header>
       <div class="modal-body">
         <div class="account" id="account"></div>
@@ -349,8 +348,7 @@
         <div class="about" id="about"></div>
         <p class="tmdb-credit"><img src="tmdb-logo.svg" width="54" alt="TMDB"> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </div>
-    </div>
-  </div>
+  </dialog>
 
   <aside id="update-notice" class="update-notice" aria-label="Uno updates" hidden>
     <strong id="update-notice-title" role="status"></strong>

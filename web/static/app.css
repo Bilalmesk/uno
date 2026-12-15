@@ -393,6 +393,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .soon { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); padding: 4px 8px; border-radius: 7px; }
 .about { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); font-size: 11.8px; color: var(--muted); line-height: 1.6; }
 
+.settings-dialog { color: var(--text); padding: 0; margin-block-start: 10vh; }
+.settings-dialog::backdrop { background: rgb(5 7 11 / 62%); backdrop-filter: blur(6px); }
+
 /* The native dialog keeps the underlying chat inert until the file is confirmed. */
 .attachment-review { color: var(--text); padding: 0; }
 .attachment-review::backdrop { background: rgb(0 0 0 / 55%); }

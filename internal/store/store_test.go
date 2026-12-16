@@ -300,6 +300,31 @@ func TestPeerKeepsItsJoinRequestFlag(t *testing.T) {
 	if !got.JoinRequest {
 		t.Fatal("an approval-only channel came back as one that admits anyone")
 	}
+	// The owner flag has to survive the same round trip: a column that only
+	// travels one way reads as "not the owner" after a restart, and the refusal
+	// would fail open.
+	peer.Creator = true
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer with creator: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer with creator: %v", err)
+	}
+	if !got.Creator {
+		t.Fatal("a group this account owns came back as one it does not")
+	}
+	peer.Creator = false
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("clear creator: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer after clearing creator: %v", err)
+	}
+	if got.Creator {
+		t.Fatal("a group this account no longer owns stayed marked as owned")
+	}
 	peer.JoinRequest = false
 	if err := st.UpsertPeer(peer); err != nil {
 		t.Fatalf("put peer again: %v", err)

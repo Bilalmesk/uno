@@ -64,6 +64,19 @@ func (m *Manager) ChannelJoinPending(peer string) bool {
 	return m.channelJoinCurrent(m.channelJoin) && m.channelJoin.peers[peer]
 }
 
+// settleChannelJoinPending drops a remembered request once a fresh read of the
+// channel shows this account is in it. The reservation only exists to stop a
+// second click resending the same request; once the server says the account is
+// a member it has done its job, and keeping it would leave the window locked
+// for the rest of the run.
+func (m *Manager) settleChannelJoinPending(peer string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.channelJoinCurrent(m.channelJoin) {
+		delete(m.channelJoin.peers, peer)
+	}
+}
+
 // JoinChannel is called only by the explicit Join button. Read-only channel
 // previews cannot send this RPC or become members through this result.
 func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinStatus, error) {

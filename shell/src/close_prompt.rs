@@ -34,9 +34,19 @@ pub(crate) enum RendererCall {
 struct Pending {
     id: String,
     document: u64,
+    asked_at: Instant,
     deadline: Option<Instant>,
     shown: bool,
     probe: Option<String>,
+}
+
+/// What a reply did to the session. `log` carries the lines a person's log
+/// needs to explain a close that went wrong, and nothing on the ordinary path:
+/// a dialog that presents and answers in time says nothing.
+#[derive(Default)]
+pub(crate) struct Received {
+    pub(crate) answer: Option<(String, Choice)>,
+    pub(crate) log: Option<String>,
 }
 
 #[derive(Default)]
@@ -73,6 +83,7 @@ impl Prompt {
                 self.0 = Some(Pending {
                     id: id.clone(),
                     document,
+                    asked_at: now,
                     deadline: Some(now + RENDER_TIMEOUT),
                     shown: false,
                     probe: None,
@@ -82,32 +93,78 @@ impl Prompt {
         }
     }
 
-    pub(crate) fn receive(
-        &mut self,
-        now: Instant,
-        document: u64,
-        reply: Reply,
-    ) -> Option<(String, Choice)> {
-        let p = self.0.as_mut()?;
-        if p.id != reply.id() || p.document != document || p.deadline.is_some_and(|d| now >= d) {
-            return None;
+    /// A reply is never discarded for being late. The render deadline decides
+    /// when to stop waiting for a dialog that never appeared; it must not turn a
+    /// dialog that is on the person's screen into a panel whose buttons do
+    /// nothing, which is what a slow first paint used to do here.
+    pub(crate) fn receive(&mut self, now: Instant, document: u64, reply: Reply) -> Received {
+        let Some(p) = self.0.as_mut() else {
+            return Received::default();
+        };
+        if p.id != reply.id() || p.document != document {
+            return Received::default();
         }
+        let late = p.deadline.is_some_and(|d| now >= d);
+        let waited = now.saturating_duration_since(p.asked_at).as_millis();
         match reply {
             Reply::Presented(_) if !p.shown => {
                 p.shown = true;
                 p.deadline = None;
+                if late {
+                    return Received {
+                        answer: None,
+                        log: Some(format!(
+                            "close: {} presented {waited} ms after the ask, past the {} ms render deadline; taking it",
+                            p.id,
+                            RENDER_TIMEOUT.as_millis()
+                        )),
+                    };
+                }
             }
             Reply::Alive(_, probe) if p.shown && p.probe.as_ref() == Some(&probe) => {
                 p.probe = None;
                 p.deadline = None;
             }
             Reply::Answer(_, choice) if p.shown => {
-                let id = self.0.take()?.id;
-                return Some((id, choice));
+                let Some(p) = self.0.take() else {
+                    return Received::default();
+                };
+                return Received {
+                    answer: Some((p.id, choice)),
+                    log: late.then(|| {
+                        format!(
+                            "close: {} was answered {waited} ms after the ask, past the deadline; taking it because the dialog was presented",
+                            p.id
+                        )
+                    }),
+                };
+            }
+            Reply::Answer(_, _) => {
+                // Never presented, so there was never a dialog to click. Say so
+                // instead of dropping the answer silently, which is what made a
+                // dead dialog look like a page bug.
+                return Received {
+                    answer: None,
+                    log: Some(format!(
+                        "close: dropped an answer for {} {waited} ms after the ask: the session never presented",
+                        p.id
+                    )),
+                };
             }
             _ => {}
         }
-        None
+        Received::default()
+    }
+
+    /// Whether the renderer has told us the dialog is on screen.
+    pub(crate) fn presented(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.shown)
+    }
+
+    /// Whether a liveness probe is outstanding, which is the only case where a
+    /// deadline with a presented dialog means the renderer stopped answering.
+    pub(crate) fn awaiting_probe(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.probe.is_some())
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
@@ -164,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_only_accepts_exact_presented_unexpired_session() {
+    fn prompt_only_accepts_its_own_session_and_says_why_it_drops_one() {
         let t = Instant::now();
         let mut p = Prompt::default();
         assert_eq!(
@@ -172,36 +229,50 @@ mod tests {
             RendererCall::Show("old".into())
         );
         assert_eq!(p.request(t, 1, || panic!()), RendererCall::Noop);
+        // An answer from a session that never presented is dropped, and the
+        // drop names it. Dropping it in silence is what made a dead dialog look
+        // like a bug on the page.
+        let early = p.receive(t, 1, Reply::Answer("old".into(), Choice::Quit));
+        assert_eq!(early.answer, None);
+        assert!(early
+            .log
+            .as_deref()
+            .is_some_and(|l| l.contains("old") && l.contains("never presented")));
+        assert_eq!(p.receive(t, 2, Reply::Presented("old".into())).answer, None);
         assert_eq!(
-            p.receive(t, 1, Reply::Answer("old".into(), Choice::Quit)),
+            p.receive(t, 1, Reply::Presented("forged".into())).answer,
             None
         );
-        assert_eq!(p.receive(t, 2, Reply::Presented("old".into())), None);
-        assert_eq!(p.receive(t, 1, Reply::Presented("forged".into())), None);
         assert_eq!(p.deadline(), Some(t + RENDER_TIMEOUT));
-        assert_eq!(p.receive(t, 1, Reply::Presented("old".into())), None);
+        let presented = p.receive(t, 1, Reply::Presented("old".into()));
+        assert_eq!(presented.answer, None);
+        assert!(presented.log.is_none(), "an on-time presentation says nothing");
         assert_eq!(p.deadline(), None);
         assert_eq!(
-            p.receive(t, 2, Reply::Answer("old".into(), Choice::Quit)),
+            p.receive(t, 2, Reply::Answer("old".into(), Choice::Quit))
+                .answer,
             None
         );
         assert_eq!(
-            p.receive(t, 1, Reply::Answer("wrong".into(), Choice::Quit)),
+            p.receive(t, 1, Reply::Answer("wrong".into(), Choice::Quit))
+                .answer,
             None
         );
         assert_eq!(
-            p.receive(t, 1, Reply::Answer("old".into(), Choice::Tray)),
+            p.receive(t, 1, Reply::Answer("old".into(), Choice::Tray))
+                .answer,
             Some(("old".into(), Choice::Tray))
         );
         assert_eq!(p.cancel(), None);
         assert_eq!(
-            p.receive(t, 1, Reply::Answer("old".into(), Choice::Quit)),
+            p.receive(t, 1, Reply::Answer("old".into(), Choice::Quit))
+                .answer,
             None
         );
     }
 
     #[test]
-    fn retrying_native_close_uses_one_probe_and_stale_timers_cannot_resolve() {
+    fn retrying_native_close_uses_one_probe_and_a_late_dialog_stays_answerable() {
         let t = Instant::now();
         let mut p = Prompt::default();
         p.request(t, 4, || Some("id".into()));
@@ -218,18 +289,38 @@ mod tests {
         assert_eq!(p.request(t, 5, || panic!()), RendererCall::NativeFallback);
         p.cancel();
         p.request(t, 5, || Some("fresh".into()));
-        assert_eq!(
-            p.receive(t + RENDER_TIMEOUT, 5, Reply::Presented("fresh".into())),
-            None
-        );
+        // A dialog that presents after the render deadline is slow, not wrong.
+        // Taking the presentation keeps the session answerable; rejecting it is
+        // what left a dialog on screen whose buttons did nothing.
+        let slow = p.receive(t + RENDER_TIMEOUT, 5, Reply::Presented("fresh".into()));
+        assert_eq!(slow.answer, None);
+        assert!(slow
+            .log
+            .as_deref()
+            .is_some_and(|l| l.contains("render deadline")));
+        assert_eq!(p.deadline(), None);
+        assert!(p.presented());
         assert_eq!(
             p.receive(
                 t + RENDER_TIMEOUT,
                 5,
                 Reply::Answer("fresh".into(), Choice::Quit)
-            ),
-            None
+            )
+            .answer,
+            Some(("fresh".into(), Choice::Quit))
         );
-        assert_eq!(p.deadline(), Some(t + RENDER_TIMEOUT));
+    }
+
+    #[test]
+    fn a_presented_dialog_is_reported_so_a_fallback_over_it_is_named() {
+        let t = Instant::now();
+        let mut p = Prompt::default();
+        assert!(!p.presented() && !p.awaiting_probe());
+        p.request(t, 7, || Some("id".into()));
+        assert!(!p.presented() && !p.awaiting_probe());
+        p.receive(t, 7, Reply::Presented("id".into()));
+        assert!(p.presented() && !p.awaiting_probe());
+        p.request(t, 7, || Some("probe".into()));
+        assert!(p.presented() && p.awaiting_probe());
     }
 }

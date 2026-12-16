@@ -1195,7 +1195,11 @@ fn main() {
             },
             Event::UserEvent(UserEvent::CloseDialogReply { document, reply }) => {
                 if action == CloseAction::Ask && document == close_document_epoch.load(Ordering::SeqCst) {
-                    if let Some((id, choice)) = close_prompt.receive(Instant::now(), document, reply) {
+                    let received = close_prompt.receive(Instant::now(), document, reply);
+                    if let Some(line) = received.log {
+                        log_line(&line);
+                    }
+                    if let Some((id, choice)) = received.answer {
                         dismiss_close(&webview, &id);
                         answer = Some(Some(choice == CloseChoice::Tray));
                     }
@@ -1272,6 +1276,13 @@ fn main() {
             }
         }
         if fallback && answer.is_none() {
+            // Falling back over a dialog the person can see would be a second
+            // bug hiding behind the first, so name it when it happens.
+            if close_prompt.awaiting_probe() {
+                log_line("close: the renderer did not answer the liveness probe; falling back to the native dialog over a dialog it had presented");
+            } else if close_prompt.presented() {
+                log_line("close: the render deadline passed with a presented dialog; falling back to the native dialog");
+            }
             if let Some(id) = close_prompt.cancel() {
                 dismiss_close(&webview, &id);
             }

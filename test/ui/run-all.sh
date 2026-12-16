@@ -214,6 +214,9 @@ run node test/ui/notifications.js
 # Self-contained: clearing the tab you are reading, and proving an archived
 # chat is out of reach until you stand in Archive.
 run node test/ui/mark-all-read.js
+# Self-contained: a chat row says when it was last used, not just what time
+# it was, in English and in Arabic.
+run node test/ui/chat-row-times.js
 run node test/ui/tab-unread-counts.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

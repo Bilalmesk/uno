@@ -328,6 +328,12 @@ Object.assign(AR, {
   'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
   'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
+  'Profile gifts': 'هدايا الملف الشخصي',
+  'Only gifts shown on the Telegram profile. Artwork is not displayed.': 'نعرض فقط الهدايا الظاهرة في ملف تيليجرام، من دون صورها.',
+  'Loading profile gifts…': 'جارٍ تحميل هدايا الملف الشخصي…',
+  'No gifts are shown on this profile.': 'لا تظهر هدايا في هذا الملف الشخصي.',
+  'Profile gifts could not be loaded. Reopen this profile to try again.': 'تعذّر تحميل هدايا الملف الشخصي. أعد فتح الملف للمحاولة مجددًا.',
+  'Telegram gift': 'هدية تيليجرام', 'Collectible gift': 'هدية قابلة للاقتناء',
 });
 
 function pickLang() {
@@ -2285,6 +2291,63 @@ function renderChatHead(peer) {
   $('#btn-peer-profile').dataset.peer = peer.key;
 }
 
+/* ---------- read-only profile gifts ---------- */
+
+function resetProfileGiftPreview(panel) {
+  panel.hidden = true;
+  panel.open = false;
+  $('.profile-gifts-status', panel).textContent = '';
+  const list = $('.profile-gifts-list', panel);
+  list.replaceChildren();
+  list.hidden = true;
+}
+
+function bindProfileGiftPreview(panel, owner) {
+  panel.addEventListener('toggle', async () => {
+    const target = owner();
+    if (panel.hidden || !panel.open || !target?.current() || target.view.giftsRequested) return;
+    target.view.giftsRequested = true;
+    const current = () => !panel.hidden && target.current();
+    const status = $('.profile-gifts-status', panel);
+    const list = $('.profile-gifts-list', panel);
+    const failed = 'Profile gifts could not be loaded. Reopen this profile to try again.';
+    status.textContent = t('Loading profile gifts…');
+    try {
+      const data = await withTimeout(api('/api/peer-profile/gifts?peer=' + encodeURIComponent(target.peer),
+        {cache: 'no-store'}), 8500);
+      if (!current()) return;
+      if (data?.peer !== target.peer || !Array.isArray(data.gifts) || data.gifts.length > 6 ||
+          data.gifts.some(gift => !['gift', 'collectible'].includes(gift?.kind) ||
+            typeof gift?.title !== 'string' || [...gift.title].length > 80 ||
+            (gift.kind === 'collectible' && !gift.title.trim()))) throw new Error(failed);
+      if (!data.gifts.length) {
+        status.textContent = t('No gifts are shown on this profile.');
+        return;
+      }
+      const items = data.gifts.map(gift => {
+        const card = document.createElement('li');
+        card.className = 'profile-gift-tile';
+        card.dataset.kind = gift.kind;
+        const kind = document.createElement('span');
+        kind.textContent = t(gift.kind === 'collectible' ? 'Collectible gift' : 'Telegram gift');
+        card.append(kind);
+        if (gift.title) {
+          const name = document.createElement('strong');
+          name.dir = 'auto';
+          name.textContent = gift.title;
+          card.append(name);
+        }
+        return card;
+      });
+      list.replaceChildren(...items);
+      list.hidden = false;
+      status.textContent = '';
+    } catch {
+      if (current()) status.textContent = t(failed);
+    }
+  });
+}
+
 /* ---------- chat profile ---------- */
 
 let peerProfileView = null;
@@ -2368,6 +2431,13 @@ function paintPeerProfile(profile, view, status = '') {
   }
   rows.hidden = !rows.childElementCount;
   $('#peer-profile-status').textContent = status ? t(status) : '';
+  const gifts = $('#peer-profile-gifts');
+  const eligible = profile.live === true && (
+    (kind === 'user' && view.peer.startsWith('user:')) ||
+    (kind === 'self' && view.peer === 'user:' + view.account) ||
+    (kind === 'channel' && view.peer.startsWith('channel:')));
+  if (eligible) gifts.hidden = false;
+  else resetProfileGiftPreview(gifts);
 }
 
 function closePeerProfile() {
@@ -2379,6 +2449,7 @@ function closePeerProfile() {
   $('#peer-profile-kind').replaceChildren();
   $('#peer-profile-rows').replaceChildren();
   $('#peer-profile-status').replaceChildren();
+  resetProfileGiftPreview($('#peer-profile-gifts'));
 }
 
 async function openPeerProfile() {
@@ -2413,13 +2484,19 @@ function bindPeerProfile() {
   $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
   $('#peer-profile-close').addEventListener('click', closePeerProfile);
   dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
-  // This read-only panel has one tab stop. Don't let a native WebView
-  // move window focus out of the dialog when Tab reaches the boundary.
+  const gifts = $('#peer-profile-gifts');
+  bindProfileGiftPreview(gifts, () => {
+    const view = peerProfileView;
+    return view && {view, peer:view.peer, current:() => dialog.open && peerProfileCurrent(view)};
+  });
+  // Keep keyboard users in the dialog even at either WebView tab boundary.
   dialog.addEventListener('keydown', event => {
     event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
     if (event.key !== 'Tab') return;
     event.preventDefault();
-    $('#peer-profile-close').focus({preventScroll: true});
+    const close = $('#peer-profile-close');
+    const entry = gifts.hidden ? close : $('summary', gifts);
+    (document.activeElement === close ? entry : close).focus({preventScroll: true});
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
@@ -4725,6 +4802,7 @@ function clearMyProfile() {
   for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
   $('#my-profile-limit').textContent = '';
   $('#my-profile-status').textContent = '';
+  resetProfileGiftPreview($('#my-profile-gifts'));
 }
 
 function myProfileChanges(target) {
@@ -4769,6 +4847,7 @@ async function loadMyProfile(target) {
     if (!myProfileCurrent(target)) return;
     if (!myProfilePayload(data, target)) throw new Error('invalid profile response');
     target.before = data;
+    $('#my-profile-gifts').hidden = false;
     for (const [field, id] of Object.entries(myProfileFields)) {
       const control = $('#' + id);
       control.value = data[field];
@@ -4847,6 +4926,10 @@ async function saveMyProfile(target) {
 function bindMyProfile() {
   const dialog = $('#my-profile');
   const settings = $('#settings');
+  bindProfileGiftPreview($('#my-profile-gifts'), () => {
+    const view = myProfileEdit;
+    return view?.before && {view, peer:'user:' + view.account, current:() => myProfileCurrent(view)};
+  });
   $('#my-profile-open').addEventListener('click', event => {
     const account = signedInAccount();
     const scope = chatMenuScope();
@@ -5423,6 +5506,7 @@ function handleEvent(name, payload) {
       ++linkNavigation;
       closeChatInvite();
       closePeerProfile();
+      if (myProfileEdit) clearMyProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
       const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';

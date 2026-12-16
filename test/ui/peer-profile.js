@@ -38,6 +38,8 @@ const puppeteer = require('puppeteer-core');
         window.profileRequests = [];
         window.profilePosts = [];
         window.profileAnswers = [];
+        window.giftRequests = [];
+        window.giftAnswers = [];
         window.ipc = {postMessage(raw) {
           const req = JSON.parse(raw);
           const url = new URL(req.path, location.href), peer = url.searchParams.get('peer');
@@ -51,6 +53,11 @@ const puppeteer = require('puppeteer-core');
             return answer({messages:[{peer_key:peer,msg_id:10,ts:10,out:true,text:'Synthetic chat text'}], read_inbox:20});
           }
           if (url.pathname === '/api/avatar-b64' && peer === 'user:1') return answer({mime:'image/png',data:pixel});
+          if (url.pathname === '/api/peer-profile/gifts') {
+            window.giftRequests.push({peer,method:req.method,scope:req.account_scope,query:[...url.searchParams.keys()]});
+            window.giftAnswers.push(answer);
+            return;
+          }
           if (url.pathname === '/api/peer-profile') {
             window.profileRequests.push({peer,method:req.method,scope:req.account_scope});
             window.profileAnswers.push(answer);
@@ -69,6 +76,18 @@ const puppeteer = require('puppeteer-core');
         else await page.evaluate(async key => { await openPeer(key); }, peer);
         await page.waitForFunction(key => document.querySelector('#btn-peer-profile').dataset.peer === key &&
           document.querySelector('.msg .body')?.textContent === 'Synthetic chat text', {}, peer);
+      };
+      const gifts = '#peer-profile-gifts';
+      const giftCount = () => page.evaluate(() => window.giftRequests.length);
+      const giftReply = (data, code=200) => page.evaluate(({data,code}) => window.giftAnswers.shift()(data,code), {data,code});
+      const showGifts = async peer => {
+        const requests = await giftCount();
+        await page.waitForSelector(gifts + ' summary', {visible:true,timeout:2000});
+        await page.focus(gifts + ' summary');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(n => window.giftRequests.length === n, {}, requests + 1);
+        assert.deepEqual(await page.evaluate(() => window.giftRequests.at(-1)),
+          {peer,method:'GET',scope:'a'.repeat(32),query:['peer']});
       };
       const trigger = '#btn-peer-profile';
       const modal = '#peer-profile';
@@ -110,6 +129,7 @@ const puppeteer = require('puppeteer-core');
       };
       await openChat('user:1', true);
       assert.equal(await count(), 0, 'opening a chat or loading its avatar must not fetch a profile');
+      assert.equal(await giftCount(), 0, 'opening a chat never asks for gifts');
       assert.match(await page.$eval(trigger, el => el.getAttribute('aria-label')), lang === 'ar' ? /عرض ملف المحادثة/ : /^View chat profile$/);
       await page.waitForSelector('#chat-avatar img');
       await page.focus('#composer');
@@ -128,6 +148,26 @@ const puppeteer = require('puppeteer-core');
       await reply({peer:'user:1',kind:'user',name:'Contact <em>name</em>',username:'live_contact',about:'نبذة fixture\n literal <img>',
         contact:true,mutual:true,verified:true,avatar:true,phone:'+12025550101',live:true});
       await expectName('Contact <em>name</em>');
+      assert.equal(await giftCount(), 0, 'an unopened gifts disclosure never fetches a list');
+      await page.focus('#peer-profile-close');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval(gifts + ' summary', el => el === document.activeElement), true);
+      await showGifts('user:1');
+      await giftReply({peer:'user:1', gifts:[
+        {kind:'collectible',title:'Official <em>fixture</em>',slug:'PRIVATE-SLUG',owner_address:'PRIVATE-WALLET'},
+        {kind:'gift',title:'',message:'PRIVATE-MESSAGE'},
+      ]});
+      await page.waitForSelector(gifts+' li');
+      assert.match(await text(gifts), /Official <em>fixture<\/em>/);
+      assert.match(await text(gifts), lang === 'ar' ? /هدية قابلة للاقتناء/ : /Collectible gift/);
+      assert.equal(await page.$(gifts + ' :is(em,a,img)'), null, 'only literal labels, never media or URLs');
+      assert.doesNotMatch(await text(gifts), /PRIVATE-WALLET|PRIVATE-SLUG|PRIVATE-MESSAGE/);
+      const firstGiftRequests = await giftCount();
+      await page.keyboard.press('Space');
+      await page.keyboard.press('Space');
+      assert.equal(await giftCount(), firstGiftRequests, 'repeated disclosure toggles do not fetch twice');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval('#peer-profile-close', el => el === document.activeElement), true, 'Tab wraps within the profile');
       assert.match(await text(kind), lang === 'ar' ? /مشتركة/ : /Mutual contact/);
       assert.match(await text(rows), /\+12025550101/);
       assert.match(await text(rows), /literal <img>/);
@@ -151,7 +191,30 @@ const puppeteer = require('puppeteer-core');
       await reply({peer:'user:2',kind:'user',name:'Other live user',about:'Public bio',phone:'+12025550199',contact:false,live:true});
       await expectName('Other live user');
       assert.doesNotMatch(await text(modal), /12025550199/, 'stranger phone cannot render even if malformed reply includes one');
+      await showGifts('user:2');
+      await giftReply({error:'owner PRIVATE-RAW-ERROR'},502);
+      await page.waitForFunction(() => document.querySelector('#peer-profile-gifts [role="status"]').textContent.trim() &&
+        !document.querySelector('#peer-profile-gifts [role="status"]').textContent.includes('…'));
+      const giftError = await text(gifts);
+      assert.doesNotMatch(giftError, /PRIVATE-RAW-ERROR|No gifts are shown|لا تظهر هدايا/);
+      assert.match(giftError, lang === 'ar' ? /تعذّر تحميل/ : /could not be loaded/);
       await close(false);
+
+      await openChat('user:1');
+      await open('user:1');
+      await reply({peer:'user:1',kind:'user',name:'Previous peer',live:true});
+      await showGifts('user:1');
+      await openChat('user:2');
+      await open('user:2');
+      await reply({peer:'user:2',kind:'user',name:'Current peer',live:true});
+      await showGifts('user:2');
+      await giftReply({peer:'user:1',gifts:[{kind:'gift',title:'RETIRED-PEER-GIFT'}]});
+      await giftReply({peer:'user:2',gifts:[{kind:'gift',title:'Current gift fixture'}]});
+      await page.waitForSelector(gifts+' li');
+      assert.match(await text(gifts), /Current gift fixture/);
+      assert.doesNotMatch(await text(gifts), /RETIRED-PEER-GIFT/);
+      await close();
+      assert.doesNotMatch(await text(gifts), /Current gift fixture/, 'closing scrubs displayed gift text');
       const unnamedKey = 'user:987654321012345678';
       const unnamedLabel = lang === 'ar' ? 'بدون اسم' : 'Unnamed';
       await openChat(unnamedKey);
@@ -181,8 +244,15 @@ const puppeteer = require('puppeteer-core');
           ...(role==='supergroup' ? {online_count:5} : {})});
         await expectName(title);
         const labels = await text(rows);
-        if (role==='channel') assert.ok(!labels.includes(lang==='ar'?ar:en),'omit unreturned counts');
-        else assert.ok(labels.includes(lang==='ar'?ar:en),role+' has expected translated profile facts');
+        if (role==='channel') {
+          assert.ok(!labels.includes(lang==='ar'?ar:en),'omit unreturned counts');
+          await showGifts(key);
+          await giftReply({peer:key,gifts:[]});
+          await page.waitForFunction(() => /No gifts are shown|لا تظهر هدايا/.test(document.querySelector('#peer-profile-gifts').textContent));
+        } else {
+          assert.ok(labels.includes(lang==='ar'?ar:en),role+' has expected translated profile facts');
+          assert.equal(await page.$eval(gifts, el => el.hidden),true,'no gifts list for bots, groups or supergroups');
+        }
         await close();
       }
       await openChat('user:7');
@@ -248,6 +318,6 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual(pageErrors,[]);
       await context.close();
     }
-    console.log('Chat profiles: exact explicit read-only IPC target, EN/compact AR, native focus/drafts, typed facts, deleted/offline, stale chat/account and private-field suppression passed.');
+    console.log('Chat profiles: exact explicit read-only IPC target, EN/compact AR, native focus/drafts, typed facts, scoped gifts, deleted/offline, stale chat/account and private-field suppression passed.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode=1; });

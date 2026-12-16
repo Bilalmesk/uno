@@ -455,7 +455,8 @@ class App:
         if preference is not None:
             self.pref.write_bytes(preference)
         self.env = os.environ.copy()
-        for key in ("UNO_CLOSE_ANSWER", "UNO_DEV_PROBE", "UNO_MEDIA_PROBE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"):
+        for key in ("UNO_CLOSE_ANSWER", "UNO_DEV_PROBE", "UNO_MEDIA_PROBE", "UNO_DEV_PROBE_PORT",
+                    "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"):
             self.env.pop(key, None)
         self.env.update(APPDATA=str(self.appstate.parent), LOCALAPPDATA=str(fixture / "local"),
                         UNO_STUB_DIR=str(fixture), WEBVIEW2_USER_DATA_FOLDER=str(fixture / "webview"))
@@ -468,9 +469,10 @@ class App:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        self.env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            f"--remote-debugging-port={self.port} --remote-debugging-address=127.0.0.1"
-        )
+        # The shell asks WebView2 for the debugger itself: wry passes its own
+        # additional browser arguments, so the WebView2 environment variable
+        # never reached the runtime and there was no listener to talk to.
+        self.env["UNO_DEV_PROBE_PORT"] = str(self.port)
         self.log.unlink(missing_ok=True)
         self.proc = subprocess.Popen([str(self.exe)], cwd=self.fixture, env=self.env)
         # The shell starts its pipe child before creating a window; capture

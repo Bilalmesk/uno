@@ -24,6 +24,14 @@ ON CONFLICT(peer_key) DO UPDATE SET
 	return err
 }
 
+// TouchPendingDialog moves a just-sent preview into place without storing
+// its temporary ID as a Telegram message or advancing any receipt.
+func (s *Store) TouchPendingDialog(peerKey string, orderTS int64) error {
+	_, err := s.db.Exec(`INSERT INTO dialogs (peer_key,order_ts) VALUES (?,?)
+ ON CONFLICT(peer_key) DO UPDATE SET order_ts=MAX(dialogs.order_ts,excluded.order_ts)`, peerKey, orderTS)
+	return err
+}
+
 // SetPeerStatus records someone's online state: "online", "recently",
 // "last_week", "last_month", or "" for unknown. statusAt is when they were last
 // seen, for the offline case.

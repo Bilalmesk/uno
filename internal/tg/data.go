@@ -1543,32 +1543,51 @@ func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateU
 	return nil
 }
 
-// MarkRead reports the chat as read up to maxID.
+var ErrReadOffline = errors.New("not connected to Telegram yet, try again in a moment")
+
+// MarkRead reports the chat as read up to maxID. A receipt belongs to the
+// account and message the page actually displayed, not the latest dialog.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
-	// Ghost mode: Telegram is not told. The chat still reads as read on this
-	// machine, so the badge clears here; everywhere else it stays unread.
-	if m.Ghost().HideRead {
-		return m.clearLocalUnread(peerKey)
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
 	}
-	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+	return m.markRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	ip, err := m.messagePeer(peerKey)
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	// Local-only reads never require a connection or make a Telegram call.
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	cleared, err := m.st.ConfirmReadThrough(ctx, peerKey, maxID)
 	if err != nil {
 		return err
 	}
-	if _, err := m.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: ip, MaxID: maxID}); err != nil {
-		return err
-	}
-	return m.clearLocalUnread(peerKey)
-}
-
-func (m *Manager) clearLocalUnread(peerKey string) error {
-	if err := m.st.ClearUnread(peerKey); err != nil {
-		return err
-	}
-	if m.hub != nil {
-		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "unread_mark": false}})
+	if cleared && m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
 	}
 	return nil
 }

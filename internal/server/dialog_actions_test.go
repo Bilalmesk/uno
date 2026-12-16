@@ -31,7 +31,7 @@ func TestDialogActionContractRejectsInvalidAndOfflineRequests(t *testing.T) {
 		json string
 		code int
 	}{
-		{`{"peer":"user:4","action":"delete"}`, 400},
+		{`{"peer":"user:4","action":"nuke"}`, 400},
 		{`{"peer":"user:4","action":"mark_read","max_id":0}`, 400},
 		{`{"peer":"user:004","action":"archive"}`, 400},
 		{`{"peer":"user:0","action":"archive"}`, 400},
@@ -39,6 +39,9 @@ func TestDialogActionContractRejectsInvalidAndOfflineRequests(t *testing.T) {
 		{`{"peer":"user:4","action":"archive"}` + strings.Repeat(" ", 1048), 400},
 		{`{"peer":"user:5","action":"pin"}`, 404},
 		{`{"peer":"user:4","action":"archive"}`, 503},
+		{`{"peer":"user:4","action":"mute"}`, 503},
+		{`{"peer":"user:4","action":"clear_history"}`, 503},
+		{`{"peer":"user:4","action":"delete"}`, 503},
 	}
 	for _, c := range cases {
 		r := httptest.NewRecorder()

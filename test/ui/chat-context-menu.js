@@ -81,7 +81,7 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('ArrowDown');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'mark_read');
       await page.keyboard.press('End');
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'pin');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'delete');
       await page.keyboard.press('ArrowDown');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'open');
       await page.keyboard.press('Escape');

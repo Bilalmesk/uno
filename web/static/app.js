@@ -398,6 +398,7 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -2901,6 +2902,10 @@ function showDeletedPeer(key, redrawDialogs = true) {
   const fromDeletedPeer = m => m && !m.out && m.sender_key === key;
   for (const el of $$('#messages .msg')) {
     const m = messages.get(el.dataset.id);
+    if (m?.forward_key === key) {
+      const source = $('.forward-origin bdi', el);
+      if (source) source.textContent = title;
+    }
     if (fromDeletedPeer(m)) {
       const avatar = $('.avatar[data-avatar]', el);
       if (avatar?.dataset.avatar === key) avatar.outerHTML = avatarHTML(key, title);
@@ -3735,7 +3740,8 @@ function bubbleContent(m) {
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
-    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    const multiline = /[\r\n]/.test(m.text);
+    html += `<span class="body${multiline ? ' multiline' : ''}" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
@@ -3843,6 +3849,9 @@ function renderText(m) {
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
   if (!ents.length) return esc(text);
 
+  // Open outer spans first when Telegram gives two entities the same
+  // start. Close the previous run before opening an adjacent one.
+  ents.sort((a, b) => a.o - b.o || b.l - a.l);
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
@@ -3865,8 +3874,8 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
-    out += mk.open.join('');
     out += mk.close.reverse().join('');
+    out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
@@ -4477,6 +4486,23 @@ function albumInfo(m) {
   return { gid, first: start === at, last: end === at, count: members.length, allPhotos };
 }
 
+// A private forward can carry an arbitrary display name, not an address.
+// Keep attribution separate from message text, links and sender actions.
+function forwardOriginHTML(m) {
+  const name = typeof m.forward_name === 'string' ? m.forward_name.trim() : '';
+  if (!name && !m.forward_key) return '';
+  // The cache uses "User <id>" when Telegram supplied no real name.
+  // Do not display that internal placeholder as a source.
+  const user = /^user:([0-9]+)$/.exec(m.forward_key || '');
+  let source = name;
+  if (user && name === 'User ' + user[1]) source = '';
+  if (user && isDeletedPeer(state.peers[m.forward_key])) source = t('Deleted Account');
+  const label = source
+    ? `${esc(t('Forwarded from'))} <bdi dir="auto">${esc(source)}</bdi>`
+    : esc(t('Forwarded message'));
+  return `<div class="forward-origin">${label}</div>`;
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -4507,6 +4533,7 @@ function messageMarkup(m, ctx) {
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}

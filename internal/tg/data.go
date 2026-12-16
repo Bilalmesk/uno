@@ -551,6 +551,17 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	sm := m.messageForCache(peerKey, msg)
 	_ = m.st.UpsertMessage(sm)
+	return m.withForwardTitle(sm)
+}
+
+// Live events bypass the history query, which normally supplies this title.
+// Only an explicit original peer can be looked up, and only in local storage.
+func (m *Manager) withForwardTitle(sm store.Message) store.Message {
+	if sm.ForwardKey != "" {
+		if peer, err := m.st.GetPeer(sm.ForwardKey); err == nil {
+			sm.ForwardName = peer.Title
+		}
+	}
 	return sm
 }
 
@@ -564,6 +575,15 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
+	}
+	// SavedFrom* can describe an intermediate chat or sender. Neither
+	// that nor a signed post's author identifies the original source.
+	if f, ok := msg.GetFwdFrom(); ok && !f.Imported && f.PsaType == "" {
+		if f.FromName != "" {
+			sm.ForwardName = strings.TrimSpace(f.FromName)
+		} else {
+			sm.ForwardKey, _ = PeerKey(f.FromID)
+		}
 	}
 	if msg.EditDate != 0 {
 		sm.EditTS = int64(msg.EditDate)
@@ -1947,7 +1967,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
 	return nil
 }
 

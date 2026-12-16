@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -96,6 +97,9 @@ type Message struct {
 // Store wraps the SQLite database.
 type Store struct {
 	db *sql.DB
+
+	refillMu        sync.Mutex
+	autoDeleteEpoch uint64
 }
 
 const schema = `
@@ -463,9 +467,23 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // but it cannot undo an edit to the text, entities, media or keyboard. Telegram
 // supplies edits in seconds; an equal timestamp is not evidence of staleness.
 func (s *Store) UpsertMessage(m Message) error {
+	_, err := s.UpsertMessageWithRemoval(m)
+	return err
+}
+
+// UpsertMessageWithRemoval tells event publishers when the edit's new TTL
+// proof removed an already-kept row instead of storing an updated message.
+func (s *Store) UpsertMessageWithRemoval(m Message) (removed bool, err error) {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	return s.upsertMessage(m)
+}
+
+// upsertMessage is only called while refillMu is held.
+func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	var text string
@@ -489,7 +507,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 RETURNING text, deleted, auto_delete`,
 		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Learning the timer after the keep decision landed is the other order of
 	// the same rule: a row that is already kept and now known to auto-delete
@@ -497,22 +515,26 @@ RETURNING text, deleted, auto_delete`,
 	// search entry in the transaction that learned the timer.
 	if deleted != 0 && autoDelete != 0 {
 		if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-			return err
+			return false, err
 		}
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-			return err
+			return false, err
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		s.autoDeleteEpoch++
+		return true, nil
 	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-		return err
+		return false, err
 	}
 	if strings.TrimSpace(text) != "" {
 		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, text, m.PeerKey, m.MsgID); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return false, tx.Commit()
 }
 
 // Messages returns up to limit cached messages for a peer, oldest first, using

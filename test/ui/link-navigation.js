@@ -83,6 +83,7 @@ const server = http.createServer((req, res) => {
             if (key === privateChat.key && around === '316' && u.searchParams.get('linked') === '1' &&
                 u.searchParams.get('verify_access') === '1') {
               if (!stat.privateAvailable) return reply({error:'Fixture account needs to reconnect'}, 503);
+              if (stat.interruptedPost) return reply({code:'history_refill_stale',error:'Fixture chat history changed'}, 503);
               if (stat.wrongPost) return reply({messages:[message(privateChat,317,'Not the linked post')]});
               return reply({peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')]});
             }
@@ -174,15 +175,24 @@ const server = http.createServer((req, res) => {
     await page.evaluate(() => {
       accountView.snapshot = window.originalLinkScope;
       window.linkNav.privateAvailable = true;
+      window.linkNav.interruptedPost = true;
+    });
+    await page.click('#chat-retry');
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('The chat changed while opening this post. Try again.'));
+    assert.equal(await page.$('.msg'), null, 'an interrupted verified request cannot show any cached body');
+    assert.equal(await page.$eval('#search-latest', el => el.hidden), true, 'the new retry must not permit unverified latest history');
+    await page.evaluate(() => {
+      window.linkNav.interruptedPost = false;
       window.linkNav.wrongPost = true;
     });
     await page.click('#chat-retry');
-    await page.waitForSelector('#chat-retry', {visible:true});
+    await page.waitForFunction(() => !!document.querySelector('#chat-retry') &&
+      !document.querySelector('#messages').textContent.includes('The chat changed while opening this post. Try again.'));
     assert.equal(await page.$('.msg[data-id="317"]'), null, 'nearby history cannot substitute for the target post');
     await page.evaluate(() => { window.linkNav.wrongPost = false; });
     await page.click('#chat-retry');
     await page.waitForSelector('.msg[data-id="316"].linked');
-    assert.deepEqual((await privateRequests()).slice(blockedCount), [original, original],
+    assert.deepEqual((await privateRequests()).slice(blockedCount), [original, original, original],
       'the inline retry recovers the same post without any requests for latest history');
     assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path,body}) =>
       path === '/api/read' && body?.peer === 'channel:71')), false, 'opening a post does not mark its chat read');

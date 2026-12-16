@@ -77,6 +77,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleSupportReport) // compatibility: still only typed data
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
+	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
@@ -388,8 +389,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 // what to do with anything else.
 func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL       string `json:"url"`
-		Confirmed bool   `json:"confirmed"`
+		URL           string                `json:"url"`
+		Confirmed     bool                  `json:"confirmed"`
+		InvitePreview *tg.ChatInvitePreview `json:"invite_preview"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -400,12 +402,41 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": link.Kind, "message": link.What})
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if link.Invite != "" {
+		if req.Confirmed && req.InvitePreview == nil {
+			fail(w, http.StatusBadRequest, errors.New("Open the Telegram invite before confirming it."))
+			return
+		}
+		preview := req.InvitePreview
+		if !req.Confirmed {
+			preview = nil // A preview alone does not authorize a join.
+		}
+		result, err := s.mgr.ResolveChatInvite(ctx, link.Invite, preview)
+		if err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		if result.Preview != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"kind": "confirm", "action": "join_chat", "invite_preview": result.Preview,
+			})
+			return
+		}
+		out := map[string]any{"kind": tg.LinkTelegram, "peer": result.Peer, "invite_status": result.Status}
+		if result.Peer != "" {
+			if details, err := s.st.GetPeer(result.Peer); err == nil {
+				out["peer_details"] = details
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	// Opening a conversation is read-only. Invite/folder membership and
 	// installed packs must never change without a second, explicit step.
 	action := ""
 	switch {
-	case link.Invite != "":
-		action = "join_chat"
 	case link.Chatlist != "":
 		action = "join_folder"
 	case link.StickerSet != "":
@@ -415,14 +446,12 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "confirm", "action": action})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	peer, post, err := s.mgr.OpenLink(ctx, link)
+	peer, post, canJoin, err := s.mgr.OpenLink(ctx, link)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": link.ChannelID != 0}
+	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": link.ChannelID != 0, "can_join": canJoin}
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details

@@ -444,14 +444,44 @@ async function open(browser, port, lang) {
     // The shell reports an activation back with the three facts it was given,
     // and the page applies the same owning-account rule as the panel.
     await page.evaluate(() => { window.__hist = []; });
-    await page.evaluate(() => window.__unoToastActivated('user:2|1640|999999'));
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '999999' })));
     await sleep(600);
     const foreignToast = await page.evaluate(() => (window.__hist || []).length);
     check('a toast from another account opens nothing', foreignToast === 0, String(foreignToast));
-    await page.evaluate(() => window.__unoToastActivated('user:2|1640|' + signedInAccount()));
+
+    // The launch is JSON, so a peer key cannot be split into the wrong fields,
+    // and anything that is not a peer key is refused rather than opened. Both
+    // cases would be a wrong-chat open under the joined-string form.
+    const malformed = await page.evaluate(async () => {
+      window.__hist = [];
+      window.__unoToastActivated('user:2|1640|' + signedInAccount());
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2|x', msg_id: 1640, owner: signedInAccount() }));
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640 }));
+      window.__unoToastActivated('not json');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return (window.__hist || []).length;
+    });
+    check('a launch that is not a peer key opens nothing', malformed === 0, String(malformed));
+
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: signedInAccount() })));
     await sleep(800);
     const ownToast = await page.evaluate(() => (window.__hist || []).filter((url) => url.includes('around=1640')).length);
     check('a toast from this account opens the message it names', ownToast > 0, String(ownToast));
+
+    // A toast that arrives while the session is moving must open nothing: the
+    // peer belongs to the account on the way out. Same held switch as above.
+    await page.evaluate(() => { window.__hist = []; });
+    const toastDuringSwitch = page.evaluate((id) => { void chooseAccount(id); }, second);
+    await page.waitForFunction(() => accountView.changing === true);
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({
+      peer: 'user:2', msg_id: 1640, owner: signedInAccount(),
+    })));
+    await sleep(300);
+    const midSwitchToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast activated during a profile switch opens nothing', midSwitchToast === 0, String(midSwitchToast));
+    await page.evaluate(() => fetch('/test/select-release'));
+    await toastDuringSwitch;
 
     // 11. Arabic.
     await page.close();

@@ -1044,10 +1044,17 @@ fn main() {
                             } else if peer.is_empty() || owner.is_empty() || msg_id <= 0 {
                                 serde_json::json!({ "shown": false, "reason": "incomplete" })
                             } else {
-                                // peer|msg_id|owner: the page builds these and
-                                // the page reads them back. The shell only
-                                // carries them across the activation.
-                                let launch = format!("{peer}|{msg_id}|{owner}");
+                                // JSON, not a joined string: a peer key, a title
+                                // or a preview containing any character at all
+                                // cannot then land in the wrong field on the way
+                                // back. The page builds these three facts and the
+                                // page reads them; the shell only carries them.
+                                let launch = serde_json::json!({
+                                    "peer": peer,
+                                    "msg_id": msg_id,
+                                    "owner": owner,
+                                })
+                                .to_string();
                                 let proxy = shell_proxy.clone();
                                 let activate = move |arguments: String| {
                                     let _ = proxy.send_event(UserEvent::Eval(format!(

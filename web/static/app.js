@@ -2139,11 +2139,25 @@ function notifyShell(notification) {
 }
 
 // A toast belongs to the account that received it, the same rule the panel's
-// click path applies. Anything else opens nothing at all.
+// click path applies. The launch is JSON, so a peer key cannot be split into the
+// wrong fields, and it has to be a peer key before anything is opened: a wrong
+// key is a wrong chat.
 window.__unoToastActivated = (launch) => {
-  const [peer, id, owner] = String(launch || '').split('|');
-  const msgId = Number(id) || 0;
-  if (!peer || !msgId || !owner || owner !== signedInAccount()) return;
+  let toast;
+  try {
+    toast = JSON.parse(String(launch || ''));
+  } catch (err) {
+    return;
+  }
+  const peer = typeof toast?.peer === 'string' ? toast.peer : '';
+  const msgId = Number(toast?.msg_id) || 0;
+  const owner = typeof toast?.owner === 'string' ? toast.owner : '';
+  if (!/^(user|chat|channel):[1-9][0-9]*$/.test(peer) || !msgId || !owner) return;
+  if (owner !== signedInAccount()) return;
+  // A switch in flight means the session is moving: the peer this toast names
+  // belongs to the account on the way out, and the one arriving has its own
+  // chat under the same key.
+  if (accountView.changing) return;
   void openPeer(peer, msgId);
 };
 

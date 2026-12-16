@@ -89,11 +89,15 @@ pub fn show(
     Ok(false)
 }
 
-/// The launch string is `peer|msg_id|owner`. The tag is the peer alone, so two
-/// messages in one chat replace each other and two chats never do.
+/// The launch string is JSON, so a peer key, a title or a preview containing any
+/// character at all cannot split it into the wrong fields. The tag is the peer
+/// alone, so two messages in one chat replace each other and two chats never do.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn chat_tag(launch: &str) -> &str {
-    launch.split('|').next().unwrap_or(launch)
+fn chat_tag(launch: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(launch)
+        .ok()
+        .and_then(|value| value.get("peer").and_then(|p| p.as_str()).map(str::to_string))
+        .unwrap_or_else(|| launch.to_string())
 }
 
 /// Toast XML is XML, and a chat title is whatever the other person typed.
@@ -132,13 +136,56 @@ mod tests {
 
     #[test]
     fn the_tag_is_the_chat_and_not_the_message() {
-        assert_eq!(chat_tag("user:2|1401|7"), "user:2");
-        assert_eq!(chat_tag("channel:42|9|7"), "channel:42");
-        assert_eq!(chat_tag(""), "");
+        assert_eq!(chat_tag(r#"{"peer":"user:2","msg_id":1401,"owner":"7"}"#), "user:2");
+        assert_eq!(chat_tag(r#"{"peer":"channel:42","msg_id":9,"owner":"7"}"#), "channel:42");
+        // A peer with a pipe in it is still one field, because the launch is JSON.
+        assert_eq!(chat_tag(r#"{"peer":"user:2|x","msg_id":1,"owner":"7"}"#), "user:2|x");
+        assert_eq!(chat_tag("not json"), "not json");
     }
 
     #[test]
-    fn a_title_with_markup_cannot_break_the_toast() {
-        assert_eq!(xml_escape("A & B <script>\"x\""), "A &amp; B &lt;script&gt;&quot;x&quot;");
+    fn nothing_a_chat_can_contain_breaks_the_document() {
+        // The five characters that mean something to XML are the only way text
+        // can end the attribute or open a tag. Everything else is literal.
+        for nasty in [
+            "he said \"stop\"",
+            "a <b> c",
+            "fish & chips",
+            "]]> end of cdata",
+            "line\nbreak",
+            "smile \u{1f600}",
+            "peer\"onload=\"x",
+        ] {
+            let escaped = xml_escape(nasty);
+            assert!(!escaped.contains('"'), "{escaped}");
+            assert!(!escaped.contains('<'), "{escaped}");
+            assert!(!escaped.contains('>'), "{escaped}");
+            assert!(!escaped.contains('\''), "{escaped}");
+            // Every & left has to start one of the five entities, or the parser
+            // has an ampersand to chase.
+            for (i, c) in escaped.char_indices() {
+                if c != '&' {
+                    continue;
+                }
+                let rest = &escaped[i..];
+                assert!(
+                    ["&amp;", "&lt;", "&gt;", "&quot;", "&apos;"]
+                        .iter()
+                        .any(|entity| rest.starts_with(entity)),
+                    "{escaped}"
+                );
+            }
+            assert_eq!(unescape(&escaped), nasty);
+        }
+    }
+
+    /// The inverse of the escaping, so the test can prove the text survives
+    /// rather than only that the document is safe.
+    fn unescape(text: &str) -> String {
+        text.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
     }
 }

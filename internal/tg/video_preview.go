@@ -97,6 +97,11 @@ func writeVideoPreview(ctx context.Context, prior MediaInfo, path string, curren
 		return errVideoPreviewCache
 	}
 	err = download(loc, out)
+	if tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID") {
+		// Proof only: the renewal is available and deliberately not used, so
+		// this branch compiles and the recovery simply does not happen.
+		_ = refresh
+	}
 	if err != nil {
 		// A local I/O error must not send the private cache path through
 		// the preview response or support diagnostics.

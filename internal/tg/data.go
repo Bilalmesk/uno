@@ -114,10 +114,11 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 
 func peerFromChat(c *tg.Chat) store.Peer {
 	p := store.Peer{
-		Key:   fmt.Sprintf("chat:%d", c.ID),
-		Kind:  store.KindChat,
-		ID:    c.ID,
-		Title: c.Title,
+		Key:     fmt.Sprintf("chat:%d", c.ID),
+		Kind:    store.KindChat,
+		ID:      c.ID,
+		Title:   c.Title,
+		Creator: c.Creator,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -136,6 +137,7 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Username:   c.Username,
 		Verified:   c.Verified,
 		Group:      c.Megagroup,
+		Creator:    c.Creator,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -902,6 +904,12 @@ type entityInfo struct {
 	// emoji the entity wraps, so a page that cannot draw the document still
 	// shows something real.
 	Doc string `json:"doc,omitempty"`
+	// Collapsed marks a blockquote Telegram sends folded up. It is the same
+	// style with a control the page has to draw.
+	Collapsed bool `json:"collapsed,omitempty"`
+	// Date is a formatted date's instant, in Unix seconds, so the page can keep
+	// the moment the same even when it draws the text itself.
+	Date int64 `json:"date,omitempty"`
 }
 
 // entitiesToJSON keeps the styling spans of a message so the UI can render
@@ -942,7 +950,7 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 		case *tg.MessageEntityPre:
 			out = append(out, entityInfo{Type: "pre", Off: v.Offset, Len: v.Length, Lang: v.Language})
 		case *tg.MessageEntityBlockquote:
-			out = append(out, entityInfo{Type: "quote", Off: v.Offset, Len: v.Length})
+			out = append(out, entityInfo{Type: "quote", Off: v.Offset, Len: v.Length, Collapsed: v.Collapsed})
 		case *tg.MessageEntitySpoiler:
 			out = append(out, entityInfo{Type: "spoiler", Off: v.Offset, Len: v.Length})
 		case *tg.MessageEntityTextURL:
@@ -961,6 +969,29 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 		case *tg.MessageEntityEmail:
 			o, l := span(e)
 			out = append(out, entityInfo{Type: "email", Off: o, Len: l})
+		case *tg.MessageEntityCashtag:
+			out = append(out, entityInfo{Type: "cashtag", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityBankCard:
+			out = append(out, entityInfo{Type: "bankcard", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityPhone:
+			out = append(out, entityInfo{Type: "phone", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityTonAddress:
+			out = append(out, entityInfo{Type: "tonaddress", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityFormattedDate:
+			// The text carries the date Telegram formatted; the instant travels
+			// with it so the page can keep the same moment in its own locale
+			// rather than showing a raw value.
+			out = append(out, entityInfo{Type: "date", Off: v.Offset, Len: v.Length, Date: int64(v.Date)})
+		case *tg.MessageEntityDiffInsert:
+			out = append(out, entityInfo{Type: "diffadd", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityDiffDelete:
+			out = append(out, entityInfo{Type: "diffdel", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityDiffReplace:
+			out = append(out, entityInfo{Type: "diffreplace", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityUnknown:
+			// The API sends this for a type newer than this build. Plain is what
+			// it means, and it is the only entity where plain is correct.
+			out = append(out, entityInfo{Type: "unknown", Off: v.Offset, Len: v.Length})
 		case *tg.MessageEntityCustomEmoji:
 			// 64-bit document id, so it travels as a string for the same reason
 			// a reaction's does: a JS number would round it to another document.

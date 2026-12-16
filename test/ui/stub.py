@@ -238,6 +238,50 @@ LIVE_NEW_PEER = "user:77"
 LIVE_NEW_MESSAGE = {**msg(900, now, "arrived while you were elsewhere", sender=LIVE_NEW_PEER), "peer_key": LIVE_NEW_PEER}
 LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender="user:1")
 
+# One message per entity type the vendored package carries, so the harness can
+# assert the exact span each one renders as. Offsets are UTF-16 code units, the
+# unit the page slices with.
+def _ent_text(token):
+  return "x " + token + " y"
+
+def _ent(token, spec):
+  text = _ent_text(token)
+  start = len("x ".encode('utf-16-le')) // 2
+  length = len(token.encode('utf-16-le')) // 2
+  return text, dict(spec, o=start, l=length)
+
+ENTITY_ALL = []
+def _add(i, token, spec):
+  text, ent = _ent(token, spec)
+  ENTITY_ALL.append({**msg(i, now - 300 + i, text, sender="user:1"), "entities": json.dumps([ent])})
+
+_add(500, "bold", {"t": "bold"})
+_add(501, "italic", {"t": "italic"})
+_add(502, "underline", {"t": "underline"})
+_add(503, "strike", {"t": "strike"})
+_add(504, "code", {"t": "code"})
+_add(505, "pre", {"t": "pre", "lang": "go"})
+_add(506, "quote", {"t": "quote"})
+_add(507, "folded", {"t": "quote", "collapsed": True})
+_add(508, "spoiler", {"t": "spoiler"})
+_add(509, "https://example.com/a", {"t": "url"})
+_add(510, "texturl", {"t": "texturl", "u": "https://example.com/t"})
+_add(511, "someone@example.com", {"t": "email"})
+_add(512, "+212637922733", {"t": "phone"})
+_add(513, "@bilal", {"t": "mention"})
+_add(514, "Bilal", {"t": "mention", "name": True})
+_add(515, "#tag", {"t": "hashtag"})
+_add(516, "$USD", {"t": "cashtag"})
+_add(517, "/start", {"t": "command"})
+_add(518, "4111111111111111", {"t": "bankcard"})
+_add(519, "UQBxyz", {"t": "tonaddress"})
+_add(520, "16 Dec 2026", {"t": "date", "date": 1765900000})
+_add(521, "\U0001F600", {"t": "custom", "doc": "5361600000000000001"})
+_add(522, "added", {"t": "diffadd"})
+_add(523, "removed", {"t": "diffdel"})
+_add(524, "changed", {"t": "diffreplace"})
+_add(525, "future", {"t": "paidmedia"})
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -334,7 +378,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
-             'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-live': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -368,6 +413,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(ANIM_MESSAGES)
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
+
+            if MODE == 'app-entities-all':
+                msgs = list(ENTITY_ALL)
 
             if MODE == 'app-blanks':
                 msgs = list(BLANK_MESSAGES)

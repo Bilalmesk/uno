@@ -41,7 +41,10 @@ type Peer struct {
 	Contact    *bool  `json:"contact,omitempty"`
 	// Group marks a megagroup, which Telegram models as a channel but the
 	// interface must list with groups, not with broadcast channels.
-	Group     bool   `json:"group"`
+	Group bool `json:"group"`
+	// Creator marks a group or channel this account owns. Leaving one is not a
+	// plain leave: Telegram needs a successor appointed first.
+	Creator   bool   `json:"creator,omitempty"`
 	Status    string `json:"status"`
 	StatusAt  int64  `json:"status_at"`
 	UpdatedAt int64  `json:"updated_at"`
@@ -122,6 +125,7 @@ CREATE TABLE IF NOT EXISTS peers (
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
   is_deleted  INTEGER NOT NULL DEFAULT 0,
+  is_creator  INTEGER NOT NULL DEFAULT 0,
   status      TEXT NOT NULL DEFAULT '',
   status_at   INTEGER NOT NULL DEFAULT 0,
   updated_at  INTEGER NOT NULL DEFAULT 0
@@ -260,6 +264,10 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := ensureColumn(db, "peers", "is_creator", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -363,8 +371,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -386,10 +394,11 @@ ON CONFLICT(key) DO UPDATE SET
   status      = CASE WHEN excluded.is_deleted = 1 THEN '' ELSE peers.status END,
   status_at   = CASE WHEN excluded.is_deleted = 1 THEN 0 ELSE peers.status_at END,
   is_deleted  = excluded.is_deleted,
+  is_creator  = excluded.is_creator,
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted))
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator))
 	if err != nil {
 		return false, err
 	}
@@ -402,16 +411,17 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
-	var bot, self, verified, group, deleted int
+	var bot, self, verified, group, deleted, creator int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
+	p.Creator = creator == 1
 	return p, nil
 }
 

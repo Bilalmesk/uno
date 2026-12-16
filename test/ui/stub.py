@@ -144,6 +144,34 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Every way a message can arrive and draw nothing, one message per class. This
+# mode exists so a harness can assert that none of them renders as an empty
+# bubble; it is not a fixture any other harness reads.
+BLANK_MESSAGES = [
+  # A link preview with an address and nothing else: no site name, no title and
+  # no text of its own. It used to draw an empty bubble.
+  {**msg(460, now - 60, "", sender="user:1"), "media_kind": "page",
+   "media_json": json.dumps({"kind": "page", "url": "https://example.com/a/b?c=d"})},
+  # A link preview with nothing at all, not even an address.
+  {**msg(461, now - 50, "", sender="user:1"), "media_kind": "page",
+   "media_json": json.dumps({"kind": "page"})},
+  # A media kind this page has never heard of, the way a newer Telegram feature
+  # would arrive.
+  {**msg(462, now - 40, "", sender="user:1"), "media_kind": "giveaway",
+   "media_json": json.dumps({"kind": "giveaway", "name": "Giveaway", "size": 0})},
+  # A poll: known, and deliberately drawn as a card rather than a poll.
+  {**msg(463, now - 30, "", sender="user:1"), "media_kind": "poll",
+   "media_json": json.dumps({"kind": "poll"})},
+  # An entity type the page does not know, next to one it does.
+  {**msg(464, now - 20, "bold and future", sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": 0, "l": 4}, {"t": "spoiler", "o": 9, "l": 6}])},
+  # A service message whose action the core did not map.
+  {**msg(465, now - 10, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "other"})},
+  # Text that is only zero-width characters, which is no text at all.
+  msg(466, now - 5, "\u200b\u200d\ufeff"),
+]
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -239,7 +267,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-blanks': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -258,6 +286,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-blanks':
+                msgs = list(BLANK_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.

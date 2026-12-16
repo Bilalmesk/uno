@@ -41,6 +41,10 @@ run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null
 
+pblank=$(python3 test/ui/stub.py 8919 app-blanks >/tmp/stub-8919.log 2>&1 & echo $!); sleep 1
+run node test/ui/message-blanks.js http://127.0.0.1:8919/
+kill $pblank 2>/dev/null
+
 p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1

@@ -3002,9 +3002,12 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
 
 function cancelEdit() {
   state.editing = null;
+  const composer = $('#composer');
+  composer.value = '';
+  composer.style.height = 'auto';
+  // The cancel control disappears. Hand focus back before hiding it.
+  if (document.activeElement === $('#edit-cancel')) composer.focus({ preventScroll: true });
   $('#edit-bar').hidden = true;
-  $('#composer').value = '';
-  $('#composer').style.height = 'auto';
 }
 
 async function saveEdit() {
@@ -3698,6 +3701,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
   // composer or its local storage key can belong to the next chat.
@@ -3744,6 +3748,7 @@ async function openPeer(key, around = 0, linked = null) {
   renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
+  if (focusLatestHistory) box.focus({ preventScroll: true });
   const loading = setTimeout(() => {
     if (current() && !box.childElementCount) {
       box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Loading…'))}</div>`;
@@ -4503,10 +4508,21 @@ async function sendAttachment() {
 
 /* ---------- search ---------- */
 
+let searchReturn = null;
+let restoringSearchLauncher = false;
+
 function openSearch(peer = null) {
+  if (restoringSearchLauncher) return;
+  const overlay = $('#overlay');
+  if (overlay.hidden || state.forwardID) {
+    searchReturn = {
+      launcher: document.activeElement, account: signedInAccount(),
+      scope: chatMenuScope(), chatLoad: state.chatLoad,
+    };
+  }
   state.searchPeer = peer;
   state.forwardID = null;
-  $('#overlay').hidden = false;
+  overlay.hidden = false;
   const input = $('#palette-input');
   const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
   input.placeholder = label;
@@ -4542,6 +4558,35 @@ async function runSearch(q) {
   }
 }
 
+function dismissSearch() {
+  const target = searchReturn;
+  closeOverlays();
+  const { launcher } = target || {};
+  if (target && target.account && target.account === signedInAccount() && target.scope === chatMenuScope() &&
+      target.chatLoad === state.chatLoad && !accountView.changing && !$('#app').hidden &&
+      launcher?.isConnected && launcher.getClientRects().length &&
+      launcher !== document.body && !$('#overlay').contains(launcher)) {
+    // Returning to the sidebar input must not immediately open search again.
+    restoringSearchLauncher = true;
+    try { launcher.focus({ preventScroll: true }); }
+    finally { restoringSearchLauncher = false; }
+    return;
+  }
+  // The launcher is gone or the view changed while the palette was open, so
+  // there is nothing to return to. Move the keyboard out of the overlay that
+  // just closed: the history when it is on screen, otherwise the sidebar
+  // search field, which must not reopen the palette on the way in.
+  const history = $('#messages'), sidebar = $('#search');
+  const landing = history.getClientRects().length ? history : sidebar.getClientRects().length ? sidebar : null;
+  if (!landing) {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return;
+  }
+  restoringSearchLauncher = true;
+  try { landing.focus({ preventScroll: true }); }
+  finally { restoringSearchLauncher = false; }
+}
+
 function restoreFolderSettingsFocus(target) {
   if (!target || accountView.changing || !target.account || signedInAccount() !== target.account ||
       chatMenuScope() !== target.scope || $('#app').hidden) return;
@@ -4561,6 +4606,7 @@ function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
+  searchReturn = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
   const folderReturn = settings.open ? folderSettingsReturn : null;
@@ -6393,6 +6439,7 @@ function bindApp() {
   $('#edit-cancel').addEventListener('click', cancelEdit);
   $('#reply-cancel').addEventListener('click', () => {
     state.replyTo = null;
+    $('#composer').focus({ preventScroll: true });
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('focusin', event => {
@@ -6493,6 +6540,26 @@ function bindApp() {
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
 
+  const sidebarSearch = $('#search');
+  const searchClosed = () => $('#overlay').hidden;
+  sidebarSearch.addEventListener('click', () => { if (searchClosed()) openSearch(); });
+  sidebarSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && searchClosed() && !event.isComposing) {
+      event.preventDefault();
+      openSearch();
+    }
+  });
+  sidebarSearch.addEventListener('input', (event) => {
+    if (!searchClosed() || event.isComposing || !sidebarSearch.value) return;
+    // The input can still be focused after Escape. Let typing resume search.
+    const value = sidebarSearch.value;
+    sidebarSearch.value = '';
+    const input = $('#palette-input');
+    input.value = value;
+    openSearch();
+    input.setSelectionRange(value.length, value.length);
+  });
+
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
@@ -6584,6 +6651,11 @@ function bindApp() {
       openSearch(state.active);
     }
     if (e.key === 'Escape') {
+      if (!$('#overlay').hidden && !state.forwardID) {
+        dismissSearch();
+        e.preventDefault();
+        return;
+      }
       if (state.selectMode) {
         const deletes = $('#sel-delete');
         if (!$('#overlay').hidden) {

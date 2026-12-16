@@ -277,18 +277,23 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) 
 	}
 	username := link.Username
 	if username != "" {
-		res, err := client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
+		// A public channel is read, never joined: readPublicChannel can resolve
+		// and read and has no method that could subscribe the account. The
+		// access hash it resolved is cached afterwards, which is a peer row and
+		// not a membership.
+		result, err := m.readPublicChannel(ctx, client.API(), username, 0, func() bool {
+			return m.connectedClient() == client
+		})
 		if err != nil {
 			return "", 0, humanError(err)
 		}
-		if res == nil || res.Peer == nil {
+		if result.channel != nil {
+			m.absorbEntities(nil, []tg.ChatClass{result.channel})
+		}
+		if result.Peer == "" {
 			return "", 0, fmt.Errorf("Telegram does not know a chat called %s", username)
 		}
-		m.absorbEntities(res.Users, res.Chats)
-		if key, ok := PeerKey(res.Peer); ok {
-			return key, link.Post, nil
-		}
-		return "", 0, errors.New("that link points at something Uno cannot open")
+		return result.Peer, link.Post, nil
 	}
 	return "", 0, errors.New("that link does not point at a chat")
 }

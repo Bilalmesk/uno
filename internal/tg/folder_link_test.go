@@ -8,7 +8,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
-	"github.com/Bilalmesk/uno/internal/store"
+	"uno/internal/store"
 )
 
 // folderReadFixture implements only chatlistReadRPC. That is the read-only

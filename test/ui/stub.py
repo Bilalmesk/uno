@@ -178,6 +178,15 @@ ENTITY_MESSAGES = [
    ])},
 ]
 
+
+# The live-arrival fixture: a long chat so the DOM window is exercised, and a
+# chat that does not exist until a message arrives for it, which is the case a
+# message with no dialog row used to disappear into.
+LIVE_FILLER = [msg(1000 + i, now - (500 - i), "history line %d" % i, sender="user:1") for i in range(405)]
+LIVE_NEW_PEER = "user:77"
+LIVE_NEW_MESSAGE = {**msg(900, now, "arrived while you were elsewhere", sender=LIVE_NEW_PEER), "peer_key": LIVE_NEW_PEER}
+LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender="user:1")
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -274,11 +283,25 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
+             'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
-        if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
+        if p == '/api/dialogs':
+            if MODE != 'app-live':
+                return self._json({"dialogs": DIALOGS})
+            # The first list is what the app loads with. After that the chat a
+            # live message created is there, the way the core would report it.
+            STATS["live_lists"] = STATS.get("live_lists", 0) + 1
+            dialogs = list(DIALOGS)
+            if STATS["live_lists"] > 1:
+                dialogs.insert(0, {
+                    "peer": {"key": LIVE_NEW_PEER, "kind": "user", "id": 77, "title": "New chat"},
+                    "dialog": {"peer_key": LIVE_NEW_PEER, "unread": 1, "folder": 0, "pinned": False,
+                               "order_ts": now, "top_message": 900},
+                })
+            return self._json({"dialogs": dialogs})
         if p == '/api/messages':
             # The real core answers newest-first. ORDER=desc makes the stub do
             # the same, so the interface is tested against the shape it will
@@ -294,6 +317,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(ANIM_MESSAGES)
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
+            if MODE == 'app-live':
+                query = parse_qs(urlparse(self.path).query)
+                peer = (query.get('peer') or ['user:1'])[0]
+                msgs = [LIVE_NEW_MESSAGE] if peer == LIVE_NEW_PEER else list(LIVE_FILLER)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.

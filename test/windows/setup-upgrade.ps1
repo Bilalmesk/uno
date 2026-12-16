@@ -17,7 +17,12 @@ if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
 
 function Install-Quietly([string]$Setup, [string]$Log) {
     $p = Start-Process -FilePath (Resolve-Path $Setup) -ArgumentList '/quiet','/norestart','/log',("`"$Log`"") -Wait -PassThru
-    if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode); see installer logs" }
+    # 3010 is ERROR_SUCCESS_REBOOT_REQUIRED and 1641 is
+    # ERROR_SUCCESS_REBOOT_INITIATED. Both are success codes an upgrade over a
+    # running shell can return; treating them as failure failed a successful
+    # upgrade. A genuinely failed install still throws: 1603, 1618 and any
+    # other code are not in this list.
+    if ($p.ExitCode -notin 0, 3010, 1641) { throw "Setup exited with $($p.ExitCode); see installer logs" }
 }
 
 Install-Quietly $old (Join-Path $logs 'previous.log')

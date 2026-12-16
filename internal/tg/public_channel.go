@@ -136,8 +136,6 @@ func channelError(err error) error {
 	switch {
 	case tgerr.Is(err, "CHANNEL_PRIVATE"):
 		return errChannelPrivate
-	case tgerr.Is(err, "CHANNEL_INVALID", "PEER_ID_INVALID"):
-		return errChannelInvalid
 	default:
 		return err
 	}

@@ -102,6 +102,44 @@ def webview2_children(shell_pid):
     return out
 
 
+# The shell log is uploaded when a probe fails, and this repository is public.
+# Only lines that can carry launch evidence are kept, and a URL on one of them
+# loses its query and fragment before it is written. The IPC token is never
+# logged by the shell in the first place: an internal navigation returns before
+# the navigation handler logs anything, and the token check logs only whether it
+# matched.
+LOG_KEEP = (
+    "shell: started pid=",
+    "shell: core spawned pid=",
+    "shell: the core did not start",
+    "shell: another Uno holds the name",
+    "page: first request ",
+    "asset: nothing is served at ",
+    "bridge: page token accepted",
+    "bridge: refused a message without the page token",
+    "navigation: handed to the browser: ",
+    "blocked navigation: ",
+    "blocked handoff to the OS: ",
+    "close: ",
+)
+URL_TAIL = re.compile(r"(https?://[^\s?#]+)[^\s]*")
+
+
+def filtered_log(path):
+    """The shell log's launch evidence, with URL queries and fragments removed."""
+    kept = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return kept
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not any(line.startswith(prefix) for prefix in LOG_KEEP):
+            continue
+        kept.append(URL_TAIL.sub(r"\1", line))
+    return kept
+
+
 def report_webview2(shell_pid):
     """Print what the runtime was actually started with, once per launch."""
     children = webview2_children(shell_pid)
@@ -592,12 +630,12 @@ def main():
                     results.setdefault("webview2_children", {})[label] = LAST_WEBVIEW2
                 app.cleanup()
                 # The shell's own log is the other half of a failed probe, and a
-                # temporary directory takes it away at exit.
-                try:
-                    if app.log.exists():
-                        shutil.copyfile(app.log, a.out / f"{label}-uno.log")
-                except OSError:
-                    pass
+                # temporary directory takes it away at exit. Only the launch
+                # evidence is written out, because this file is published as an
+                # artifact when the probe fails.
+                kept = filtered_log(app.log)
+                if kept:
+                    (a.out / f"{label}-uno.log").write_text("\n".join(kept) + "\n", encoding="utf-8")
                 (a.out / "close-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
                 print(f"{label}: {results['cases'][label]}", flush=True)
 

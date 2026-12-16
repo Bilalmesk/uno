@@ -1,4 +1,5 @@
 const puppeteer = require('puppeteer-core');
+const { unreadBoundary, fixFixtureDates, atMidnight } = require('./unread-boundary');
 
 // Screenshots land beside the run, wherever it is: a CI runner has no
 // /downloads, and a harness that cannot save a picture is not a failing app.
@@ -20,6 +21,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
     defaultViewport: { width: 1440, height: 900 },
   });
   const page = await browser.newPage();
+  await page.emulateTimezone('UTC');
+  await page.evaluateOnNewDocument(fixFixtureDates, atMidnight);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => {
@@ -106,14 +109,11 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.$eval('#composer', (el) => { el.value = ''; });
 
   // unread divider
-  const unreadDiv = await page.$eval('.divider.unread', (el) => el.textContent.trim()).catch(() => null);
-  const unreadBefore = await page.evaluate(() => {
-    const div = document.querySelector('.divider.unread');
-    if (!div) return null;
-    const next = div.nextElementSibling;
-    return next ? next.getAttribute('data-id') : null;
-  });
-  check('the unread divider sits before the first unread message', unreadDiv === 'Unread messages' && Number(unreadBefore) > 404, `${unreadDiv} before ${unreadBefore}`);
+  const unread = await page.evaluate(unreadBoundary);
+  check('the unread divider sits before the first unread message',
+    unread.label === 'Unread messages' && unread.id === 405,
+    `${unread.label} before ${unread.id}, calendar divider: ${unread.calendar}`);
+  check('the fixture places the first unread message on a new day', unread.calendar);
 
   // typing: the other side's update shows in the header, and typing sends a ping
   if (!initialEvents) throw new Error('Chat did not connect to the event stream');

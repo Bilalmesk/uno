@@ -66,6 +66,17 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#chatlist .row[data-peer="user:1"]');
       const row = peer => `#chatlist .row[data-peer="${peer}"]`;
       const archiveBtn = peer => `${row(peer)} [data-row-archive]`;
+      // Click by re-querying at the moment of the click. A dialog render between
+      // the wait and the click replaces these nodes, and puppeteer then holds a
+      // detached element: "Node is either not clickable or not an Element".
+      const press = async (selector) => {
+        await page.waitForSelector(selector);
+        await page.evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) throw new Error('missing ' + sel);
+          el.click();
+        }, selector);
+      };
 
       // The strip always offers the archive, even with only one archived chat.
       const chip = '.chip[data-folder="archive"]';
@@ -79,7 +90,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(archiveBadge.text, '1');
 
       // Enter the archive: the header names the place and offers a way back.
-      await page.click(chip);
+      await press(chip);
       await page.waitForSelector(row('user:2'));
       assert.equal(await page.$eval('#list-title-text', el => el.textContent),
         lang === 'ar' ? 'الأرشيف' : 'Archive');
@@ -89,13 +100,13 @@ const puppeteer = require('puppeteer-core');
       // The row's quick button takes a chat out of the archive.
       assert.equal(await page.$eval(archiveBtn('user:2'), el => el.dataset.rowArchive), 'unarchive');
       await page.hover(row('user:2'));
-      await page.click(archiveBtn('user:2'));
+      await press(archiveBtn('user:2'));
       await page.waitForFunction(() => !document.querySelector('[data-row-archive][aria-busy="true"]'));
       await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:2');
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }]);
 
       // Back to the main list with the header button; the unarchived chat is there.
-      await page.click('#archive-back');
+      await press('#archive-back');
       await page.waitForSelector(row('user:2'));
       assert.equal(await page.$eval('#list-title-text', el => el.textContent),
         lang === 'ar' ? 'المحادثات' : 'Chats');
@@ -104,7 +115,7 @@ const puppeteer = require('puppeteer-core');
 
       // The quick button archives a chat from the main list; the strip badge follows.
       await page.hover(row('user:1'));
-      await page.click(archiveBtn('user:1'));
+      await press(archiveBtn('user:1'));
       await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:1');
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }, { peer: 'user:1', action: 'archive' }]);
       // The badge counts unread archived chats; Layla's two unread messages
@@ -116,12 +127,12 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#chat-pane', el => el.hidden), true);
 
       // Back into the archive: Layla's chat is there with its unread badge.
-      await page.click(chip);
+      await press(chip);
       await page.waitForSelector(row('user:1'));
       assert.equal(await page.$eval(row('user:1') + ' .badge', el => el.textContent), '2');
       // Taking it back out empties the archive, which then says so.
       await page.hover(row('user:1'));
-      await page.click(archiveBtn('user:1'));
+      await press(archiveBtn('user:1'));
       await page.waitForFunction(() => document.querySelector('#chatlist .hit-empty'));
       assert.equal(await page.$eval('#chatlist .hit-empty', el => el.textContent.trim()),
         lang === 'ar' ? 'لا توجد محادثات هنا بعد.' : 'No chats here yet.');
@@ -134,7 +145,7 @@ const puppeteer = require('puppeteer-core');
         'the archive back arrow must follow the reading direction');
 
       // Back to the main list for the rows below.
-      await page.click('#archive-back');
+      await press('#archive-back');
       await page.waitForSelector(row('user:1'));
 
       // Every row now has two tab stops: the row and its archive button. Tab

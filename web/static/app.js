@@ -2796,10 +2796,16 @@ function bubbleContent(m) {
     // chat's direction: facts in separate runs inside an RTL paragraph come out
     // in the reverse order, and the order Telegram gave them is not ours to
     // change.
-    const sub = isDocument ? facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')
+    // Each fact is isolated so a number cannot be split from its unit, and the
+    // group is isolated as a whole with an explicit LTR direction so the facts
+    // keep Telegram's order. The group is inline, not a block with dir: the
+    // line itself keeps the card's direction, so it sits under the end of the
+    // name exactly as it does without any of this.
+    const sub = isDocument
+      ? `<bdi dir="ltr">${facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')}</bdi>`
       : esc(facts.map(([value]) => value).join(' · '));
     html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub"${isDocument ? ' dir="ltr"' : ''}>${sub}</div>` : ''}</div></div>`;
+      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;

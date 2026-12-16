@@ -208,6 +208,9 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: new messages from the chats you are not reading, checked
+# against mute, against the chat already on screen, and against opening a chat.
+run node test/ui/notifications.js
 run node test/ui/tab-unread-counts.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

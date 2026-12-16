@@ -35,6 +35,8 @@ const state = {
   chatFocus: null,
   replyTo: null,
   about: null,
+  // New messages from chats you are not reading, newest first.
+  notifications: [],
   selectMode: false,
   selection: new Set(),
   forwardIDs: [],
@@ -358,6 +360,10 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* New messages from the chats you are not looking at. */
+  'Notifications': 'الإشعارات', 'Close notifications': 'إغلاق الإشعارات',
+  'Clear all': 'مسح الكل', 'No new notifications.': 'لا إشعارات جديدة.',
+  '{count} new messages': '{count} رسالة جديدة',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -1975,6 +1981,97 @@ function closeChatRowMenu(restore = false) {
 function chatMenuMuted(dialog, now = Date.now() / 1000) {
   const until = dialog.dialog.mute_until;
   return typeof until === 'number' && until > now;
+}
+
+/* Messages arriving in a chat you are not reading. Everything here is a decision
+   with a reason: an edited message is not new news, a message you sent is not
+   news at all, and a muted chat has already been told not to tell you. The list
+   is capped, because a notification centre that never ends is just another
+   inbox. */
+const MAX_NOTIFICATIONS = 30;
+
+function chatIsMuted(peerKey) {
+  const entry = state.dialogs.find((d) => d.peer.key === peerKey);
+  return entry ? chatMenuMuted(entry) : false;
+}
+
+function notifyOfMessage(msg) {
+  if (!msg || msg.out || msg.peer_key === state.active) return false;
+  if (chatIsMuted(msg.peer_key)) return false;
+  const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
+  const preview = previewOf({ peer: entry?.peer || {}, last: msg });
+  state.notifications.unshift({
+    peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
+    title: peerTitle(entry?.peer, t('Unnamed')),
+    preview,
+  });
+  if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
+  renderNotificationBadge();
+  return true;
+}
+
+function renderNotificationBadge() {
+  const button = $('#btn-notifications');
+  const badge = $('#notif-count');
+  if (!button || !badge) return;
+  const count = state.notifications.length;
+  badge.hidden = count === 0;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  button.setAttribute('aria-label', count
+    ? t('{count} new messages').replace('{count}', count)
+    : t('Notifications'));
+}
+
+function openNotifications() {
+  const list = $('#notifications-list');
+  list.innerHTML = state.notifications.length
+    ? state.notifications.map((n, i) => `<button type="button" class="notification-row" data-index="${i}" data-peer="${esc(n.peer_key)}" data-msg-id="${esc(String(n.msg_id))}">
+        <span class="notification-title">${esc(n.title)}</span>
+        <span class="notification-preview">${esc(n.preview)}</span>
+        <bdi class="notification-time">${esc(timeOf(n.ts))}</bdi>
+      </button>`).join('')
+    : `<div class="hit-empty">${esc(t('No new notifications.'))}</div>`;
+  $('#notifications-clear').hidden = state.notifications.length === 0;
+  const dialog = $('#notifications');
+  if (!dialog.open) dialog.showModal();
+  $('#notifications-close').focus({ preventScroll: true });
+}
+
+function closeNotifications(restore = false) {
+  const dialog = $('#notifications');
+  if (!dialog.open) return;
+  dialog.close();
+  if (restore) $('#btn-notifications').focus({ preventScroll: true });
+}
+
+// Opening a chat is the end of needing to be told about it.
+function dropNotificationsFor(peerKey) {
+  const before = state.notifications.length;
+  state.notifications = state.notifications.filter((n) => n.peer_key !== peerKey);
+  if (state.notifications.length !== before) renderNotificationBadge();
+}
+
+function bindNotifications() {
+  $('#btn-notifications').addEventListener('click', openNotifications);
+  $('#notifications-close').addEventListener('click', () => closeNotifications(true));
+  $('#notifications-clear').addEventListener('click', () => {
+    state.notifications = [];
+    renderNotificationBadge();
+    // An emptied list still says what it is: a blank panel reads as a panel that
+    // lost its contents rather than one with nothing in it.
+    $('#notifications-list').innerHTML = `<div class="hit-empty">${esc(t('No new notifications.'))}</div>`;
+    $('#notifications-clear').hidden = true;
+  });
+  $('#notifications-list').addEventListener('click', (event) => {
+    const row = event.target.closest('.notification-row[data-peer]');
+    if (!row) return;
+    closeNotifications(true);
+    openPeer(row.dataset.peer);
+  });
+  $('#notifications').addEventListener('close', () => {
+    if (document.activeElement && !$('#notifications').contains(document.activeElement)) return;
+    $('#btn-notifications').focus({ preventScroll: true });
+  });
 }
 
 function chatMenuLeaveLabel(peer) {
@@ -4758,6 +4855,8 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  // Reading a chat is the end of needing to be told about it.
+  dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
@@ -4814,7 +4913,10 @@ async function openPeer(key, around = 0, linked = null) {
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
-  const channelPreview = mayJoin ? { peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false, pending: pendingJoin } : null;
+  const channelPreview = mayJoin ? {
+    peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false,
+    pending: pendingJoin, joinRequest: linked?.joinRequest === true || (retainPreview && channelJoin.joinRequest === true),
+  } : null;
   if (channelPreview) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
@@ -6709,6 +6811,9 @@ function handleEvent(name, payload) {
         appendMessage(msg, edited);
       }
       const change = { msg, edited, unread: !msg.out && msg.peer_key !== state.active };
+      // Told once, and only for a chat that is not already on screen in
+      // front of the person.
+      if (!edited) notifyOfMessage(msg);
       if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
       if (applyDialogMessage(change)) {
         sortDialogActivity();
@@ -7086,6 +7191,21 @@ function showChatInvite(preview, route, current, origin) {
   const dialog = $('#chat-invite');
   chatInvite = { preview, route, current, origin, sent: false };
   const kind = t(preview.type === 'channel' ? 'Telegram channel' : 'Telegram group');
+  // A scam or fake badge is the reason this screen exists: an invite for one
+  // must never look like an invite for the other.
+  const badge = (id, on, text) => {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = !on;
+    el.textContent = on ? t(text) : '';
+  };
+  badge('#chat-invite-verified', preview.verified === true, 'Verified');
+  badge('#chat-invite-scam', preview.scam === true, 'Scam');
+  badge('#chat-invite-fake', preview.fake === true, 'Fake');
+  const people = Number(preview.participants) || 0;
+  badge('#chat-invite-participants', people > 0,
+    people === 1 ? '1 member' : '{count} members'.replace('{count}', String(people)));
+  $('#chat-invite').classList.toggle('warned', preview.scam === true || preview.fake === true);
   $('#chat-invite-title').textContent = t('Telegram invite');
   $('#chat-invite-name').textContent = preview.title || kind;
   $('#chat-invite-kind').textContent = kind;
@@ -7182,7 +7302,7 @@ function showChannelJoin(view, title) {
     'You are previewing this channel. Join to post and to keep it in your chats.');
   view.status = status;
   const button = $('#channel-join-btn');
-  button.textContent = t('Join');
+  button.textContent = t(view.joinRequest ? 'Request to join' : 'Join');
   button.disabled = view.pending;
   button.hidden = view.pending;
   bar.hidden = false;
@@ -7406,6 +7526,7 @@ async function openTelegramLinkPeer(result) {
   const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
   return openPeer(result.peer, post, {
     verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
+    joinRequest: result.join_request === true,
     joinPending: result.join_pending === true,
   });
 }
@@ -9063,6 +9184,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindNotifications();
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();

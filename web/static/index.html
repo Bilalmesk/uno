@@ -233,7 +233,7 @@
         </section>
 
         <footer class="composer">
-          <button type="button" class="icon-btn" id="btn-emoji" title="Emoji" aria-label="Emoji">
+          <button type="button" class="icon-btn" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
           </button>
           <button type="button" class="icon-btn" id="btn-attach" title="Attach a file or paste a screenshot (Ctrl+V)" aria-label="Attach a file">
@@ -252,7 +252,7 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply">×</button>
           </div>
-          <div class="emoji-pop" id="emoji-pop" hidden></div>
+          <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="group" aria-labelledby="btn-emoji" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
           <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>

@@ -1162,6 +1162,30 @@ body { padding-top: 34px; }
 .account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
 .account-switch-status:empty { display: none; }
 
+/* Editing a Telegram profile is separate from the device settings panel. */
+.my-profile {
+  inline-size: min(480px, calc(100% - 24px)); max-inline-size: none;
+  max-block-size: calc(100% - 24px); padding: clamp(14px, 4vw, 24px);
+  color: var(--text); background: var(--panel); overflow: auto;
+}
+.my-profile form { display: grid; gap: 14px; }
+.my-profile h2, .my-profile p { margin: 0; }
+.my-profile header { display: grid; gap: 6px; padding: 0 0 12px; }
+.my-profile header p { color: var(--text-2); line-height: 1.45; }
+.my-profile fieldset { display: grid; min-inline-size: 0; gap: 10px; margin: 0; padding: 0; border: 0; }
+.my-profile-names { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 10px; }
+.my-profile label { min-inline-size: 0; display: grid; gap: 5px; font-weight: 600; }
+.my-profile input, .my-profile textarea {
+  min-inline-size: 0; inline-size: 100%; padding: 8px 10px; font: inherit; font-weight: 400;
+  color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px;
+}
+.my-profile textarea { resize: vertical; }
+.my-profile #my-profile-limit, .my-profile #my-profile-status { color: var(--text-2); font-size: 12px; }
+.my-profile #my-profile-status:empty, .my-profile #my-profile-limit:empty { display: none; }
+.my-profile-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.my-profile-actions button { min-block-size: 38px; padding-inline: 12px; }
+.my-profile-actions button:disabled { opacity: .55; cursor: default; }
+
 /* Settings tabs share one content area; inactive panels stay hidden. */
 .settings-dialog {
   inline-size: min(820px, calc(100vw - 32px));
@@ -1323,6 +1347,12 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .play.voice .wave { display: flex; align-items: center; gap: 2px; block-size: 26px; flex: 1; }
 .bubble .play.voice .wave i { inline-size: 2px; border-radius: 1px; background: var(--accent); opacity: .7; }
 .bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
+
+.bubble .audio-surface .play { max-inline-size: 100%; min-inline-size: min(230px, 100%); }
+.bubble .audio-surface .audio-track .play-text { flex: 1; max-inline-size: none; }
+.bubble .audio-surface audio { display: block; }
+.bubble .audio-status { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.bubble .audio-status:not(:empty) { padding: 4px; }
 
 /* Each video has one preview, one feedback strip, and one optional
    download action. None of that chrome obscures native player controls. */

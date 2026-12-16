@@ -90,6 +90,17 @@ const AR = {
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
+  'Telegram profile': 'الملف الشخصي في تيليجرام', 'Update your name and bio.': 'حدّث اسمك ونبذتك.',
+  'Edit my profile': 'تعديل ملفي الشخصي', 'Bio': 'النبذة',
+  'Your name is visible on Telegram. Who can see your bio depends on your Telegram privacy settings.': 'يظهر اسمك في تيليجرام. تعتمد رؤية نبذتك على إعدادات الخصوصية في تيليجرام.',
+  '{used} of {limit} characters': '{used} من {limit} حرفًا',
+  'Loading your Telegram profile…': 'جارٍ تحميل ملفك الشخصي من تيليجرام…',
+  'Could not load your Telegram profile.': 'تعذّر تحميل ملفك الشخصي من تيليجرام.',
+  'Saving your Telegram profile…': 'جارٍ حفظ ملفك الشخصي في تيليجرام…',
+  'Enter a valid first and last name.': 'أدخل اسمًا أول صالحًا واسم عائلة صالحًا إن أردت إضافته.',
+  'The bio is too long or contains unsupported characters.': 'النبذة طويلة جدًا أو تتضمن أحرفًا غير مدعومة.',
+  'Could not confirm the save. Reopen your profile to check Telegram before trying again.': 'تعذّر تأكيد الحفظ. أعد فتح ملفك الشخصي للتحقق من تيليجرام قبل المحاولة مجددًا.',
+  'Profile saved to Telegram.': 'تم حفظ الملف الشخصي في تيليجرام.',
   'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
   'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي. أعد المحاولة قبل إعادة التشغيل أو تبديل الحساب.',
   'Retry local sign-out cleanup': 'إعادة محاولة إكمال تسجيل الخروج على هذا الجهاز',
@@ -261,6 +272,9 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
+  'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
+  'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
+  'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -1087,8 +1101,7 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 }
 
 // Moving or showing the strip must not hide the currently applied filter.
-function revealSelectedFolder(bar) {
-  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
   const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
   revealStripItem(bar, chip, { axis });
 }
@@ -1105,7 +1118,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealSelectedFolder(folders);
+  revealFolderChip(folders);
 }
 
 function renderFolderChips() {
@@ -1188,6 +1201,7 @@ function renderFolderChips() {
 }
 
 let folderMenuTarget = null;
+let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
@@ -1265,7 +1279,10 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
-    } else if (button.dataset.folderAction === 'settings') {
+    } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
+      // Folder sync can replace the invoking button while Settings is open.
+      // Use its identity, not its DOM node, to return to the same folder.
+      folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
       $('#folder-position').focus();
     }
@@ -2018,8 +2035,36 @@ function draftKey() {
   return profileKey('uno-draft:' + (state.active || ''));
 }
 
+let pendingDraftSave = null;
+let draftSignOutPending = false;
+
+function cancelDraftSave() {
+  if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
+  pendingDraftSave = null;
+}
+
+function flushDraftSave() {
+  const draft = pendingDraftSave;
+  cancelDraftSave();
+  if (!draft || accountView.changing || state.editing || state.searchTarget ||
+      draft.peer !== state.active || draft.load !== state.chatLoad ||
+      draft.account !== signedInAccount() || draft.scope !== chatMenuScope() ||
+      draft.key !== draftKey()) return;
+  saveDraft();
+}
+
+function scheduleDraftSave() {
+  cancelDraftSave();
+  const account = signedInAccount();
+  if (!state.active || !account || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
+  const draft = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), key: draftKey() };
+  draft.timer = setTimeout(() => { if (pendingDraftSave === draft) flushDraftSave(); }, 250);
+  pendingDraftSave = draft;
+}
+
 function saveDraft() {
-  if (!state.active || state.editing) return;
+  cancelDraftSave();
+  if (!state.active || state.editing || draftSignOutPending) return;
   const text = $('#composer').value;
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
@@ -2356,7 +2401,7 @@ function stopVideoWait(intent, status = '') {
   if (restoreFocus) $('.play.video', ui)?.focus({ preventScroll: true });
 }
 
-function videoURL(raw) {
+function playbackURL(raw) {
   try {
     const url = new URL(raw);
     if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && !url.username && !url.password) return url.href;
@@ -2394,7 +2439,7 @@ async function playVideo(btn) {
   }, VIDEO_FAST_START_MS);
   let source;
   try {
-    source = videoURL((await job)?.url);
+    source = playbackURL((await job)?.url);
     if (!source) throw new Error('no media URL');
   } catch (_) {
     stopVideoWait(intent, t('Video could not be played. Try again.'));
@@ -2466,25 +2511,66 @@ async function playVideo(btn) {
   player.src = source;
 }
 
-// Preserve existing voice and audio playback independently of video preparation.
+// Voice messages and audio tracks use the same local audio controls, but
+// leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
   if (btn.classList.contains('video')) return playVideo(btn);
-  if (btn.dataset.busy) return;
+  const { peer, id, kind } = btn.dataset;
+  if (!['voice', 'audio'].includes(kind) || state.active !== peer || state.selectMode ||
+      accountView.changing || btn.dataset.busy) return;
+  const surface = btn.closest('.audio-surface');
+  const status = surface && $('.audio-status', surface);
+  if (!status) return;
+  const scope = chatMenuScope(), load = state.chatLoad, started = performance.now();
+  const current = () => surface.isConnected && state.active === peer && state.chatLoad === load &&
+    chatMenuScope() === scope && !accountView.changing;
+  const quick = () => document.hasFocus() && performance.now() - started < VIDEO_FAST_START_MS;
+  const mayAutoplay = document.hasFocus();
+  const failed = () => { if (current()) status.textContent = t('Audio could not be played. Try again.'); };
   btn.dataset.busy = '1';
-  const sub = btn.querySelector('.play-sub');
-  if (sub) sub.textContent = 'Preparing…';
+  btn.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Preparing audio…');
   try {
-    const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
-    const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
+    const result = await api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`);
+    if (!current() || !btn.isConnected) return;
+    const src = playbackURL(result?.url);
+    if (!src) { failed(); return; }
+    const player = document.createElement('audio');
     player.className = 'player';
     player.controls = true;
-    player.autoplay = true;
-    if (btn.dataset.kind !== 'voice') player.playsInline = true;
-    player.src = info.url;
+    player.preload = 'auto';
+    player.tabIndex = 0;
+    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
+    const visible = () => current() && player.isConnected;
+    player.addEventListener('error', () => {
+      if (!visible()) return;
+      const focused = document.activeElement === player;
+      player.replaceWith(btn);
+      player.removeAttribute('src');
+      player.load();
+      failed();
+      if (focused) btn.focus({ preventScroll: true });
+    }, { once: true });
+    player.addEventListener('canplay', () => {
+      if (!visible()) return;
+      if (mayAutoplay && quick()) {
+        player.play().catch(() => {
+          if (visible()) status.textContent = t('Audio ready. Press Play in the player.');
+        });
+      } else {
+        status.textContent = t('Audio ready. Press Play in the player.');
+      }
+    }, { once: true });
+    player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
+    const focused = document.activeElement === btn;
     btn.replaceWith(player);
-  } catch (err) {
+    if (focused) player.focus({ preventScroll: true });
+    player.src = src;
+  } catch (_) {
+    failed();
+  } finally {
     delete btn.dataset.busy;
-    if (sub) sub.textContent = err.message || 'That media could not be played.';
+    btn.removeAttribute('aria-disabled');
   }
 }
 
@@ -2668,18 +2754,20 @@ function bubbleContent(m) {
     const length = mediaDuration(info.duration);
     const sub = [size, length].filter(Boolean).join(' · ');
     const ico = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
-    // A voice note and an audio file are the same card: a play control and a
-    // shape. The bars are derived from the message id and the duration, so they
-    // stay the same between redraws.
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
-      const bars = waveform(m.msg_id, info.duration || 0);
-      const title = m.media_kind === 'audio' && typeof info.name === 'string' && info.name.trim()
-        ? info.name : '';
-      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-        <span class="play-ico">${ico}</span>
-        <span class="wave" aria-hidden="true">${bars}</span>
-        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
-      </button>`;
+      const voice = m.media_kind === 'voice';
+      const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
+      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
+      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
+      html += `<div class="audio-surface">
+        <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
+          data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${ico}</span>${bars}
+          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+        </button>
+        <p class="audio-status" role="status"></p>
+      </div>`;
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
@@ -3456,6 +3544,7 @@ function setSearchContext(id) {
 }
 
 function resetConversation() {
+  cancelDraftSave();
   closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
@@ -3524,6 +3613,9 @@ function applyHistory(key, data, changes) {
 
 async function openPeer(key, around = 0, linked = null) {
   closeViewer(false);
+  // Save only an outstanding draft for the view being left, before the
+  // composer or its local storage key can belong to the next chat.
+  flushDraftSave();
   clearBotLink();
   discardAttachment();
   setSearchContext(around);
@@ -3860,16 +3952,27 @@ async function startCurrentBot() {
 
 /* ---------- composer ---------- */
 
+function textSendView(peer) {
+  const account = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
+  if (!peer || peer !== state.active || !account || accountView.changing) return null;
+  return () => !accountView.changing && signedInAccount() === account && chatMenuScope() === scope &&
+    state.active === peer && state.chatLoad === load;
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
-  if (!text || !state.active || state.selectMode) return;
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!text || !current || state.selectMode) return;
   if (state.editing) { await saveEdit(); return; }
+  const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   box.style.height = 'auto';
   const pending = {
-    peer_key: state.active,
+    peer_key: peer,
+    reply_to: replyTo,
     msg_id: -Date.now(),
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
@@ -3889,17 +3992,18 @@ async function sendMessage() {
     appendDOM([pending]);
     scrollToLatest();
   }
-  const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
     let tail;
-    if (data.message) {
-      tail = data.message;
+    if (message) {
+      tail = message;
     } else {
       // The core says the message went but had no copy to hand back. Keep the
       // bubble where it is and stop calling it pending; the copy that arrives
@@ -3917,10 +4021,13 @@ async function sendMessage() {
       state.pinBottom = true;
       renderMessages();
     }
-    state.replyTo = null;
-    $('#reply-bar').hidden = true;
-    touchDialog(state.active, data.message);
+    if ((state.replyTo || 0) === replyTo) {
+      state.replyTo = null;
+      $('#reply-bar').hidden = true;
+    }
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
     pending.pending = false;
@@ -3933,27 +4040,36 @@ async function sendMessage() {
 // retrySend puts a failed message on the wire again, in place.
 async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
-  if (!row || !row.failed) return;
+  if (!row?.failed) return;
+  const peer = row.peer_key;
+  const current = textSendView(peer);
+  if (!current) return;
   row.failed = false;
   row.pending = true;
   replaceRow(row);
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    if (data.message) state.messages.push(data.message);
-    if (dropped && data.message) {
+    row.pending = false;
+    row.local = !message;
+    const tail = message || row;
+    state.messages.push(tail);
+    if (dropped) {
       state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([data.message]);
+      appendDOM([tail]);
       scrollToLatest();
     } else {
       renderMessages();
     }
-    touchDialog(row.peer_key, data.message);
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);
@@ -4056,8 +4172,13 @@ function reviewPastedImage(event) {
 // conversation to open the same review as the file picker.
 function bindAttachmentDrop() {
   const pane = $('#chat-pane');
+  let dragTarget = null;
   const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
-  const reset = () => pane.removeAttribute('data-file-drop');
+  const clearCue = () => pane.removeAttribute('data-file-drop');
+  const endDrag = () => {
+    dragTarget = null;
+    clearCue();
+  };
   const targetFor = event => {
     if (!(event.target instanceof Element) || !pane.contains(event.target) ||
         !event.target.closest('#messages, .composer') || pendingAttachment ||
@@ -4067,28 +4188,44 @@ function bindAttachmentDrop() {
   window.addEventListener('dragover', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    const target = targetFor(event);
-    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
-    if (target) {
+    const candidate = targetFor(event);
+    // Pin the chat that shows the first drop cue. A new chat can redraw
+    // beneath a pointer that is still holding the original file.
+    if (candidate && !dragTarget) dragTarget = candidate;
+    const accepted = candidate && isAttachmentTarget(dragTarget);
+    event.dataTransfer.dropEffect = accepted ? 'copy' : 'none';
+    if (accepted) {
       if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
-    } else reset();
+    } else clearCue();
   });
   window.addEventListener('drop', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    reset();
-    const target = targetFor(event);
-    if (!target) return;
+    const candidate = targetFor(event);
+    const intended = dragTarget;
+    endDrag();
+    if (!candidate || !intended) return;
+    if (!isAttachmentTarget(intended)) {
+      toast(t('The conversation changed. Select the file again.'), true);
+      return;
+    }
     const files = event.dataTransfer.files;
     if (files.length !== 1) {
       if (files.length) toast(t('Drop one file at a time.'), true);
       return;
     }
-    reviewAttachment(files[0], target);
+    reviewAttachment(files[0], intended);
   });
-  window.addEventListener('dragend', reset);
-  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
-  window.addEventListener('blur', reset);
+  window.addEventListener('dragend', endDrag);
+  window.addEventListener('dragleave', event => {
+    if (event.relatedTarget) return;
+    clearCue();
+    // A removed row can generate dragleave with no related target while
+    // the pointer is still inside. Only leaving the viewport ends this drag.
+    if (event.clientX <= 0 || event.clientY <= 0 ||
+        event.clientX >= innerWidth || event.clientY >= innerHeight) endDrag();
+  });
+  window.addEventListener('blur', clearCue);
 }
 
 function bindAttachmentPreview() {
@@ -4306,11 +4443,30 @@ async function runSearch(q) {
   }
 }
 
+function restoreFolderSettingsFocus(target) {
+  if (!target || accountView.changing || !target.account || signedInAccount() !== target.account ||
+      chatMenuScope() !== target.scope || $('#app').hidden) return;
+  const bar = $('#folders');
+  const chips = $$('.chip', bar).filter(chip => chip.getClientRects().length);
+  const chip = chips.find(chip => chip.dataset.folder === target.id) ||
+    chips.find(chip => chip.dataset.folder === state.folder);
+  if (chip) {
+    chip.focus({ preventScroll: true });
+    revealFolderChip(bar, chip);
+  } else {
+    $('#btn-settings').focus({ preventScroll: true });
+  }
+}
+
 function closeOverlays() {
   closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
-  $('#settings').close();
+  const settings = $('#settings');
+  const folderReturn = settings.open ? folderSettingsReturn : null;
+  folderSettingsReturn = null;
+  settings.close();
+  restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
@@ -4319,6 +4475,181 @@ function closeOverlays() {
     state.forwardID = null;
     $('#palette-input').placeholder = 'Search every message you have cached';
   }
+}
+
+/* ---------- my Telegram profile ---------- */
+
+// This editor belongs to the signed-in account only. Drafts live in this
+// dialog, never in local storage or the account/peer cache.
+let myProfileEdit = null;
+const myProfileFields = { first_name: 'my-profile-first', last_name: 'my-profile-last', bio: 'my-profile-bio' };
+
+function myProfileCurrent(target) {
+  return myProfileEdit === target && $('#my-profile').open && $('#settings').open &&
+    !accountView.changing && target.account === signedInAccount() && target.scope === chatMenuScope();
+}
+
+function myProfilePayload(data, target) {
+  return data?.account_id === target.account && Object.keys(myProfileFields).every(key => typeof data[key] === 'string') &&
+    Number.isInteger(data.name_limit) && data.name_limit >= 1 && data.name_limit <= 64 &&
+    Number.isInteger(data.bio_limit) && data.bio_limit >= 1 && data.bio_limit <= 1024;
+}
+
+function clearMyProfile() {
+  myProfileEdit = null;
+  $('#my-profile').close();
+  for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
+  $('#my-profile-limit').textContent = '';
+  $('#my-profile-status').textContent = '';
+}
+
+function myProfileChanges(target) {
+  const patch = { account_id: target.account };
+  for (const [field, id] of Object.entries(myProfileFields)) {
+    const value = $('#' + id).value;
+    if (value !== target.before[field] && value.trim() !== target.before[field]) patch[field] = value.trim();
+  }
+  return patch;
+}
+
+function myProfilePaint(target) {
+  if (!myProfileCurrent(target)) return;
+  const fields = $('#my-profile-fields');
+  const save = $('#my-profile-save');
+  const cancel = $('#my-profile-cancel');
+  fields.setAttribute('aria-busy', String(target.loading || target.saving));
+  fields.disabled = !target.before || target.saving || target.uncertain;
+  cancel.disabled = target.saving;
+  $('#my-profile-retry').hidden = !!target.before || target.loading;
+  save.disabled = true;
+  if (!target.before) return;
+  const patch = myProfileChanges(target);
+  const used = [...$('#my-profile-bio').value.trim()].length;
+  $('#my-profile-limit').textContent = t('{used} of {limit} characters')
+    .replace('{used}', String(used)).replace('{limit}', String(target.before.bio_limit));
+  if (fields.disabled) return;
+  save.disabled = Object.keys(patch).length === 1;
+}
+
+async function loadMyProfile(target) {
+  if (!myProfileCurrent(target) || target.loading || target.before) return;
+  target.loading = true;
+  const status = $('#my-profile-status');
+  const retry = $('#my-profile-retry');
+  status.textContent = t('Loading your Telegram profile…');
+  // Retry disappears during loading. Keep keyboard focus inside the dialog.
+  if (document.activeElement === retry) status.focus();
+  myProfilePaint(target);
+  try {
+    const data = await withTimeout(api('/api/profile/self'), 14000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid profile response');
+    target.before = data;
+    for (const [field, id] of Object.entries(myProfileFields)) {
+      const control = $('#' + id);
+      control.value = data[field];
+      if (field !== 'bio') control.maxLength = data.name_limit;
+    }
+  } catch (_) {
+    if (myProfileCurrent(target)) status.textContent = t('Could not load your Telegram profile.');
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.loading = false;
+      myProfilePaint(target);
+      const focus = document.activeElement;
+      if (target.before) {
+        // Hand off focus before clearing the status, which hides it.
+        if (focus === status || focus === $('#my-profile-title')) $('#my-profile-first').focus();
+        status.textContent = '';
+      } else if (focus === status) {
+        retry.focus();
+      }
+    }
+  }
+}
+
+async function saveMyProfile(target) {
+  if (!myProfileCurrent(target) || !target.before || target.saving || target.uncertain) return;
+  const patch = myProfileChanges(target);
+  if (Object.keys(patch).length === 1) return;
+  const status = $('#my-profile-status');
+  const invalidName = ['first_name', 'last_name'].find(field => Object.hasOwn(patch, field) && (
+    (field === 'first_name' && !patch[field]) || patch[field].length > target.before.name_limit ||
+    /[\p{Cc}\u2028\u2029]/u.test(patch[field])
+  ));
+  if (invalidName) {
+    status.textContent = t('Enter a valid first and last name.');
+    $('#' + myProfileFields[invalidName]).focus();
+    return;
+  }
+  if (Object.hasOwn(patch, 'bio') && ([...patch.bio].length > target.before.bio_limit ||
+      /[\p{Cc}\u2028\u2029]/u.test(patch.bio))) {
+    status.textContent = t('The bio is too long or contains unsupported characters.');
+    $('#my-profile-bio').focus();
+    return;
+  }
+  target.saving = true;
+  status.textContent = t('Saving your Telegram profile…');
+  myProfilePaint(target);
+  status.focus();
+  try {
+    const data = await withTimeout(api('/api/profile/self', { method: 'PUT', body: JSON.stringify(patch) }), 22000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid save response');
+    // Never refresh unrelated account data or copy a Telegram bio into
+    // app-wide state. Only the confirmed matching self header gets updated.
+    state.status.self = { ...state.status.self, first_name: data.first_name, last_name: data.last_name };
+    renderSettings();
+    clearMyProfile();
+    toast(t('Profile saved to Telegram.'));
+  } catch (err) {
+    if (!myProfileCurrent(target)) return;
+    if (err.code === 'profile_invalid_name' || err.code === 'profile_invalid_bio') {
+      status.textContent = t(err.code === 'profile_invalid_name' ? 'Enter a valid first and last name.'
+        : 'The bio is too long or contains unsupported characters.');
+    } else {
+      target.uncertain = true;
+      status.textContent = t('Could not confirm the save. Reopen your profile to check Telegram before trying again.');
+    }
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.saving = false;
+      myProfilePaint(target);
+      if (target.uncertain) $('#my-profile-cancel').focus();
+    }
+  }
+}
+
+function bindMyProfile() {
+  const dialog = $('#my-profile');
+  const settings = $('#settings');
+  $('#my-profile-open').addEventListener('click', event => {
+    const account = signedInAccount();
+    const scope = chatMenuScope();
+    if (!event.isTrusted || !settings.open || dialog.open || accountView.changing || !account || !scope) return;
+    myProfileEdit = { account, scope, before: null, loading: false, saving: false, uncertain: false };
+    dialog.showModal();
+    $('#my-profile-title').focus();
+    void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-save').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void saveMyProfile(myProfileEdit);
+  });
+  $('#my-profile-retry').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-cancel').addEventListener('click', () => clearMyProfile());
+  $('#my-profile-form').addEventListener('submit', event => event.preventDefault());
+  $('#my-profile-form').addEventListener('input', () => {
+    if (myProfileEdit) myProfilePaint(myProfileEdit);
+  });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!myProfileEdit?.saving) clearMyProfile();
+  });
+  settings.addEventListener('close', () => {
+    if (!settings.open && dialog.open) clearMyProfile();
+  });
 }
 
 /* ---------- settings ---------- */
@@ -4797,6 +5128,7 @@ function handleEvent(name, payload) {
         invalidateSupportView();
       }
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
       if (payload.state === 'ready' && !wasReady) enterApp();
@@ -5734,14 +6066,18 @@ function bindApp() {
   }
   const folders = $('#folders');
   // A narrow open chat can temporarily hide the folder strip. Reveal the
-  // selected folder when the chat list returns, without moving focus.
-  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  // focused chip if there is one; otherwise reveal the selected folder when
+  // the chat list returns. Never scroll keyboard focus back out of view.
+  new ResizeObserver(() => {
+    const focused = document.activeElement;
+    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+  }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    revealSelectedFolder(folders);
+    revealFolderChip(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {
@@ -5755,12 +6091,10 @@ function bindApp() {
     $('#composer').focus();
   });
   const composer = $('#composer');
-  let draftTimer = null;
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(saveDraft, 250);
+    scheduleDraftSave();
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
@@ -5940,6 +6274,7 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
@@ -5969,7 +6304,9 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    draftSignOutPending = true;
+    cancelDraftSave();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;
@@ -5978,6 +6315,7 @@ function bindApp() {
       resetConversation();
       renderLogin(status);
     } catch (err) { toast(t(err.message), true); }
+    finally { draftSignOutPending = false; }
   });
 
   const langSel = $('#lang');
@@ -6156,7 +6494,10 @@ function setAccountSwitchBusy(busy) {
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;
-  if (busy) $('#account-switch-status').focus();
+  if (busy) {
+    if (myProfileEdit) clearMyProfile();
+    $('#account-switch-status').focus();
+  }
 }
 
 async function chooseAccount(id) {

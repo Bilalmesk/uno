@@ -432,12 +432,14 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-rail .chip.active::before { inset-block: 7px; inset-inline: 1px auto; inline-size: 2px; block-size: auto; }
 .folder-rail .folder-icon { inline-size: 13px; }
 .folder-rail .folder-icon-default { display: inline-grid; }
+/* In the rail a name gets one line and an ellipsis, the same as the top
+   strip. Two clamped lines broke a long Latin name mid-word, which reads as a
+   typo rather than a truncated name, and it cost the count its space. */
 .folder-rail .folder-label {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .folders .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
 @media (forced-colors: active) {

@@ -109,6 +109,7 @@ def webview2_children(shell_pid):
 # the navigation handler logs anything, and the token check logs only whether it
 # matched.
 LOG_KEEP = (
+    "probe: ",
     "shell: started pid=",
     "shell: core spawned pid=",
     "shell: the core did not start",
@@ -472,6 +473,7 @@ class App:
         # The shell asks WebView2 for the debugger itself: wry passes its own
         # additional browser arguments, so the WebView2 environment variable
         # never reached the runtime and there was no listener to talk to.
+        self.env["UNO_DEV_PROBE"] = "1"
         self.env["UNO_DEV_PROBE_PORT"] = str(self.port)
         self.log.unlink(missing_ok=True)
         self.proc = subprocess.Popen([str(self.exe)], cwd=self.fixture, env=self.env)

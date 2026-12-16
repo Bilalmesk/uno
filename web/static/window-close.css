@@ -25,6 +25,11 @@
   margin-block-start: 18px;
 }
 #window-close-confirm button {
+  /* Growing in the row keeps the pair equal when they fit; growing after a
+     wrap makes the lone button on its line fill the width, so the two read as
+     a pair in Arabic at 360 as well as in English. */
+  flex: 1 1 auto;
+  min-inline-size: 0;
   min-block-size: 40px;
   max-inline-size: 100%;
   padding-inline: 12px;

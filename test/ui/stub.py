@@ -123,6 +123,9 @@ STATS = {"typing": 0}
 GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
+# What /api/bot-button answers. alert is Telegram's own flag, not a guess from
+# the text.
+BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -198,8 +201,6 @@ class H(http.server.SimpleHTTPRequestHandler):
                      {"text": "Open reference", "url": "https://t.me/reference/12"},
                      {"text": "Unsafe URL", "url": "javascript:alert(1)"}],
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
-                    [{"text": "Ping", "row": 1, "col": 1, "proof": "c" * 64},
-                     {"text": "Second notice", "row": 3, "col": 1, "proof": "d" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
@@ -276,6 +277,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/bot-answer':
+            # Test-only: what the next bot answer says, and whether Telegram
+            # marked it as a dialog. Set per press so the shared keyboard
+            # fixture keeps the exact buttons the other harnesses assert.
+            BOT_ANSWER.update({k: v for k, v in json.loads(raw or b'{}').items() if k in BOT_ANSWER})
+            return self._json(BOT_ANSWER)
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the
             # page gates custom reactions on.
@@ -341,15 +348,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Telegram says which answers are dialogs. One button here answers
             # with the alert flag and one without, so a harness can see both
             # shapes from the same page.
-            if body.get("row") == 2:
-                return self._json({"message": "Claim expired <b>today</b>, press /bank or open https://example.invalid/bank and withdraw again.", "alert": True})
-            if body.get("row") == 1:
-                # Telegram can set the alert flag with nothing to say. The box
-                # still has to open: a lost alert is worse than a bare one.
-                return self._json({"message": "", "alert": True})
-            if body.get("row") == 3:
-                return self._json({"message": "Second alert from the bot.", "alert": True})
-            return self._json({"message": "Choice saved <b>details</b>", "alert": False, "url": "https://example.invalid/ignored"})
+            return self._json(dict(BOT_ANSWER, url="https://example.invalid/ignored"))
         if route == '/api/open-link':
             try:
                 STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))

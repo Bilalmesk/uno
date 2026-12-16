@@ -30,6 +30,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await element.click();
     await sleep(700);
   };
+  // What the bot answers is set per press through a test route, so the shared
+  // keyboard fixture keeps exactly the buttons the other harnesses assert.
+  const answer = (message, alert) => page.evaluate(async (a) => {
+    await fetch('/test/bot-answer', { method: 'POST', body: JSON.stringify(a) });
+  }, { message, alert });
+
   const state = () => page.evaluate(() => {
     const dialog = document.querySelector('#alert-modal');
     const rect = dialog.open ? dialog.getBoundingClientRect() : null;
@@ -52,6 +58,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a plain answer shows a toast, not a dialog', !s.open && s.toasts > 0, JSON.stringify(s));
 
   // --- the answer Telegram marked as a dialog opens the dialog
+  await answer('Claim expired <b>today</b>, press /bank or open https://example.invalid/bank and withdraw again.', true);
   await press('الرجوع');
   s = await state();
   check('an alert answer opens the dialog', s.open === true);
@@ -122,7 +129,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('OK closes it', s.open === false, JSON.stringify(s));
 
   // --- an alert with nothing to say still opens, rather than being lost
-  await press('Ping');
+  await answer('', true);
+  await press('الرجوع');
   s = await state();
   check('an alert with an empty body still opens the dialog', s.open === true, JSON.stringify(s));
   check('and it is empty rather than showing stale words', s.text === '', s.text);
@@ -130,6 +138,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(200);
 
   // --- the shell's close prompt outranks an alert from a bot
+  await answer('Claim expired <b>today</b>, press /bank and withdraw again.', true);
   await page.evaluate(() => window.__unoShellDialog(true));
   await press('الرجوع');
   s = await state();
@@ -157,8 +166,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // --- two alerts behind the prompt are released in order, none overwritten
   await page.evaluate(() => window.__unoShellDialog(true));
+  await answer('Claim expired, press /bank and withdraw again.', true);
   await press('الرجوع');
-  await press('Second notice');
+  await answer('Second alert from the bot.', true);
+  await press('الرجوع');
   s = await state();
   check('neither held alert draws while the prompt is up', s.open === false, JSON.stringify(s));
   await page.evaluate(() => window.__unoShellDialog(false));

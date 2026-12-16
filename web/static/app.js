@@ -2096,7 +2096,7 @@ function notifyOfMessage(msg) {
   const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   const preview = previewOf({ peer: entry?.peer || {}, last: msg });
   const account = notificationAccountName();
-  state.notifications.unshift({
+  const notification = {
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
     account,
@@ -2104,11 +2104,48 @@ function notifyOfMessage(msg) {
     // the same peer key means a different chat under a different login.
     owner: signedInAccount(),
     preview,
-  });
+  };
+  state.notifications.unshift(notification);
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
   renderNotificationBadge();
+  notifyShell(notification);
   return true;
 }
+
+// The desktop shell shows a toast for what this page already decided is news.
+// Nothing here decides anything, and the payload carries the owning account so
+// an activation can be checked exactly like a click in the panel.
+function notifyShell(notification) {
+  if (!useBridge()) return;
+  try {
+    window.ipc.postMessage(JSON.stringify({
+      id: 0,
+      path: '/__shell/notify',
+      method: 'POST',
+      account_scope: '',
+      body: {
+        title: notification.title,
+        preview: notification.preview,
+        account: notification.account,
+        owner: notification.owner,
+        peer: notification.peer_key,
+        msg_id: notification.msg_id,
+      },
+      token: BRIDGE_TOKEN,
+    }));
+  } catch (err) {
+    // A toast that cannot be shown must never break the bell that recorded it.
+  }
+}
+
+// A toast belongs to the account that received it, the same rule the panel's
+// click path applies. Anything else opens nothing at all.
+window.__unoToastActivated = (launch) => {
+  const [peer, id, owner] = String(launch || '').split('|');
+  const msgId = Number(id) || 0;
+  if (!peer || !msgId || !owner || owner !== signedInAccount()) return;
+  void openPeer(peer, msgId);
+};
 
 function renderNotificationBadge() {
   const button = $('#btn-notifications');

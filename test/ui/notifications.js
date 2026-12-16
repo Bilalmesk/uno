@@ -407,6 +407,52 @@ async function open(browser, port, lang) {
     await page.keyboard.press('Escape');
     await sleep(300);
 
+    // 12. The page decides, the shell displays. A fake bridge stands in for the
+    //     shell: it records the toast request and forwards every other request
+    //     to the stub, so the page behaves exactly as it does with a real one.
+    await page.evaluate(() => {
+      window.__toasts = [];
+      window.ipc = { postMessage(raw) {
+        const req = JSON.parse(raw);
+        if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
+        const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
+        if (req.body != null) init.body = JSON.stringify(req.body);
+        fetch(req.path, init).then(async (r) => {
+          const text = await r.text();
+          let parsed = {};
+          try { parsed = JSON.parse(text); } catch { parsed = {}; }
+          window.__unoReply(req.id, r.status, parsed, req.account_scope || '');
+        }).catch(() => window.__unoReply(req.id, 500, {}, req.account_scope || ''));
+      } };
+    });
+    // The reset row above emptied the dialog list, and mute and the chat name
+    // both come from it. Load it back through the same bridge the page uses.
+    await page.evaluate(async () => { state.dialogs = (await api('/api/dialogs')).dialogs; });
+    await pushArrival(page, app, { peer: 'user:2', id: 1640 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1640));
+    const handed = await page.evaluate(() => ({ toasts: window.__toasts.slice(), owner: signedInAccount() }));
+    check('a message that is news hands the shell one toast, owned by this account',
+      handed.toasts.length === 1 && handed.toasts[0].peer === 'user:2' &&
+      handed.toasts[0].msg_id === 1640 && handed.toasts[0].owner === handed.owner &&
+      handed.toasts[0].title === 'Hamza Amrani', JSON.stringify(handed));
+    await pushArrival(page, app, { peer: 'user:3', id: 1641 });
+    await pushArrival(page, app, { peer: 'user:2', id: 1642, out: true });
+    await sleep(600);
+    const quiet = await page.evaluate(() => window.__toasts.length);
+    check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
+
+    // The shell reports an activation back with the three facts it was given,
+    // and the page applies the same owning-account rule as the panel.
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated('user:2|1640|999999'));
+    await sleep(600);
+    const foreignToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast from another account opens nothing', foreignToast === 0, String(foreignToast));
+    await page.evaluate(() => window.__unoToastActivated('user:2|1640|' + signedInAccount()));
+    await sleep(800);
+    const ownToast = await page.evaluate(() => (window.__hist || []).filter((url) => url.includes('around=1640')).length);
+    check('a toast from this account opens the message it names', ownToast > 0, String(ownToast));
+
     // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');

@@ -10,6 +10,7 @@
 //! on the same stream. No TCP port, no browser, no URL.
 
 mod download_preferences;
+mod toast;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -17,7 +18,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 mod close_prompt;
 use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Reply as CloseReply};
 
@@ -853,6 +854,11 @@ fn main() {
     let save_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
+    // Presentation only. The shell already knows whether the window is in
+    // front, and while it is there is no reason to put the same news on the
+    // desktop as well. Whether a message is news at all is the page's call.
+    let window_focused = Arc::new(AtomicBool::new(true));
+    let focus_for_bridge = window_focused.clone();
     let close_document_epoch = Arc::new(AtomicU64::new(0));
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
@@ -1018,6 +1024,45 @@ fn main() {
                                 log_line(&format!("blocked handoff: {url}"));
                             }
                             serde_json::json!({ "ok": allowed })
+                        }
+                        "/__shell/notify" => {
+                            let body = value.get("body");
+                            let field = |name: &str| {
+                                body.and_then(|b| b.get(name)).and_then(|v| v.as_str()).unwrap_or("")
+                            };
+                            let peer = field("peer");
+                            let owner = field("owner");
+                            let title = field("title");
+                            let preview = field("preview");
+                            let msg_id = body
+                                .and_then(|b| b.get("msg_id"))
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0);
+                            if focus_for_bridge.load(Ordering::SeqCst) {
+                                // The window is telling you already.
+                                serde_json::json!({ "shown": false, "reason": "focused" })
+                            } else if peer.is_empty() || owner.is_empty() || msg_id <= 0 {
+                                serde_json::json!({ "shown": false, "reason": "incomplete" })
+                            } else {
+                                // peer|msg_id|owner: the page builds these and
+                                // the page reads them back. The shell only
+                                // carries them across the activation.
+                                let launch = format!("{peer}|{msg_id}|{owner}");
+                                let proxy = shell_proxy.clone();
+                                let activate = move |arguments: String| {
+                                    let _ = proxy.send_event(UserEvent::Eval(format!(
+                                        "window.__unoToastActivated(\"{}\");",
+                                        json_escape(&arguments)
+                                    )));
+                                };
+                                match toast::show(&launch, title, preview, activate) {
+                                    Ok(shown) => serde_json::json!({ "shown": shown }),
+                                    Err(err) => {
+                                        log_line(&format!("toast: {err}"));
+                                        serde_json::json!({ "shown": false, "reason": err })
+                                    }
+                                }
+                            }
                         }
                         "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({
@@ -1240,6 +1285,7 @@ fn main() {
                 ..
             } => {
                 focused = is_focused;
+                window_focused.store(is_focused, Ordering::SeqCst);
                 if focused {
                     if let Some(t) = tray.as_ref() {
                         let _ = t.set_tooltip(Some("Uno"));

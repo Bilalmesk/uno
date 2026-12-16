@@ -171,6 +171,7 @@ fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     ))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn developer_probe_args() -> Option<String> {
     let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
     probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
@@ -853,11 +854,15 @@ fn main() {
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
     let mut webview_builder = WebViewBuilder::new();
+    // with_additional_browser_args is a Windows extension trait in wry, so both
+    // the call and the line that announces it are Windows-only. The flags
+    // WebView2 adds for itself, like --embedded-browser-webview and
+    // --disable-features, are still there alongside these.
+    #[cfg(windows)]
     if let Some(args) = developer_probe_args() {
+        use wry::WebViewBuilderExtWindows;
         // A shell that quietly opens a debugger is worse than one that refuses,
-        // so the request is written down before it is made. These are the
-        // additional arguments; the flags WebView2 adds for itself, like
-        // --embedded-browser-webview and --disable-features, are still there.
+        // so the request is written down before it is made.
         log_line(&format!(
             "probe: asked WebView2 for a loopback debugger: {args}"
         ));

@@ -204,5 +204,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: it serves web/static itself and answers the archive write for
+# real, so a chat moving between tabs is exercised rather than asserted.
+run node test/ui/archived-chats.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

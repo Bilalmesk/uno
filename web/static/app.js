@@ -358,6 +358,17 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* What an empty tab means. Each tab is a different nothing. */
+  'No archived chats.': 'لا محادثات مؤرشفة.',
+  'Archiving a chat clears it from your list without leaving Telegram. Open a chat and choose Archive, or unarchive it here.':
+    'أرشفة محادثة تُخرجها من قائمتك دون مغادرة تيليجرام. افتح المحادثة واختر أرشفة، أو أعدَها من هنا.',
+  'This folder is empty.': 'هذا المجلد فارغ.',
+  'A folder is built from Telegram rules, so it can be set up and still hold nothing yet.':
+    'المجلد مبني على قواعد تيليجرام، لذا قد يكون مُعدًّا ولا يحتوي على شيء بعد.',
+  'Nothing unread.': 'لا شيء غير مقروء.',
+  'Every chat in this tab has been read.': 'تمت قراءة كل محادثة في هذا التبويب.',
+  'No groups yet.': 'لا مجموعات بعد.',
+  'No channels yet.': 'لا قنوات بعد.',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -1843,6 +1854,29 @@ function renderSkeletons(count = 9) {
     </div>`).join('');
 }
 
+// An empty chat list is several different nothings, and one sentence for all of
+// them leaves a person hunting for where their chats went. The Archive tab in
+// particular has to say where archived chats are and how to get one back,
+// because archiving is the one action whose undo lives on a screen the chat that
+// used it no longer appears on.
+function emptyListMarkup() {
+  const folder = activeTelegramFolder();
+  const say = (line, hint) => `<div class="hit-empty hit-empty-list">${esc(line)}` +
+    (hint ? `<p>${esc(hint)}</p>` : '') + '</div>';
+  if (state.folder === 'archive') {
+    return say(t('No archived chats.'),
+      t('Archiving a chat clears it from your list without leaving Telegram. Open a chat and choose Archive, or unarchive it here.'));
+  }
+  if (folder) {
+    return say(t('This folder is empty.'),
+      t('A folder is built from Telegram rules, so it can be set up and still hold nothing yet.'));
+  }
+  if (state.folder === 'unread') return say(t('Nothing unread.'), t('Every chat in this tab has been read.'));
+  if (state.folder === 'groups') return say(t('No groups yet.'));
+  if (state.folder === 'channels') return say(t('No channels yet.'));
+  return say(t('No chats here yet.'));
+}
+
 function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
@@ -1859,7 +1893,7 @@ function renderDialogs() {
   }
   if (!rows.length) {
     closeChatRowMenu();
-    list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
+    list.innerHTML = emptyListMarkup();
     return;
   }
   const available = (key) => rows.some((d) => d.peer.key === key);
@@ -2083,7 +2117,7 @@ async function runChatMenuAction(action) {
   try {
     const result = await api('/api/dialog/action', {
       method: 'POST',
-      body: JSON.stringify({ peer: target.peer, action }),
+      body: JSON.stringify({ peer: peerKey, action }),
     });
     if (!current()) return;
     if (result?.ok !== true) throw new Error('action not confirmed');
@@ -2113,6 +2147,43 @@ async function runChatMenuAction(action) {
   } finally {
     pendingChatMenuActions.delete(actionKey);
   }
+}
+
+// The same archive actions are now offered from the chat header as well, and a
+// mutation with two entry points must not grow two different failure stories.
+// The row's own menu keeps the richer path above, with its confirmations and
+// its toasts; this is the plain write the header needs.
+async function applyDialogAction(peerKey, action, current) {
+  const actionKey = chatMenuScope() + '|' + peerKey;
+  pendingChatMenuActions.add(actionKey);
+  let confirmed = false;
+  try {
+    const result = await api('/api/dialog/action', {
+      method: 'POST',
+      body: JSON.stringify({ peer: peerKey, action }),
+    });
+    if (!current()) return;
+    if (result?.ok !== true) throw new Error('action not confirmed');
+    confirmed = true;
+    await fetchDialogSnapshot(current);
+  } catch (err) {
+    if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
+  } finally {
+    pendingChatMenuActions.delete(actionKey);
+  }
+}
+
+async function runChatMenuAction(action) {
+  const target = chatMenuTarget;
+  const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
+  const current = () => target && !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === target.scope;
+  closeChatRowMenu(true);
+  if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
+  if (action === 'open') {
+    openPeer(target.peer);
+    return;
+  }
+  await applyDialogAction(target.peer, action, current);
 }
 
 function bindChatRowMenu() {
@@ -2464,6 +2535,11 @@ const chatHeaderMenuItems = {
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
+  // The same glyphs the chat-list menu already uses for the same two actions,
+  // so "Archive" does not look like a different operation depending on where
+  // you reached it from.
+  archive: ['Archive chat', chatMenuIcons.archive],
+  unarchive: ['Unarchive chat', chatMenuIcons.unarchive],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
 };
 let chatHeaderMenuTarget = null;
@@ -2477,7 +2553,14 @@ function chatHeaderMenuModel() {
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   const actions = [];
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
-  actions.push('profile', 'search', 'vault', 'reload');
+  actions.push('profile', 'search', 'vault');
+  // Archiving is the one chat action whose undo lives on a screen the chat no
+  // longer appears on, so it has to be reachable from the chat itself and not
+  // only from a row in a list the chat has already left. A chat that is not in
+  // the list at all — a channel being previewed — has nothing to archive.
+  const entry = state.dialogs.find((d) => d.peer.key === state.active);
+  if (entry && !saved) actions.push(entry.dialog.folder === 1 ? 'unarchive' : 'archive');
+  actions.push('reload');
   return { title, actions };
 }
 
@@ -2557,6 +2640,16 @@ function bindChatHeaderMenu() {
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
     if (action === 'vault') { void openVault(state.active); return; }
+    if (action === 'archive' || action === 'unarchive') {
+      // Same write and the same failure story as the chat-list menu. The guard
+      // is on the chat, not on this menu: the menu has already closed by the
+      // time the list refresh comes back.
+      void applyDialogAction(target.peer, action, () =>
+        !accountView.changing && state.status?.state === 'ready' &&
+        signedInAccount() === target.account && chatMenuScope() === target.scope &&
+        state.active === target.peer);
+      return;
+    }
     if (action === 'reload') reloadCurrentHistory();
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));

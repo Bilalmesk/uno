@@ -1,0 +1,129 @@
+const puppeteer = require('puppeteer-core');
+
+// Telegram says whether a bot's answer is a dialog or a passing notice. The
+// dialog has to look like Telegram's: centered over a dimmed backdrop, an icon,
+// the message, one button, Enter or Escape to close, and no timer. A notice
+// stays a toast and never blocks the window.
+const TARGET = process.argv[2] || 'http://127.0.0.1:8919/#peer=user:1';
+const results = [];
+function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-prefers-reduced-motion'],
+    defaultViewport: { width: 1200, height: 800 },
+  });
+  const page = await browser.newPage();
+  await page.goto(TARGET, { waitUntil: 'networkidle2' });
+  await page.waitForSelector('.msg');
+
+  // The page ignores an untrusted click on a bot button, which is a guard worth
+  // keeping, so the harness presses with a real one.
+  const press = async (text) => {
+    const handle = await page.evaluateHandle((label) => {
+      return [...document.querySelectorAll('.inline-key')].find((b) => b.textContent.includes(label)) || null;
+    }, text);
+    const element = handle.asElement();
+    if (!element) throw new Error('no button matching ' + text);
+    await element.click();
+    await sleep(700);
+  };
+  const state = () => page.evaluate(() => {
+    const dialog = document.querySelector('#alert-modal');
+    const rect = dialog.open ? dialog.getBoundingClientRect() : null;
+    return {
+      open: dialog.open,
+      modal: dialog.matches(':modal'),
+      text: (document.querySelector('#alert-modal-text').textContent || '').trim(),
+      button: (document.querySelector('#alert-modal-ok').textContent || '').trim(),
+      focused: document.activeElement === document.querySelector('#alert-modal-ok'),
+      icon: Boolean(document.querySelector('.alert-modal-icon svg')),
+      center: rect ? [Math.round(rect.x + rect.width / 2), Math.round(rect.y + rect.height / 2)] : null,
+      viewport: [innerWidth, innerHeight],
+      toasts: document.querySelectorAll('.toast').length,
+    };
+  });
+
+  // --- a notice Telegram did not mark as a dialog stays a toast
+  await press('Choose');
+  let s = await state();
+  check('a plain answer shows a toast, not a dialog', !s.open && s.toasts > 0, JSON.stringify(s));
+
+  // --- the answer Telegram marked as a dialog opens the dialog
+  await press('الرجوع');
+  s = await state();
+  check('an alert answer opens the dialog', s.open === true);
+  check('it is modal, so the window behind it cannot be used', s.modal === true);
+  check('it shows what the bot said', /Claim expired/.test(s.text), s.text);
+  check('it has an icon', s.icon === true);
+  check('it has one button', s.button === 'OK', s.button);
+  check('the button is focused, so Enter works', s.focused === true);
+  check('it sits in the middle of the window',
+    Boolean(s.center) && Math.abs(s.center[0] - s.viewport[0] / 2) < 30 && Math.abs(s.center[1] - s.viewport[1] / 2) < 40,
+    JSON.stringify(s.center) + ' vs ' + JSON.stringify(s.viewport));
+
+  // --- no timer closes it
+  await sleep(6000);
+  s = await state();
+  check('it is still there six seconds later', s.open === true);
+
+  // --- Enter closes it
+  await page.keyboard.press('Enter');
+  await sleep(300);
+  s = await state();
+  check('Enter closes it', s.open === false);
+
+  // --- Escape closes it, and nothing behind it reacts
+  await press('الرجوع');
+  s = await state();
+  check('it opens again', s.open === true);
+  const before = await page.evaluate(() => ({ search: !document.querySelector('#overlay').hidden, sel: document.body.classList.contains('selecting') }));
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  s = await state();
+  const after = await page.evaluate(() => ({ search: !document.querySelector('#overlay').hidden, sel: document.body.classList.contains('selecting') }));
+  check('Escape closes it', s.open === false);
+  check('and Escape did nothing behind it', JSON.stringify(before) === JSON.stringify(after), JSON.stringify(after));
+
+  // --- the button closes it too
+  await press('الرجوع');
+  s = await state();
+  if (s.open) await page.click('#alert-modal-ok');
+  await sleep(300);
+  s = await state();
+  check('OK closes it', s.open === false, JSON.stringify(s));
+
+  // --- the shell's close prompt outranks an alert from a bot
+  await page.evaluate(() => window.__unoShellDialog(true));
+  await press('الرجوع');
+  s = await state();
+  check('an alert that arrives while the shell prompt is up does not draw under it', s.open === false);
+  await page.evaluate(() => window.__unoShellDialog(false));
+  await sleep(300);
+  s = await state();
+  check('and it appears once the prompt is gone', s.open === true, JSON.stringify(s));
+  check('with the message the bot sent', /Claim expired/.test(s.text), s.text);
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
+  // --- a prompt that arrives over an open alert dismisses it first
+  await press('الرجوع');
+  s = await state();
+  check('the alert is open again', s.open === true);
+  await page.evaluate(() => window.__unoShellDialog(true));
+  await sleep(200);
+  s = await state();
+  check('the shell prompt dismisses an open alert instead of stacking on it', s.open === false);
+  await page.evaluate(() => window.__unoShellDialog(false));
+  await sleep(200);
+  s = await state();
+  check('nothing is left behind after the prompt', s.open === false);
+
+  await browser.close();
+  let failed = 0;
+  for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }
+  console.log(`${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();

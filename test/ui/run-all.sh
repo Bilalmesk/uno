@@ -131,6 +131,12 @@ p14=$(start_stub 8918); sleep 1
 run node test/ui/custom-reaction-gate.js http://127.0.0.1:8918/#peer=user:1
 kill $p14 2>/dev/null
 
+# A bot answer Telegram marked as a dialog, and one it did not: the alert modal
+# group needs the inline-keyboard stub, so it gets its own.
+p15=$(start_stub 8919 app-inline); sleep 1
+run node test/ui/alert-modal.js http://127.0.0.1:8919/#peer=user:1
+kill $p15 2>/dev/null
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 python3 -m http.server 8666 --bind 127.0.0.1 --directory docs >/tmp/site-8666.log 2>&1 &

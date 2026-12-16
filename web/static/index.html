@@ -475,6 +475,18 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <!-- A message Telegram asked to be shown as a dialog. Centered over a dimmed
+       backdrop with one button, and nothing closes it on a timer: it waits for
+       a person, the way Telegram's own dialog does. -->
+  <dialog id="alert-modal" class="modal alert-modal" aria-labelledby="alert-modal-text">
+    <div class="alert-modal-body">
+      <span class="alert-modal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </span>
+      <p id="alert-modal-text" dir="auto"></p>
+    </div>
+    <button type="button" class="ghost alert-modal-ok" id="alert-modal-ok">OK</button>
+  </dialog>
   <dialog id="folder-add" class="modal folder-add" aria-labelledby="folder-add-title"
           aria-describedby="folder-add-description">
     <div class="modal-body folder-add-body">

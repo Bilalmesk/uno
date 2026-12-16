@@ -165,7 +165,7 @@ const AR = {
   'A giveaway was posted here.': 'نُشر سحب في هذه المحادثة.',
   'A giveaway finished here.': 'انتهى سحب في هذه المحادثة.',
   'A prize was awarded here.': 'مُنحت جائزة في هذه المحادثة.',
-  'A service message.': 'رسالة خدمة.',
+  'A service message.': 'رسالة خدمة.', 'OK': 'حسناً',
   'Custom emoji reactions need Telegram Premium.': 'تفاعلات الرموز المخصّصة تحتاج تيليجرام بريميوم.',
   'A message was pinned here.': 'تم تثبيت رسالة هنا.',
   'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
@@ -634,6 +634,43 @@ function toast(text, bad) {
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
   setTimeout(() => el.remove(), 4700);
+}
+
+// A message Telegram asked to be shown as a dialog. Nothing closes it on a
+// timer: it waits for a person, and Enter or Escape both dismiss it. Short
+// informational notices stay toasts so they never block the window.
+let shellPromptOpen = false;
+let heldAlert = '';
+
+// The shell owns the window lifecycle, so its close prompt outranks a bot's
+// alert. The shell calls this with true before it presents that prompt, and
+// with false once the prompt is gone. While it is up, an alert is held rather
+// than drawn underneath it, and the two are never focusable at the same time:
+// only whatever is on top owns the keyboard, so Escape reaches one dialog.
+window.__unoShellDialog = (presenting) => {
+  shellPromptOpen = Boolean(presenting);
+  if (shellPromptOpen) {
+    const dialog = $('#alert-modal');
+    if (dialog?.open) dialog.close();
+    return;
+  }
+  if (!heldAlert) return;
+  const text = heldAlert;
+  heldAlert = '';
+  showAlert(text);
+};
+
+function showAlert(text) {
+  const dialog = $('#alert-modal');
+  if (!dialog) return;
+  // A prompt over the whole window is up: this waits for it. If the prompt ends
+  // in a close the page goes away with the held alert, which is correct.
+  if (shellPromptOpen) { heldAlert = text; return; }
+  $('#alert-modal-text').textContent = text;
+  $('#alert-modal-ok').textContent = t('OK');
+  if (dialog.open) dialog.close();
+  dialog.showModal();
+  $('#alert-modal-ok').focus();
 }
 
 function avatarHTML(key, title, cls = '') {
@@ -1107,6 +1144,8 @@ function bindLogin() {
     } catch (err) { loginFail(err); }
     finally { loginBusy(f, false); }
   });
+
+  $('#alert-modal-ok').addEventListener('click', () => $('#alert-modal').close());
 
   $('#pw-toggle').addEventListener('click', () => {
     const input = $('#two-step-password');
@@ -3711,7 +3750,12 @@ async function activateInlineButton(btn) {
   setInlineButtonWaiting(btn, true);
   try {
     const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({ peer, msg_id: id, ...action }) });
-    if (current() && typeof result?.message === 'string' && result.message) toast(result.message);
+    if (current() && typeof result?.message === 'string' && result.message) {
+      // Telegram says whether this answer was meant as a dialog. The text is
+      // not a reliable signal: the same words arrive either way.
+      if (result.alert) showAlert(result.message);
+      else toast(result.message);
+    }
   } catch (err) {
     if (current()) toast(err.message || t('The bot did not answer.'), true);
   } finally {
@@ -7855,7 +7899,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();

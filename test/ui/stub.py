@@ -334,8 +334,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "reply_to": body.get("reply_to", 0), "edit_ts": 0, "reactions": ""}})
             return
         if route == '/api/bot-button' and MODE == 'app-inline':
-            STATS.setdefault("bot_buttons", []).append(json.loads(raw or b'{}'))
-            return self._json({"message": "Choice saved <b>details</b>", "url": "https://example.invalid/ignored"})
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("bot_buttons", []).append(body)
+            # Telegram says which answers are dialogs. One button here answers
+            # with the alert flag and one without, so a harness can see both
+            # shapes from the same page.
+            if body.get("row") == 2:
+                return self._json({"message": "Claim expired, press /bank and withdraw again.", "alert": True})
+            return self._json({"message": "Choice saved <b>details</b>", "alert": False, "url": "https://example.invalid/ignored"})
         if route == '/api/open-link':
             try:
                 STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))

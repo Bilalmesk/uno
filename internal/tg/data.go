@@ -1224,6 +1224,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
+	name = attachmentBasename(name)
 	up := uploader.NewUploader(client.API())
 	var progress *uploadTracker
 	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
@@ -1233,7 +1234,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 			report(UploadProgress{Stage: "uploading", Total: progress.total})
 		}
 	}
-	file, err := up.FromPath(ctx, path)
+	file, err := uploadStagedAttachment(ctx, up, path, name)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
 	}

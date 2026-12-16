@@ -3,6 +3,7 @@ package tg
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -122,6 +123,67 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 				t.Fatalf("uploaded %d bytes; want exact %d bytes", uploaded.Len(), raw.Len())
 			}
 		})
+	}
+}
+
+func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	path := filepath.Join(dir, "Nightcall.mp3")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("mp3"), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var got *tg.InputMediaUploadedDocument
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch req := in.(type) {
+			case *tg.UploadSaveFilePartRequest:
+				out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+				return nil
+			case *tg.MessagesSendMediaRequest:
+				doc, ok := req.Media.(*tg.InputMediaUploadedDocument)
+				if !ok {
+					return fmt.Errorf("unexpected media %T", req.Media)
+				}
+				got = doc
+				out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
+	m := &Manager{st: st, self: &Self{ID: 30}, client: client}
+	msg, err := m.SendAudio(t.Context(), "user:30", path, "Nightcall.mp3", "audio/mpeg", "caption", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got.Attributes) != 2 {
+		t.Fatalf("audio document attributes = %+v", got)
+	}
+	name, ok := got.Attributes[0].(*tg.DocumentAttributeFilename)
+	if !ok || name.FileName != "Nightcall.mp3" {
+		t.Fatalf("first attribute = %#v, want filename", got.Attributes[0])
+	}
+	track, ok := got.Attributes[1].(*tg.DocumentAttributeAudio)
+	if !ok || track.Voice || track.Duration != 200 || track.Title != "Nightcall" {
+		t.Fatalf("audio attribute = %#v", got.Attributes[1])
+	}
+	if msg.MediaKind != "audio" {
+		t.Fatalf("stand-in kind = %q, want audio", msg.MediaKind)
+	}
+	var info MediaInfo
+	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "Nightcall.mp3" || info.Mime != "audio/mpeg" || info.Duration != 200 {
+		t.Fatalf("stand-in media info = %+v", info)
 	}
 }
 

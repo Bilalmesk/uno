@@ -54,6 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // --- an original that does not exist says so instead of doing nothing.
   // This runs first, on a page nobody has scrolled: the reader sits where the
   // chat opens, and a failed jump must leave them there.
+  const rowsBefore = await page.evaluate(() => document.querySelectorAll('#messages .msg').length);
   const scrollBefore = await page.evaluate(() => document.querySelector('#messages').scrollTop);
   await pressQuote(422);
   const missing = await page.evaluate(() => ({
@@ -67,12 +68,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('and the reader is not thrown somewhere else',
     Math.abs(missing.scrollTop - scrollBefore) < 40, `${scrollBefore} -> ${missing.scrollTop}`);
   check('it is a toast, not a dialog', missing.dialog === false);
+  check('and a failed jump adds no rows', missing.rows === rowsBefore, `${rowsBefore} -> ${missing.rows}`);
 
-  // A fresh page for the loaded-history case, so the reader starts at the bottom.
-  await page.reload({ waitUntil: 'networkidle2' });
-  await page.waitForSelector('.msg');
-  await sleep(400);
-
+  // --- and it does not strand the chat: a jump that would have worked still
+  // works, which is what a failed jump used to break
   // --- the original is two pages back and has never been loaded
   const before = await page.evaluate(() => Boolean(document.querySelector('#messages .msg[data-id="305"]')));
   check('the original is not loaded to begin with', before === false);
@@ -102,6 +101,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     JSON.stringify(fetches));
   const again = await rowOf(305);
   check('and it still lands on it', Boolean(again) && Math.abs(again.centerOffset) < again.boxHeight / 2, JSON.stringify(again));
+
+  // --- the failed jump left the ability to load history alone
+  fetches.length = 0;
+  const rowsNow = await page.evaluate(() => document.querySelectorAll('#messages .msg').length);
+  await page.evaluate(() => { document.querySelector('#messages').scrollTop = 0; });
+  await sleep(1200);
+  const afterScroll = await page.evaluate(() => ({
+    rows: document.querySelectorAll('#messages .msg').length,
+    hasOlder: Boolean(document.querySelector('#messages .msg[data-id="300"]')),
+  }));
+  check('scrolling to the top still loads older history after a failed jump',
+    fetches.some((s) => /before=\d+/.test(s)) || afterScroll.rows > rowsNow,
+    JSON.stringify({ fetches, rowsNow, rows: afterScroll.rows }));
 
   await browser.close();
   let failed = 0;

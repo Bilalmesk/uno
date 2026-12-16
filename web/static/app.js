@@ -3489,6 +3489,7 @@ async function jumpToQuote(msgID) {
   const collected = [];
   let cursor = state.messages[0]?.msg_id || 0;
   let found = false;
+  let exhausted = false;
   let pages = 0;
   while (current() && !found && cursor && state.hasMore && pages < 40) {
     pages++;
@@ -3505,7 +3506,10 @@ async function jumpToQuote(msgID) {
       .filter((m) => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < cursor)
       .sort((a, b) => a.msg_id - b.msg_id);
     if (!older.length) {
-      if (!data.refresh_failed && !snapshot.length) state.hasMore = false;
+      // History ends here, but that is only written down if the pages are kept
+      // below: a failed jump must leave the chat exactly as it was, including
+      // whether it can still load history.
+      exhausted = !data.refresh_failed && !snapshot.length;
       break;
     }
     rememberPeers(data.peers || {});
@@ -3515,10 +3519,17 @@ async function jumpToQuote(msgID) {
   }
   if (!current()) return;
   if (!found) {
-    toast(t('That message is not in this chat any more.'), true);
+    // Nothing is written: no rows, no window, and state.hasMore is left alone.
+    // A message older than the page cap is not a message that is gone, and
+    // saying it is gone is a lie the reader cannot check.
+    toast(pages >= 40
+      ? t('That message is further back than this build can scroll. Open the chat and scroll up.')
+      : t('That message is not in this chat any more.'), true);
     return;
   }
   state.messages = collected.concat(state.messages);
+  // The pages are in memory now, so knowing that history ends here is true.
+  if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
 }
 

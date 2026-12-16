@@ -68,7 +68,7 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 		return err
 	}
 	if autoDelete {
-		s.autoDeleteEpoch++
+		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}
 	return nil
 }
@@ -88,7 +88,7 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		return err
 	}
 	defer tx.Rollback()
-	autoDelete := false
+	var removed []autoDeleteRemoval
 	for len(ids) > 0 {
 		n := min(len(ids), 128)
 		args := make([]any, n)
@@ -99,10 +99,23 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		if _, err = tx.Exec("DELETE FROM messages_fts"+filter, args...); err != nil {
 			return err
 		}
-		if !autoDelete {
-			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM messages"+filter+" AND auto_delete != 0)", args...).Scan(&autoDelete); err != nil {
+		// Which rows go because of their timer, by chat: the record is per row,
+		// so a page that only touched other chats is not thrown away with them.
+		rows, err := tx.Query("SELECT peer_key, msg_id FROM messages"+filter+" AND auto_delete != 0", args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var row autoDeleteRemoval
+			if err := rows.Scan(&row.peerKey, &row.msgID); err != nil {
+				rows.Close()
 				return err
 			}
+			removed = append(removed, row)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
 		}
 		if _, err = tx.Exec("DELETE FROM messages"+filter, args...); err != nil {
 			return err
@@ -112,8 +125,8 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if autoDelete {
-		s.autoDeleteEpoch++
+	if len(removed) > 0 {
+		s.recordAutoDeleteRemovalsLocked(removed)
 	}
 	return nil
 }
@@ -172,7 +185,7 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		return false, err
 	}
 	if autoDelete {
-		s.autoDeleteEpoch++
+		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}
 	return false, nil
 }

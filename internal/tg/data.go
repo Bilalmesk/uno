@@ -1001,10 +1001,16 @@ var ErrHistoryRefillStale = errors.New("chat history changed while it was loadin
 
 // History loads a page of messages, caches it, and returns it from the cache.
 func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
-	client := m.connectedClient()
+	client, current := m.linkReadSession(ctx)
 	if client == nil {
 		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
+	return m.historyPage(ctx, client.API(), peerKey, before, limit, current)
+}
+
+func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey string, before, limit int,
+	current func() bool,
+) ([]store.Message, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
@@ -1013,11 +1019,11 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 		limit = 50
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer:     ip,
 		OffsetID: before,
 		Limit:    limit,
-	})
+	}, current)
 	if err != nil {
 		return nil, err
 	}
@@ -1027,8 +1033,19 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	msgs, users, chats := unpackMessages(res)
 	services := unpackServices(res)
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			if _, channel := ip.(*tg.InputPeerChannel); channel {
+				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+					continue
+				}
+			}
 			if err := write(m.messageForCache(peerKey, msg)); err != nil {
 				return err
 			}
@@ -1058,18 +1075,24 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
 func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]store.Message, error) {
-	client := m.connectedClient()
+	client, current := m.linkReadSession(ctx)
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
+	return m.historyAroundPage(ctx, client.API(), peerKey, id, current)
+}
+
+func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, peerKey string, id int,
+	current func() bool,
+) ([]store.Message, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
-	})
+	}, current)
 	if err != nil {
 		return nil, humanError(err)
 	}
@@ -1080,8 +1103,14 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 	services := unpackServices(res)
 	found := false
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
 			if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}

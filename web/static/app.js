@@ -4625,6 +4625,7 @@ function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
   closeViewer(false);
+  closeChannelJoin();
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -4698,6 +4699,13 @@ async function openPeer(key, around = 0, linked = null) {
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  const retainPreview = linked === null && channelJoinCurrent(channelJoin) && channelJoin.peer === key && !channelJoin.joined;
+  const mayJoin = key.startsWith('channel:') && (linked?.canJoin === true || retainPreview);
+  const pendingJoin = mayJoin && (linked?.joinPending === true || (retainPreview && channelJoin.pending));
+  const fromLink = linked !== null || mayJoin;
+  const linkAccount = fromLink ? signedInAccount() : '';
+  const scope = fromLink ? chatMenuScope() : '';
+  if (fromLink && (!linkAccount || accountView.changing)) return false;
   closeChannelJoin();
   closeChatInvite();
   closeFolderAdd();
@@ -4708,11 +4716,13 @@ async function openPeer(key, around = 0, linked = null) {
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
-    peer: key, post: around, load, account, scope: chatMenuScope(), verifyAccess: linked.verifyAccess === true,
+    peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
   setSearchContext(around, linkView);
   closePeerProfile();
-  const current = () => load === state.chatLoad && (!linkView || linkedPostCurrent(linkView));
+  const current = () => load === state.chatLoad &&
+    (!fromLink || (!accountView.changing && signedInAccount() === linkAccount && chatMenuScope() === scope)) &&
+    (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.pendingOlderHistory = null;
@@ -4739,6 +4749,11 @@ async function openPeer(key, around = 0, linked = null) {
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
+  const channelPreview = mayJoin ? { peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false, pending: pendingJoin } : null;
+  if (channelPreview) {
+    channelJoin = channelPreview;
+    setChannelJoinLock(true); // Block sending before the history response arrives.
+  }
   renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
@@ -4757,7 +4772,8 @@ async function openPeer(key, around = 0, linked = null) {
     params.set('linked', '1');
     if (linkView.verifyAccess) params.set('verify_access', '1');
   }
-  const preview = around ? Promise.resolve() :
+  if (channelPreview && !around) params.set('verify_access', '1');
+  const preview = around || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
@@ -4768,11 +4784,13 @@ async function openPeer(key, around = 0, linked = null) {
     const data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
+    if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
     }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
+    if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
     state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
@@ -4811,9 +4829,11 @@ async function openPeer(key, around = 0, linked = null) {
     // Keep the loaded history, but do not mark an unseen chat as read.
     if (!$('#app').classList.contains('reading')) return true;
     const maxID = state.messages.reduce((top, m) => Math.max(top, m.msg_id), 0);
-    if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
-    if (maxID && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
+    if (maxID && !channelPreview && (row || !key.startsWith('channel:'))) {
+      api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
+    }
+    if (maxID && !channelPreview && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
     return true;
   } catch (err) {
     await preview;
@@ -6380,6 +6400,7 @@ function handleEvent(name, payload) {
         closeViewer(false);
         invalidateSupportView();
       }
+      if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
@@ -6451,6 +6472,7 @@ function handleEvent(name, payload) {
     }
     case 'core_exit': {
       ++linkNavigation;
+      closeChannelJoin();
       closeChatInvite();
       closeFolderAdd();
       closePeerProfile();
@@ -6850,6 +6872,11 @@ async function confirmChatInvite() {
 // Join. The open itself never joins: it reads history and offers the button.
 let channelJoin = null;
 
+function channelJoinCurrent(view) {
+  return view && view === channelJoin && !accountView.changing && view.account === signedInAccount() &&
+    view.scope === chatMenuScope() && view.load === state.chatLoad && view.peer === state.active;
+}
+
 // The bar says "Join to post", so the composer must not take a message that
 // Telegram would refuse. Locking it is part of showing the bar, not a separate
 // state that could drift.
@@ -6872,38 +6899,55 @@ function closeChannelJoin() {
   if (view && view.status) view.status.textContent = '';
 }
 
-function showChannelJoin(peer, title) {
+function showChannelJoin(view, title) {
   const bar = $('#channel-join');
-  if (!bar || !peer) return;
-  channelJoin = { peer, status: null };
+  if (!bar || !channelJoinCurrent(view)) return;
   $('#channel-join-label').textContent = title || t('Public channel');
   const status = $('#channel-join-status');
-  status.textContent = t('You are previewing this channel. Join to post and to keep it in your chats.');
-  channelJoin.status = status;
+  status.textContent = t(view.pending ? 'Request sent. A Telegram admin needs to approve it.' :
+    'You are previewing this channel. Join to post and to keep it in your chats.');
+  view.status = status;
   const button = $('#channel-join-btn');
   button.textContent = t('Join');
-  button.disabled = false;
-  button.hidden = false;
+  button.disabled = view.pending;
+  button.hidden = view.pending;
   bar.hidden = false;
   setChannelJoinLock(true);
 }
 
-async function joinPublicChannel() {
+async function joinPublicChannel(event) {
   const view = channelJoin;
-  if (!view) return;
+  if (!event.isTrusted || !channelJoinCurrent(view) || !view.status || view.busy || view.joined || view.pending) return;
+  view.busy = true;
   const button = $('#channel-join-btn');
+  const hadFocus = document.activeElement === button;
   button.disabled = true;
   button.textContent = t('Joining…');
   view.status.textContent = t('Asking Telegram to join this channel…');
   try {
-    await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
-    if (channelJoin !== view) return;
+    const result = await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
+    if (!channelJoinCurrent(view)) return;
+    if (result?.ok !== true || result.peer !== view.peer || !['joined', 'pending'].includes(result.status)) {
+      throw new Error('Could not join this channel. Try again.');
+    }
+    if (result.status === 'pending') {
+      view.pending = true;
+      view.status.textContent = t('Request sent. A Telegram admin needs to approve it.');
+      if (hadFocus && [document.body, button].includes(document.activeElement)) {
+        view.status.tabIndex = -1;
+        view.status.focus({ preventScroll: true });
+      }
+      button.hidden = true;
+      return; // Remain read-only: no unlock, dialog refresh, or further join.
+    }
+    view.joined = true;
     view.status.textContent = t('Joined on Telegram.');
     button.hidden = true;
     setChannelJoinLock(false);
     void refreshDialogs();
   } catch (err) {
-    if (channelJoin !== view) return;
+    if (!channelJoinCurrent(view)) return;
+    view.busy = false;
     view.status.textContent = t(err?.message || 'Could not join this channel. Try again.');
     button.disabled = false;
     button.textContent = t('Join');
@@ -7086,8 +7130,10 @@ async function openTelegramLinkPeer(result) {
     rememberPeer(result.peer_details);
   }
   const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-  await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
-    : { botAttempt: result.bot_attempt });
+  return openPeer(result.peer, post, {
+    verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
+    joinPending: result.join_pending === true,
+  });
 }
 
 async function openLink(raw, origin = document.activeElement) {
@@ -7135,13 +7181,8 @@ async function openLink(raw, origin = document.activeElement) {
     return;
   }
   if (result?.kind === 'telegram') {
-    if (result.peer) {
-      await openTelegramLinkPeer(result);
-      // openPeer clears the banner; a preview the account is not in offers Join.
-      // openPeer has already replaced the view, so the load guard no longer
-      // matches; the attempt counter still says this is the link the person asked for.
-      if (result.can_join === true && attempt === linkNavigation) showChannelJoin(result.peer, result.peer_details?.title);
-    } else if (result.action) await refreshDialogs();
+    if (result.peer) await openTelegramLinkPeer(result);
+    else if (result.action) await refreshDialogs();
     return;
   }
   if (result?.kind === 'external') openExternal(url);
@@ -8585,6 +8626,7 @@ function setAccountSwitchBusy(busy) {
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;
+    closeChannelJoin();
     closeChatInvite();
     closeFolderAdd();
     closePeerProfile();

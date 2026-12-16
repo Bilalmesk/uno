@@ -156,6 +156,8 @@ type Manager struct {
 	err   string
 	self  *Self
 
+	channelJoin *channelJoinSession // guarded by mu
+
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver

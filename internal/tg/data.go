@@ -593,6 +593,24 @@ func serviceName(a tg.MessageActionClass) string {
 		return "giveawayresults"
 	case *tg.MessageActionPrizeStars:
 		return "prize"
+	case *tg.MessageActionPinMessage:
+		return "pinned"
+	case *tg.MessageActionChatAddUser, *tg.MessageActionChatJoinedByLink,
+		*tg.MessageActionChatJoinedByRequest:
+		return "joined"
+	case *tg.MessageActionChatDeleteUser:
+		return "left"
+	case *tg.MessageActionPhoneCall:
+		if v, ok := a.(*tg.MessageActionPhoneCall); ok && v.Duration > 0 {
+			return "callended"
+		}
+		return "callstarted"
+	case *tg.MessageActionGroupCall, *tg.MessageActionGroupCallScheduled:
+		return "videocall"
+	case *tg.MessageActionChatEditTitle:
+		return "titlechanged"
+	case *tg.MessageActionChatEditPhoto, *tg.MessageActionChatDeletePhoto:
+		return "photochanged"
 	}
 	return "other"
 }

@@ -165,7 +165,15 @@ const AR = {
   'A giveaway was posted here.': 'نُشر سحب في هذه المحادثة.',
   'A giveaway finished here.': 'انتهى سحب في هذه المحادثة.',
   'A prize was awarded here.': 'مُنحت جائزة في هذه المحادثة.',
-  'A service message.': 'رسالة خدمة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
+  'A service message.': 'رسالة خدمة.',
+  'A message was pinned here.': 'تم تثبيت رسالة هنا.',
+  'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
+  'Someone left the chat.': 'غادر أحدهم المحادثة.',
+  'A call started here.': 'بدأت مكالمة هنا.',
+  'A call ended here.': 'انتهت مكالمة هنا.',
+  'A video chat happened here.': 'جرت مكالمة فيديو هنا.',
+  'The chat title changed.': 'تغيّر عنوان المحادثة.',
+  'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
   'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
@@ -3088,11 +3096,39 @@ const SERVICE_LABELS = {
   giveaway: 'A giveaway was posted here.',
   giveawayresults: 'A giveaway finished here.',
   prize: 'A prize was awarded here.',
+  pinned: 'A message was pinned here.',
+  joined: 'Someone joined the chat.',
+  left: 'Someone left the chat.',
+  callstarted: 'A call started here.',
+  callended: 'A call ended here.',
+  videocall: 'A video chat happened here.',
+  titlechanged: 'The chat title changed.',
+  photochanged: 'The chat photo changed.',
 };
+
+// One glyph per kind of service message, drawn with the same stroke as the
+// withheld-media card so the three cards read as one family.
+const SERVICE_ICONS = {
+  gift: '<path d="M4 9h16v11H4z"/><path d="M2 9h20v4H2z"/><path d="M12 9v11"/><path d="M12 9C9 9 7 8 7 6a2 2 0 014 0c0 2 1 3 1 3z"/><path d="M12 9c3 0 5-1 5-3a2 2 0 00-4 0c0 2-1 3-1 3z"/>',
+  pin: '<path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/><path d="M12 15v6"/>',
+  arrow: '<path d="M4 12h16"/><path d="M14 6l6 6-6 6"/>',
+  phone: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/>',
+  pencil: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
+  dot: '<circle cx="12" cy="12" r="3"/>',
+};
+
+function serviceIconPath(name) {
+  if (['gift', 'giftcode', 'giveaway', 'giveawayresults', 'prize'].includes(name)) return SERVICE_ICONS.gift;
+  if (name === 'pinned') return SERVICE_ICONS.pin;
+  if (name === 'joined' || name === 'left') return SERVICE_ICONS.arrow;
+  if (name === 'callstarted' || name === 'callended' || name === 'videocall') return SERVICE_ICONS.phone;
+  if (name === 'titlechanged' || name === 'photochanged') return SERVICE_ICONS.pencil;
+  return SERVICE_ICONS.dot;
+}
 
 function serviceCardHTML(name) {
   const label = t(Object.hasOwn(SERVICE_LABELS, name) ? SERVICE_LABELS[name] : 'A service message.');
-  return `<div class="service-card"><span class="service-label">${esc(label)}</span></div>`;
+  return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
 }
 
 function missingMediaHTML(kind) {

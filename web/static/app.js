@@ -191,6 +191,9 @@ const AR = {
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
   'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Send audio': 'إرسال الصوت', 'Review audio': 'مراجعة الصوت',
+  'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Sending audio…': 'جارٍ إرسال الصوت…',
+  'Uploading audio…': 'جارٍ رفع الصوت…',
   'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
@@ -534,6 +537,10 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
         mime: file && file.type,
         data_b64: file ? await fileToBase64(file) : '',
       };
+      if (options.body.get('audio') === '1') {
+        body.audio = true;
+        body.duration = Number(options.body.get('duration')) || 0;
+      }
       // FileReader can outlive the chat/profile that approved this upload.
       beforeUpload?.();
       return bridge.request('/api/upload-b64', 'POST', body, onUploadProgress);
@@ -4691,9 +4698,55 @@ function touchDialog(key, msg) {
 // A file picker selection is not permission to send. Bind it to the account
 // and conversation that opened the picker, and wait for an explicit send.
 let attachmentPicker = null;
+let audioPicker = null;
+let attachmentPickRequest = 0;
 let pendingAttachment = null;
 let attachmentReplacement = null;
 let attachmentPreviewURL = '';
+
+function isAudioFile(file) {
+  return /^audio\//i.test(file?.type || '');
+}
+
+// Read the track length locally before upload so the audio attribute Telegram
+// receives carries a real duration. A file that cannot report one still sends.
+function audioDuration(file) {
+  return new Promise(resolve => {
+    if (!isAudioFile(file)) { resolve(0); return; }
+    let url = '';
+    let done = false;
+    const audio = document.createElement('audio');
+    const finish = seconds => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { audio.removeAttribute('src'); audio.load(); } catch (_) { /* ignore */ }
+      if (url) URL.revokeObjectURL(url);
+      resolve(Number.isFinite(seconds) && seconds > 0 ? Math.min(86400, Math.round(seconds)) : 0);
+    };
+    const timer = setTimeout(() => finish(0), 1500);
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
+    audio.addEventListener('error', () => finish(0), { once: true });
+    try {
+      url = URL.createObjectURL(file);
+      audio.src = url;
+    } catch (_) { finish(0); }
+  });
+}
+
+async function reviewPickedFile(file, target) {
+  if (!file || state.selectMode) return;
+  const request = ++attachmentPickRequest;
+  if (!isAttachmentTarget(target)) {
+    toast(t('The conversation changed. Select the file again.'), true);
+    return;
+  }
+  const duration = isAudioFile(file) ? await audioDuration(file) : 0;
+  // A newer pick or a closed review supersedes this one while metadata loads.
+  if (request !== attachmentPickRequest || !isAttachmentTarget(target)) return;
+  reviewAttachment(file, target, { duration });
+}
 
 function clearAttachmentPreview() {
   $('#attachment-preview').replaceChildren();
@@ -4704,6 +4757,8 @@ function clearAttachmentPreview() {
 function renderAttachmentFile(file) {
   clearAttachmentPreview();
   const preview = $('#attachment-preview');
+  const audio = isAudioFile(file);
+  $('#attachment-title').textContent = t(audio ? 'Review audio' : 'Review attachment');
   $('#attachment-choose').textContent = t(file ? 'Replace file' : 'Add file');
   $('#attachment-filename').textContent = file?.name || t('No file selected');
   $('#attachment-remove').hidden = !file;
@@ -4890,7 +4945,9 @@ function showAttachmentTransfer(label, percent = null) {
 function discardAttachment() {
   showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
+  ++attachmentPickRequest;
   attachmentPicker = null;
+  audioPicker = null;
   attachmentReplacement = null;
   pendingAttachment = null;
   clearAttachmentPreview();
@@ -4903,7 +4960,7 @@ function discardAttachment() {
   $('#attachment-error').textContent = '';
 }
 
-function reviewAttachment(file, target) {
+function reviewAttachment(file, target, { duration = 0 } = {}) {
   if (!file || state.selectMode) return;
   if (!isAttachmentTarget(target)) {
     toast(t('The conversation changed. Select the file again.'), true);
@@ -4914,7 +4971,8 @@ function reviewAttachment(file, target) {
     return;
   }
   const originalDraft = $('#composer').value;
-  pendingAttachment = { target, file, originalDraft, sending: false };
+  const seconds = Number.isFinite(duration) && duration > 0 ? Math.min(86400, Math.round(duration)) : 0;
+  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
@@ -4931,7 +4989,9 @@ function setAttachmentBusy(sending) {
   $('#attachment-remove').disabled = sending;
   const submit = $('#attachment-send');
   submit.disabled = sending || !pendingAttachment?.file;
-  submit.textContent = t(sending ? 'Sending file…' : 'Send file');
+  const audio = isAudioFile(pendingAttachment?.file);
+  submit.textContent = t(audio ? (sending ? 'Sending audio…' : 'Send audio')
+    : (sending ? 'Sending file…' : 'Send file'));
 }
 
 async function sendAttachment() {
@@ -4942,13 +5002,20 @@ async function sendAttachment() {
     toast(t('The conversation changed. Select the file again.'), true);
     return;
   }
+  const audio = isAudioFile(draft.file);
   const form = new FormData();
   form.append('peer', draft.target.peer);
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
+  if (audio) {
+    form.append('audio', '1');
+    form.append('duration', String(draft.duration || 0));
+  }
   draft.sending = true;
   setAttachmentBusy(true);
-  showAttachmentTransfer(t(useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…'));
+  showAttachmentTransfer(t(audio
+    ? (useBridge() && draft.target.scope ? 'Preparing audio…' : 'Sending audio…')
+    : (useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…')));
   let acknowledged = -1;
   let confirming = false;
   $('#attachment-error').textContent = '';
@@ -4966,7 +5033,7 @@ async function sendAttachment() {
           showAttachmentTransfer(t('Confirming send…'));
         } else if (stage === 'uploading' && acked > acknowledged) {
           acknowledged = acked;
-          showAttachmentTransfer(t('Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
+          showAttachmentTransfer(t(audio ? 'Uploading audio…' : 'Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
         }
       },
       beforeUpload() {
@@ -7479,8 +7546,21 @@ function bindApp() {
     const target = attachmentPicker;
     attachmentPicker = null;
     e.target.value = '';
-    if (f) reviewAttachment(f, target);
+    if (f) void reviewPickedFile(f, target);
   });
+  $('#file').addEventListener('cancel', () => { attachmentPicker = null; });
+  $('#btn-audio').addEventListener('click', () => {
+    audioPicker = attachmentTarget();
+    if (audioPicker) $('#audio-file').click();
+  });
+  $('#audio-file').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    const target = audioPicker;
+    audioPicker = null;
+    e.target.value = '';
+    if (f) void reviewPickedFile(f, target);
+  });
+  $('#audio-file').addEventListener('cancel', () => { audioPicker = null; });
   $('#chat-pane').addEventListener('paste', reviewPastedImage);
   bindAttachmentDrop();
   bindAttachmentPreview();

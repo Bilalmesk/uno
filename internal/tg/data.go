@@ -1117,6 +1117,22 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 
 // SendFile uploads a local file and sends it to a chat.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0)
+}
+
+// SendAudio uploads an audio file and asks Telegram to treat it as a music
+// track (DocumentAttributeAudio) instead of a generic document. Duration is in
+// seconds and is clamped to the range Telegram accepts.
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int) (store.Message, error) {
+	if duration < 0 {
+		duration = 0
+	} else if duration > 86400 {
+		duration = 86400
+	}
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration)
+}
+
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int) (store.Message, error) {
 	client := m.connectedClient()
 	if client == nil {
 		return store.Message{}, ErrUploadOffline
@@ -1140,13 +1156,21 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
 	}
 	var media tg.InputMediaClass
-	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+	if !audio && strings.HasPrefix(mime, "image/") && mime != "image/gif" {
 		media = &tg.InputMediaUploadedPhoto{File: file}
 	} else {
+		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
+		if audio {
+			track := &tg.DocumentAttributeAudio{Duration: duration}
+			if title := strings.TrimSuffix(name, filepath.Ext(name)); title != "" {
+				track.SetTitle(title)
+			}
+			attrs = append(attrs, track)
+		}
 		media = &tg.InputMediaUploadedDocument{
 			File:       file,
 			MimeType:   mime,
-			Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}},
+			Attributes: attrs,
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -1176,7 +1200,15 @@ func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, nam
 	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
 		kind = "photo"
 	}
-	return m.standInMessage(peerKey, randomID, caption, kind, `{"name":`+strconv.Quote(name)+`,"mime":`+strconv.Quote(mime)+`}`, 0), nil
+	info := `{"name":` + strconv.Quote(name) + `,"mime":` + strconv.Quote(mime)
+	if audio {
+		kind = "audio"
+		if duration > 0 {
+			info += `,"duration":` + strconv.Itoa(duration)
+		}
+	}
+	info += "}"
+	return m.standInMessage(peerKey, randomID, caption, kind, info, 0), nil
 }
 
 // ForwardMessages copies messages from one chat to another.

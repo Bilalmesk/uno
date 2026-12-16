@@ -673,15 +673,15 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach) {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach) svg {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio):hover { background: var(--panel-2); }
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
@@ -708,6 +708,24 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
     padding-block: 8px;
   }
   .composer textarea { padding-inline: 10px; }
+}
+@media (max-width: 380px) {
+  /* Four controls plus the editor no longer fit on one row on the narrowest
+     windows. Keep the 46px targets and give the editor the first row. */
+  .composer {
+    display: grid;
+    grid-template-columns: var(--composer-tool-size) var(--composer-tool-size) var(--composer-tool-size) 1fr;
+    grid-template-areas:
+      "input input input send"
+      "emoji attach audio .";
+    align-items: center;
+    row-gap: 6px;
+  }
+  .composer > #btn-emoji { grid-area: emoji; }
+  .composer > #btn-attach { grid-area: attach; }
+  .composer > #btn-audio { grid-area: audio; }
+  .composer > #btn-send { grid-area: send; }
+  .composer > textarea { grid-area: input; }
 }
 .reply-bar { position: absolute; inset-inline: 18px; bottom: 100%; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
 .reply-bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

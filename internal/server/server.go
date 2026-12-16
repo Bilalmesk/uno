@@ -845,6 +845,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	peer := r.FormValue("peer")
 	caption := r.FormValue("caption")
+	audio := r.FormValue("audio") == "1"
+	duration, _ := strconv.Atoi(r.FormValue("duration"))
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -873,7 +875,13 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
-	msg, err := s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mimeOf(header), caption)
+	mime := mimeOf(header)
+	var msg store.Message
+	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration)
+	} else {
+		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption)
+	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
@@ -893,6 +901,8 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		Filename string `json:"filename"`
 		Mime     string `json:"mime"`
 		DataB64  string `json:"data_b64"`
+		Audio    bool   `json:"audio"`
+		Duration int    `json:"duration"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -939,7 +949,12 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
-	msg, err := s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+	var msg store.Message
+	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration)
+	} else {
+		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)

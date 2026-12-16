@@ -1604,3 +1604,38 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .peer-profile .peer-profile-photo { inline-size: 48px; block-size: 48px; flex-basis: 48px; font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .peer-profile { animation: none; } }
+
+/* Shared folder links: read the folder, choose chats, then join. */
+.folder-link { inline-size: min(440px, calc(100vw - 24px)); padding: 0; }
+.folder-link::backdrop { background: rgb(0 0 0 / 55%); }
+.folder-link > header { align-items: flex-start; gap: 12px; }
+.folder-link-heading { display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
+.folder-link-icon { display: grid; place-items: center; flex: 0 0 40px; inline-size: 40px; block-size: 40px; border-radius: 12px; background: var(--fill-2); font-size: 22px; line-height: 1; }
+.folder-link-heading-text { min-inline-size: 0; }
+.folder-link-sub { margin: .2rem 0 0; color: var(--muted); font-size: 12.5px; }
+.folder-link-sub:empty { display: none; }
+.folder-link .modal-body { gap: 12px; padding-block: 14px 8px; }
+.folder-link-note { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.45; }
+.folder-link-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block-end: 7px; border-block-end: 1px solid var(--line-soft); }
+.folder-link-toolbar[hidden] { display: none; }
+.folder-link-all { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.folder-link-all input { inline-size: 17px; block-size: 17px; accent-color: var(--accent); }
+.folder-link-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.folder-link-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-block-size: min(44vh, 340px); overflow-y: auto; }
+.folder-link-row label { display: flex; align-items: center; gap: 10px; min-inline-size: 0; padding: 7px 6px; border-radius: 10px; cursor: pointer; }
+.folder-link-row label:hover { background: var(--fill-2); }
+.folder-link-row input { flex: 0 0 auto; inline-size: 17px; block-size: 17px; accent-color: var(--accent); }
+.folder-link-face { display: grid; place-items: center; flex: 0 0 32px; inline-size: 32px; block-size: 32px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 600; }
+.folder-link-name { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.folder-link-kind { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.folder-link-row[data-joined="true"] .folder-link-name { color: var(--muted); }
+.folder-link-row[data-joined="true"] .folder-link-face { opacity: .65; }
+.folder-link-status { margin: 0; min-block-size: 1.1em; color: var(--danger, #f87171); font-size: 12.5px; }
+.folder-link-status:empty { display: none; }
+.folder-link-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 20px 18px; }
+@media (max-width: 480px) {
+  .folder-link .modal-body { padding-inline: 14px; }
+  .folder-link > header, .folder-link-actions { padding-inline: 14px; }
+  .folder-link-actions { padding-block-end: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .folder-link { animation: none; } }

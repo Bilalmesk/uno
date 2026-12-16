@@ -63,6 +63,7 @@ kill $p5 2>/dev/null
 
 p6=$(start_stub 8906); sleep 1
 run node test/ui/links-safety.js http://127.0.0.1:8906/#peer=user:1
+run node test/ui/folder-link.js http://127.0.0.1:8906/#peer=user:1
 run node test/ui/link-navigation.js
 kill $p6 2>/dev/null
 

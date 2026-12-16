@@ -303,6 +303,34 @@ Object.assign(AR, {
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
 });
 
+// A shared folder link is read before anything is joined, so these strings
+// cover the preview, the per-chat choice and the second visit to a link.
+Object.assign(AR, {
+  'Telegram folder': 'مجلد تيليجرام',
+  'Reading this folder link…': 'جارٍ قراءة رابط المجلد…',
+  'Telegram did not answer about that folder.': 'لم يستجب تيليجرام بشأن هذا المجلد.',
+  'That folder link could not be read.': 'تعذّرت قراءة رابط المجلد.',
+  'That folder could not be joined.': 'تعذّر الانضمام إلى هذا المجلد.',
+  'Choose the chats you want to join.': 'اختر المحادثات التي تريد الانضمام إليها.',
+  'This folder is already in your list.': 'هذا المجلد موجود بالفعل في قائمتك.',
+  'This folder is already in your list. Choose any new chats to add.':
+    'هذا المجلد موجود بالفعل في قائمتك. اختر أي محادثات جديدة لإضافتها.',
+  'Already in your folders': 'موجود بالفعل في مجلداتك',
+  'Select all': 'تحديد الكل',
+  'Join folder': 'الانضمام إلى المجلد',
+  'Join': 'انضمام',
+  'Joining…': 'جارٍ الانضمام…',
+  'Joined the folder.': 'تم الانضمام إلى المجلد.',
+  'Choose at least one chat.': 'اختر محادثة واحدة على الأقل.',
+  'Open folder': 'فتح المجلد',
+  'Done': 'تم',
+  'Add chats': 'إضافة محادثات',
+  'chat': 'محادثة', 'chats': 'محادثات',
+  'new chat': 'محادثة جديدة', 'new chats': 'محادثات جديدة',
+  'Channel': 'قناة', 'Group': 'مجموعة', 'Chat': 'محادثة', 'User': 'مستخدم', 'Joined': 'منضم',
+  'No chats in this folder.': 'لا توجد محادثات في هذا المجلد.',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -5621,6 +5649,229 @@ async function enterApp() {
 // A link inside a conversation either names a Telegram chat or belongs to the
 // user's browser. Nothing is ever loaded into the app window.
 let linkNavigation = 0;
+
+/* ---------- shared folder links ---------- */
+
+const folderLinkState = { url: '', preview: null, account: '', request: 0 };
+
+// folderLinkSlug recognises the two shapes Telegram uses for a shared folder.
+// Everything else keeps the existing open/confirm path.
+function folderLinkSlug(raw) {
+  const value = String(raw || '').trim();
+  let m = /^(?:https?:\/\/)?(?:t\.me|telegram\.me|telegram\.dog)\/addlist\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(value);
+  if (m) return m[1];
+  m = /^tg:(?:\/\/)?addlist\?(?:[^#]*&)?slug=([A-Za-z0-9_-]+)(?:[&#]|$)/i.exec(value);
+  return m ? m[1] : '';
+}
+
+function folderLinkCount(n, one, many) {
+  return `${n} ${t(n === 1 ? one : many)}`;
+}
+
+function folderLinkKind(peer) {
+  if (peer.already) return t('Joined');
+  if (peer.group) return t('Group');
+  if (peer.kind === 'channel') return t('Channel');
+  if (peer.kind === 'user') return t('User');
+  return t('Chat');
+}
+
+function folderLinkRow(peer) {
+  const row = document.createElement('li');
+  row.className = 'folder-link-row';
+  row.dataset.key = peer.key;
+  if (peer.already) row.dataset.joined = 'true';
+  const label = document.createElement('label');
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.value = peer.key;
+  box.checked = true;
+  box.disabled = !!peer.already;
+  const face = document.createElement('span');
+  face.className = 'folder-link-face';
+  face.setAttribute('aria-hidden', 'true');
+  face.style.background = avatarStyle(peer.key);
+  face.textContent = initials(peer.title || peer.key);
+  const name = document.createElement('span');
+  name.className = 'folder-link-name';
+  name.dir = 'auto';
+  name.textContent = peer.title || peer.key;
+  const kind = document.createElement('span');
+  kind.className = 'folder-link-kind';
+  kind.textContent = folderLinkKind(peer);
+  label.append(box, face, name, kind);
+  row.append(label);
+  return row;
+}
+
+function folderLinkSelection() {
+  const inputs = [...$('#folder-link-list').querySelectorAll('input[type="checkbox"]')];
+  return {
+    inputs,
+    selectable: inputs.filter((input) => !input.disabled),
+    chosen: inputs.filter((input) => !input.disabled && input.checked),
+  };
+}
+
+function updateFolderLinkButton() {
+  const preview = folderLinkState.preview;
+  const join = $('#folder-link-join');
+  const all = $('#folder-link-all');
+  const count = $('#folder-link-count');
+  const { selectable, chosen } = folderLinkSelection();
+  if (all) {
+    all.checked = selectable.length > 0 && chosen.length === selectable.length;
+    all.indeterminate = chosen.length > 0 && chosen.length < selectable.length;
+    all.disabled = selectable.length === 0;
+  }
+  if (count) count.textContent = selectable.length ? `${chosen.length} / ${selectable.length}` : '';
+  if (!preview) { join.disabled = true; return; }
+  if (preview.already && selectable.length === 0) {
+    join.disabled = false;
+    join.textContent = preview.filter_id ? t('Open folder') : t('Done');
+    return;
+  }
+  join.disabled = chosen.length === 0;
+  if (chosen.length === 0) {
+    join.textContent = preview.already ? t('Add chats') : t('Join folder');
+  } else if (chosen.length === selectable.length) {
+    join.textContent = preview.already ? t('Add chats') : t('Join folder');
+  } else {
+    join.textContent = `${t('Join')} ${chosen.length}`;
+  }
+}
+
+function renderFolderLink(preview) {
+  folderLinkState.preview = preview;
+  const peers = Array.isArray(preview.peers)
+    ? preview.peers.filter((peer) => peer && typeof peer.key === 'string' && peer.key) : [];
+  const fresh = peers.filter((peer) => !peer.already).length;
+  $('#folder-link-icon').textContent = preview.emoticon || '📁';
+  $('#folder-link-title').textContent = preview.title || t('Telegram folder');
+  $('#folder-link-sub').textContent = preview.already
+    ? (fresh ? folderLinkCount(fresh, 'new chat', 'new chats') : t('Already in your folders'))
+    : folderLinkCount(peers.length, 'chat', 'chats');
+  $('#folder-link-note').textContent = preview.already
+    ? (fresh ? t('This folder is already in your list. Choose any new chats to add.')
+      : t('This folder is already in your list.'))
+    : (peers.length ? t('Choose the chats you want to join.') : t('No chats in this folder.'));
+  $('#folder-link-list').replaceChildren(...peers.map(folderLinkRow));
+  $('#folder-link-toolbar').hidden = fresh === 0;
+  $('#folder-link-status').textContent = '';
+  updateFolderLinkButton();
+  $('#folder-link-title').focus({ preventScroll: true });
+}
+
+async function openFolderLink(raw) {
+  if (!folderLinkSlug(raw)) return;
+  const account = signedInAccount();
+  const box = $('#folder-link');
+  if (!account || accountView.changing || !box || box.open) return;
+  const request = ++folderLinkState.request;
+  folderLinkState.url = raw;
+  folderLinkState.preview = null;
+  folderLinkState.account = account;
+  $('#folder-link-icon').textContent = '📁';
+  $('#folder-link-title').textContent = t('Telegram folder');
+  $('#folder-link-sub').textContent = t('Reading this folder link…');
+  $('#folder-link-note').textContent = '';
+  $('#folder-link-toolbar').hidden = true;
+  $('#folder-link-list').replaceChildren();
+  $('#folder-link-status').textContent = '';
+  const join = $('#folder-link-join');
+  join.disabled = true;
+  join.textContent = t('Join folder');
+  box.showModal();
+  try {
+    const preview = await withTimeout(api('/api/folder-link/preview', {
+      method: 'POST', body: JSON.stringify({ url: raw }),
+    }), 20000, t('Telegram did not answer about that folder.'));
+    if (request !== folderLinkState.request || !box.open || folderLinkState.account !== signedInAccount()) return;
+    if (!preview || !Array.isArray(preview.peers)) throw new Error(t('That folder link could not be read.'));
+    renderFolderLink(preview);
+  } catch (err) {
+    if (request !== folderLinkState.request || !box.open) return;
+    $('#folder-link-sub').textContent = '';
+    const status = $('#folder-link-status');
+    status.textContent = err.message || t('That folder link could not be read.');
+    join.disabled = true;
+    status.focus({ preventScroll: true });
+  }
+}
+
+function closeFolderLink() {
+  const box = $('#folder-link');
+  if (!box || !box.open) return;
+  ++folderLinkState.request;
+  folderLinkState.preview = null;
+  box.close();
+}
+
+async function joinFolderLink(event) {
+  if (event && !event.isTrusted) return;
+  const box = $('#folder-link');
+  const preview = folderLinkState.preview;
+  if (!box || !box.open || !preview) return;
+  const join = $('#folder-link-join');
+  const status = $('#folder-link-status');
+  const { selectable, chosen } = folderLinkSelection();
+  if (preview.already && selectable.length === 0) {
+    const filterID = preview.filter_id;
+    closeFolderLink();
+    if (filterID) {
+      state.folder = 'telegram:' + filterID;
+      renderDialogs();
+      revealFolderChip($('#folders'));
+    }
+    return;
+  }
+  if (!chosen.length) {
+    status.textContent = t('Choose at least one chat.');
+    status.focus({ preventScroll: true });
+    return;
+  }
+  const account = folderLinkState.account;
+  const url = folderLinkState.url;
+  join.disabled = true;
+  join.textContent = t('Joining…');
+  status.textContent = t('Joining…');
+  try {
+    await withTimeout(api('/api/folder-link/join', {
+      method: 'POST', body: JSON.stringify({ url, peers: chosen.map((input) => input.value) }),
+    }), 35000, t('Telegram did not answer about that folder.'));
+    if (!box.open || account !== signedInAccount()) return;
+    closeFolderLink();
+    await refreshDialogs();
+    toast(t('Joined the folder.'));
+  } catch (err) {
+    if (!box.open) return;
+    status.textContent = err.message || t('That folder could not be joined.');
+    updateFolderLinkButton();
+    status.focus({ preventScroll: true });
+  }
+}
+
+function bindFolderLink() {
+  const box = $('#folder-link');
+  if (!box) return;
+  $('#folder-link-close').addEventListener('click', () => closeFolderLink());
+  $('#folder-link-cancel').addEventListener('click', () => closeFolderLink());
+  $('#folder-link-join').addEventListener('click', (event) => { void joinFolderLink(event); });
+  $('#folder-link-all').addEventListener('change', (event) => {
+    for (const input of $('#folder-link-list').querySelectorAll('input[type="checkbox"]:not(:disabled)')) {
+      input.checked = event.target.checked;
+    }
+    updateFolderLinkButton();
+  });
+  $('#folder-link-list').addEventListener('change', updateFolderLinkButton);
+  box.addEventListener('cancel', (event) => { event.preventDefault(); closeFolderLink(); });
+  box.addEventListener('click', (event) => { if (event.target === box) closeFolderLink(); });
+  box.addEventListener('close', () => {
+    ++folderLinkState.request;
+    folderLinkState.preview = null;
+  });
+}
+
 const linkConfirmations = {
   join_chat: 'Join this Telegram chat?',
   join_folder: 'Add this Telegram chat folder?',
@@ -5630,6 +5881,7 @@ const linkConfirmations = {
 async function openLink(raw) {
   const url = String(raw || '').trim();
   if (!url) return;
+  if (folderLinkSlug(url)) { await openFolderLink(url); return; }
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
   const sourceAccount = signedInAccount();
@@ -6822,7 +7074,8 @@ async function boot() {
         bindChatList();
         bindFolderMenu();
         bindChatRowMenu();
-  bindMessageMenu();
+        bindMessageMenu();
+        bindFolderLink();
         bindLinks();
         bindAccounts();
         bound = true;

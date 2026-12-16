@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
 )
@@ -38,6 +39,27 @@ type Link struct {
 // It exists so such a link can say what it is instead of being handed to
 // resolveUsername and coming back as USERNAME_INVALID.
 const LinkUnsupported = "unsupported"
+
+// FolderLinkPeer is one chat a shared folder link offers. Already marks a chat
+// the account has joined before, so the interface can show it without letting
+// a second join change anything.
+type FolderLinkPeer struct {
+	Key     string `json:"key"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind,omitempty"`
+	Group   bool   `json:"group,omitempty"`
+	Already bool   `json:"already,omitempty"`
+}
+
+// FolderLinkPreview is what a t.me/addlist link holds before anything is
+// joined. Nothing here changes the account.
+type FolderLinkPreview struct {
+	Title    string           `json:"title"`
+	Emoticon string           `json:"emoticon,omitempty"`
+	Already  bool             `json:"already"`
+	FilterID int              `json:"filter_id,omitempty"`
+	Peers    []FolderLinkPeer `json:"peers"`
+}
 
 // ParseLinkEx classifies Telegram destinations without performing an action.
 // Unsupported deep links must not silently open a different conversation.
@@ -328,48 +350,182 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) 
 }
 
 // joinChatlist follows a t.me/addlist link: ask Telegram what the folder holds,
-// then join it with the chats the link suggests. Folder membership is the
+// then join it with every chat the link suggests. Folder membership is the
 // server's, so the list is refreshed from Telegram afterwards rather than
 // guessed at.
 func (m *Manager) joinChatlist(ctx context.Context, slug string) error {
-	inv, err := m.client.API().ChatlistsCheckChatlistInvite(ctx, slug)
+	_, err := m.JoinFolderLink(ctx, slug, nil)
+	return err
+}
+
+// folderLinkClient returns the connected client, or the sentence the interface
+// should show while the account is not ready.
+func (m *Manager) folderLinkClient() (client *telegram.Client, err error) {
+	m.mu.Lock()
+	client = m.client
+	m.mu.Unlock()
+	if client == nil {
+		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
+	}
+	return client, nil
+}
+
+// folderLinkPeers pairs the invite's peer list with the names Telegram sent
+// alongside it. The invite's order is kept so the dialog does not reshuffle
+// between a preview and a retry, and an unnamed peer still gets a stable row
+// rather than disappearing.
+func folderLinkPeers(peers []tg.PeerClass, chats []tg.ChatClass, users []tg.UserClass, already bool) []FolderLinkPeer {
+	info := make(map[string]store.Peer, len(chats)+len(users))
+	for _, c := range chats {
+		switch v := c.(type) {
+		case *tg.Channel:
+			p := peerFromChannel(v)
+			info[p.Key] = p
+		case *tg.ChannelForbidden:
+			p := peerFromForbidden(v)
+			info[p.Key] = p
+		case *tg.Chat:
+			p := peerFromChat(v)
+			info[p.Key] = p
+		}
+	}
+	for _, u := range users {
+		v, ok := u.(*tg.User)
+		if !ok || v == nil {
+			continue
+		}
+		if p, ok := peerFromUser(v); ok {
+			info[p.Key] = p
+		}
+	}
+	out := make([]FolderLinkPeer, 0, len(peers))
+	for _, peer := range peers {
+		key, ok := PeerKey(peer)
+		if !ok {
+			continue
+		}
+		p := info[key]
+		title := p.Title
+		if title == "" {
+			title = key
+		}
+		out = append(out, FolderLinkPeer{Key: key, Title: title, Kind: p.Kind, Group: p.Group, Already: already})
+	}
+	return out
+}
+
+// PreviewFolderLink reads a shared folder without joining anything. It also
+// says which chats the account already has, so a second visit to the same link
+// can offer the chats that were added since instead of pretending the folder
+// is new.
+func (m *Manager) PreviewFolderLink(ctx context.Context, slug string) (FolderLinkPreview, error) {
+	client, err := m.folderLinkClient()
 	if err != nil {
-		return humanError(err)
+		return FolderLinkPreview{}, err
+	}
+	inv, err := client.API().ChatlistsCheckChatlistInvite(ctx, slug)
+	if err != nil {
+		return FolderLinkPreview{}, humanError(err)
 	}
 	switch v := inv.(type) {
-	case *tg.ChatlistsChatlistInviteAlready:
-		if err := m.SyncDialogs(ctx); err != nil {
-			log.Printf("uno: folder link already joined, list refresh failed: %v", err)
-		}
-		m.hub.Publish(Event{Type: "dialogs", Data: nil})
-		return nil
 	case *tg.ChatlistsChatlistInvite:
-		peers := make([]tg.InputPeerClass, 0, len(v.Peers))
-		for _, p := range v.Peers {
-			key, ok := PeerKey(p)
-			if !ok {
-				continue
+		m.absorbEntities(v.Users, v.Chats)
+		return FolderLinkPreview{
+			Title:    v.Title.Text,
+			Emoticon: v.Emoticon,
+			Peers:    folderLinkPeers(v.Peers, v.Chats, v.Users, false),
+		}, nil
+	case *tg.ChatlistsChatlistInviteAlready:
+		m.absorbEntities(v.Users, v.Chats)
+		preview := FolderLinkPreview{Already: true, FilterID: v.FilterID}
+		if m.st != nil {
+			if folders, ferr := m.st.ChatFolders(); ferr == nil {
+				for _, f := range folders.Filters {
+					if f.ID == v.FilterID {
+						preview.Title, preview.Emoticon = f.Title, f.Emoticon
+						break
+					}
+				}
 			}
-			ip, ierr := m.inputPeer(key)
-			if ierr != nil {
-				log.Printf("uno: folder link skipped a chat: %v", ierr)
-				continue
-			}
-			peers = append(peers, ip)
 		}
-		if _, err := m.client.API().ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
-			Slug:  slug,
-			Peers: peers,
-		}); err != nil {
-			return humanError(err)
-		}
-		if err := m.SyncDialogs(ctx); err != nil {
-			log.Printf("uno: joined a folder but could not refresh the list: %v", err)
-		}
-		m.hub.Publish(Event{Type: "dialogs", Data: nil})
-		return nil
+		preview.Peers = append(
+			folderLinkPeers(v.MissingPeers, v.Chats, v.Users, false),
+			folderLinkPeers(v.AlreadyPeers, v.Chats, v.Users, true)...,
+		)
+		return preview, nil
 	}
-	return errors.New("that folder link could not be read")
+	return FolderLinkPreview{}, errors.New("that folder link could not be read")
+}
+
+// JoinFolderLink joins the chats selected from a shared folder link. A nil
+// selection means every chat the link offers (the old one-click behaviour);
+// an empty, explicit selection is a mistake the caller has to correct. The
+// invite is checked again here so a crafted request cannot add peers the link
+// never named.
+func (m *Manager) JoinFolderLink(ctx context.Context, slug string, selected []string) (int, error) {
+	client, err := m.folderLinkClient()
+	if err != nil {
+		return 0, err
+	}
+	inv, err := client.API().ChatlistsCheckChatlistInvite(ctx, slug)
+	if err != nil {
+		return 0, humanError(err)
+	}
+	var wanted []tg.PeerClass
+	already := false
+	switch v := inv.(type) {
+	case *tg.ChatlistsChatlistInvite:
+		wanted = v.Peers
+		m.absorbEntities(v.Users, v.Chats)
+	case *tg.ChatlistsChatlistInviteAlready:
+		already = true
+		wanted = v.MissingPeers
+		m.absorbEntities(v.Users, v.Chats)
+	default:
+		return 0, errors.New("that folder link could not be read")
+	}
+	all := selected == nil
+	if !all && len(selected) == 0 {
+		return 0, errors.New("Choose at least one chat to join.")
+	}
+	chosen := make(map[string]bool, len(selected))
+	for _, key := range selected {
+		chosen[key] = true
+	}
+	peers := make([]tg.InputPeerClass, 0, len(wanted))
+	seen := make(map[string]bool, len(wanted))
+	for _, p := range wanted {
+		key, ok := PeerKey(p)
+		if !ok || seen[key] || (!all && !chosen[key]) {
+			continue
+		}
+		ip, ierr := m.inputPeer(key)
+		if ierr != nil {
+			log.Printf("uno: folder link skipped %s: %v", key, ierr)
+			continue
+		}
+		peers = append(peers, ip)
+		seen[key] = true
+	}
+	if len(peers) == 0 {
+		if already {
+			// The folder is already here and no chat was left to add.
+			return 0, nil
+		}
+		return 0, errors.New("Choose at least one chat to join.")
+	}
+	if _, err := client.API().ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
+		Slug:  slug,
+		Peers: peers,
+	}); err != nil {
+		return 0, humanError(err)
+	}
+	if err := m.SyncDialogs(ctx); err != nil {
+		log.Printf("uno: joined a folder but could not refresh the list: %v", err)
+	}
+	m.requestFolderRefresh()
+	m.hub.Publish(Event{Type: "dialogs", Data: nil})
+	return len(peers), nil
 }
 
 // installStickerSet follows a t.me/addstickers or t.me/addemoji link.

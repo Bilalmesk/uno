@@ -54,3 +54,37 @@ func TestPrivateLinkedPostRequiresLiveAccessEvenWhenCached(t *testing.T) {
 		t.Fatalf("private linked post: %d / %s", w.Code, w.Body.String())
 	}
 }
+
+// The folder-link endpoints are strict: anything that is not a Telegram folder
+// link is refused before the manager is reached, and a join request with an
+// unreasonable number of peers is refused rather than sent.
+func TestFolderLinkEndpointsRefuseNonFolderLinksAndOversizedJoins(t *testing.T) {
+	s := &Server{}
+	for _, raw := range []string{"", "https://example.org/x", "https://t.me/durov", "https://t.me/+AbCdEf123"} {
+		body, err := json.Marshal(map[string]any{"url": raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, handler := range map[string]http.HandlerFunc{
+			"preview": s.handleFolderLinkPreview, "join": s.handleFolderLinkJoin,
+		} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/api/folder-link/"+name, strings.NewReader(string(body)))
+			handler(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s %q: status %d / %s, want 400", name, raw, w.Code, w.Body.String())
+			}
+		}
+	}
+	peers := make([]string, 501)
+	body, err := json.Marshal(map[string]any{"url": "https://t.me/addlist/-FWtNsU5Ys44MTI1", "peers": peers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/folder-link/join", strings.NewReader(string(body)))
+	s.handleFolderLinkJoin(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized join: status %d / %s, want 400", w.Code, w.Body.String())
+	}
+}

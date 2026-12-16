@@ -77,6 +77,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleSupportReport) // compatibility: still only typed data
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
+	s.mux.HandleFunc("POST /api/folder-link/preview", s.handleFolderLinkPreview)
+	s.mux.HandleFunc("POST /api/folder-link/join", s.handleFolderLinkJoin)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
@@ -436,6 +438,73 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// folderLinkSlug is the one place the folder endpoints accept a destination.
+// Only a Telegram folder link reaches the core, and only as the slug Telegram
+// itself gave it.
+func folderLinkSlug(raw string) (string, error) {
+	link := tg.ParseLinkEx(raw)
+	if link.Kind != tg.LinkTelegram || link.Chatlist == "" {
+		return "", errors.New("That link does not point at a Telegram folder.")
+	}
+	return link.Chatlist, nil
+}
+
+// handleFolderLinkPreview shows what a shared folder link holds before the
+// account joins anything. It is read-only.
+func (s *Server) handleFolderLinkPreview(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	slug, err := folderLinkSlug(req.URL)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	preview, err := s.mgr.PreviewFolderLink(ctx, slug)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+// handleFolderLinkJoin adds only the chats the person ticked. The core checks
+// the invite again, so a peer key that the link never named cannot be joined
+// through this endpoint.
+func (s *Server) handleFolderLinkJoin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL   string   `json:"url"`
+		Peers []string `json:"peers"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	slug, err := folderLinkSlug(req.URL)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(req.Peers) > 500 {
+		fail(w, http.StatusBadRequest, errors.New("That folder has too many chats to join at once."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	joined, err := s.mgr.JoinFolderLink(ctx, slug, req.Peers)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"joined": joined})
 }
 
 // handleLog returns the tail of the core's own log, so a screenshot is not the

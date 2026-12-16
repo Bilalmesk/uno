@@ -586,6 +586,37 @@
     </div>
     <p id="viewer-name" dir="auto"></p>
   </dialog>
+
+  <!-- A shared Telegram folder link. The folder's chats are read before
+       anything is joined, and only the ticked chats are added. -->
+  <dialog id="folder-link" class="modal folder-link" aria-labelledby="folder-link-title">
+    <header>
+      <div class="folder-link-heading">
+        <span class="folder-link-icon" id="folder-link-icon" aria-hidden="true">📁</span>
+        <div class="folder-link-heading-text">
+          <h3 id="folder-link-title" tabindex="-1">Telegram folder</h3>
+          <p class="folder-link-sub" id="folder-link-sub"></p>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="folder-link-close" aria-label="Close">&#10005;</button>
+    </header>
+    <div class="modal-body">
+      <p class="folder-link-note" id="folder-link-note"></p>
+      <div class="folder-link-toolbar" id="folder-link-toolbar" hidden>
+        <label class="folder-link-all">
+          <input type="checkbox" id="folder-link-all" checked />
+          <span>Select all</span>
+        </label>
+        <span class="folder-link-count" id="folder-link-count"></span>
+      </div>
+      <ul class="folder-link-list" id="folder-link-list"></ul>
+      <p class="folder-link-status" id="folder-link-status" role="status" tabindex="-1"></p>
+    </div>
+    <footer class="folder-link-actions">
+      <button type="button" class="ghost" id="folder-link-cancel">Cancel</button>
+      <button type="button" class="primary" id="folder-link-join" disabled>Join folder</button>
+    </footer>
+  </dialog>
   <script src="/updates.js"></script>
   <script src="/app.js"></script>
 </body>

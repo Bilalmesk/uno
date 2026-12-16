@@ -116,6 +116,20 @@ func TestDeepLinkPreservesExactDestinationAndStart(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
+// A shared folder link's slug begins with a dash. It is part of the slug, not
+// a sign or separator, and must reach Telegram unchanged.
+func TestFolderLinkKeepsTheDashedSlug(t *testing.T) {
+	for _, raw := range []string{
+		"https://t.me/addlist/-FWtNsU5Ys44MTI1",
+		"tg://addlist?slug=-FWtNsU5Ys44MTI1",
+	} {
+		link := ParseLinkEx(raw)
+		if link.Kind != LinkTelegram || link.Chatlist != "-FWtNsU5Ys44MTI1" {
+			t.Errorf("ParseLinkEx(%q) = %+v, want chatlist -FWtNsU5Ys44MTI1", raw, link)
+		}
+	}
+}
+
 func TestDeepLinkNeverApproximatesUnsupportedActions(t *testing.T) {
 	for _, raw := range []string{
 		"https://t.me/example_bot?startgroup=hello",

@@ -38,7 +38,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.60"
+	Version = "0.1.61"
 	Commit  = "dev"
 )
 

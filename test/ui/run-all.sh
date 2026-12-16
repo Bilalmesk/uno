@@ -204,5 +204,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: spoilers and the "edited" marker, checked across a real
+# re-render caused by a live arrival.
+run node test/ui/message-appearance.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

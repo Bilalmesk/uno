@@ -379,6 +379,7 @@ const AR = {
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
@@ -3386,8 +3387,13 @@ async function saveVideo(button) {
 }
 
 function bubbleTime(m) {
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  const read = m.msg_id <= state.readOutbox;
+  const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
+  // The core already carries the edit time and uses it to keep the previous
+  // wording, but the bubble never said the message had been edited. A changed
+  // message that looks identical to an unchanged one is a quiet lie.
+  const edited = m.edit_ts ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
+  return `<span class="meta">${tick}${edited}${timeOf(m.ts)}</span>`;
 }
 
 // A media Telegram did send and Uno cannot draw is a different fact from one
@@ -3638,7 +3644,7 @@ function messageLinkTag(href) {
     : `<a href="${esc(href)}" target="_blank" rel="noreferrer">`;
 }
 
-function tagFor(e) {
+function tagFor(e, m) {
   if (e.t === 'custom') {
     // The span holds the plain emoji the entity wraps until the document is
     // drawn, so a failed or slow load leaves a real character, never a hole.
@@ -3649,6 +3655,20 @@ function tagFor(e) {
   if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
     const iso = new Date(e.date * 1000).toISOString();
     return [`<time datetime="${esc(iso)}">`, '</time>'];
+  }
+  if (e.t === 'spoiler') {
+    // A spoiler is a promise that the text is coming. The stylesheet already had
+    // a .revealed state and nothing in the interface ever applied it, so a
+    // spoiler was unreadable forever. The tag carries its own entity offset, so
+    // which spoiler a person opened survives a re-render of the conversation
+    // rather than snapping shut again when a new message arrives.
+    const revealed = Array.isArray(m?.spoilers) && m.spoilers.includes(e.o);
+    return [
+      `<span class="spoiler${revealed ? ' revealed' : ''}" role="button" tabindex="0"` +
+      ` aria-pressed="${revealed ? 'true' : 'false'}" data-spoiler="${esc(e.o)}"` +
+      ` title="${esc(t('Press to reveal'))}">`,
+      '</span>',
+    ];
   }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
@@ -3681,7 +3701,7 @@ function renderText(m) {
       at(e.o + e.l).close.push('</a>');
       continue;
     }
-    const tag = tagFor(e);
+    const tag = tagFor(e, m);
     if (!tag) continue;
     at(e.o).open.push(tag[0]);
     at(e.o + e.l).close.push(tag[1]);
@@ -3698,6 +3718,40 @@ function renderText(m) {
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
   return out;
+}
+
+// A spoiler is a promise that the text is coming, so revealing it is not a
+// style toggle but a decision the person made. The offset is remembered on the
+// message, which survives a re-render, so a new arrival does not snap a spoiler
+// shut again under them.
+function revealSpoiler(mark) {
+  const msg = state.messages.find((x) => x.msg_id === Number(mark.closest('.msg')?.dataset.id));
+  mark.classList.add('revealed');
+  mark.setAttribute('aria-pressed', 'true');
+  const offset = Number(mark.dataset.spoiler);
+  if (msg && Number.isSafeInteger(offset)) {
+    msg.spoilers = Array.from(new Set([...(Array.isArray(msg.spoilers) ? msg.spoilers : []), offset]));
+  }
+}
+
+function bindSpoilers() {
+  const history = $('#messages');
+  history.addEventListener('click', (event) => {
+    const mark = event.target.closest('.spoiler');
+    if (!mark || !event.isTrusted) return;
+    event.stopPropagation();
+    revealSpoiler(mark);
+  });
+  // A spoiler is now a real control: `role="button"`, focusable, with a pressed
+  // state, so it has to answer the keyboard as one.
+  history.addEventListener('keydown', (event) => {
+    const mark = event.target.closest?.('.spoiler');
+    if (!mark) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    revealSpoiler(mark);
+  });
 }
 
 // Custom emoji are documents, not characters: the entity only carries an id.
@@ -8353,6 +8407,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSpoilers();
   const playBox = $('#messages');
   if (playBox) {
     // A receipt or newly cached message may redraw a row while Telegram is

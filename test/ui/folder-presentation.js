@@ -1,0 +1,146 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const url = process.argv[2] || 'http://127.0.0.1:8901/';
+  const titles = ['مجلد مشروعات تجريبي طويل <b>', 'Independent project folder with a long name'];
+  const dialogs = Array.from({ length: 102 }, (_, i) => ({
+    peer: { key: 'user:' + (i + 1), kind: 'user', title: 'Fixture contact ' + (i + 1) },
+    dialog: { peer_key: 'user:' + (i + 1), order_ts: 102 - i, folder: 0, unread: 3 },
+  }));
+  const filters = [{ id: 0 },
+    { id: 12, title: titles[0], emoticon: '📚', non_contacts: true, contacts: true },
+    { id: 13, title: titles[1], include: ['user:1'] },
+    { id: 14, title: 'Fixture archive' },
+  ];
+  const arabic = '#folders [data-folder="telegram:12"]';
+  const english = '#folders [data-folder="telegram:13"]';
+  try {
+    for (const [lang, theme, width] of [
+      ['en', 'telegram-light', 1120], ['ar', 'telegram-dark', 1120],
+      ['en', 'telegram-dark', 380], ['ar', 'telegram-light', 380],
+    ]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      try {
+        const writes = [], errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.setViewport({ width, height: width < 900 ? 570 : 780 });
+        await page.evaluateOnNewDocument((lang, theme) => {
+          localStorage.setItem('uno-lang', lang);
+          localStorage.setItem('uno-theme', theme);
+        }, lang, theme);
+        await page.setRequestInterception(true);
+        page.on('request', req => {
+          const dest = new URL(req.url());
+          if (dest.origin !== new URL(url).origin) return req.abort();
+          if (/^\/api\/(?:read|dialog\/action)$/.test(dest.pathname)) writes.push(dest.pathname);
+          if (dest.pathname !== '/api/dialogs') return req.continue();
+          return req.respond({ contentType: 'application/json', body: JSON.stringify({
+            dialogs, chat_folders: { filters },
+          }) });
+        });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        await page.waitForSelector(arabic, { visible: true });
+        await page.focus(arabic);
+        await page.keyboard.press('Enter');
+        assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true');
+        for (const placement of ['top', 'side']) {
+          if (placement === 'side') {
+            await page.click('#btn-settings');
+            await page.select('#folder-position', 'side');
+            await page.keyboard.press('Escape');
+            assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
+          }
+          const measure = sel => page.$eval(sel, chip => {
+            const label = chip.querySelector('.folder-label');
+            const icon = chip.querySelector('.folder-icon');
+            const badge = chip.querySelector('.folder-badge');
+            const n = getComputedStyle(chip), m = getComputedStyle(label);
+            const on = getComputedStyle(chip, '::before');
+            const inline = chip.getBoundingClientRect();
+            const b = badge.getBoundingClientRect(), t = label.getBoundingClientRect();
+            const rgb = value => value.match(/[\d.]+/g).map(Number);
+            const base = rgb(getComputedStyle(document.querySelector(chip.closest('.folder-rail') ? '.rail' : '.list')).backgroundColor);
+            const comp = (front, back) => front.slice(0, 3).map((v, i) => v * (front[3] ?? 1) + back[i] * (1 - (front[3] ?? 1)));
+            const l = color => color
+              .map(x => x / 255)
+              .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+              .reduce((total, x, i) => total + x * [0.2126, 0.7152, 0.0722][i], 0);
+            const ratio = (a, b) => (Math.max(l(a), l(b)) + 0.05) / (Math.min(l(a), l(b)) + 0.05);
+            const bg = comp(rgb(n.backgroundColor), base);
+            const marker = rgb(on.backgroundColor);
+            return {
+              parent: chip.parentElement.parentElement.id,
+              title: chip.title, label: label.textContent, labelDir: m.direction, chipDir: n.direction,
+              count: badge.textContent, aria: chip.getAttribute('aria-label'),
+              badgeAtEnd: n.direction === 'rtl' ? b.right <= t.left + 1 : b.left >= t.right - 1,
+              visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
+              target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
+              marker: on.content !== 'none', markerContrast: ratio(marker, bg),
+              labelContrast: ratio(rgb(m.color), bg),
+              badgeContrast: ratio(rgb(getComputedStyle(badge).color), comp(rgb(getComputedStyle(badge).backgroundColor), bg)),
+              scrollWidth: document.documentElement.scrollWidth,
+            };
+          });
+          const ar = await measure(arabic);
+          const en = await measure(english);
+          const name = lang + ' ' + theme + ' ' + width + ' ' + placement;
+          assert.equal(ar.parent, placement === 'side' ? 'folder-rail' : 'folder-header', name);
+          assert.equal(ar.label, titles[0], 'folder icons never enter its text name');
+          assert.equal(en.label, titles[1]);
+          const dir = lang === 'ar' ? 'rtl' : 'ltr';
+          assert.equal(ar.chipDir, dir);
+          assert.equal(en.chipDir, dir);
+          assert.equal(ar.labelDir, 'rtl');
+          assert.equal(en.labelDir, 'ltr');
+          assert.ok(ar.badgeAtEnd && en.badgeAtEnd, name + ' unread badges stay at the interface trailing edge');
+          const digits = new Intl.NumberFormat(lang);
+          assert.equal(ar.count, digits.format(99) + '+');
+          assert.equal(en.count, digits.format(1));
+          assert.match(ar.aria, new RegExp(digits.format(102) + '$'), 'the exact unread chat count is announced');
+          assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge', el => el.hidden), true);
+          for (const m of [ar, en]) {
+            assert.ok(m.target.every(n => n >= 24), name + ' keeps an adequate target');
+            assert.ok(m.labelContrast >= 4.5 && m.badgeContrast >= 4.5, name + ' keeps text contrast');
+            assert.equal(m.scrollWidth, width, name + ' does not introduce page overflow');
+          }
+          assert.ok(ar.marker && ar.markerContrast >= 3 && !en.marker, name + ' distinguishes the applied filter beyond a color tint');
+          if (placement === 'side') {
+            assert.equal(en.labelLines, 2, name + ' gives a long title two lines in the side rail');
+            assert.equal(ar.visibleIcon, width >= 900);
+            assert.equal(en.visibleIcon, false, 'unadorned custom folders keep the name space');
+            assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, width >= 900);
+          } else {
+            assert.equal(en.labelLines, 1, name + ' keeps the top strip one line');
+            assert.equal(ar.visibleIcon, true);
+            assert.equal(en.visibleIcon, false);
+          }
+          await page.focus(arabic);
+          await page.keyboard.press('Tab');
+          assert.equal(await page.$eval(english, el => document.activeElement === el && el.matches(':focus-visible') &&
+            parseFloat(getComputedStyle(el).outlineWidth) >= 2), true, name + ' exposes a distinct keyboard focus ring');
+          assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true', 'focusing a folder never applies it');
+          if (process.env.FOLDER_TEST_SHOTS) {
+            await (await page.$('#folders')).screenshot({
+              path: path.join(process.env.FOLDER_TEST_SHOTS, [lang, theme, width, placement].join('-') + '.png'),
+            });
+          }
+        }
+        assert.deepEqual(writes, []);
+        assert.deepEqual(errors, []);
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('Folder contrast, layout, mixed directions, unread counts and keyboard focus passed.');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -373,6 +373,40 @@ async function open(browser, port, lang) {
       switched.open === false && switched.changing === false && switched.ids.length === 0 && await emptyInbox(),
       JSON.stringify(switched));
 
+    // An entry belongs to the account that received it. There is no path in the
+    // page that changes the session and leaves an entry behind: the status event
+    // that carries a new account retires the list. So this row reaches the guard
+    // directly, with an entry captured under the old account and the session
+    // already moved on, which is the state the guard exists for.
+    await pushArrival(page, app, { peer: 'user:2', id: 1620 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1620));
+    const owned = await page.evaluate(() => JSON.parse(JSON.stringify(state.notifications[0])));
+    app.emit('state', ready(11));
+    await page.waitForFunction(() => state.status?.self?.id === 11);
+    await page.evaluate((entry) => { state.notifications = [entry]; renderNotificationBadge(); openNotifications(); }, owned);
+    await page.evaluate(() => {
+      window.__hist = [];
+      const real = window.fetch;
+      window.fetch = (...args) => {
+        const url = String(args[0]);
+        if (url.includes('/api/messages')) window.__hist.push(url);
+        return real(...args);
+      };
+    });
+    const chatBefore = await page.$eval('#chat-title', (el) => el.textContent.trim());
+    await page.click('#notifications-list .notification-row[data-peer="user:2"]');
+    await sleep(700);
+    const foreign = await page.evaluate(() => ({
+      hist: window.__hist || [],
+      open: document.querySelector('#notifications')?.open,
+      chat: document.querySelector('#chat-title')?.textContent?.trim(),
+    }));
+    check('an entry from another account opens nothing under this one',
+      foreign.hist.length === 0 && foreign.open === true && foreign.chat === chatBefore,
+      `${JSON.stringify(foreign)} was ${chatBefore}`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
     // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');

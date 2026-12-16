@@ -2100,6 +2100,9 @@ function notifyOfMessage(msg) {
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
     account,
+    // The account that received it. A row is not transferable between accounts:
+    // the same peer key means a different chat under a different login.
+    owner: signedInAccount(),
     preview,
   });
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
@@ -2162,6 +2165,11 @@ function bindNotifications() {
   $('#notifications-list').addEventListener('click', (event) => {
     const row = event.target.closest('.notification-row[data-peer]');
     if (!row) return;
+    // Opening is only safe for the account that received the entry. Anything
+    // else would open this account's chat with a key from another account's
+    // session, so a mismatch does nothing at all rather than something wrong.
+    const entry = state.notifications.find((n) => n.peer_key === row.dataset.peer && String(n.msg_id) === row.dataset.msgId);
+    if (!entry || entry.owner !== signedInAccount()) return;
     closeNotifications(true);
     // The row knows which message it is about, and openPeer already jumps to a
     // post, so a click lands on the message rather than somewhere in the chat.

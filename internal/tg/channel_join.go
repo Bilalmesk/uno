@@ -69,24 +69,29 @@ func updatesAskForApproval(result tg.MessagesChatInviteJoinResultClass, channelI
 // itself and it fails closed. A successful envelope may include unrelated
 // updates, so the pending signal is only consulted once membership has been
 // asked and answered.
-func joinedSelf(ctx context.Context, session *channelJoinSession, channel *tg.InputChannel) bool {
+// joinedSelf asks the channel who this account is there. checked is false when
+// the read itself failed, which is a different fact from "not a member": a
+// failed read proves nothing and must not be read as a request waiting.
+func joinedSelf(ctx context.Context, session *channelJoinSession, channel *tg.InputChannel) (member, checked bool) {
 	result, err := session.client.API().ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{
 		Channel: channel, Participant: &tg.InputPeerSelf{},
 	})
 	if err != nil || result == nil {
-		return false
+		return false, false
 	}
 	switch p := result.Participant.(type) {
 	case *tg.ChannelParticipantSelf:
-		return p != nil && p.UserID == session.selfID
+		return p != nil && p.UserID == session.selfID, true
 	case *tg.ChannelParticipant:
-		return p != nil && p.UserID == session.selfID
+		return p != nil && p.UserID == session.selfID, true
 	case *tg.ChannelParticipantAdmin:
-		return p != nil && p.UserID == session.selfID
+		return p != nil && p.UserID == session.selfID, true
 	case *tg.ChannelParticipantCreator:
-		return p != nil && p.UserID == session.selfID
+		return p != nil && p.UserID == session.selfID, true
 	}
-	return false
+	// A participant record that names somebody else, or a left record, is a
+	// real answer: the account is not in this channel.
+	return false, true
 }
 
 func (m *Manager) channelJoinCurrent(s *channelJoinSession) bool {
@@ -205,11 +210,12 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 		return "", errChannelJoin
 	}
 
-	verified := ctx.Err() == nil && joinedSelf(ctx, session, channel)
+	member, checked := ctx.Err() == nil && joinedSelf(ctx, session, channel)
+	verified := ctx.Err() == nil && member
 	m.mu.Lock()
 	current = m.channelJoin == session && m.channelJoinCurrent(session)
 	if !current || !verified || ctx.Err() != nil {
-		if current && waiting && ctx.Err() == nil {
+		if current && checked && waiting && ctx.Err() == nil {
 			// The join was accepted and the answer names this channel's admin
 			// queue, and the account is not in the channel yet. That is a
 			// request waiting for approval, not an unknown outcome.

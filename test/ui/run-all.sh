@@ -41,6 +41,10 @@ run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null
 
+pentall=$(python3 test/ui/stub.py 8923 app-entities-all >/tmp/stub-8923.log 2>&1 & echo $!); sleep 1
+run node test/ui/entity-types.js http://127.0.0.1:8923/
+kill $pentall 2>/dev/null
+
 plive=$(python3 test/ui/stub.py 8921 app-live >/tmp/stub-8921.log 2>&1 & echo $!); sleep 1
 run node test/ui/live-message.js http://127.0.0.1:8921/
 kill $plive 2>/dev/null

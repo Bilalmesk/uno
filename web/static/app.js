@@ -3572,7 +3572,9 @@ function safeHref(raw) {
   if (!m) return '';
   const scheme = m[1].toLowerCase();
   if (scheme === 'http' || scheme === 'https') return value;
-  if (scheme === 'mailto' || scheme === 'tg') return value;
+  // A phone number Telegram marked as an entity is a number to dial, and the
+  // operating system shows the dialer before anything happens.
+  if (scheme === 'mailto' || scheme === 'tg' || scheme === 'tel') return value;
   return '';
 }
 

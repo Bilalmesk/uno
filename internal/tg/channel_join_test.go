@@ -135,3 +135,48 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 	}
 	m.state = StateReady
 }
+
+// A channel that only admits people an admin approves answers a join with a
+// pending-join update rather than an error, and that update is the only signal
+// that the join has not taken effect. Reading it is what keeps the window from
+// saying the account is in when it is only waiting.
+func TestJoinChannelReadsAPendingUpdateAsPending(t *testing.T) {
+	m := dialogPageManager(t)
+	m.state, m.self = StateReady, &Self{ID: 2}
+	if err := m.st.UpsertPeer(store.Peer{Key: "channel:61", Kind: store.KindChannel, ID: 61, AccessHash: 161, Title: "Approval only"}); err != nil {
+		t.Fatal(err)
+	}
+	var calls, refreshes int
+	m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				if _, ok := in.(*tg.ChannelsJoinChannelRequest); !ok {
+					refreshes++
+					return errors.New("fixture blocked dialog refresh")
+				}
+				calls++
+				out.(*tg.MessagesChatInviteJoinResultBox).ChatInviteJoinResult = &tg.MessagesChatInviteJoinResultOk{
+					Updates: &tg.Updates{Updates: []tg.UpdateClass{
+						&tg.UpdatePendingJoinRequests{Peer: &tg.PeerChannel{ChannelID: 61}, RequestsPending: 1},
+					}},
+				}
+				return nil
+			}
+		}),
+	}})
+	status, err := m.JoinChannel(t.Context(), "channel:61")
+	if status != channelJoinPending || err != nil {
+		t.Fatalf("a pending-join update was not read as pending: %q %v", status, err)
+	}
+	if calls != 1 || refreshes != 0 {
+		t.Fatalf("a pending request refreshed dialogs or asked twice: %d calls, %d refreshes", calls, refreshes)
+	}
+	if !m.ChannelJoinPending("channel:61") {
+		t.Fatal("the request was not remembered for this run")
+	}
+	// A re-read that shows the account is in the channel settles the request.
+	m.settleChannelJoinPending("channel:61")
+	if m.ChannelJoinPending("channel:61") {
+		t.Fatal("a request the server settled stayed reserved")
+	}
+}

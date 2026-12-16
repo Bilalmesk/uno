@@ -334,10 +334,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
-             'app-live': STATE_READY,
-
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-blanks': STATE_READY,
-             'app-media': STATE_READY, 'app-live': STATE_READY,
+             'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,

@@ -1,0 +1,68 @@
+/* Native window close confirmation. All colors inherit the active Uno theme. */
+#window-close-confirm {
+  box-sizing: border-box;
+  inline-size: min(420px, calc(100% - 28px));
+  max-block-size: calc(100% - 28px);
+  color: var(--text);
+  background: var(--popup-bg, var(--panel));
+  border: 1px solid var(--popup-border, var(--line));
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: var(--popup-shadow, var(--shadow));
+  overflow: auto;
+}
+#window-close-confirm::backdrop { background: rgba(0, 0, 0, .55); }
+#window-close-confirm .window-close-heading { display: flex; align-items: flex-start; gap: 12px; }
+#window-close-confirm img { display: block; flex: none; inline-size: 24px; block-size: 24px; margin-block-start: 1px; }
+#window-close-confirm h2 { margin: 0 0 7px; font-size: 1.125rem; line-height: 1.35; }
+#window-close-confirm p { margin: 0; line-height: 1.5; }
+#window-close-confirm #window-close-note { margin-block-start: 12px; font-size: .875rem; color: var(--text); }
+#window-close-confirm .window-close-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 18px;
+}
+#window-close-confirm button {
+  /* Growing in the row keeps the pair equal when they fit; growing after a
+     wrap makes the lone button on its line fill the width, so the two read as
+     a pair in Arabic at 360 as well as in English. */
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 40px;
+  max-inline-size: 100%;
+  padding-inline: 12px;
+  padding-block: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+#window-close-confirm #window-close-keep {
+  background: var(--accent-soft, var(--fill-2));
+  border-color: var(--control-focus, var(--accent));
+}
+/* The secondary action has to read as a button in the dark theme too: with the
+   panel fill it matched the dialog and the border was four levels lighter, so
+   it looked like plain text next to Keep in tray. A surface below the dialog
+   plus a visible outline gives it an edge in both themes. */
+#window-close-confirm #window-close-quit {
+  background: var(--bg-2);
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+}
+#window-close-confirm button:hover { text-decoration: underline; }
+#window-close-confirm button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+@media (max-width: 355px) {
+  #window-close-confirm { padding: 16px; }
+  #window-close-confirm .window-close-actions { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+}
+@media (forced-colors: active) {
+  #window-close-confirm { color: CanvasText; background: Canvas; border-color: CanvasText; }
+  #window-close-confirm::backdrop { background: Canvas; }
+  #window-close-confirm #window-close-note { color: CanvasText; }
+  #window-close-confirm #window-close-keep,
+  #window-close-confirm #window-close-quit { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+  #window-close-confirm button:focus-visible { outline-color: Highlight; }
+}

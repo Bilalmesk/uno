@@ -58,6 +58,7 @@ function contrast(a, b) {
         };
         const pairs = [
           ['attachment button', style('#btn-attach').color, toolBackground('#btn-attach'), 3],
+          ['audio button', style('#btn-audio').color, toolBackground('#btn-audio'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ['settings button', style('#btn-settings').color, style('.rail').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
@@ -81,11 +82,11 @@ function contrast(a, b) {
         }
         const inline = {};
         const box = q('.composer').getBoundingClientRect();
-        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach']) {
+        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach', '#btn-audio']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
           if (id === '#composer') inline['editor has room'] = rect.width >= 100;
-          if (['#btn-emoji', '#btn-attach'].includes(id)) {
+          if (['#btn-emoji', '#btn-attach', '#btn-audio'].includes(id)) {
             const button = q(id);
             const minimum = innerWidth > 460 ? 48 : 46;
             inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
@@ -119,16 +120,24 @@ function contrast(a, b) {
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach');
-      const [outline, backdrop] = await page.$eval('#btn-attach', el =>
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-audio');
+      const [outline, backdrop] = await page.$eval('#btn-audio', el =>
         [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.composer')).backgroundColor]);
       assert.ok(contrast(outline, backdrop) >= 3, 'keyboard outline must stand out from the composer');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach');
 
       // The existing attachment harness exercises the native chooser and
       // review. Count its opening here without accessing any local files.
       await page.$eval('#file', el => { el.click = () => { window.composerChooserOpens = (window.composerChooserOpens || 0) + 1; }; });
+      await page.$eval('#audio-file', el => { el.click = () => { window.composerAudioOpens = (window.composerAudioOpens || 0) + 1; }; });
       await page.keyboard.press('Enter');
       assert.equal(await page.evaluate(() => window.composerChooserOpens), 1);
+      await page.focus('#btn-audio');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => window.composerAudioOpens), 1);
       const attachEdge = await page.$eval('#btn-attach', el => {
         const r = el.getBoundingClientRect();
         return { x: r.right - 2, y: r.top + r.height / 2 };

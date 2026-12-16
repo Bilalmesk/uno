@@ -1,6 +1,6 @@
 [package]
 name = "uno-shell"
-version = "0.1.62"
+version = "0.1.63"
 edition = "2021"
 authors = ["Bilal <Bilalmesk@users.noreply.github.com>"]
 license = "GPL-3.0"

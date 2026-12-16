@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"database/sql"
+	"errors"
+	"strings"
+)
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
 // and folder alone. An incoming item only increases unread if it advances
@@ -44,11 +48,29 @@ func (s *Store) ClearUnread(peerKey string) error {
 // chat is part of the key: a channel or supergroup can share a numeric ID
 // with other channels or the account-wide sequence.
 func (s *Store) DeleteMessage(peerKey string, msgID int) error {
-	if _, err := s.db.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
-	return err
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+		return err
+	}
+	var autoDelete bool
+	err = tx.QueryRow(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? RETURNING auto_delete`, peerKey, msgID).Scan(&autoDelete)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if autoDelete {
+		s.autoDeleteEpoch++
+	}
+	return nil
 }
 
 // DeleteCommonMessages removes account-wide message IDs only from private
@@ -58,11 +80,15 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	autoDelete := false
 	for len(ids) > 0 {
 		n := min(len(ids), 128)
 		args := make([]any, n)
@@ -73,12 +99,23 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		if _, err = tx.Exec("DELETE FROM messages_fts"+filter, args...); err != nil {
 			return err
 		}
+		if !autoDelete {
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM messages"+filter+" AND auto_delete != 0)", args...).Scan(&autoDelete); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec("DELETE FROM messages"+filter, args...); err != nil {
 			return err
 		}
 		ids = ids[n:]
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if autoDelete {
+		s.autoDeleteEpoch++
+	}
+	return nil
 }
 
 const commonMessagePeers = "(peer_key GLOB 'user:*' OR peer_key GLOB 'chat:*')"
@@ -98,6 +135,9 @@ func maxInt(a, b int) int {
 // enter Keep Deleted. Write first to serialize the decision with cache
 // updates, and remove the message and its search row in the same transaction.
 func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -117,20 +157,24 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		}
 		return true, nil
 	}
-	result, err = tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? AND (ttl > 0 OR auto_delete != 0)`, peerKey, msgID)
-	if err != nil {
-		return false, err
-	}
-	removed, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if removed != 0 {
+	var autoDelete bool
+	err = tx.QueryRow(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? AND (ttl > 0 OR auto_delete != 0) RETURNING auto_delete`, peerKey, msgID).Scan(&autoDelete)
+	switch {
+	case err == nil:
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
 			return false, err
 		}
+	case errors.Is(err, sql.ErrNoRows):
+	default:
+		return false, err
 	}
-	return false, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if autoDelete {
+		s.autoDeleteEpoch++
+	}
+	return false, nil
 }
 
 // SupersedeMessage records the text a message had before it was edited, so the

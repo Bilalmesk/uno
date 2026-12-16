@@ -454,7 +454,21 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 
+type messageHistorySource interface {
+	Status() tg.Status
+	History(context.Context, string, int, int) ([]store.Message, error)
+	HistoryAround(context.Context, string, int) ([]store.Message, error)
+}
+
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	var history messageHistorySource
+	if s.mgr != nil {
+		history = s.mgr
+	}
+	s.serveMessages(w, r, history)
+}
+
+func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history messageHistorySource) {
 	peer := r.URL.Query().Get("peer")
 	if peer == "" {
 		fail(w, http.StatusBadRequest, errors.New("peer is required"))
@@ -479,10 +493,20 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		linked := r.URL.Query().Get("linked") == "1"
 		verifyLinkedPeer := linked && r.URL.Query().Get("verify_access") == "1"
 		if linked && err == nil && (verifyLinkedPeer || len(msgs) == 0) {
-			if s.mgr != nil && s.mgr.Status().State == tg.StateReady {
+			if history != nil && history.Status().State == tg.StateReady {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
-				msgs, err = s.mgr.HistoryAround(ctx, peer, id)
+				msgs, err = history.HistoryAround(ctx, peer, id)
+				if errors.Is(err, tg.ErrHistoryRefillStale) {
+					// A deletion in the account interrupted this reply.
+					// It does not show that the requested post is gone
+					// or that any cached copy is now safe to display.
+					w.Header().Set("Cache-Control", "no-store")
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+						"code": "history_refill_stale", "error": tg.ErrHistoryRefillStale.Error(),
+					})
+					return
+				}
 				if err != nil {
 					fail(w, http.StatusBadGateway, err)
 					return
@@ -508,15 +532,23 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refreshFailed := false
-	if rawAround == "" && r.URL.Query().Get("cached") != "1" && s.mgr.Status().State == tg.StateReady {
+	if rawAround == "" && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		if fetched, ferr := s.mgr.History(ctx, peer, before, limit); ferr == nil {
+		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
 			msgs = fetched
-		} else if len(msgs) == 0 {
-			fail(w, http.StatusBadGateway, ferr)
-			return
 		} else {
+			// The initial cache read can predate a deletion, even when
+			// the network failed instead of delivering a rejected reply.
+			msgs, err = s.st.Messages(peer, before, limit)
+			if err != nil {
+				fail(w, http.StatusInternalServerError, err)
+				return
+			}
+			if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				fail(w, http.StatusBadGateway, ferr)
+				return
+			}
 			refreshFailed = true
 		}
 	}

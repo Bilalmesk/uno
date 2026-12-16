@@ -128,7 +128,9 @@ func checkChatInvite(ctx context.Context, rpc chatInviteRPC, hash string, confir
 			Scam:          v.Scam,
 			Fake:          v.Fake,
 		}
-		if _, ok := v.Photo.(*tg.ChatPhoto); ok {
+		// The invite carries a PhotoClass, whose non-empty implementation is
+		// *tg.Photo. A photo with no file id is no photo.
+		if photo, ok := v.Photo.(*tg.Photo); ok && photo != nil && photo.ID != 0 {
 			preview.HasPhoto = true
 		}
 		if confirmed == nil {

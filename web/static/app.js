@@ -403,19 +403,46 @@ function applyLocale() {
 // back so the shell can tell the page apart from anything else in the webview.
 const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 
+// A request named the way a person would look it up: the route, and for a
+// media fetch the chat and the message, so a log line identifies the preview.
+function describeRequest(path) {
+  try {
+    const url = new URL(path, location.origin);
+    const peer = url.searchParams.get('peer');
+    const id = url.searchParams.get('id');
+    const thumb = url.searchParams.get('thumb') === '1' ? ' thumbnail' : '';
+    return peer && id ? `${url.pathname} ${peer}/${id}${thumb}` : url.pathname;
+  } catch (err) {
+    return path;
+  }
+}
+
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body, onUploadProgress) {
+  request(path, method, body, onUploadProgress, deadlineMs = 0) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
+      const entry = { resolve, reject, scope, path, onUploadProgress, timer: 0 };
+      this.pending.set(id, entry);
+      if (deadlineMs > 0) {
+        // A request with no reply used to wait for ever, and a preview that
+        // waited for ever looked like a picture that was still loading. The
+        // deadline turns that into the failure state the card already has.
+        entry.timer = setTimeout(() => {
+          if (this.pending.get(id) !== entry) return;
+          this.pending.delete(id);
+          console.warn(`uno: ${describeRequest(path)} did not answer within ${Math.round(deadlineMs / 1000)}s`);
+          reject(requestError(`That request did not answer within ${Math.round(deadlineMs / 1000)} seconds.`, null, 504));
+        }, deadlineMs);
+      }
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
         this.pending.delete(id);
+        if (entry.timer) clearTimeout(entry.timer);
         reject(new Error('the app shell is not reachable'));
       }
     });
@@ -428,8 +455,18 @@ function useBridge() {
 
 window.__unoReply = (id, status, body, scope = '') => {
   const pending = bridge.pending.get(id);
-  if (!pending || pending.scope !== scope) return;
+  if (!pending) return;
+  if (pending.scope !== scope) {
+    // A reply for another account session used to be dropped, which left the
+    // request pending for ever with nothing said anywhere.
+    bridge.pending.delete(id);
+    if (pending.timer) clearTimeout(pending.timer);
+    console.warn(`uno: ${describeRequest(pending.path)} came back for another session`);
+    pending.reject(requestError('That answer belonged to another account session.', null, 409));
+    return;
+  }
   bridge.pending.delete(id);
+  if (pending.timer) clearTimeout(pending.timer);
   if (pending.scope && accountView.changing && pending.path !== '/api/accounts/select') {
     pending.reject(requestError('Uno is switching accounts.', null, 409));
     return;
@@ -487,7 +524,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
     }
-    return bridge.request(path, method, body);
+    return bridge.request(path, method, body, undefined, options.deadlineMs || 0);
   }
 
   if (options.body instanceof FormData) beforeUpload?.();
@@ -586,6 +623,13 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
+// download on a bad connection still finishes. This is the backstop for a reply
+// that never comes at all, not a download timeout.
+const MEDIA_DEADLINE_MS = 130000;
+// Decoding a data URL is local work and should take milliseconds; a decode that
+// never settles must not hold one of the two media slots for ever.
+const MEDIA_DECODE_MS = 15000;
 
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
@@ -598,15 +642,18 @@ function drainMediaQueue() {
     entry.startAllowed = null;
     mediaRequests++;
     (async () => {
-      const reply = await api(path);
+      const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
       probe.src = src;
-      await probe.decode();
+      await withTimeout(probe.decode(), MEDIA_DECODE_MS, 'decode did not finish');
       return src;
-    })().catch(() => '').then((src) => {
+    })().catch((err) => {
+      console.warn(`uno: ${describeRequest(path)} failed: ${err?.message || err}`);
+      return '';
+    }).then((src) => {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;

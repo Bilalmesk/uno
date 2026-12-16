@@ -980,18 +980,6 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 			out = append(out, entityInfo{Type: "diffdel", Off: v.Offset, Len: v.Length})
 		case *tg.MessageEntityDiffReplace:
 			out = append(out, entityInfo{Type: "diffreplace", Off: v.Offset, Len: v.Length})
-		case *tg.MessageEntityBox:
-			// A box wraps another entity rather than spanning anything itself.
-			// The inner entity is what carries the style, so it is emitted and
-			// the box adds nothing to lose.
-			if inner, ok := v.MessageEntity.(interface{ GetOffset() int }); ok && inner != nil {
-				if b, err := json.Marshal(entitiesToJSON([]tg.MessageEntityClass{v.MessageEntity})); err == nil {
-					var list []entityInfo
-					if json.Unmarshal(b, &list) == nil && len(list) == 1 {
-						out = append(out, list[0])
-					}
-				}
-			}
 		case *tg.MessageEntityUnknown:
 			// The API sends this for a type newer than this build. Plain is what
 			// it means, and it is the only entity where plain is correct.

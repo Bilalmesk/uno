@@ -193,6 +193,18 @@ async function open(browser, port, lang) {
       rows[0].title === 'Hamza Amrani' && !!rows[0].time, JSON.stringify(rows));
 
     // 6. Clicking a notification opens that chat and stops telling you about it.
+    //    It lands on the message the row names, not just somewhere in the chat,
+    //    so the history request carries the message id as `around`.
+    await page.evaluate(() => {
+      window.__hist = [];
+      const real = window.fetch;
+      window.fetch = (...args) => {
+        const url = String(args[0]);
+        if (url.includes('/api/messages')) window.__hist.push(url);
+        return real(...args);
+      };
+    });
+    const rowMsgId = await page.$eval('#notifications-list .notification-row[data-peer="user:2"]', (el) => el.dataset.msgId);
     await page.click('#notifications-list .notification-row[data-peer="user:2"]');
     await sleep(700);
     const opened = await page.evaluate(() => ({
@@ -202,6 +214,9 @@ async function open(browser, port, lang) {
     }));
     const afterOpen = await badge(page);
     check('a notification opens its chat', opened.closed && opened.pane && opened.chat === 'Hamza Amrani', JSON.stringify(opened));
+    const hist = await page.evaluate(() => window.__hist || []);
+    check('a notification opens the message it names, not just the chat',
+      !!rowMsgId && hist.some((url) => url.includes('around=' + rowMsgId)), `${rowMsgId} ${JSON.stringify(hist.slice(0, 3))}`);
     check('opening a chat drops its notifications', afterOpen.hidden === true, JSON.stringify(afterOpen));
 
     // 7. Opening a chat from the list drops its notifications too. user:1 is not
@@ -235,7 +250,47 @@ async function open(browser, port, lang) {
     const focusBack = await page.evaluate(() => document.activeElement?.id);
     check('Escape returns the keyboard to the notifications control', focusBack === 'btn-notifications', focusBack);
 
-    // 9. The panel is capped, so it cannot grow without bound. Push more
+    // 9. With two accounts signed in, the title says which account the message
+    //    belongs to, because two chats can share a name.
+    await page.evaluate(() => {
+      accountView.snapshot = {
+        scope: 'a'.repeat(32), active: 'primary',
+        profiles: [{ id: 'primary', label: 'Work' }, { id: 'b'.repeat(32), label: 'Personal' }],
+      };
+    });
+    await pushArrival(page, app, { peer: 'user:2', id: 1401 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const account = await page.$eval('#notifications-list .notification-row[data-peer="user:2"] .notification-title', (el) => ({
+      title: (el.firstChild?.textContent || '').trim(), account: el.querySelector('.notification-account')?.textContent?.trim(),
+    }));
+    check('with two accounts the notification names the account',
+      account.title === 'Hamza Amrani' && !!account.account, JSON.stringify(account));
+    await page.evaluate(() => { accountView.snapshot = null; });
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    // With one profile the suffix must not appear at all. The row check above
+    // compares the title's own text node, so a stray suffix would not fail it.
+    await pushArrival(page, app, { peer: 'user:2', id: 1402 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const single = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#notifications-list .notification-row')];
+      const fresh = rows.find((r) => r.dataset.msgId === '1402');
+      return {
+        rows: rows.map((r) => r.dataset.msgId),
+        has: !!fresh?.querySelector('.notification-account'),
+        title: (fresh?.querySelector('.notification-title')?.firstChild?.textContent || '').trim(),
+      };
+    });
+    check('with one account the notification carries no account suffix',
+      single.has === false && single.title.length > 0, JSON.stringify(single));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
+    // 10. The panel is capped, so it cannot grow without bound. Push more
     // arrivals than the cap allows and count what survived.
     for (let i = 0; i < 31; i += 1) {
       await pushArrival(page, app, { peer: 'user:2', id: 1500 + i });
@@ -318,7 +373,41 @@ async function open(browser, port, lang) {
       switched.open === false && switched.changing === false && switched.ids.length === 0 && await emptyInbox(),
       JSON.stringify(switched));
 
-    // 10. Arabic.
+    // An entry belongs to the account that received it. There is no path in the
+    // page that changes the session and leaves an entry behind: the status event
+    // that carries a new account retires the list. So this row reaches the guard
+    // directly, with an entry captured under the old account and the session
+    // already moved on, which is the state the guard exists for.
+    await pushArrival(page, app, { peer: 'user:2', id: 1620 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1620));
+    const owned = await page.evaluate(() => JSON.parse(JSON.stringify(state.notifications[0])));
+    app.emit('state', ready(11));
+    await page.waitForFunction(() => state.status?.self?.id === 11);
+    await page.evaluate((entry) => { state.notifications = [entry]; renderNotificationBadge(); openNotifications(); }, owned);
+    await page.evaluate(() => {
+      window.__hist = [];
+      const real = window.fetch;
+      window.fetch = (...args) => {
+        const url = String(args[0]);
+        if (url.includes('/api/messages')) window.__hist.push(url);
+        return real(...args);
+      };
+    });
+    const chatBefore = await page.$eval('#chat-title', (el) => el.textContent.trim());
+    await page.click('#notifications-list .notification-row[data-peer="user:2"]');
+    await sleep(700);
+    const foreign = await page.evaluate(() => ({
+      hist: window.__hist || [],
+      open: document.querySelector('#notifications')?.open,
+      chat: document.querySelector('#chat-title')?.textContent?.trim(),
+    }));
+    check('an entry from another account opens nothing under this one',
+      foreign.hist.length === 0 && foreign.open === true && foreign.chat === chatBefore,
+      `${JSON.stringify(foreign)} was ${chatBefore}`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
+    // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
     await pushArrival(ar.page, app, { peer: 'user:2', id: 1401 });

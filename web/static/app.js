@@ -2077,15 +2077,32 @@ function retireNotifications() {
   renderNotificationBadge();
 }
 
+// With more than one account signed in, two chats can share a name, so the
+// notification says which account it belongs to. With one account that is noise.
+function notificationAccountName() {
+  const profiles = (accountView.snapshot?.profiles || []).filter((p) => /^(primary|[a-f0-9]{32})$/.test(p?.id || ''));
+  if (profiles.length < 2) return '';
+  const active = profiles.find((p) => p.id === accountView.snapshot.active);
+  const self = signedInAccount() && state.status?.self;
+  const name = (self && [self.first_name, self.last_name].filter(Boolean).join(' '))
+    || (typeof active?.label === 'string' ? active.label.trim() : '');
+  return name || t('Account');
+}
+
 function notifyOfMessage(msg) {
   if (!signedInAccount() || accountView.changing || draftSignOutPending) return false;
   if (!msg || msg.out || msg.peer_key === state.active) return false;
   if (chatIsMuted(msg.peer_key)) return false;
   const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   const preview = previewOf({ peer: entry?.peer || {}, last: msg });
+  const account = notificationAccountName();
   state.notifications.unshift({
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
+    account,
+    // The account that received it. A row is not transferable between accounts:
+    // the same peer key means a different chat under a different login.
+    owner: signedInAccount(),
     preview,
   });
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
@@ -2109,7 +2126,7 @@ function openNotifications() {
   const list = $('#notifications-list');
   list.innerHTML = state.notifications.length
     ? state.notifications.map((n, i) => `<button type="button" class="notification-row" data-index="${i}" data-peer="${esc(n.peer_key)}" data-msg-id="${esc(String(n.msg_id))}">
-        <span class="notification-title">${esc(n.title)}</span>
+        <span class="notification-title">${esc(n.title)}${n.account ? `<span class="notification-account">${esc(n.account)}</span>` : ''}</span>
         <span class="notification-preview">${esc(n.preview)}</span>
         <bdi class="notification-time">${esc(timeOf(n.ts))}</bdi>
       </button>`).join('')
@@ -2148,8 +2165,15 @@ function bindNotifications() {
   $('#notifications-list').addEventListener('click', (event) => {
     const row = event.target.closest('.notification-row[data-peer]');
     if (!row) return;
+    // Opening is only safe for the account that received the entry. Anything
+    // else would open this account's chat with a key from another account's
+    // session, so a mismatch does nothing at all rather than something wrong.
+    const entry = state.notifications.find((n) => n.peer_key === row.dataset.peer && String(n.msg_id) === row.dataset.msgId);
+    if (!entry || entry.owner !== signedInAccount()) return;
     closeNotifications(true);
-    openPeer(row.dataset.peer);
+    // The row knows which message it is about, and openPeer already jumps to a
+    // post, so a click lands on the message rather than somewhere in the chat.
+    openPeer(row.dataset.peer, Number(row.dataset.msgId) || 0);
   });
   $('#notifications').addEventListener('close', () => {
     if (!signedInAccount() || accountView.changing || $('#app').hidden) return;

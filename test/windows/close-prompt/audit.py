@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only audit of exact baseline/candidate source; no app launch."""
+import re
 import subprocess
 import sys
 
@@ -33,6 +34,18 @@ OPEN = b"  # Isolated proof for this draft only."
 CLOSE = b"  # The setup window"
 
 
+# A release bump changes seven version lines in build.yml, which is a change
+# this check must not read as "someone edited a CI job". Only version literals
+# are normalised, the same substitution is applied to both sides, and the line
+# this check prints says so: a guard that quietly ignores part of its input is
+# how a guard stops meaning anything.
+VERSION = re.compile(rb"0\.1\.\d+")
+
+
+def normalised(text):
+    return VERSION.sub(b"0.1.VERSION", text)
+
+
 def without_probe_jobs(text):
     """The workflow with the probe jobs cut out, on either side.
 
@@ -51,7 +64,16 @@ def without_probe_jobs(text):
 
 
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
-assert without_probe_jobs(draft_workflow) == without_probe_jobs(base_workflow), "existing workflow/jobs changed"
+assert normalised(without_probe_jobs(draft_workflow)) == normalised(
+    without_probe_jobs(base_workflow)
+), "existing workflow/jobs changed"
+versions = sorted(set(VERSION.findall(base_workflow)) | set(VERSION.findall(draft_workflow)))
+if versions:
+    print(
+        "Workflow comparison: version literals normalised before comparing ("
+        + ", ".join(v.decode() for v in versions)
+        + "), because a release bump is not a change to a CI job."
+    )
 for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
     assert source(baseline, untouched) == source(candidate, untouched), untouched
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):

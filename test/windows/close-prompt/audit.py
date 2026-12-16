@@ -64,16 +64,23 @@ def without_probe_jobs(text):
 
 
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
-assert normalised(without_probe_jobs(draft_workflow)) == normalised(
-    without_probe_jobs(base_workflow)
-), "existing workflow/jobs changed"
-versions = sorted(set(VERSION.findall(base_workflow)) | set(VERSION.findall(draft_workflow)))
-if versions:
-    print(
-        "Workflow comparison: version literals normalised before comparing ("
-        + ", ".join(v.decode() for v in versions)
-        + "), because a release bump is not a change to a CI job."
+base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
+base_versions, draft_versions = VERSION.findall(base_text), VERSION.findall(draft_text)
+# Printed before the comparison, not after it: on a failure this line is the
+# first thing anyone needs, and a line printed only on success is missing
+# exactly then. The counts matter too. When the app leaves the 0.1 series the
+# pattern matches nothing, a release push goes red, and this says "0" rather
+# than leaving the next person to work out why.
+print(
+    "Workflow comparison: normalised {b} version literals on the baseline and "
+    "{d} on the candidate ({v}) before comparing, because a release bump is not "
+    "a change to a CI job.".format(
+        b=len(base_versions),
+        d=len(draft_versions),
+        v=", ".join(sorted({x.decode() for x in base_versions + draft_versions})) or "none",
     )
+)
+assert normalised(draft_text) == normalised(base_text), "existing workflow/jobs changed"
 for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
     assert source(baseline, untouched) == source(candidate, untouched), untouched
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):

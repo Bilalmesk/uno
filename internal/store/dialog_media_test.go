@@ -79,3 +79,29 @@ func TestClearingAndDeletingAChatRemoveItsCachedMedia(t *testing.T) {
 		t.Fatal("a deleted chat kept its media row")
 	}
 }
+
+// The creator flag survives a write and a read, since the leave refusal depends
+// on it and a lost flag would silently leave a group without an owner.
+func TestPeerCreatorRoundTrips(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "uno.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertPeer(Peer{Key: "channel:9", ID: 9, Kind: KindChannel, AccessHash: 99, Title: "Owned", Group: true, Creator: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetPeer("channel:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Creator || !got.Group {
+		t.Fatalf("creator=%v group=%v after a round trip", got.Creator, got.Group)
+	}
+	if err := st.UpsertPeer(Peer{Key: "channel:9", ID: 9, Kind: KindChannel, Title: "Owned"}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := st.GetPeer("channel:9"); err != nil || again.Creator {
+		t.Fatalf("a later refresh kept creator=%v (err %v); the flag follows the server", again.Creator, err)
+	}
+}

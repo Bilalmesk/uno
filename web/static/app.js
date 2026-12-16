@@ -353,6 +353,7 @@ const AR = {
   'Clear the history of {name}?': 'هل تريد مسح سجل المحادثة {name}؟',
   'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
   'Leave {name}?': 'هل تريد مغادرة {name}؟',
+  "Leave {name}? This also clears the chat's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل المحادثة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -1977,6 +1978,7 @@ function chatMenuLeaveLabel(peer) {
   return 'Leave group';
 }
 
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1992,7 +1994,9 @@ function chatMenuActions(dialog) {
   if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
   if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
   actions.push('clear_history');
-  if (peer.startsWith('channel:')) actions.push('leave');
+  // A basic group is left, not deleted: the call behind it removes this
+  // account and the other members keep the group, so the label says so.
+  if (peer.startsWith('channel:') || peer.startsWith('chat:')) actions.push('leave');
   else actions.push('delete');
   return actions;
 }
@@ -2056,14 +2060,21 @@ async function runChatMenuAction(action) {
   }
   if (action === 'clear_history' || action === 'delete' || action === 'leave') {
     const title = peerTitle(dialog.peer, t('Unnamed'));
-    const question = action === 'clear_history' ? `Clear the history of ${title}?`
-      : action === 'delete' ? `Delete the chat with ${title}? This removes its history from your account.`
-        : `Leave ${title}?`;
+    // Leaving a basic group is one action, not two: the call removes this
+    // account with messages.deleteChatUser and then clears the history with
+    // just_clear, so the confirmation says both. A channel is only left, and a
+    // private chat is only deleted, so each says its own thing.
+    const basicGroup = dialog.peer.kind === 'chat';
+    const key = action === 'clear_history' ? 'Clear the history of {name}?'
+      : action === 'delete' ? 'Delete the chat with {name}? This removes its history from your account.'
+        : basicGroup ? "Leave {name}? This also clears the chat's history and downloaded media from your account."
+          : 'Leave {name}?';
+    const question = t(key).split('{name}').join(title);
     const confirmKey = target.scope + '|' + target.peer;
     if (pendingChatMenuConfirm.has(confirmKey)) return;
     pendingChatMenuConfirm.set(confirmKey, true);
     let ok = false;
-    try { ok = confirm(t(question)); } finally { pendingChatMenuConfirm.delete(confirmKey); }
+    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
     if (!ok || !current()) return;
   }
   const actionKey = target.scope + '|' + target.peer;

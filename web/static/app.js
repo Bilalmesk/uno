@@ -38,6 +38,7 @@ const state = {
   forwardIDs: [],
   loadingOlder: false,
   hasMore: true,
+  historyBefore: null,
   // The message list keeps a window of what is on screen instead of the whole
   // chat: memFrom is the index in state.messages of the first bubble in the
   // DOM, and msgCtx is the day, last sender and unread divider the next bubble
@@ -342,6 +343,8 @@ const AR = {
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
+  'Load older messages': 'تحميل الرسائل الأقدم',
+  'No messages in this part of the history.': 'لا توجد رسائل في هذا الجزء من السجل.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
   'Linked Telegram post': 'منشور تيليجرام مرتبط',
@@ -3886,6 +3889,7 @@ async function jumpToQuote(msgID) {
     return;
   }
   state.messages = collected.concat(state.messages);
+  if (state.historyBefore !== null) state.historyBefore = cursor;
   // The pages are in memory now, so knowing that history ends here is true.
   if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
@@ -4284,9 +4288,35 @@ function messageBox() {
   const empty = box.querySelector('.hit-empty');
   if (empty) empty.remove();
   if (!$('#load-more', box)) {
-    box.insertAdjacentHTML('afterbegin', '<div class="load-more" id="load-more" hidden>Loading older messages…</div>');
+    box.insertAdjacentHTML('afterbegin', olderHistoryControls());
   }
   return box;
+}
+
+function olderHistoryControls() {
+  return `<div class="load-more" id="load-more" hidden>Loading older messages…</div>
+    <button type="button" class="btn-ghost" id="history-older" hidden>${esc(t('Load older messages'))}</button>`;
+}
+
+function paintOlderHistoryControl() {
+  const more = $('#history-older');
+  if (!more) return;
+  more.hidden = !(state.historyBefore > 0 && state.hasMore && !state.searchTarget);
+  more.setAttribute('aria-disabled', String(state.loadingOlder));
+}
+
+function wireHistoryCursor(data, before = 0) {
+  const value = data.next_before;
+  return !data.refresh_failed && Number.isSafeInteger(value) && value >= 0 &&
+    (before === 0 || value < before) ? value : null;
+}
+
+function historyPageURL(peer, before) {
+  const params = new URLSearchParams({ peer, before: String(before), limit: '50' });
+  if (channelJoinCurrent(channelJoin) && channelJoin.peer === peer && !channelJoin.joined) {
+    params.set('verify_access', '1');
+  }
+  return '/api/messages?' + params;
 }
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
@@ -4341,12 +4371,14 @@ function renderMessages(forceFrom) {
     const failed = state.chatEmpty === 'failed';
     const message = failed
       ? chatHistoryFailure()
-      : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
+      : state.historyBefore > 0 ? t('No messages in this part of the history.')
+        : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
     const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
-  box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
+  box.innerHTML = olderHistoryControls() + html;
+  paintOlderHistoryControl();
   hydrateAvatars(box);
   hydrateImages(box);
   if (atBottom || state.pinBottom) {
@@ -4404,7 +4436,7 @@ function trimTop(box) {
   let node = box.firstElementChild;
   while (node && left > 0) {
     const next = node.nextElementSibling;
-    if (node.id !== 'load-more') {
+    if (node.id !== 'load-more' && node.id !== 'history-older') {
       if (node.classList.contains('msg')) left--;
       node.remove();
     }
@@ -4473,7 +4505,7 @@ function prependWindow(from, to) {
     const above = head.previousElementSibling;
     if (above && above.classList.contains('divider')) above.remove();
   }
-  const marker = $('#load-more', box);
+  const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
   box.insertBefore(nodesFromHTML(html), at);
   if (head) head.remove();
@@ -4626,6 +4658,7 @@ function resetConversation() {
   state.chatLoad++;
   state.pendingHistory = null;
   state.pendingOlderHistory = null;
+  state.historyBefore = null;
   state.active = null;
   state.messages = [];
   state.loadingOlder = false;
@@ -4678,7 +4711,7 @@ function applyHistory(key, data, changes) {
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
   if (changed || wasEmpty) renderMessages();
-  if (!messages.length && !data.refresh_failed) loadBotIntro();
+  if (!messages.length && !data.refresh_failed && !(state.historyBefore > 0)) loadBotIntro();
 }
 
 async function openPeer(key, around = 0, linked = null) {
@@ -4715,6 +4748,7 @@ async function openPeer(key, around = 0, linked = null) {
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.pendingOlderHistory = null;
+  state.historyBefore = null;
   state.active = key;
   state.loadingOlder = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
@@ -4777,10 +4811,14 @@ async function openPeer(key, around = 0, linked = null) {
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
     }
+    state.historyBefore = around ? null : wireHistoryCursor(data);
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
-    state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
+    state.hasMore = !around && (state.historyBefore === null
+      ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
+      : state.historyBefore > 0);
+    paintOlderHistoryControl();
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
       if (hit) {
@@ -4865,7 +4903,7 @@ function noteOlderDeletion(ids, kept) {
 }
 
 async function loadOlder() {
-  if (state.searchTarget || state.loadingOlder || !state.active || !state.messages.length) return;
+  if (state.searchTarget || state.loadingOlder || !state.active || accountView.changing) return;
   // Rows the window dropped while the reader was at the bottom are still in
   // memory: they come back before the core is asked for anything.
   if (state.memFrom > 0) {
@@ -4874,7 +4912,8 @@ async function loadOlder() {
   }
   if (!state.hasMore) return;
   const load = state.chatLoad, key = state.active, scope = chatMenuScope();
-  const before = state.messages[0].msg_id;
+  const before = state.historyBefore ?? state.messages.find(m => m.msg_id > 0)?.msg_id;
+  if (!Number.isSafeInteger(before) || before <= 0) return;
   const pending = {
     before, deleted: new Map(), overflow: false,
     current: () => state.pendingOlderHistory === pending && state.chatLoad === load &&
@@ -4882,15 +4921,24 @@ async function loadOlder() {
   };
   state.pendingOlderHistory = pending;
   state.loadingOlder = true;
+  paintOlderHistoryControl();
   const marker = $('#load-more');
   if (marker) marker.hidden = false;
   try {
-    const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
+    const data = await api(historyPageURL(key, before));
     if (!pending.current() || pending.overflow) return;
+    const next = wireHistoryCursor(data, before);
+    if (state.historyBefore !== null && next === null) {
+      // An offline cache or a non-advancing reply cannot supply a cursor.
+      // Keep the live boundary for a same-account retry rather than leap over it.
+      toast(t('Could not load this chat.'), true);
+      return;
+    }
+    const known = new Set(state.messages.map(m => m.msg_id));
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !known.has(m.msg_id) && pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -4898,11 +4946,18 @@ async function loadOlder() {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
     }
     rememberPeers(peers);
-    if (!older.length) {
-      if (!data.refresh_failed && !snapshot.length) state.hasMore = false;
-    } else {
+    if (next !== null) {
+      state.historyBefore = next;
+      state.hasMore = next > 0;
+    } else if (!older.length && !data.refresh_failed && !snapshot.length) {
+      state.hasMore = false;
+    }
+    if (older.length) {
       state.messages = older.concat(state.messages);
       prependWindow(0, older.length);
+    } else if (!state.messages.length && next === 0) {
+      renderMessages();
+      loadBotIntro();
     }
   } catch (err) {
     if (pending.current()) toast(err.message, true);
@@ -4912,6 +4967,7 @@ async function loadOlder() {
       state.loadingOlder = false;
       const m2 = $('#load-more');
       if (m2) m2.hidden = true;
+      paintOlderHistoryControl();
     }
   }
 }
@@ -8282,6 +8338,10 @@ function bindApp() {
     // A chat that could not load offers the retry where the failure is shown.
     if (e.target.closest('#chat-retry')) {
       reloadCurrentHistory();
+      return;
+    }
+    if (e.target.closest('#history-older')) {
+      void loadOlder();
       return;
     }
     const inline = e.target.closest('.inline-key');

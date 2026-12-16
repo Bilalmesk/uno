@@ -88,6 +88,9 @@ func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message
 		if s.removedAfterLocked(epoch, m.PeerKey, m.MsgID) {
 			return nil
 		}
+		if m.MediaKind == "service" {
+			return s.InsertServiceMessage(m)
+		}
 		_, err := s.upsertMessage(m)
 		return err
 	})

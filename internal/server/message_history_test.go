@@ -18,17 +18,22 @@ import (
 )
 
 type messageHistoryFixture struct {
+	page    func(context.Context, string, int, int) (tg.MessagePage, error)
 	history func(context.Context, string, int, int) ([]store.Message, error)
 	around  func(context.Context, string, int) ([]store.Message, error)
 }
 
 func (f messageHistoryFixture) Status() tg.Status { return tg.Status{State: tg.StateReady} }
 
-func (f messageHistoryFixture) History(ctx context.Context, peer string, before, limit int) ([]store.Message, error) {
-	if f.history == nil {
-		return nil, errors.New("unexpected normal history request")
+func (f messageHistoryFixture) HistoryPage(ctx context.Context, peer string, before, limit int) (tg.MessagePage, error) {
+	if f.page != nil {
+		return f.page(ctx, peer, before, limit)
 	}
-	return f.history(ctx, peer, before, limit)
+	if f.history == nil {
+		return tg.MessagePage{}, errors.New("unexpected normal history request")
+	}
+	msgs, err := f.history(ctx, peer, before, limit)
+	return tg.MessagePage{Messages: msgs}, err
 }
 
 func (f messageHistoryFixture) HistoryAround(ctx context.Context, peer string, id int) ([]store.Message, error) {
@@ -194,5 +199,50 @@ func TestVerifiedLatestChannelRefusalDoesNotExposeCachedRows(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("wanted one live read and no cached preview: %d", reads)
+	}
+}
+
+func TestHistoryCursorIsReportedOnlyForSuccessfulLiveHistory(t *testing.T) {
+	const key = "user:9"
+	var calls []int
+	_, router := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: key, MsgID: 7, Text: "synthetic cached row"},
+	}, messageHistoryFixture{page: func(_ context.Context, peer string, before, limit int) (tg.MessagePage, error) {
+		if peer != key || limit != 50 {
+			t.Fatalf("wrong live history peer/limit: %s %d", peer, limit)
+		}
+		calls = append(calls, before)
+		if before == 50 {
+			return tg.MessagePage{}, errors.New("synthetic temporary history failure")
+		}
+		if before == 0 {
+			return tg.MessagePage{NextBefore: 50}, nil // placeholder-only live reply
+		}
+		return tg.MessagePage{}, nil
+	}})
+	request := func(query string) map[string]json.RawMessage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer=user%3A9"+query, nil))
+		var body map[string]json.RawMessage
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("history HTTP %d: %s", w.Code, w.Body.String())
+		}
+		return body
+	}
+	if body := request("&cached=1"); body["next_before"] != nil {
+		t.Fatal("a cache preview asserted a live cursor")
+	}
+	if body := request(""); string(body["next_before"]) != "50" {
+		t.Fatal("empty visible live page did not keep its positive cursor")
+	}
+	if body := request("&before=50"); body["next_before"] != nil || string(body["refresh_failed"]) != "true" {
+		t.Fatal("a failed live refresh asserted a terminal or positive cursor")
+	}
+	if body := request("&before=49"); string(body["next_before"]) != "0" {
+		t.Fatal("a genuine live terminal page lost its explicit end")
+	}
+	if !reflect.DeepEqual(calls, []int{0, 50, 49}) {
+		t.Fatalf("unexpected history requests %v", calls)
 	}
 }

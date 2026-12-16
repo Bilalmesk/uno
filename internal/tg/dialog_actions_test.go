@@ -23,6 +23,12 @@ type dialogActionFake struct {
 	refreshErr bool
 	stalePin   bool
 	failMark   bool
+	muteUntil  int
+	failNotify bool
+	staleMute  bool
+	failClear  bool
+	failLeave  bool
+	history    []*tg.MessagesDeleteHistoryRequest
 }
 
 func (f *dialogActionFake) match(p tg.InputPeerClass) {
@@ -115,6 +121,98 @@ func (f *dialogActionFake) FoldersEditPeerFolders(_ context.Context, req []tg.In
 		return nil, errors.New("synthetic move failure")
 	}
 	f.state.FolderID, f.state.Pinned = req[0].FolderID, false
+	return &tg.Updates{}, nil
+}
+
+func (f *dialogActionFake) AccountGetNotifySettings(_ context.Context, req tg.InputNotifyPeerClass) (*tg.PeerNotifySettings, error) {
+	f.calls = append(f.calls, "get notify")
+	notify, ok := req.(*tg.InputNotifyPeer)
+	if !ok {
+		f.t.Fatalf("notify target = %T", req)
+	}
+	f.match(notify.Peer)
+	if f.failNotify {
+		return nil, errors.New("synthetic notify read failure")
+	}
+	settings := &tg.PeerNotifySettings{}
+	settings.SetMuteUntil(f.muteUntil)
+	return settings, nil
+}
+
+func (f *dialogActionFake) AccountUpdateNotifySettings(_ context.Context, req *tg.AccountUpdateNotifySettingsRequest) (bool, error) {
+	f.calls = append(f.calls, "set notify")
+	notify, ok := req.Peer.(*tg.InputNotifyPeer)
+	if !ok {
+		f.t.Fatalf("notify target = %T", req.Peer)
+	}
+	f.match(notify.Peer)
+	if f.failNotify {
+		return false, errors.New("synthetic notify failure")
+	}
+	until, ok := req.Settings.GetMuteUntil()
+	if !ok {
+		f.t.Fatalf("mute_until not sent: %+v", req.Settings)
+	}
+	silent, _ := req.Settings.GetSilent()
+	if silent != (until > 0) {
+		f.t.Fatalf("silent=%v with mute_until=%d", silent, until)
+	}
+	if !f.staleMute {
+		f.muteUntil = until
+	}
+	return true, nil
+}
+
+func (f *dialogActionFake) MessagesDeleteHistory(_ context.Context, req *tg.MessagesDeleteHistoryRequest) (*tg.MessagesAffectedHistory, error) {
+	f.calls = append(f.calls, "delete history")
+	f.match(req.Peer)
+	if req.Revoke == req.JustClear {
+		f.t.Fatalf("revoke=%v just_clear=%v; want one of the two", req.Revoke, req.JustClear)
+	}
+	f.history = append(f.history, req)
+	if f.failClear {
+		return nil, errors.New("synthetic clear failure")
+	}
+	return &tg.MessagesAffectedHistory{}, nil
+}
+
+func (f *dialogActionFake) ChannelsDeleteHistory(_ context.Context, req *tg.ChannelsDeleteHistoryRequest) (tg.UpdatesClass, error) {
+	f.calls = append(f.calls, "delete channel history")
+	ch := req.Channel.(*tg.InputChannel)
+	f.match(&tg.InputPeerChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash})
+	if ch.AccessHash != 99 || req.ForEveryone {
+		f.t.Fatalf("channel history request = %+v", req)
+	}
+	if f.failClear {
+		return nil, errors.New("synthetic clear failure")
+	}
+	return &tg.Updates{}, nil
+}
+
+func (f *dialogActionFake) MessagesDeleteChatUser(_ context.Context, req *tg.MessagesDeleteChatUserRequest) (tg.UpdatesClass, error) {
+	f.calls = append(f.calls, "delete chat user")
+	if req.ChatID != 4 || req.RevokeHistory {
+		f.t.Fatalf("delete chat user request = %+v", req)
+	}
+	if _, ok := req.UserID.(*tg.InputUserSelf); !ok {
+		f.t.Fatalf("delete user = %T, want InputUserSelf", req.UserID)
+	}
+	if f.failLeave {
+		return nil, errors.New("synthetic delete failure")
+	}
+	return &tg.Updates{}, nil
+}
+
+func (f *dialogActionFake) ChannelsLeaveChannel(_ context.Context, channel tg.InputChannelClass) (tg.UpdatesClass, error) {
+	f.calls = append(f.calls, "leave channel")
+	ch := channel.(*tg.InputChannel)
+	f.match(&tg.InputPeerChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash})
+	if ch.AccessHash != 99 {
+		f.t.Fatalf("leave channel = %+v", ch)
+	}
+	if f.failLeave {
+		return nil, errors.New("synthetic leave failure")
+	}
 	return &tg.Updates{}, nil
 }
 
@@ -275,5 +373,165 @@ func TestDialogActionRefreshesAfterPartialRead(t *testing.T) {
 	row := actionRow(t, m)
 	if row.ReadInbox != 18 || row.Unread != 0 || !row.UnreadMark || len(f.calls) != 4 || f.calls[3] != "lookup" {
 		t.Fatalf("did not reflect confirmed partial success: %+v calls %v", row, f.calls)
+	}
+}
+
+func TestDialogMuteUsesTelegramNotifySettingsAndConfirmValue(t *testing.T) {
+	m, f := actionFixture(t, false)
+	if err := m.actOnDialog(t.Context(), f, f.key, DialogMute); err != nil {
+		t.Fatal(err)
+	}
+	row := actionRow(t, m)
+	if row.MuteUntil == nil || *row.MuteUntil != 2147483647 {
+		t.Fatalf("mute not cached from Telegram reply: %+v", row)
+	}
+	if want := []string{"set notify", "get notify"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.calls, want)
+	}
+	f.calls = nil
+	if err := m.actOnDialog(t.Context(), f, f.key, DialogUnmute); err != nil {
+		t.Fatal(err)
+	}
+	row = actionRow(t, m)
+	if row.MuteUntil == nil || *row.MuteUntil != 0 {
+		t.Fatalf("unmute left the old timestamp: %+v", row)
+	}
+
+	// A server that rejects or does not persist the change must not be reported
+	// as success or silently alter the cache.
+	before := *row.MuteUntil
+	f.calls = nil
+	f.failNotify = true
+	if err := m.actOnDialog(t.Context(), f, f.key, DialogMute); err == nil {
+		t.Fatal("mute reported success without a confirmed reply")
+	}
+	if row := actionRow(t, m); row.MuteUntil == nil || *row.MuteUntil != before {
+		t.Fatalf("cache changed after a failed mute: %+v", row)
+	}
+	f.failNotify = false
+	f.muteUntil, f.staleMute = 0, true // update says ok, but the follow-up read still shows unmuted
+	if err := m.actOnDialog(t.Context(), f, f.key, DialogMute); err == nil {
+		t.Fatal("mute reported success while Telegram still reported unmuted")
+	}
+}
+
+func TestDialogClearHistoryCallsMatchingApiAndClearsCache(t *testing.T) {
+	for _, channel := range []bool{false, true} {
+		m, f := actionFixture(t, channel)
+		if err := m.actOnDialog(t.Context(), f, f.key, DialogClear); err != nil {
+			t.Fatal(err)
+		}
+		if row := actionRow(t, m); row.TopMessage != 0 || row.Unread != 0 || len(f.calls) != 1 {
+			t.Fatalf("channel=%v: cache=%+v calls=%v", channel, row, f.calls)
+		}
+		if msgs, _ := m.st.Messages(f.key, 0, 10); len(msgs) != 0 {
+			t.Fatalf("channel=%v: messages survived the clear: %+v", channel, msgs)
+		}
+		// The server refusing the call leaves the cache untouched.
+		m2, f2 := actionFixture(t, channel)
+		if err := m2.st.UpsertMessage(store.Message{PeerKey: f2.key, MsgID: 7, Text: "kept"}); err != nil {
+			t.Fatal(err)
+		}
+		f2.failClear = true
+		if err := m2.actOnDialog(t.Context(), f2, f2.key, DialogClear); err == nil {
+			t.Fatal("clear reported success after a refusal")
+		}
+		if row := actionRow(t, m2); row.TopMessage != 12 {
+			t.Fatalf("channel=%v: clear changed the cache despite the error: %+v", channel, row)
+		}
+		if msgs, _ := m2.st.Messages(f2.key, 0, 10); len(msgs) != 1 || msgs[0].Text != "kept" {
+			t.Fatalf("channel=%v: messages vanished after a failed clear: %+v", channel, msgs)
+		}
+	}
+}
+
+func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testing.T) {
+	// Private users: messages.deleteHistory with just_clear, never revoke.
+	// Deleting a chat from the list is a change to this account; revoking would
+	// delete the other person's copy, which the row does not say.
+	m, f := actionFixture(t, false)
+	if err := m.actOnDialog(t.Context(), f, f.key, DialogDelete); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"delete history"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("user delete calls = %v, want %v", f.calls, want)
+	}
+	if len(f.history) != 1 {
+		t.Fatalf("delete history requests = %d, want 1", len(f.history))
+	}
+	if last := f.history[0]; last.Revoke || !last.JustClear {
+		t.Fatalf("delete chat sent revoke=%v just_clear=%v; want just_clear only", last.Revoke, last.JustClear)
+	}
+	if rows, err := m.st.Dialogs(); err != nil || len(rows) != 0 {
+		t.Fatalf("user dialog survived delete: %+v %v", rows, err)
+	}
+	if err := m.st.UpsertDialog(store.Dialog{PeerKey: f.key}); err != nil {
+		t.Fatal(err)
+	}
+	f2 := &dialogActionFake{t: t, key: f.key, state: f.state, failClear: true}
+	if err := m.actOnDialog(t.Context(), f2, f.key, DialogDelete); err == nil {
+		t.Fatal("delete reported success after failure")
+	}
+	if rows, _ := m.st.Dialogs(); len(rows) != 1 {
+		t.Fatalf("failed delete still dropped the dialog: %+v", rows)
+	}
+
+	// Channels: channels.leaveChannel.
+	mc, fc := actionFixture(t, true)
+	if err := mc.actOnDialog(t.Context(), fc, fc.key, DialogDelete); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"leave channel"}; !reflect.DeepEqual(fc.calls, want) {
+		t.Fatalf("channel delete calls = %v, want %v", fc.calls, want)
+	}
+	if rows, _ := mc.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("channel dialog survived leave: %+v", rows)
+	}
+	if err := mc.st.UpsertDialog(store.Dialog{PeerKey: fc.key}); err != nil {
+		t.Fatal(err)
+	}
+	fc2 := &dialogActionFake{t: t, key: fc.key, state: fc.state, failLeave: true}
+	if err := mc.actOnDialog(t.Context(), fc2, fc.key, DialogDelete); err == nil {
+		t.Fatal("leave reported success after failure")
+	}
+	if rows, _ := mc.st.Dialogs(); len(rows) != 1 {
+		t.Fatalf("failed leave still dropped the dialog: %+v", rows)
+	}
+
+	// Basic groups: remove this account with deleteChatUser, then deleteHistory.
+	dir := t.TempDir()
+	mg := dialogPageManager(t)
+	if err := mg.st.UpsertPeer(store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mg.st.UpsertDialog(store.Dialog{PeerKey: "chat:4"}); err != nil {
+		t.Fatal(err)
+	}
+	fg := &dialogActionFake{t: t, key: "chat:4"}
+	if err := mg.actOnDialog(t.Context(), fg, "chat:4", DialogDelete); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"delete chat user", "delete history"}; !reflect.DeepEqual(fg.calls, want) {
+		t.Fatalf("group delete calls = %v, want %v", fg.calls, want)
+	}
+	if rows, _ := mg.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("group dialog survived delete: %+v", rows)
+	}
+	_ = dir
+
+	// Saved Messages cannot be deleted.
+	ms := dialogPageManager(t)
+	if err := ms.st.UpsertPeer(store.Peer{Key: "user:30", ID: 30, Kind: store.KindUser, Self: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.st.UpsertDialog(store.Dialog{PeerKey: "user:30"}); err != nil {
+		t.Fatal(err)
+	}
+	fs := &dialogActionFake{t: t, key: "user:30"}
+	if err := ms.actOnDialog(t.Context(), fs, "user:30", DialogDelete); err == nil {
+		t.Fatal("Saved Messages was deleted")
+	}
+	if rows, _ := ms.st.Dialogs(); len(rows) != 1 {
+		t.Fatalf("Saved Messages was dropped: %+v", rows)
 	}
 }

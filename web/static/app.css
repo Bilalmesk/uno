@@ -550,6 +550,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-time { font-size: 11.5px; color: var(--muted); }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 .pin { color: var(--muted); width: 13px; height: 13px; }
+.muted-icon { color: var(--muted); width: 13px; height: 13px; flex: none; }
 .verified { width: 13px; height: 13px; color: var(--accent); }
 
 .avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
@@ -597,6 +598,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .chat-row-menu [role="menuitem"] svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--text-2); }
 .chat-row-menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--fill-2); }
+.chat-row-menu [role="menuitem"].danger, .chat-row-menu [role="menuitem"].danger svg { color: var(--danger); }
 .chat-row-menu [role="menuitem"]:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
 
 /* conversation */

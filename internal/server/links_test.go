@@ -82,3 +82,25 @@ func TestFolderLinkOpenRefusesWithoutAManager(t *testing.T) {
 	}()
 	s.handleOpenLink(w, r)
 }
+
+func TestPublicChannelPreviewRequiresLiveAccessDespiteCachedHistory(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.UpsertMessage(store.Message{PeerKey: "channel:123", MsgID: 47, Text: "STALE-PREVIEW-FIXTURE"}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{st: st}
+	for _, url := range []string{
+		"/api/messages?peer=channel:123&verify_access=1",
+		"/api/messages?peer=channel:123&verify_access=1&cached=1",
+	} {
+		w := httptest.NewRecorder()
+		s.handleMessages(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "STALE-PREVIEW-FIXTURE") {
+			t.Fatalf("a verified public preview fell back to cache: %d / %s", w.Code, w.Body.String())
+		}
+	}
+}

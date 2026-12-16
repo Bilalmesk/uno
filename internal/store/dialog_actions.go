@@ -1,6 +1,11 @@
 package store
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"os"
+	"strings"
+)
 
 // RequireDialog checks exact membership without reading the entire chat list.
 func (s *Store) RequireDialog(ctx context.Context, key string) error {
@@ -22,4 +27,112 @@ func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbo
 func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, folder int, pinned bool) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE dialogs SET folder = ?, pinned = ? WHERE peer_key = ?", folder, boolInt(pinned), key)
 	return err
+}
+
+// ClearDialogHistory empties one chat's cached history after Telegram confirmed
+// the clear, keeping the conversation row in the list. The media downloaded from
+// that chat goes with it: clearing a history is a person saying they do not want
+// that conversation's pictures, and leaving the files on disk would ignore them.
+func (s *Store) ClearDialogHistory(key string) error {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	paths, err := dropPeerMedia(tx, key)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0,
+top_message = 0, read_inbox = 0, read_outbox = 0 WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	removeCachedFiles(paths)
+	return nil
+}
+
+// DeleteDialog removes a conversation from the cache after Telegram confirmed
+// that the account left or deleted it.
+func (s *Store) DeleteDialog(key string) error {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM dialogs WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	paths, err := dropPeerMedia(tx, key)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM peers WHERE key = ?`, key); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	removeCachedFiles(paths)
+	return nil
+}
+
+// dropPeerMedia removes the cached media rows of one chat and returns the files
+// to delete once the transaction commits. A media id starts with the peer key
+// and a separator, so a LIKE on the key plus a separator cannot reach another
+// chat: "user:1:" does not match "user:10:5". Custom emoji are shared by every
+// chat and are left alone.
+func dropPeerMedia(tx *sql.Tx, key string) ([]string, error) {
+	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(key) + `:%`
+	rows, err := tx.Query(`SELECT path FROM media WHERE id LIKE ? ESCAPE '\' AND id NOT LIKE 'custom:%'`, pattern)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if _, err := tx.Exec(`DELETE FROM media WHERE id LIKE ? ESCAPE '\' AND id NOT LIKE 'custom:%'`, pattern); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
+// removeCachedFiles unlinks files the cache owns. A file that is already gone,
+// or one the user saved elsewhere, is not an error: the row that pointed at it
+// is gone either way.
+func removeCachedFiles(paths []string) {
+	for _, path := range paths {
+		_ = os.Remove(path)
+	}
 }

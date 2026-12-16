@@ -32,15 +32,22 @@ type FolderLinkChat struct {
 	Title       string `json:"title"`
 	Kind        string `json:"kind"` // group, channel, user
 	Subscribers int    `json:"subscribers"`
+	Joined      bool   `json:"joined,omitempty"`
 }
 
 // FolderLinkPreview is what the dialog needs before anything is joined: the
 // folder's own name, and the chats it would add.
 type FolderLinkPreview struct {
-	Title   string           `json:"title"`
-	Slug    string           `json:"slug"`
-	Chats   []FolderLinkChat `json:"chats"`
-	Already bool             `json:"already"`
+	Title    string           `json:"title"`
+	Slug     string           `json:"slug"`
+	Chats    []FolderLinkChat `json:"chats"`
+	Eligible []string         `json:"eligible"`
+	Already  bool             `json:"already"`
+	FilterID int              `json:"filter_id,omitempty"`
+
+	// Never serialize Telegram access hashes or store preview peers in the
+	// account's chat cache. The confirming request gets its own fresh map.
+	inputs map[string]tg.InputPeerClass
 }
 
 var (
@@ -76,7 +83,7 @@ func (m *Manager) readFolderLink(ctx context.Context, rpc chatlistReadRPC, slug 
 		if preview.Title == "" {
 			preview.Title = "Chat folder"
 		}
-		preview.Chats = folderLinkChats(v.Peers, v.Chats, v.Users)
+		preview.setFolderLinkRows(v.Peers, nil, v.Chats, v.Users)
 		if len(preview.Chats) == 0 {
 			// A folder link with nothing left to join is a refusal, not an empty
 			// dialog: there is nothing for the button to add.
@@ -84,24 +91,31 @@ func (m *Manager) readFolderLink(ctx context.Context, rpc chatlistReadRPC, slug 
 		}
 		return preview, nil
 	case *tg.ChatlistsChatlistInviteAlready:
-		// The folder is already on this account. Nothing to join, and saying so
-		// is different from failing to read it.
-		title := ""
-		if v != nil {
-			title = folderTitleFromChats(v.Chats)
+		if v == nil || v.FilterID <= 0 {
+			return empty, errFolderLinkRead
 		}
-		if title == "" {
-			title = "Chat folder"
+		title := "Chat folder"
+		if m.st != nil {
+			if folders, err := m.st.ChatFolders(); err == nil {
+				for _, folder := range folders.Filters {
+					if folder.ID == v.FilterID && strings.TrimSpace(folder.Title) != "" {
+						title = strings.TrimSpace(folder.Title)
+						break
+					}
+				}
+			}
 		}
-		return FolderLinkPreview{Title: title, Slug: slug, Already: true}, nil
+		preview := FolderLinkPreview{Title: title, Slug: slug, Already: true, FilterID: v.FilterID}
+		preview.setFolderLinkRows(v.MissingPeers, v.AlreadyPeers, v.Chats, v.Users)
+		return preview, nil
 	}
 	return empty, errFolderLinkGone
 }
 
 // joinFolderLink adds the folder and subscribes to exactly the chats that were
 // selected. An empty selection is a no-op: no request, nothing joined.
-func (m *Manager) joinFolderLink(ctx context.Context, rpc chatlistJoinRPC, slug string, selected []string,
-	current func() bool) (int, error) {
+func joinFolderLink(ctx context.Context, rpc chatlistJoinRPC, slug string, selected []string,
+	inputs map[string]tg.InputPeerClass, current func() bool) (int, error) {
 	if !linkToken.MatchString(slug) {
 		return 0, errFolderLinkGone
 	}
@@ -114,17 +128,27 @@ func (m *Manager) joinFolderLink(ctx context.Context, rpc chatlistJoinRPC, slug 
 	}
 	peers := make([]tg.InputPeerClass, 0, len(keys))
 	for _, key := range keys {
-		input, err := m.inputPeer(key)
-		if err != nil {
-			return 0, errFolderLinkJoin
+		if input := inputs[key]; input != nil {
+			peers = append(peers, input)
 		}
-		peers = append(peers, input)
 	}
-	if _, err := rpc.ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
-		Slug:  slug,
-		Peers: peers,
-	}); err != nil {
+	if len(peers) == 0 {
+		return 0, nil // Removed, already joined, unavailable, or never offered.
+	}
+	if !folderLinkCurrent(ctx, current) {
+		return 0, errFolderLinkJoin
+	}
+	result, err := rpc.ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
+		Slug: slug, Peers: peers,
+	})
+	if !folderLinkCurrent(ctx, current) {
+		return 0, errFolderLinkJoin
+	}
+	if err != nil {
 		return 0, folderLinkError(err, errFolderLinkJoin)
+	}
+	if result == nil {
+		return 0, errFolderLinkJoin
 	}
 	return len(peers), nil
 }
@@ -133,6 +157,12 @@ func (m *Manager) joinFolderLink(ctx context.Context, rpc chatlistJoinRPC, slug 
 // that the link still carries, so a dialog left open while the folder changed
 // cannot join something that was never shown.
 func (m *Manager) JoinFolderLink(ctx context.Context, slug string, selected []string) (int, error) {
+	if !linkToken.MatchString(slug) {
+		return 0, errFolderLinkGone
+	}
+	if len(folderLinkSelection(selected)) == 0 {
+		return 0, nil
+	}
 	m.mu.Lock()
 	client, self := m.client, m.self
 	m.mu.Unlock()
@@ -142,26 +172,13 @@ func (m *Manager) JoinFolderLink(ctx context.Context, slug string, selected []st
 	current := func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return ctx.Err() == nil && m.client == client && m.self == self && m.state == StateReady
+		return ctx.Err() == nil && m.client == client && m.self == self && self.ID > 0 && m.state == StateReady && m.logoutCleanup == 0
 	}
 	preview, err := m.readFolderLink(ctx, client.API(), slug, current)
 	if err != nil {
 		return 0, err
 	}
-	if preview.Already {
-		return 0, nil
-	}
-	allowed := make(map[string]bool, len(preview.Chats))
-	for _, chat := range preview.Chats {
-		allowed[chat.Peer] = true
-	}
-	kept := make([]string, 0, len(selected))
-	for _, key := range selected {
-		if allowed[key] {
-			kept = append(kept, key)
-		}
-	}
-	joined, err := m.joinFolderLink(ctx, client.API(), slug, kept, current)
+	joined, err := joinFolderLink(ctx, client.API(), slug, selected, preview.inputs, current)
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +201,7 @@ func (m *Manager) PreviewFolderLink(ctx context.Context, slug string) (FolderLin
 	current := func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return ctx.Err() == nil && m.client == client && m.self == self && m.state == StateReady
+		return ctx.Err() == nil && m.client == client && m.self == self && self.ID > 0 && m.state == StateReady && m.logoutCleanup == 0
 	}
 	return m.readFolderLink(ctx, client.API(), slug, current)
 }
@@ -219,6 +236,25 @@ func folderLinkSelection(selected []string) []string {
 		out = append(out, key)
 	}
 	return out
+}
+
+// The generated peer interface can hold a nil pointer in incomplete fixtures.
+func folderInvitePeerKey(peer tg.PeerClass) (string, bool) {
+	switch v := peer.(type) {
+	case *tg.PeerChannel:
+		if v == nil || v.ChannelID <= 0 {
+			return "", false
+		}
+	case *tg.PeerChat:
+		if v == nil || v.ChatID <= 0 {
+			return "", false
+		}
+	case *tg.PeerUser:
+		if v == nil || v.UserID <= 0 {
+			return "", false
+		}
+	}
+	return PeerKey(peer)
 }
 
 // folderLinkChats describes the folder's chats in the order Telegram listed
@@ -269,7 +305,7 @@ func folderLinkChats(peers []tg.PeerClass, chats []tg.ChatClass, users []tg.User
 	}
 	out := make([]FolderLinkChat, 0, len(peers))
 	for _, peer := range peers {
-		key, ok := PeerKey(peer)
+		key, ok := folderInvitePeerKey(peer)
 		if !ok {
 			continue
 		}
@@ -282,18 +318,53 @@ func folderLinkChats(peers []tg.PeerClass, chats []tg.ChatClass, users []tg.User
 	return out
 }
 
-func folderTitleFromChats(chats []tg.ChatClass) string {
+// Use only exact, full entities in the just-checked invite. A cached peer
+// record cannot substitute for an unavailable or removed invite entry.
+func (p *FolderLinkPreview) setFolderLinkRows(available, already []tg.PeerClass, chats []tg.ChatClass, users []tg.UserClass) {
+	p.Chats = make([]FolderLinkChat, 0, len(available)+len(already))
+	p.Eligible = make([]string, 0, len(available))
+	p.inputs = make(map[string]tg.InputPeerClass, len(available))
+	supplied := make(map[string]tg.InputPeerClass, len(chats)+len(users))
 	for _, chat := range chats {
 		switch v := chat.(type) {
 		case *tg.Channel:
-			if v != nil && strings.TrimSpace(v.Title) != "" {
-				return strings.TrimSpace(v.Title)
+			if v != nil && v.ID > 0 && !v.Min && v.AccessHash != 0 {
+				supplied[channelKey(v)] = &tg.InputPeerChannel{ChannelID: v.ID, AccessHash: v.AccessHash}
 			}
 		case *tg.Chat:
-			if v != nil && strings.TrimSpace(v.Title) != "" {
-				return strings.TrimSpace(v.Title)
+			if v != nil && v.ID > 0 && !v.Deactivated {
+				key, _ := PeerKey(&tg.PeerChat{ChatID: v.ID})
+				supplied[key] = &tg.InputPeerChat{ChatID: v.ID}
 			}
 		}
 	}
-	return ""
+	for _, user := range users {
+		v, ok := user.(*tg.User)
+		if ok && v != nil && v.ID > 0 && !v.Min && !v.Deleted && v.AccessHash != 0 {
+			key, _ := PeerKey(&tg.PeerUser{UserID: v.ID})
+			supplied[key] = &tg.InputPeerUser{UserID: v.ID, AccessHash: v.AccessHash}
+		}
+	}
+
+	seen := make(map[string]bool, len(available)+len(already))
+	imported := make(map[string]bool, len(already))
+	for _, peer := range already {
+		if key, ok := folderInvitePeerKey(peer); ok {
+			imported[key] = true
+		}
+	}
+	for _, rows := range [][]FolderLinkChat{folderLinkChats(available, chats, users), folderLinkChats(already, chats, users)} {
+		for _, row := range rows {
+			if seen[row.Peer] {
+				continue
+			}
+			seen[row.Peer] = true
+			row.Joined = imported[row.Peer]
+			if !row.Joined && supplied[row.Peer] != nil {
+				p.Eligible = append(p.Eligible, row.Peer)
+				p.inputs[row.Peer] = supplied[row.Peer]
+			}
+			p.Chats = append(p.Chats, row)
+		}
+	}
 }

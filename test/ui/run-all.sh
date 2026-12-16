@@ -41,6 +41,10 @@ run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null
 
+plive=$(python3 test/ui/stub.py 8921 app-live >/tmp/stub-8921.log 2>&1 & echo $!); sleep 1
+run node test/ui/live-message.js http://127.0.0.1:8921/
+kill $plive 2>/dev/null
+
 p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
@@ -69,6 +73,7 @@ kill $p5 2>/dev/null
 p6=$(start_stub 8906); sleep 1
 run node test/ui/links-safety.js http://127.0.0.1:8906/#peer=user:1
 run node test/ui/link-navigation.js
+run node test/ui/folder-invite-update.js
 kill $p6 2>/dev/null
 
 pinline=$(start_stub 8940 app-inline); sleep 1
@@ -94,6 +99,7 @@ run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/chat-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1

@@ -120,13 +120,16 @@ func TestMediaFileLeavesNothingBehindWhenTheThumbnailCannotBeRecovered(t *testin
 	if path != "" {
 		t.Fatalf("a failed thumbnail must return no path, got %q", path)
 	}
+	// The directory has to be empty, not merely free of the name we were
+	// given: on failure that name is empty, so comparing against it can never
+	// match and a test written that way proves nothing.
 	entries, readErr := os.ReadDir(filepath.Join(m.dir, "media"))
-	if readErr == nil {
+	if readErr == nil && len(entries) != 0 {
+		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
-			if entry.Name() == filepath.Base(path) {
-				t.Fatalf("a failed thumbnail left %s on disk", entry.Name())
-			}
+			names = append(names, entry.Name())
 		}
+		t.Fatalf("a failed thumbnail left %v on disk", names)
 	}
 	if _, ok := m.st.MediaPath("user:1:7:thumb"); ok {
 		t.Fatal("a failed thumbnail was recorded in the media cache")

@@ -42,6 +42,9 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
       disabled: p.getAttribute('aria-disabled') || '',
       react: p.getAttribute('data-react') || '',
       doc: p.getAttribute('data-react-doc') || '',
+      face: p.querySelector('.cemoji[data-doc]')?.dataset.doc || '',
+      faceImg: Boolean(p.querySelector('.cemoji img')),
+      faceText: p.querySelector('.cemoji')?.textContent.trim() || '',
       mine: p.classList.contains('mine'),
       locked: p.classList.contains('locked'),
       cursor: getComputedStyle(p).cursor,
@@ -60,6 +63,10 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('its title says what Premium is for', /Telegram Premium/.test(p.title), p.title);
   check('it carries no react attribute to fall through on', p.react === '' && p.doc === '', `${p.react}/${p.doc}`);
   check('it does not look clickable', p.cursor === 'default', p.cursor);
+  // The pill is the document, not a star: before this every custom reaction
+  // read as one, so two different ones looked identical in a chat.
+  check('the pill draws the document it stands for', p.face === CUSTOM, p.face);
+  check('and it resolves to the picture, not the star placeholder', p.faceImg === true, p.faceText);
 
   posts.length = 0;
   await page.evaluate(() => {
@@ -121,6 +128,27 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   // --- and the pill someone else left is locked again
   p = await pill('nice. and the history?');
   check('the other pill is locked again once premium lapses', p.tag === 'SPAN' && p.disabled === 'true', `${p.tag}/${p.disabled}`);
+
+  // --- a paid star reaction is a row of its own: it has a count and no emoji
+  // and no document, so it used to be dropped from the pill row entirely.
+  const paid = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.msg')].find((m) => m.textContent.includes('that one deserves a paid star'));
+    if (!row) return null;
+    const p = row.querySelector('.reaction.paid');
+    if (!p) return null;
+    return {
+      tag: p.tagName,
+      text: p.textContent.replace(/\s+/g, ' ').trim(),
+      title: p.getAttribute('title') || '',
+      react: p.getAttribute('data-react') || '',
+      doc: p.getAttribute('data-react-doc') || '',
+    };
+  });
+  check('a paid reaction is drawn as its own pill', paid !== null, JSON.stringify(paid));
+  check('it keeps its count', Boolean(paid) && /5/.test(paid.text), paid && paid.text);
+  check('it says what it is', Boolean(paid) && /Paid/.test(paid.title), paid && paid.title);
+  check('it is not a button that would send an emoji', Boolean(paid) && paid.tag === 'SPAN' && paid.react === '' && paid.doc === '',
+    JSON.stringify(paid));
 
   await browser.close();
   let failed = 0;

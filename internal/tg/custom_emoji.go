@@ -134,6 +134,26 @@ func (m *Manager) CustomEmoji(ctx context.Context, ids []int64) (map[int64]Media
 	return out, nil
 }
 
+// downloadCustomEmoji fetches one resolved document to path.
+func (m *Manager) downloadCustomEmoji(ctx context.Context, info MediaInfo, path string) error {
+	loc, err := fileLocation(info, false)
+	if err != nil {
+		return err
+	}
+	build, err := m.mediaDownloader()
+	if err != nil {
+		return err
+	}
+	builder, err := build(loc)
+	if err != nil {
+		return err
+	}
+	if _, err := builder.ToPath(ctx, path); err != nil {
+		return err
+	}
+	return nil
+}
+
 // CustomEmojiFile makes sure one custom emoji is on disk and returns its path
 // and mime. The cache is keyed by document id, not by message: a custom emoji
 // document has no message of its own.
@@ -155,25 +175,31 @@ func (m *Manager) CustomEmojiFile(ctx context.Context, id int64) (string, string
 			return path, mimeFor(info, path, false), nil
 		}
 	}
-	loc, err := fileLocation(info, false)
-	if err != nil {
-		return "", "", err
-	}
-	build, err := m.mediaDownloader()
-	if err != nil {
-		return "", "", err
-	}
-	builder, err := build(loc)
-	if err != nil {
-		return "", "", err
-	}
 	dir := filepath.Join(m.dir, "emoji")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%d%s", id, extFor(info)))
-	if _, err := builder.ToPath(ctx, path); err != nil {
-		return "", "", humanError(err)
+	// A file reference expires. Without this, the cached document keeps the
+	// dead reference and every later ask fails the same way until the process
+	// restarts. One refresh, the same shape MediaFile uses for a stale preview.
+	err = m.downloadCustomEmoji(ctx, info, path)
+	if err != nil {
+		m.emojiMu.Lock()
+		delete(m.emoji, id)
+		m.emojiMu.Unlock()
+		fresh, ferr := m.CustomEmoji(ctx, []int64{id})
+		if ferr != nil {
+			return "", "", humanError(err)
+		}
+		next, ok := fresh[id]
+		if !ok {
+			return "", "", humanError(err)
+		}
+		if err := m.downloadCustomEmoji(ctx, next, path); err != nil {
+			return "", "", humanError(err)
+		}
+		info = next
 	}
 	mime := mimeFor(info, path, false)
 	var size int64

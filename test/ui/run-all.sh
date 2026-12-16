@@ -127,7 +127,7 @@ kill $p12 2>/dev/null
 
 # The account's own premium flag is part of the status, so this group gets its
 # own stub: the harness flips it mid-run to watch the same pill both ways.
-p14=$(start_stub 8918); sleep 1
+p14=$(start_stub 8918 app-reactions); sleep 1
 run node test/ui/custom-reaction-gate.js http://127.0.0.1:8918/#peer=user:1
 kill $p14 2>/dev/null
 
@@ -148,6 +148,18 @@ kill $p16 2>/dev/null
 p17=$(start_stub 8921 app-emoji); sleep 1
 run node test/ui/custom-emoji-entities.js http://127.0.0.1:8921/#peer=user:1
 kill $p17 2>/dev/null
+
+# More custom emoji in one row than a request carries, a document that fails
+# once, and an animated emoji that is video: their own mode and message.
+p19=$(start_stub 8923 app-emoji-many); sleep 1
+run node test/ui/custom-emoji-batch.js http://127.0.0.1:8923/#peer=user:1
+kill $p19 2>/dev/null
+
+# A gif and a video sticker play: their own mode, with their own messages and
+# real video bytes on the media route.
+p18=$(start_stub 8922 app-anim); sleep 1
+run node test/ui/animations.js http://127.0.0.1:8922/#peer=user:1
+kill $p18 2>/dev/null
 
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.

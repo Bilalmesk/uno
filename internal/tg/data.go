@@ -279,7 +279,10 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 		// A document id is 64-bit and a page number is not, so it travels as a
 		// string: rounded to a float, 5361600000000000000 comes back wrong and
 		// the pill would react with a different document.
-		DocID  string `json:"doc_id,omitempty"`
+		DocID string `json:"doc_id,omitempty"`
+		// Kind names a reaction that has no emoji of its own, such as a paid
+		// star, so the interface can draw it instead of dropping the row.
+		Kind   string `json:"kind,omitempty"`
 		Count  int    `json:"count"`
 		Chosen bool   `json:"chosen"`
 	}
@@ -289,12 +292,18 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 		switch v := r.Reaction.(type) {
 		case *tg.ReactionEmoji:
 			one.Emoji = v.Emoticon
+		case *tg.ReactionPaid:
+			// A paid star reaction carries a count and no emoji of its own. It
+			// used to be dropped entirely, which hid the count too.
+			one.Kind = "paid"
 		case *tg.ReactionCustomEmoji:
 			// A custom reaction is a document, not an emoji. Flattening it to a
 			// word made the pill read "star" and sent an ordinary star back.
 			one.DocID = strconv.FormatInt(v.DocumentID, 10)
 		}
-		if (one.Emoji == "" && one.DocID == "") || r.Count == 0 {
+		// A paid star has neither an emoji nor a document, so the guard has to
+		// admit a row that only names its kind.
+		if (one.Emoji == "" && one.DocID == "" && one.Kind == "") || r.Count == 0 {
 			continue
 		}
 		one.Count = r.Count

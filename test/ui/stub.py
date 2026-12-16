@@ -134,7 +134,39 @@ EMOJI_MESSAGES = MESSAGES + [
    ])},
 ]
 
-STATS = {"typing": 0}
+# A gif and a video sticker, in their own list and their own mode.
+ANIM_MESSAGES = MESSAGES + [
+  {**msg(431, now - 3, "look at this", sender="user:1"), "media_kind": "gif",
+   "media_json": json.dumps({"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2})},
+  {**msg(432, now - 2, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "video/webm", "size": 18754, "w": 512, "h": 512})},
+  {**msg(433, now - 1, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
+]
+
+# Thirty distinct custom emoji in one message, one document that fails the
+# first time it is asked for, and one animated emoji whose bytes only a video
+# element can play. The batch used to stop at 24 and the failure used to be
+# cached forever, so this fixture is what proves both.
+MANY_TEXT = " ".join(["\U0001F600"] * 32)
+# Each emoji is two UTF-16 units and a space separates them, so number i starts
+# at 3i. The last two are the failing document and the animated one.
+MANY_ENTITIES = [{"t": "custom", "o": 3 * i, "l": 2, "doc": str(5361600000000000101 + i)} for i in range(30)]
+MANY_ENTITIES.append({"t": "custom", "o": 90, "l": 2, "doc": "5361600000000000201"})
+MANY_ENTITIES.append({"t": "custom", "o": 93, "l": 2, "doc": "5361600000000000202"})
+EMOJI_MANY_MESSAGES = MESSAGES + [
+  {**msg(440, now - 3, MANY_TEXT, sender="user:1"), "entities": json.dumps(MANY_ENTITIES)},
+]
+
+# A paid star reaction: a count and no emoji and no document, which is the row
+# the guard in reactionsToJSON used to drop. Its own mode, so the shared
+# fixture keeps exactly what the other harnesses assert.
+REACTION_MESSAGES = MESSAGES + [
+  {**msg(441, now - 4, "that one deserves a paid star", sender="user:2"),
+   "reactions": '[{"kind": "paid", "count": 5, "chosen": false}]'},
+]
+
+STATS = {"typing": 0, "emoji_asked": {}}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
 # two qualities of one episode, and one film.
@@ -207,7 +239,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY,
+             'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -219,6 +252,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
+            if MODE == 'app-reactions':
+                msgs = list(REACTION_MESSAGES)
+            if MODE == 'app-emoji-many':
+                msgs = list(EMOJI_MANY_MESSAGES)
+            if MODE == 'app-anim':
+                msgs = list(ANIM_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -246,11 +285,28 @@ class H(http.server.SimpleHTTPRequestHandler):
             png = base64.b64encode(_make_png()).decode()
             out = {}
             for doc in ids:
+                asked = STATS["emoji_asked"]
+                asked[doc] = asked.get(doc, 0) + 1
                 if doc == "5361600000000000001":
                     out[doc] = {"mime": "image/png", "size": 0, "data": png}
                 elif doc == "5361600000000000002":
                     # A .tgs is gzipped Lottie: nothing an img can draw.
                     out[doc] = {"mime": "application/x-tgsticker", "size": 0, "data": png}
+                elif doc.startswith("53616000000000001") and doc[-3:].isdigit():
+                    # The batch fixture: thirty drawable documents.
+                    out[doc] = {"mime": "image/png", "size": 0, "data": png}
+                elif doc == "5361600000000000201":
+                    # Fails the first time it is asked for, then works: a stale
+                    # file reference, which is what the core has to refresh.
+                    if asked[doc] == 1:
+                        out[doc] = {"error": "FILE_REFERENCE_EXPIRED"}
+                    else:
+                        out[doc] = {"mime": "image/png", "size": 0, "data": png}
+                elif doc == "5361600000000000202":
+                    # An animated emoji: webm, which only a video can play.
+                    with open(os.path.join(HERE, 'clip.webm'), 'rb') as f:
+                        webm = f.read()
+                    out[doc] = {"mime": "video/webm", "size": len(webm), "data": base64.b64encode(webm).decode()}
                 else:
                     out[doc] = {"error": "that custom emoji is not available"}
             return self._json({"emoji": out})
@@ -302,6 +358,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             # encoded too, and the harness has to answer the same route or it
             # tests a page the app never loads. The picture is the same one the
             # plain route serves, at the same size, so a click lands on it.
+            query = parse_qs(urlparse(self.path).query)
+            msg_id = (query.get('id') or [''])[0]
+            if MODE == 'app-anim' and msg_id in ('431', '432'):
+                # A gif and a video sticker are videos, so they get real bytes
+                # the page can play rather than a picture it cannot.
+                with open(os.path.join(HERE, 'clip.mp4'), 'rb') as f:
+                    clip = f.read()
+                self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
+                return
             png = _make_png()
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return

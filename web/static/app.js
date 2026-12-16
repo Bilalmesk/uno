@@ -717,7 +717,20 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
-      if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
+      // A gif and a video sticker arrive as video, so the queue hands back the
+      // bytes for those as well. There is nothing to decode here: the element
+      // that plays them does that.
+      const isVideo = /^video\/(webm|mp4)$/.test(mime);
+      if (!reply?.data || (!isVideo && !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime))) return '';
+      if (isVideo) {
+        // A media element refuses a data: URL here ("rejected by URL safety
+        // check"), so video bytes go through a blob URL instead. Same bytes,
+        // same origin, and the element will play it.
+        const binary = atob(reply.data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return URL.createObjectURL(new Blob([bytes], { type: mime }));
+      }
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
       probe.src = src;
@@ -766,7 +779,9 @@ async function showInlineImage(card, retry = false) {
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  const src = await mediaSrc(image.dataset.media, retry);
+  const video = $('video[data-media]', card);
+  const media = video || image;
+  const src = await mediaSrc(media.dataset.media, retry);
   if (!card.isConnected) return;
   if (!src) {
     card.dataset.state = 'failed';
@@ -774,8 +789,13 @@ async function showInlineImage(card, retry = false) {
     if (button) button.hidden = false;
     return;
   }
-  image.src = src;
-  image.hidden = false;
+  media.src = src;
+  media.hidden = false;
+  if (video) {
+    // A gif and a video sticker play by themselves, muted, the way they do in
+    // every other client. A refusal to autoplay leaves the first frame up.
+    video.play?.().catch(() => {});
+  }
   const opener = $('[data-view-image]', card);
   if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
@@ -1564,7 +1584,16 @@ function reactionsHTML(m) {
         : t('Custom emoji reactions need Telegram Premium.');
       const tag = allowed ? 'button type="button"' : 'span';
       const attr = allowed ? ` data-react-doc="${r.doc_id}"` : ' aria-disabled="true"';
-      return `<${tag} class="reaction custom${chosen ? ' mine' : ''}${allowed ? '' : ' locked'}"${attr} title="${esc(why)}">${esc(label)} <span>${r.count}</span></${allowed ? 'button' : 'span'}>`;
+      // The pill draws the document it stands for, through the same route the
+      // message body uses, and keeps the star only until it lands. Before this
+      // every custom reaction read as a star, so two of them looked the same.
+      const face = `<span class="cemoji" data-doc="${esc(r.doc_id)}">⭐</span>`;
+      return `<${tag} class="reaction custom${chosen ? ' mine' : ''}${allowed ? '' : ' locked'}"${attr} title="${esc(why)}">${face} <span>${r.count}</span></${allowed ? 'button' : 'span'}>`;
+    }
+    if (r.kind === 'paid') {
+      // A paid star reaction has a count and no emoji of its own: show the
+      // count rather than dropping the row, which is what used to happen.
+      return `<span class="reaction paid${chosen ? ' mine' : ''}" title="${esc(t('Paid reaction'))}">⭐ <span>${r.count}</span></span>`;
     }
     return `<button type="button" class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
   }).join('');
@@ -3143,6 +3172,24 @@ function inlineImage(m, kind) {
   </div>`;
 }
 
+// A gif or a video sticker plays. It is fetched when it is near the viewport,
+// not on render, so a chat full of them does not pull every file at once.
+function animationHTML(m, label) {
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  return `<div class="inline-preview inline-anim" data-state="new">
+    <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
+    <div class="inline-preview-fallback">
+      <strong>${esc(label)}</strong>
+      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
+      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+    </div>
+  </div>`;
+}
+
+function isVideoSticker(m) {
+  return m.media_kind === 'sticker' && /^video\/webm$/i.test(String(mediaInfoOf(m).mime || ''));
+}
+
 const videoSaves = new Set();
 
 function videoSaveEligible(m) {
@@ -3285,6 +3332,10 @@ function bubbleContent(m) {
   const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true;
   if (missing) {
     html += missingMediaHTML(m.media_kind);
+  } else if (m.media_kind === 'gif') {
+    html += animationHTML(m, 'GIF');
+  } else if (isVideoSticker(m)) {
+    html += animationHTML(m, t('Sticker'));
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
@@ -3343,7 +3394,7 @@ function bubbleContent(m) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
       }
     }
-  } else if (m.media_kind === 'gif' || m.media_kind === 'geo' || m.media_kind === 'contact' ||
+  } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
@@ -3500,12 +3551,36 @@ const CUSTOM_EMOJI_DEFERRED_RETRIES = 3;
 // remembered as failed so a redraw does not retry it forever. It is bounded and
 // belongs to one signed-in account.
 let customEmojiArt = new Map();
+let customEmojiFailures = new Map();
 let customEmojiPending = false;
 let customEmojiAgain = false;
 let customEmojiDeferredTries = 0;
+let customEmojiRounds = 0;
+// How many times one render may re-enter to paint the rest of its ids.
+const CUSTOM_EMOJI_MAX_ROUNDS = 8;
+// A document that fails is retried this many times before the character stays.
+const CUSTOM_EMOJI_FAIL_LIMIT = 3;
 
 // Trim by count and by bytes, oldest first: the map is a cache, and a long
 // session with hundreds of animated emoji must not hold all of them.
+// A video document holds a blob URL, and a blob URL pins its bytes for the
+// life of the page until it is revoked. Evicting the entry alone would keep
+// those bytes and make a second blob when the document is asked for again, so
+// the cap would bound nothing for video.
+function releaseCustomEmoji(one) {
+  if (one && one.blobUrl) {
+    URL.revokeObjectURL(one.blobUrl);
+    one.blobUrl = '';
+  }
+}
+
+function dropCustomEmojiArt(id) {
+  const one = customEmojiArt.get(id);
+  if (!one) return;
+  releaseCustomEmoji(one);
+  customEmojiArt.delete(id);
+}
+
 function trimCustomEmojiArt() {
   let bytes = 0;
   for (const one of customEmojiArt.values()) bytes += (one?.data?.length || 0);
@@ -3513,28 +3588,54 @@ function trimCustomEmojiArt() {
     (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT || bytes > CUSTOM_EMOJI_ART_BYTES)) {
     const [id, one] = customEmojiArt.entries().next().value;
     bytes -= (one?.data?.length || 0);
-    customEmojiArt.delete(id);
+    dropCustomEmojiArt(id);
   }
 }
 
 function resetCustomEmojiCache() {
+  for (const one of customEmojiArt.values()) releaseCustomEmoji(one);
   customEmojiArt = new Map();
+  customEmojiFailures = new Map();
+  customEmojiRounds = 0;
   customEmojiAgain = false;
   customEmojiDeferredTries = 0;
 }
 
+// Nothing hands a media element a data: URL here: the page's own CSP allows
+// media-src 'self' blob: and loopback http, and no data:. Images are fine,
+// video is not, so video bytes become a blob URL, cached on the entry so the
+// same document is converted once.
+function blobUrlFromBase64(data, mime) {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+}
+
+function customEmojiSrc(one) {
+  const mime = String(one.mime || '');
+  if (/^video\/(webm|mp4)$/i.test(mime)) {
+    if (!one.blobUrl) one.blobUrl = blobUrlFromBase64(one.data, mime);
+    return one.blobUrl;
+  }
+  return `data:${mime};base64,${one.data}`;
+}
+
 function drawCustomEmoji(el, one) {
-  el.dataset.painted = '1';
   if (!one || one.error || typeof one.data !== 'string') return;
   const mime = String(one.mime || '');
-  const isVideo = /^video\/webm$/i.test(mime);
-  if (!isVideo && !/^image\//i.test(mime)) return; // a .tgs: the character stays
-  const src = `data:${mime};base64,${one.data}`;
+  const isVideo = /^video\/(webm|mp4)$/i.test(mime);
+  if (!isVideo && !/^image\//i.test(mime)) {
+    el.dataset.painted = '1'; // a .tgs: the character stays
+    return;
+  }
+  const src = customEmojiSrc(one);
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
     : Object.assign(document.createElement('img'), { src, alt: '' });
   el.append(media);
+  el.dataset.painted = '1';
 }
 
 function paintCustomEmoji() {
@@ -3556,9 +3657,19 @@ function paintCustomEmoji() {
   api(`/api/emoji?doc=${ids.map(encodeURIComponent).join(',')}`).then((reply) => {
     const found = reply?.emoji || {};
     for (const id of ids) {
-      // An id the core did not answer for is remembered as unavailable rather
-      // than retried on every redraw.
       const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      if (one && one.error) {
+        // A transient failure must not be final: the span stays unpainted so a
+        // later pass asks again, and after a few tries the character stays put
+        // rather than the page asking for ever.
+        const tries = (customEmojiFailures.get(id) || 0) + 1;
+        customEmojiFailures.set(id, tries);
+        for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
+          if (tries >= CUSTOM_EMOJI_FAIL_LIMIT) el.dataset.painted = '1';
+        }
+        continue;
+      }
+      customEmojiFailures.delete(id);
       customEmojiArt.set(id, one);
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
         drawCustomEmoji(el, one);
@@ -3570,7 +3681,7 @@ function paintCustomEmoji() {
     // come. Bounded, so a server that always defers cannot spin.
     const deferred = reply?.deferred || [];
     for (const id of deferred) {
-      customEmojiArt.delete(String(id));
+      dropCustomEmojiArt(String(id));
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(String(id))}"]`)) {
         delete el.dataset.painted;
       }
@@ -3582,10 +3693,25 @@ function paintCustomEmoji() {
     }
   }).catch(() => {
     // A failed batch is not remembered, so the next pass retries it.
-    for (const id of ids) customEmojiArt.delete(id);
+    for (const id of ids) dropCustomEmojiArt(id);
   }).finally(() => {
     customEmojiPending = false;
-    if (customEmojiAgain) { customEmojiAgain = false; paintCustomEmoji(); }
+    if (customEmojiAgain) {
+      customEmojiAgain = false;
+      customEmojiRounds = 0;
+      paintCustomEmoji();
+      return;
+    }
+    // More than one batch was needed: 24 ids went in this pass and the rest of
+    // the row is still plain characters. Re-enter until nothing is left, with a
+    // bound so a document that never resolves cannot spin.
+    if (customEmojiRounds < CUSTOM_EMOJI_MAX_ROUNDS &&
+      document.querySelector('#messages .cemoji[data-doc]:not([data-painted])')) {
+      customEmojiRounds++;
+      paintCustomEmoji();
+      return;
+    }
+    customEmojiRounds = 0;
   });
 }
 

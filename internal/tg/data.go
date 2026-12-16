@@ -1121,7 +1121,9 @@ func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloade
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet")
 	}
-	return client.Download, nil
+	return func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return client.Download(loc), nil
+	}, nil
 }
 
 // MediaFile makes sure one attachment is on disk and returns its path and mime.

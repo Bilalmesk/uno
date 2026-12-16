@@ -783,7 +783,105 @@ function mediaSrc(path, retry = false, startAllowed = null) {
   return entry.promise;
 }
 
+// One ticker for every sticker on screen, so a chat full of them is one
+// animation frame per paint rather than one per sticker.
+const liveStickers = new Set();
+let stickerTicker = null;
+const stickerDocs = new Map();
+
+function stickerReducedMotion() {
+  return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function runStickerTicker() {
+  if (stickerTicker) return;
+  const step = () => {
+    stickerTicker = null;
+    if (!liveStickers.size) return;
+    const now = performance.now();
+    for (const live of [...liveStickers]) {
+      if (!live.canvas.isConnected) { liveStickers.delete(live); continue; }
+      drawStickerFrame(live, now);
+    }
+    if (liveStickers.size) stickerTicker = requestAnimationFrame(step);
+  };
+  stickerTicker = requestAnimationFrame(step);
+}
+
+// drawStickerFrame paints one frame and remembers what the renderer could not
+// understand. A document with an unimplemented feature is held at its first
+// frame rather than animated into something wrong, and the person is told once.
+function drawStickerFrame(live, now) {
+  const frame = live.held ? live.doc.ip : window.UnoLottie.frameFor(live.doc, now - live.started);
+  let drawn;
+  try {
+    drawn = window.UnoLottie.draw(live.canvas, live.doc, frame);
+  } catch (err) {
+    liveStickers.delete(live);
+    live.canvas.dataset.failed = '1';
+    return;
+  }
+  if (drawn.unsupported.length && !live.reported) {
+    live.reported = true;
+    live.held = true;
+    live.canvas.title = t('This sticker uses something Uno cannot draw yet, so it is held still.');
+    console.warn('uno: sticker held still, unsupported: ' + drawn.unsupported.join(', '));
+  }
+}
+
+function startSticker(canvas, doc, started) {
+  const live = { canvas, doc, started, held: stickerReducedMotion(), reported: false };
+  liveStickers.add(live);
+  drawStickerFrame(live, performance.now());
+  if (!live.held) runStickerTicker();
+  return live;
+}
+
+async function stickerDocument(bytes) {
+  const doc = await window.UnoLottie.load(bytes);
+  return doc;
+}
+
+// A .tgs sticker: fetched when it comes near the screen, decoded in the page,
+// drawn on its own canvas. A document that cannot be drawn at all says so in
+// place and offers no retry, because retrying cannot change the answer.
+async function showSticker(card) {
+  const canvas = $('.sticker-canvas', card);
+  const status = $('.inline-preview-status', card);
+  const src = card.dataset.sticker;
+  if (!canvas || !window.UnoLottie || !src) {
+    card.dataset.state = 'failed';
+    if (status) status.textContent = t('This sticker cannot be drawn.');
+    return;
+  }
+  card.dataset.state = 'loading';
+  try {
+    let doc = stickerDocs.get(src);
+    if (!doc) {
+      doc = (async () => {
+        const reply = await api(src);
+        if (!reply?.data) throw new Error('no bytes');
+        const bytes = Uint8Array.from(atob(reply.data), (c) => c.charCodeAt(0));
+        return stickerDocument(bytes);
+      })();
+      stickerDocs.set(src, doc);
+    }
+    const loaded = await doc;
+    if (!card.isConnected) return;
+    startSticker(canvas, loaded, performance.now());
+    card.dataset.state = 'ready';
+  } catch (err) {
+    // Contained to this card: a malformed document must not take out the row,
+    // the scroll, or anything else in the chat.
+    stickerDocs.delete(src);
+    card.dataset.state = 'failed';
+    if (status) status.textContent = t('This sticker cannot be drawn.');
+    console.warn('uno: sticker failed: ' + (err?.sticker || err?.message || err));
+  }
+}
+
 async function showInlineImage(card, retry = false) {
+  if (card.dataset.sticker) { await showSticker(card); return; }
   if (card.dataset.state === 'loading') return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
@@ -3202,6 +3300,24 @@ function isVideoSticker(m) {
   return m.media_kind === 'sticker' && /^video\/webm$/i.test(String(mediaInfoOf(m).mime || ''));
 }
 
+function isLottieSticker(m) {
+  return m.media_kind === 'sticker' && /^application\/x-tgsticker$/i.test(String(mediaInfoOf(m).mime || ''));
+}
+
+// A .tgs sticker is gzipped Lottie, drawn on a canvas by lottie.js. It is not an
+// image, so it does not take the image path: that path refuses its mime and
+// offers a retry that can never succeed, which is worse than saying nothing.
+function stickerHTML(m) {
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  return `<div class="inline-preview inline-sticker-tgs" data-state="new" data-sticker="${esc(src)}">
+    <canvas class="sticker-canvas" aria-label="${esc(t('Sticker'))}" role="img"></canvas>
+    <div class="inline-preview-fallback">
+      <strong>${esc(t('Sticker'))}</strong>
+      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
+    </div>
+  </div>`;
+}
+
 const videoSaves = new Set();
 
 function videoSaveEligible(m) {
@@ -3348,6 +3464,8 @@ function bubbleContent(m) {
     html += animationHTML(m, 'GIF');
   } else if (isVideoSticker(m)) {
     html += animationHTML(m, t('Sticker'));
+  } else if (isLottieSticker(m)) {
+    html += stickerHTML(m);
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
@@ -3640,8 +3758,34 @@ function drawCustomEmoji(el, one) {
   if (!one || one.error || typeof one.data !== 'string') return;
   const mime = String(one.mime || '');
   const isVideo = /^video\/(webm|mp4)$/i.test(mime);
+  const isLottie = /^application\/x-tgsticker$/i.test(mime);
+  if (isLottie && window.UnoLottie) {
+    // An animated premium emoji is the same format as a .tgs sticker. If it
+    // cannot be drawn the plain character stays, which is what used to happen
+    // to every one of them.
+    el.textContent = '';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'cemoji-canvas';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', '');
+    el.append(canvas);
+    el.dataset.painted = '1';
+    (async () => {
+      try {
+        const bytes = Uint8Array.from(atob(one.data), (c) => c.charCodeAt(0));
+        const doc = await stickerDocument(bytes);
+        if (!canvas.isConnected) return;
+        startSticker(canvas, doc, performance.now());
+      } catch (err) {
+        canvas.remove();
+        el.textContent = '\u2B50';
+        console.warn('uno: emoji sticker failed: ' + (err?.sticker || err?.message || err));
+      }
+    })();
+    return;
+  }
   if (!isVideo && !/^image\//i.test(mime)) {
-    el.dataset.painted = '1'; // a .tgs: the character stays
+    el.dataset.painted = '1'; // a kind this build cannot draw: the character stays
     return;
   }
   const src = customEmojiSrc(one);

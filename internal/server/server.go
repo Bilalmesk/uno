@@ -717,12 +717,34 @@ func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": text})
 }
 
+// docID reads a custom emoji document id written either as a string, which is
+// what the page sends because a 64-bit id does not survive a JS number, or as a
+// bare number from a page that was cached before that.
+type docID int64
+
+func (d *docID) UnmarshalJSON(b []byte) error {
+	text := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if text == "" || text == "null" {
+		*d = 0
+		return nil
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return errors.New("doc_id is not a number")
+	}
+	*d = docID(n)
+	return nil
+}
+
 // handleReact adds or removes this account's reaction to one message.
 func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
 		MsgID int    `json:"msg_id"`
 		Emoji string `json:"emoji"`
+		// DocID is a custom emoji reaction. It needs Telegram Premium, and the
+		// core refuses it rather than the page being trusted to.
+		DocID docID `json:"doc_id"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -734,8 +756,12 @@ func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.SendReaction(ctx, req.Peer, req.MsgID, req.Emoji); err != nil {
-		fail(w, http.StatusBadGateway, err)
+	if err := s.mgr.SendReaction(ctx, req.Peer, req.MsgID, req.Emoji, int64(req.DocID)); err != nil {
+		code := http.StatusBadGateway
+		if errors.Is(err, tg.ErrPremiumOnly) {
+			code = http.StatusForbidden
+		}
+		fail(w, code, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

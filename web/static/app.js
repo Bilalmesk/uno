@@ -166,6 +166,7 @@ const AR = {
   'A giveaway finished here.': 'انتهى سحب في هذه المحادثة.',
   'A prize was awarded here.': 'مُنحت جائزة في هذه المحادثة.',
   'A service message.': 'رسالة خدمة.',
+  'Custom emoji reactions need Telegram Premium.': 'تفاعلات الرموز المخصّصة تحتاج تيليجرام بريميوم.',
   'A message was pinned here.': 'تم تثبيت رسالة هنا.',
   'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
   'Someone left the chat.': 'غادر أحدهم المحادثة.',
@@ -1497,28 +1498,49 @@ function reactionsHTML(m) {
   let list = [];
   try { list = JSON.parse(m.reactions); } catch (e) { return ''; }
   if (!Array.isArray(list) || !list.length) return '';
-  const chips = list.map((r) => `<button type="button" class="reaction${r.chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${r.chosen ? 'Remove your reaction' : 'React'}">${esc(r.emoji)} <span>${r.count}</span></button>`).join('');
+  // A custom emoji reaction is a document, not an emoji, and only a premium
+  // account may add one. The pill keeps its count, which is public and worth
+  // seeing, but a free account's pill is not a button: it cannot be clicked,
+  // and it says why. Removing your own stays allowed, so a lapsed account can
+  // always take it off.
+  const premium = Boolean(state.status?.self?.premium);
+  const chips = list.map((r) => {
+    const label = r.emoji || '⭐';
+    const chosen = Boolean(r.chosen);
+    if (r.doc_id) {
+      const allowed = premium || chosen;
+      const why = allowed
+        ? (chosen ? t('Remove your reaction') : t('React'))
+        : t('Custom emoji reactions need Telegram Premium.');
+      const tag = allowed ? 'button type="button"' : 'span';
+      const attr = allowed ? ` data-react-doc="${r.doc_id}"` : ' aria-disabled="true"';
+      return `<${tag} class="reaction custom${chosen ? ' mine' : ''}${allowed ? '' : ' locked'}"${attr} title="${esc(why)}">${esc(label)} <span>${r.count}</span></${allowed ? 'button' : 'span'}>`;
+    }
+    return `<button type="button" class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
+  }).join('');
   return `<div class="reactions">${chips}</div>`;
 }
 
-async function toggleReaction(msgID, emoji, chosen) {
+// docID stays a string all the way through: a document id is 64-bit and a
+// JS number would round it into a different document.
+async function toggleReaction(msgID, emoji, chosen, docID = '') {
   try {
-    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji }) });
+    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
     const m = state.messages.find((x) => x.msg_id === msgID);
     if (m) {
       let list = [];
       try { list = JSON.parse(m.reactions || '[]'); } catch (e) { list = []; }
       if (!Array.isArray(list)) list = [];
-      const row = list.find((r) => r.emoji === emoji);
+      const row = list.find((r) => (docID ? r.doc_id === docID : r.emoji === emoji));
       if (row && row.chosen) {
         row.count -= 1;
         row.chosen = false;
-        if (row.count <= 0) list = list.filter((r) => r.emoji !== emoji);
+        if (row.count <= 0) list = list.filter((r) => (docID ? r.doc_id !== docID : r.emoji !== emoji));
       } else if (row) {
         row.count += 1;
         row.chosen = true;
       } else {
-        list.push({ emoji, count: 1, chosen: true });
+        list.push(docID ? { doc_id: docID, count: 1, chosen: true } : { emoji, count: 1, chosen: true });
       }
       m.reactions = list.length ? JSON.stringify(list) : '';
       renderMessages();
@@ -7649,8 +7671,13 @@ function bindApp() {
     if (state.searchTarget) return;
     const chip = e.target.closest('.reaction');
     if (chip) {
+      // A pill the account may not click carries neither attribute. Without
+      // this guard the click would fall through as an empty reaction, which is
+      // a removal, so a locked pill would take a reaction off.
+      if (!chip.hasAttribute('data-react') && !chip.hasAttribute('data-react-doc')) return;
       const row = chip.closest('.msg');
-      toggleReaction(parseInt(row.dataset.id, 10), chip.dataset.react, chip.classList.contains('mine'));
+      toggleReaction(parseInt(row.dataset.id, 10), chip.dataset.react || '', chip.classList.contains('mine'),
+        chip.dataset.reactDoc || '');
       return;
     }
     if (state.selectMode && !e.target.closest('.msg-actions')) {

@@ -54,12 +54,19 @@
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (active !== session || !panel.open) return;
       session.presented = post({kind: 'presented', id});
+      // The host has to know this happened: until it does, a click is refused
+      // here, because the answer would reach the host for a session it has not
+      // recorded as presented. That handshake used to be invisible, which is
+      // how a probe driving the dialog could click into the gap and see nothing
+      // happen. The attribute is the handshake, made observable.
+      if (session.presented) panel.dataset.presented = '1';
     }));
   }
 
   function dismiss(id) {
     if (!isTag(id)) return;
     remember(id);
+    delete panel.dataset.presented;
     if (!active || active.id !== id) return;
     const previous = active.focused;
     active = null;

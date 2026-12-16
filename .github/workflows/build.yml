@@ -75,7 +75,7 @@ jobs:
           # unless UNO_DEV_PROBE=1 and UNO_DEV_PROBE_PORT are both set, and it
           # is here for observability only: without it the three baseline cases
           # cannot be reached at all, and a before-and-after on the same
-          # behaviour is the whole point of the nine cases.
+          # behaviour is the whole point of the eleven cases.
           $baselinePatch = Join-Path $PWD 'test/windows/close-prompt/baseline-probe-port.patch'
           git -C $baseDir apply --check $baselinePatch
           if ($LASTEXITCODE -ne 0) { throw 'The baseline probe patch no longer applies: regenerate it against the current base' }
@@ -119,6 +119,124 @@ jobs:
             ${{ runner.temp }}/uno-close-native/result/*-uno.log
           if-no-files-found: warn
           retention-days: 7
+
+
+  close-confirmation-main:
+    name: Window close confirmation on Windows (after merge)
+    # The draft probe only runs while this work is a draft pull request, so
+    # the guard would evaporate the moment it landed. This is the same probe
+    # on main. A paths filter on the push trigger would also filter tag
+    # pushes and stop a release build, so the filter is the first step here
+    # and everything expensive is skipped when the close path did not change.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Did this push touch the close path
+        id: changed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $before = '${{ github.event.before }}'
+          $head = '${{ github.sha }}'
+          if ($before -notmatch '^[0-9a-f]{40}$') { $before = "$head^" }
+          $files = git diff --name-only $before $head
+          $match = $files | Where-Object {
+            $_ -like 'shell/*' -or $_ -like 'web/static/window-close.*' -or
+            $_ -like 'test/windows/close-prompt/*' -or $_ -eq '.github/workflows/build.yml'
+          }
+          if ($match) {
+            'changed=true' >> $env:GITHUB_OUTPUT
+            $match | ForEach-Object { Write-Host "close path: $_" }
+          } else {
+            'changed=false' >> $env:GITHUB_OUTPUT
+            Write-Host 'this push did not touch the close path'
+          }
+      - uses: actions/setup-go@v5
+        if: steps.changed.outputs.changed == 'true'
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+        if: steps.changed.outputs.changed == 'true'
+      - name: Build both exact shell revisions and check exit behavior
+        if: steps.changed.outputs.changed == 'true'
+        shell: pwsh
+        env:
+          # Pinned on purpose, not the merge base. Case 09 records a
+          # difference between the old shell and the new one, so advancing
+          # this silently changes what that case means.
+          UNO_CLOSE_BASE_SHA: 7661b405d2ee280b80d69fd850408fdc5377cc45
+          UNO_CLOSE_CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = $env:UNO_CLOSE_BASE_SHA
+          $head = $env:UNO_CLOSE_CANDIDATE_SHA
+          if ($base -notmatch '^[0-9a-f]{40}$' -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Expected exact PR SHAs' }
+          if ((git rev-parse HEAD).Trim() -ne $head) { throw 'Wrong candidate checkout' }
+          git merge-base --is-ancestor $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Update the draft from its current base before running native evidence' }
+          $proof = Join-Path $env:RUNNER_TEMP 'uno-close-native'
+          $baseDir = Join-Path $proof 'base'
+          $target = Join-Path $proof 'target'
+          $out = Join-Path $proof 'result'
+          New-Item -ItemType Directory -Path $proof | Out-Null
+          git worktree add --detach $baseDir $base
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
+          # The baseline shell carries the probe's debugger so the probe can
+          # drive it the same way it drives the candidate. It changes nothing
+          # unless UNO_DEV_PROBE=1 and UNO_DEV_PROBE_PORT are both set, and it
+          # is here for observability only: without it the three baseline cases
+          # cannot be reached at all, and a before-and-after on the same
+          # behaviour is the whole point of the eleven cases.
+          $baselinePatch = Join-Path $PWD 'test/windows/close-prompt/baseline-probe-port.patch'
+          git -C $baseDir apply --check $baselinePatch
+          if ($LASTEXITCODE -ne 0) { throw 'The baseline probe patch no longer applies: regenerate it against the current base' }
+          git -C $baseDir apply $baselinePatch
+          if ($LASTEXITCODE -ne 0) { throw 'Applying the baseline probe patch failed' }
+          python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
+          python test/windows/close-prompt/audit.py . $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
+          cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }
+          $built = Join-Path $target 'release/uno-shell.exe'
+          $baseline = Join-Path $proof 'baseline-shell.exe'
+          $candidate = Join-Path $proof 'candidate-shell.exe'
+          Copy-Item $built $baseline
+          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
+          Copy-Item $built $candidate
+          python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
+          $code = $LASTEXITCODE
+          $result = Join-Path $out 'close-results.json'
+          if (Test-Path $result) {
+            $summary = Get-Content $result -Raw | ConvertFrom-Json
+            Write-Host "Baseline shell SHA-256: $($summary.baseline_exe_sha256)"
+            Write-Host "Candidate shell SHA-256: $($summary.candidate_exe_sha256)"
+            Write-Host "Synthetic core SHA-256: $($summary.synthetic_core_sha256)"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Close probe result SHA-256: $((Get-FileHash -Algorithm SHA256 $result).Hash)"
+          }
+          exit $code
+      # A failed probe used to leave nothing behind: the result file, the shell's
+      # own log and the WebView2 command lines all died with the runner, so the
+      # only way to find out why was to read this job's console output.
+      - name: Keep the probe's evidence
+        if: failure() && steps.changed.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: close-prompt-probe
+          path: |
+            ${{ runner.temp }}/uno-close-native/result/close-results.json
+            ${{ runner.temp }}/uno-close-native/result/*-uno.log
+          if-no-files-found: warn
+          retention-days: 7
+
 
   # The setup window is its own .NET program. It is built on its own so a
   # mistake in it shows up as a red build without holding up the gates that

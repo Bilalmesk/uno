@@ -502,6 +502,17 @@ class App:
     def themed(self):
         return bool(self.cdp.js("!!document.querySelector('#window-close-confirm[open]')"))
 
+    def presented(self):
+        # The page announces `presented` after two frames and refuses a choice
+        # until it has, because an answer posted earlier reaches the host for a
+        # session it has not recorded as presented. A driver that clicks as soon
+        # as the dialog is visible clicks into that gap, which is what cases 03
+        # and 10 did: the dialog was on screen, the click was refused, and the
+        # host went on to its native fallback with nothing in its log.
+        return bool(self.cdp.js(
+            "document.querySelector('#window-close-confirm')?.dataset.presented === '1'"
+        ))
+
     def exact_themed(self):
         await_(self.themed, "Uno themed confirmation did not appear")
         require(not self.native(), "native and themed dialogs appeared together")
@@ -512,6 +523,7 @@ class App:
                 && document.querySelector('#window-close-keep').textContent==='Keep in tray'
                 && document.querySelector('#window-close-quit').textContent==='Quit Uno';
         })()"""), "themed default focus, role or button labels were not present")
+        await_(self.presented, "the themed dialog never announced it was presented")
 
     def wm_close(self):
         self.win.close_main(self.hwnd, self.proc.pid)

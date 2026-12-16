@@ -59,6 +59,11 @@ async function run() {
     assert.equal(await isOpen(), false);
     await show(a);
     assert.equal(await isOpen(), true);
+    // The handshake the native probe has to wait for: the panel is visible
+    // before the page has told the host it presented, and a choice made in that
+    // gap is refused. The attribute is that moment, observable from outside.
+    assert.equal(await page.$eval('#window-close-confirm', d => d.dataset.presented), '1',
+      'the panel did not mark itself presented');
     assert.equal(await focus(), 'window-close-keep');
     assert.deepEqual(await page.$eval('#window-close-confirm', d =>
       [d.getAttribute('role'), d.lang, d.dir, d.matches(':modal'),
@@ -101,6 +106,8 @@ async function run() {
     assert.deepEqual(await read(), [{kind: 'alive', id: a, nonce: p}]);
     await dismiss(a);
     assert.equal(await isOpen(), false);
+    assert.equal(await page.$eval('#window-close-confirm', d => d.dataset.presented ?? null), null,
+      'a dismissed panel still claims to be presented');
     assert.equal(await focus(), 'prior-close-focus');
 
     await page.setViewport({width: 320, height: 420});

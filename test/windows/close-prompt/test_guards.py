@@ -49,7 +49,7 @@ class HarnessSafety(unittest.TestCase):
 
         A future edit that widened this patch would quietly change what the
         before half of a before-and-after measures, which is the one thing the
-        nine cases exist to prevent.
+        eleven cases exist to prevent.
         """
         from pathlib import Path
 

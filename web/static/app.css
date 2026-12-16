@@ -1584,7 +1584,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 
 /* Read-only chat profile; keep the data in this modal's lifetime only. */
 .peer-profile { --profile-secondary: color-mix(in srgb, var(--muted) 70%, var(--text)); color: var(--text); inline-size: min(456px, calc(100vw - 24px)); padding: 0; }
-.peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto; }
+.peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.peer-profile .modal-body::-webkit-scrollbar { width: 8px; }
+.peer-profile .modal-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 .peer-profile-identity { display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding-block-end: 12px; }
 .peer-profile .peer-profile-photo { inline-size: 58px; block-size: 58px; flex: 0 0 58px; font-size: 21px; }
 .peer-profile-identity-text { min-inline-size: 0; }

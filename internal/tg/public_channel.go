@@ -123,6 +123,9 @@ func (m *Manager) readPublicChannel(ctx context.Context, rpc publicChannelRPC, u
 	default:
 		return PublicChannelResult{}, errChannelRead
 	}
+	if true {
+		return PublicChannelResult{Peer: key, Title: channel.Title, channel: channel}, nil
+	}
 	if len(result.History) == 0 {
 		// A readable public channel with nothing in it is a different thing from
 		// a refusal, and the window shows the channel rather than an error.

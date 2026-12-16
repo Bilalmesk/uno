@@ -1,0 +1,249 @@
+// New messages from the chats you are not looking at.
+//
+// A desktop notification is the shell's job and this repo's shell has no
+// notification path at all, so this is the half the interface can own, show and
+// actually test: a list of what arrived elsewhere, that respects mute, that stops
+// telling you about a chat the moment you open it, and that does not treat an
+// edit or a message you sent yourself as news.
+//
+//   node test/ui/notifications.js
+//
+// Self-contained, the way contract.js is.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOW = Math.floor(Date.now() / 1000);
+
+const PEERS = [
+  { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karim', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: 'online', status_at: NOW },
+  { key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Hamza Amrani', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: '', status_at: 0 },
+  // Muted for the next hour.
+  { key: 'user:3', kind: 'user', id: 3, access_hash: 0, title: 'Quiet Channel', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: '', status_at: 0 },
+];
+
+const dialogs = () => [
+  { peer: PEERS[0], dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 900, read_outbox: 900, read_inbox: 900, folder: 0, order_ts: NOW - 10 }, last: msg('user:1', 900, 'the chat you are reading') },
+  { peer: PEERS[1], dialog: { peer_key: 'user:2', pinned: false, unread: 1, top_message: 901, read_outbox: 0, read_inbox: 900, folder: 0, order_ts: NOW - 20 }, last: msg('user:2', 901, 'earlier message') },
+  { peer: PEERS[2], dialog: { peer_key: 'user:3', pinned: false, unread: 1, top_message: 902, read_outbox: 0, read_inbox: 900, folder: 0, order_ts: NOW - 30, mute_until: NOW + 3600 }, last: msg('user:3', 902, 'a muted chat') },
+];
+
+function msg(peerKey, id, text, extra = {}) {
+  return {
+    peer_key: peerKey, msg_id: id, sender_key: peerKey, ts: NOW + id, text,
+    media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+    ...extra,
+  };
+}
+
+function serve() {
+  const streams = [];
+  const json = (res, obj) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 7, first_name: 'Bilal', last_name: '', username: 'bilalmesk', phone: '', photo_id: 0 } });
+    if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
+    if (p === '/api/messages') {
+      const peerKey = url.searchParams.get('peer') || 'user:1';
+      return json(res, { messages: [msg(peerKey, 900, `the last message in ${peerKey}`)], peers: {}, read_outbox: 999, read_inbox: 999 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      streams.push(res);
+      return;
+    }
+    // Push a live arrival through the same envelope and event name the core uses.
+    if (p === '/test/push') {
+      const peerKey = url.searchParams.get('peer');
+      const id = Number(url.searchParams.get('id') || 1000);
+      const edited = url.searchParams.get('edited') === '1';
+      const out = url.searchParams.get('out') === '1';
+      const message = msg(peerKey, id, `arrived in ${peerKey}`, { out });
+      streams.forEach((s) => s.write(`event: message\ndata: ${JSON.stringify({ peer_key: peerKey, message, edited })}\n\n`));
+      return json(res, { pushed: streams.length });
+    }
+    if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  const push = (params) => ({ peer: params.peer, id: params.id, edited: params.edited ? 1 : 0, out: params.out ? 1 : 0 });
+  server.on('close', () => streams.forEach((s) => s.end()));
+  return { server, push };
+}
+
+const badge = (page) => page.evaluate(() => {
+  const el = document.querySelector('#notif-count');
+  const btn = document.querySelector('#btn-notifications');
+  return { hidden: el?.hidden ?? null, text: el?.textContent?.trim() || null, label: btn?.getAttribute('aria-label') };
+});
+const pushArrival = (page, app, { peer, id, edited, out }) => page.evaluate(async (qs) => {
+  const r = await fetch(`/test/push?${qs}`);
+  return (await r.json()).pushed;
+}, `peer=${encodeURIComponent(peer)}&id=${id}${edited ? '&edited=1' : ''}${out ? '&out=1' : ''}`);
+
+async function open(browser, port, lang) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404/.test(m.text())) errors.push(m.text()); });
+  if (lang) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-lang', value), lang);
+  await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await page.waitForSelector('#chatlist .row[data-peer="user:2"]', { timeout: 8000 });
+  await sleep(500);
+  return { page, errors };
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900'],
+    defaultViewport: { width: 1440, height: 900 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  try {
+    const { page, errors } = await open(browser, port);
+
+    // 1. Nothing new yet: no badge, plain accessible name.
+    const before = await badge(page);
+    check('no badge before anything arrives', before.hidden === true, JSON.stringify(before));
+    check('the control is named before there is a count', before.label === 'Notifications', before.label);
+
+    // 2. A message in another chat is news.
+    const pushed = await pushArrival(page, app, { peer: 'user:2', id: 1101 });
+    await sleep(600);
+    const one = await badge(page);
+    check('a message in another chat is counted', pushed > 0 && one.hidden === false && one.text === '1', JSON.stringify(one));
+    check('the accessible name carries the count', one.label === '1 new message' || one.label === '1 new messages', one.label);
+
+    // 3. A muted chat is not news. Mutting a chat is a decision not to be told.
+    await pushArrival(page, app, { peer: 'user:3', id: 1102 });
+    await sleep(600);
+    const afterMuted = await badge(page);
+    check('a muted chat does not notify', afterMuted.text === '1', JSON.stringify(afterMuted));
+
+    // 4. The chat you are reading does not notify you about itself, an edit is
+    //    not new news, and a message you sent is not news at all.
+    await pushArrival(page, app, { peer: 'user:1', id: 1103 });
+    await pushArrival(page, app, { peer: 'user:2', id: 1104, edited: true });
+    await pushArrival(page, app, { peer: 'user:2', id: 1105, out: true });
+    await sleep(600);
+    const unchanged = await badge(page);
+    check('the open chat, an edit and your own message are not treated as news',
+      unchanged.text === '1', JSON.stringify(unchanged));
+
+    // 5. A second chat raises the count and the panel names both.
+    await pushArrival(page, app, { peer: 'user:3', id: 1106 });
+    await sleep(600);
+    // user:3 is muted, so the count must still be 1.
+    const stillOne = await badge(page);
+    check('a muted chat stays out of the count', stillOne.text === '1', JSON.stringify(stillOne));
+    await pushArrival(page, app, { peer: 'user:1', id: 1107 });
+    await sleep(400);
+
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const rows = await page.$$eval('#notifications-list .notification-row', (els) => els.map((el) => ({
+      peer: el.dataset.peer,
+      title: el.querySelector('.notification-title')?.textContent?.trim(),
+      preview: el.querySelector('.notification-preview')?.textContent?.trim(),
+      time: el.querySelector('.notification-time')?.textContent?.trim(),
+    })));
+    check('the panel lists the chat that notified, with a preview and a time',
+      rows.length === 1 && rows[0].peer === 'user:2' && /arrived in user:2/.test(rows[0].preview) &&
+      rows[0].title === 'Hamza Amrani' && !!rows[0].time, JSON.stringify(rows));
+
+    // 6. Clicking a notification opens that chat and stops telling you about it.
+    await page.click('#notifications-list .notification-row[data-peer="user:2"]');
+    await sleep(700);
+    const opened = await page.evaluate(() => ({
+      closed: document.querySelector('#notifications')?.open === false,
+      chat: document.querySelector('#chat-title')?.textContent?.trim(),
+      pane: !document.querySelector('#chat-pane').hidden,
+    }));
+    const afterOpen = await badge(page);
+    check('a notification opens its chat', opened.closed && opened.pane && opened.chat === 'Hamza Amrani', JSON.stringify(opened));
+    check('opening a chat drops its notifications', afterOpen.hidden === true, JSON.stringify(afterOpen));
+
+    // 7. Opening a chat from the list drops its notifications too. user:1 is not
+    //    the open chat at this point, so an arrival there is news.
+    await pushArrival(page, app, { peer: 'user:1', id: 1201 });
+    await sleep(600);
+    const beforeOpen = await badge(page);
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await sleep(800);
+    const afterListOpen = await badge(page);
+    check('the badge tracks a new arrival and clears when you open that chat from the list',
+      beforeOpen.text === '1' && afterListOpen.hidden === true, `${beforeOpen.text} → ${afterListOpen.text}`);
+
+    // 8. Clear all empties the panel and the badge.
+    await pushArrival(page, app, { peer: 'user:2', id: 1301 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    await page.click('#notifications-clear');
+    await sleep(400);
+    const cleared = await page.evaluate(() => ({
+      empty: !!document.querySelector('#notifications-list .hit-empty'),
+      clearHidden: document.querySelector('#notifications-clear')?.hidden,
+      rows: document.querySelectorAll('#notifications-list .notification-row').length,
+    }));
+    const clearedBadge = await badge(page);
+    check('clearing empties the panel and says so', cleared.empty && cleared.rows === 0 && cleared.clearHidden === true, JSON.stringify(cleared));
+    check('clearing drops the badge', clearedBadge.hidden === true, JSON.stringify(clearedBadge));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    const focusBack = await page.evaluate(() => document.activeElement?.id);
+    check('Escape returns the keyboard to the notifications control', focusBack === 'btn-notifications', focusBack);
+
+    // 9. Arabic.
+    await page.close();
+    const ar = await open(browser, port, 'ar');
+    await pushArrival(ar.page, app, { peer: 'user:2', id: 1401 });
+    await sleep(600);
+    const arLabel = await ar.page.$eval('#btn-notifications', (el) => el.getAttribute('aria-label'));
+    await ar.page.click('#btn-notifications');
+    await ar.page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const arText = await ar.page.evaluate(() => ({
+      title: document.querySelector('#notifications-title').textContent.trim(),
+      clear: document.querySelector('#notifications-clear').textContent.trim(),
+      close: document.querySelector('#notifications-close').getAttribute('aria-label'),
+    }));
+    check('the notification count is Arabic', /رسالة جديدة/.test(arLabel), arLabel);
+    check('the panel, its clear action and its close control are Arabic',
+      arText.title === 'الإشعارات' && arText.clear === 'مسح الكل' && arText.close === 'إغلاق الإشعارات',
+      JSON.stringify(arText));
+    check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
+    await ar.page.close();
+  } catch (err) {
+    check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
+  } finally {
+    await browser.close();
+    app.server.close();
+  }
+
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})().catch((err) => { console.error(err); process.exitCode = 1; });

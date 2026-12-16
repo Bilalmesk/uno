@@ -1969,7 +1969,9 @@ function renderDialogs() {
     // context menu action. Hover-only on pointers, always visible on touch.
     const archived = d.dialog.folder === 1;
     const archiveAction = archived ? 'unarchive' : 'archive';
-    const archiveBtn = `<button type="button" class="row-archive" data-row-archive="${archiveAction}" data-peer="${esc(d.peer.key)}"
+    // The button carries no peer of its own: the row it lives in is the one
+    // peer-bearing element, so a selector for a chat still finds one element.
+    const archiveBtn = `<button type="button" class="row-archive" data-row-archive="${archiveAction}"
       title="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}" aria-label="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}"
       aria-pressed="${archived}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
@@ -2012,6 +2014,10 @@ function bindChatList() {
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
     if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // A row action is a control of its own: Enter or Space on the archive
+    // button belongs to the button, not to the row it sits in. Without this the
+    // row's own activation swallowed it and opened the chat instead.
+    if (event.target.closest('[data-row-archive]')) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (!event.repeat) openPeer(row.dataset.peer);
@@ -2408,7 +2414,7 @@ async function runChatMenuAction(action) {
 const pendingRowArchives = new Set();
 
 async function runRowArchive(button) {
-  const peer = button.dataset.peer;
+  const peer = button.closest('.row[data-peer]')?.dataset.peer || '';
   const action = button.dataset.rowArchive === 'unarchive' ? 'unarchive' : 'archive';
   const scope = chatMenuScope();
   const dialog = state.dialogs.find((entry) => entry.peer.key === peer);

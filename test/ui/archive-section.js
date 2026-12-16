@@ -24,6 +24,8 @@ const puppeteer = require('puppeteer-core');
           dialog: { peer_key: 'user:3', unread: 0, folder: 0, pinned: false, order_ts: 10 } },
       ];
       const actions = [];
+      // Set to a peer whose action must come back refused, for the rollback row.
+      let failPeer = '';
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       await page.setRequestInterception(true);
       page.on('request', req => {
@@ -35,6 +37,9 @@ const puppeteer = require('puppeteer-core');
         }
         const data = JSON.parse(req.postData() || '{}');
         actions.push(data);
+        if (failPeer && data.peer === failPeer) {
+          return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
+        }
         const entry = dialogs.find(d => d.peer.key === data.peer);
         if (entry) {
           if (data.action === 'archive') entry.dialog.folder = 1;
@@ -108,6 +113,63 @@ const puppeteer = require('puppeteer-core');
         lang === 'ar' ? 'لا توجد محادثات هنا بعد.' : 'No chats here yet.');
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }, { peer: 'user:1', action: 'archive' },
         { peer: 'user:1', action: 'unarchive' }]);
+
+      // The back arrow points the way the text runs: mirrored in Arabic.
+      const backTransform = await page.$eval('#archive-back svg', el => getComputedStyle(el).transform);
+      assert.equal(backTransform, lang === 'ar' ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
+        'the archive back arrow must follow the reading direction');
+
+      // Back to the main list for the rows below.
+      await page.click('#archive-back');
+      await page.waitForSelector(row('user:1'));
+
+      // Every row now has two tab stops: the row and its archive button. Tab
+      // from a focused row must reach that button, and Enter must move the chat.
+      const beforeTab = actions.length;
+      await page.focus(row('user:3'));
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('[data-row-archive]')), true,
+        'Tab from a chat row must reach its archive button');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:3');
+      assert.equal(actions.length, beforeTab + 1);
+      assert.deepEqual(actions.at(-1), { peer: 'user:3', action: 'archive' });
+
+      // The button's own guards refuse before any request goes out: a switch in
+      // flight, and a status that is not ready. Both are set, not raced.
+      const beforeGuards = actions.length;
+      const guards = await page.evaluate(async () => {
+        const button = () => document.querySelector('#chatlist .row[data-peer="user:2"] [data-row-archive]');
+        // Read the folder defensively: with the guard removed the row is gone by
+        // the second click, and this row has to say so rather than throw.
+        const folder = () => state.dialogs.find(d => d.peer.key === 'user:2')?.dialog.folder ?? 'gone';
+        const out = { before: folder() };
+        accountView.changing = true;
+        button()?.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        out.duringSwitch = folder();
+        accountView.changing = false;
+        state.status = { ...state.status, state: 'connecting' };
+        button()?.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        out.notReady = folder();
+        state.status = { ...state.status, state: 'ready' };
+        return out;
+      });
+      assert.deepEqual(guards, { before: 0, duringSwitch: 0, notReady: 0 });
+      assert.equal(actions.length, beforeGuards, 'a refused guard must send no request at all');
+
+      // A refused action is not an archived chat: the folder reverts, the row
+      // comes back, and the failure is said out loud rather than swallowed.
+      failPeer = 'user:2';
+      const beforeFail = actions.length;
+      await page.evaluate(() => document.querySelector('#chatlist .row[data-peer="user:2"] [data-row-archive]').click());
+      await page.waitForFunction(() => !!document.querySelector('.toast.bad'));
+      assert.equal(actions.length, beforeFail + 1);
+      assert.equal(await page.evaluate(() => state.dialogs.find(d => d.peer.key === 'user:2').dialog.folder), 0,
+        'a refused action must revert the folder');
+      assert.notEqual(await page.$(row('user:2')), null, 'a refused action must leave the chat in the list');
+      failPeer = '';
 
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }

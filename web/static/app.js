@@ -3488,40 +3488,79 @@ function renderText(m) {
 // decides how it is drawn: a still picture becomes an img, a WebM becomes a
 // video, and anything this build cannot draw (a .tgs) keeps the character the
 // entity wrapped.
-const customEmojiSeen = new Set();
+const CUSTOM_EMOJI_BATCH = 24;
+const CUSTOM_EMOJI_ART_LIMIT = 512;
+// One cache, keyed by document id, holding the bytes themselves. A row rendered
+// later is drawn from it instead of asking again, and an id that failed is
+// remembered as failed so a redraw does not retry it forever. It is bounded and
+// belongs to one signed-in account.
+let customEmojiArt = new Map();
 let customEmojiPending = false;
+let customEmojiAgain = false;
+
+function resetCustomEmojiCache() {
+  customEmojiArt = new Map();
+  customEmojiAgain = false;
+}
+
+function drawCustomEmoji(el, one) {
+  el.dataset.painted = '1';
+  if (!one || one.error || typeof one.data !== 'string') return;
+  const mime = String(one.mime || '');
+  const isVideo = /^video\/webm$/i.test(mime);
+  if (!isVideo && !/^image\//i.test(mime)) return; // a .tgs: the character stays
+  const src = `data:${mime};base64,${one.data}`;
+  el.textContent = '';
+  const media = isVideo
+    ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
+    : Object.assign(document.createElement('img'), { src, alt: '' });
+  el.append(media);
+}
 
 function paintCustomEmoji() {
-  if (customEmojiPending) return;
+  // A render that lands while a batch is in flight is not dropped: it sets a
+  // flag and the batch runs again when this one finishes.
+  if (customEmojiPending) { customEmojiAgain = true; return; }
   const spans = [...document.querySelectorAll('#messages .cemoji[data-doc]')]
-    .filter((el) => !el.dataset.painted && !customEmojiSeen.has(el.dataset.doc));
+    .filter((el) => !el.dataset.painted);
   if (!spans.length) return;
-  const ids = [...new Set(spans.map((el) => el.dataset.doc))];
-  for (const id of ids) customEmojiSeen.add(id);
+  const need = [];
+  for (const el of spans) {
+    const id = el.dataset.doc;
+    if (customEmojiArt.has(id)) { drawCustomEmoji(el, customEmojiArt.get(id)); continue; }
+    need.push(id);
+  }
+  const ids = [...new Set(need)].slice(0, CUSTOM_EMOJI_BATCH);
+  if (!ids.length) return;
   customEmojiPending = true;
-  const chunk = ids.slice(0, 100);
-  api(`/api/emoji?doc=${chunk.map(encodeURIComponent).join(',')}`).then((reply) => {
+  api(`/api/emoji?doc=${ids.map(encodeURIComponent).join(',')}`).then((reply) => {
     const found = reply?.emoji || {};
-    for (const [id, one] of Object.entries(found)) {
-      const drawable = one && !one.error && typeof one.data === 'string' &&
-        (/^image\//i.test(one.mime || '') || /^video\/webm$/i.test(one.mime || ''));
+    for (const id of ids) {
+      // An id the core did not answer for is remembered as unavailable rather
+      // than retried on every redraw.
+      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      customEmojiArt.set(id, one);
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
-        el.dataset.painted = '1';
-        if (!drawable) continue;
-        const src = `data:${one.mime};base64,${one.data}`;
-        el.textContent = '';
-        const media = /^video\/webm$/i.test(one.mime)
-          ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
-          : Object.assign(document.createElement('img'), { src, alt: '' });
-        el.append(media);
+        drawCustomEmoji(el, one);
       }
     }
-    // An id that came back with an error keeps its fallback and is not asked
-    // for again this session.
+    if (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT) {
+      customEmojiArt = new Map([...customEmojiArt].slice(-CUSTOM_EMOJI_ART_LIMIT));
+    }
+    // Deferred ids did not fit the server's byte budget: drop them so a later
+    // pass asks again rather than leaving them on the fallback for good.
+    for (const id of reply?.deferred || []) {
+      customEmojiArt.delete(String(id));
+      for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(String(id))}"]`)) {
+        delete el.dataset.painted;
+      }
+    }
   }).catch(() => {
-    for (const id of chunk) customEmojiSeen.delete(id);
+    // A failed batch is not remembered, so the next pass retries it.
+    for (const id of ids) customEmojiArt.delete(id);
   }).finally(() => {
     customEmojiPending = false;
+    if (customEmojiAgain) { customEmojiAgain = false; paintCustomEmoji(); }
   });
 }
 
@@ -6085,7 +6124,7 @@ function handleEvent(name, payload) {
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
-        if (wasReady) { state.peers = {}; resetConversation(); }
+        if (wasReady) { state.peers = {}; resetConversation(); resetCustomEmojiCache(); }
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
@@ -6380,6 +6419,7 @@ async function enterApp() {
     state.folderAccount = account;
     state.folder = 'all';
     applyChatFolders(null);
+    resetCustomEmojiCache();
   }
   $('#boot').hidden = true;
   $('#login').hidden = true;

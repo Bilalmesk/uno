@@ -16,6 +16,12 @@ import (
 // emoji into hundreds of calls.
 const customEmojiMaxPerRequest = 100
 
+// customEmojiCacheLimit bounds the resolved-document map. An entry is a few
+// hundred bytes and a long session can see thousands of them; the map is a
+// cache, not a record, so it is dropped when it grows past this rather than
+// growing for the life of the process.
+const customEmojiCacheLimit = 2048
+
 // customEmojiInfo turns a custom emoji document into what the page needs. The
 // access hash and the file reference stay in the core: the page asks by id and
 // never holds either.
@@ -54,6 +60,12 @@ func (m *Manager) CustomEmoji(ctx context.Context, ids []int64) (map[int64]Media
 	var missing []int64
 	seen := make(map[int64]bool, len(ids))
 	m.emojiMu.Lock()
+	// The map is created here rather than in a constructor, because a nil map
+	// write panics and reads from a nil map do not: every construction path,
+	// including tests that build a Manager by hand, gets a working cache.
+	if m.emoji == nil {
+		m.emoji = make(map[int64]MediaInfo)
+	}
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
 			continue
@@ -111,6 +123,9 @@ func (m *Manager) CustomEmoji(ctx context.Context, ids []int64) (map[int64]Media
 			out[doc.ID] = info
 		}
 		m.emojiMu.Lock()
+		if len(m.emoji)+len(resolved) > customEmojiCacheLimit {
+			m.emoji = make(map[int64]MediaInfo, len(resolved))
+		}
 		for id, info := range resolved {
 			m.emoji[id] = info
 		}

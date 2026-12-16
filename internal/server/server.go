@@ -1228,9 +1228,20 @@ func (s *Server) handleEmoji(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	// A budget, not a count: an emoji is small, but a hundred WebM ones base64
+	// in one JSON body is tens of megabytes. What does not fit is deferred and
+	// named in the reply, so the page can ask for it in a later pass instead of
+	// treating it as missing.
+	const budget = 4 << 20
 	out := make(map[string]any, len(ids))
+	deferred := make([]string, 0)
+	total := 0
 	for _, id := range ids {
 		key := strconv.FormatInt(id, 10)
+		if total >= budget {
+			deferred = append(deferred, key)
+			continue
+		}
 		path, mime, err := s.mgr.CustomEmojiFile(ctx, id)
 		if err != nil {
 			out[key] = map[string]any{"error": err.Error()}
@@ -1241,9 +1252,14 @@ func (s *Server) handleEmoji(w http.ResponseWriter, r *http.Request) {
 			out[key] = map[string]any{"error": err.Error()}
 			continue
 		}
+		if total+len(raw) > budget && total > 0 {
+			deferred = append(deferred, key)
+			continue
+		}
+		total += len(raw)
 		out[key] = map[string]any{"mime": mime, "size": len(raw), "data": base64.StdEncoding.EncodeToString(raw)}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"emoji": out})
+	writeJSON(w, http.StatusOK, map[string]any{"emoji": out, "deferred": deferred})
 }
 
 // handleAvatarBase64 is the same for a profile photo.

@@ -358,6 +358,11 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Polls, shared contacts, pins and dice: media Telegram named and Uno could
+     previously only name back. */
+  'your answer': 'جوابك', 'correct': 'صحيح', 'quiz': 'اختبار', 'closed': 'مغلق',
+  'multiple answers': 'أجوبة متعددة', 'members only': 'لأعضاء القناة فقط', 'anonymous': 'مجهول',
+  '{count} votes': '{count} صوت', 'Live location': 'موقع مباشر',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -3390,6 +3395,73 @@ function bubbleTime(m) {
   return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
 }
 
+// Telegram named these media and, until the core started carrying their content,
+// handed over nothing but the name. Each of these cards is drawn from the
+// payload; when the payload is genuinely absent — an older cached row, or a shape
+// Telegram sent differently — the caller keeps the honest sentence rather than
+// inventing content.
+function namedMediaHTML(kind, info) {
+  if (kind === 'poll' && info.poll && (info.poll.question || Array.isArray(info.poll.options))) {
+    const poll = info.poll;
+    const options = Array.isArray(poll.options) ? poll.options : [];
+    const top = Math.max(1, ...options.map((o) => Number(o.count) || 0));
+    const marks = options.map((o) => {
+      const count = Number(o.count) || 0;
+      const notes = [];
+      if (o.chosen) notes.push(t('your answer'));
+      if (o.correct) notes.push(t('correct'));
+      return `<li class="poll-option${o.chosen ? ' chosen' : ''}${o.correct ? ' correct' : ''}">
+        <span class="poll-option-text">${esc(String(o.text || ''))}</span>
+        <span class="poll-bar" style="--poll-pct:${Math.round((count / top) * 100)}%"></span>
+        ${count > 0 ? `<bdi class="poll-count">${count}</bdi>` : ''}
+        ${notes.length ? `<span class="poll-note">${esc(notes.join(' · '))}</span>` : ''}
+      </li>`;
+    }).join('');
+    const tags = [];
+    if (poll.quiz) tags.push(t('quiz'));
+    if (poll.closed) tags.push(t('closed'));
+    if (poll.multiple) tags.push(t('multiple answers'));
+    if (poll.membersOnly) tags.push(t('members only'));
+    if (poll.anonymous) tags.push(t('anonymous'));
+    const voters = Number(poll.voters) || 0;
+    return `<div class="poll-card">
+      <div class="poll-question">${esc(String(poll.question || t('Poll')))}</div>
+      <ul class="poll-options">${marks}</ul>
+      <div class="poll-meta">
+        ${voters ? `<bdi>${esc(t('{count} votes').replace('{count}', voters))}</bdi>` : ''}
+        ${tags.length ? `<span>${esc(tags.join(' · '))}</span>` : ''}
+      </div>
+    </div>`;
+  }
+  if (kind === 'contact' && info.contact && (info.contact.name || info.contact.phone)) {
+    const c = info.contact;
+    // A number is shown, not linked: the interface only ever hands off http(s),
+    // mailto and tg links, and widening that list for one card is not worth it.
+    return `<div class="contact-card">
+      <span class="contact-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span>
+      <span class="contact-name">${esc(String(c.name || t('Contact')))}</span>
+      ${c.phone ? `<bdi class="contact-phone">${esc(String(c.phone))}</bdi>` : ''}
+    </div>`;
+  }
+  if (kind === 'geo' && info.location && Number.isFinite(info.location.lat) && Number.isFinite(info.location.long)) {
+    const l = info.location;
+    const coords = `${l.lat.toFixed(5)}, ${l.long.toFixed(5)}`;
+    const href = `https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.long}#map=15/${l.lat}/${l.long}`;
+    return `<div class="location-card">
+      <span class="location-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+      <span class="location-label">${esc(l.live ? t('Live location') : t('Location'))}</span>
+      ${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>
+    </div>`;
+  }
+  if (kind === 'dice' && info.dice && Number.isFinite(info.dice.value)) {
+    return `<div class="dice-card">
+      <span class="dice-suit">${esc(String(info.dice.suit || '🎲'))}</span>
+      <bdi class="dice-value">${Number(info.dice.value)}</bdi>
+    </div>`;
+  }
+  return '';
+}
+
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
@@ -3537,8 +3609,10 @@ function bubbleContent(m) {
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
-    // sender withholding anything.
-    html += unsupportedMediaHTML(m.media_kind);
+    // sender withholding anything. It is still a limit worth giving up one kind
+    // at a time, so a card is drawn from the payload when there is one and the
+    // honest sentence is kept when there is not.
+    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind);
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
@@ -3630,12 +3704,13 @@ function safeHref(raw) {
   return '';
 }
 
-function messageLinkTag(href) {
+function messageLinkTag(href, className = '') {
   // Even a middle-click must not pass a Telegram command to the OS. An
   // inert hash anchors these links; the app routes the actual URL itself.
+  const cls = className ? ` class="${className}"` : '';
   return /^tg:/i.test(href)
-    ? `<a href="#telegram-link" data-telegram-link="${esc(href)}">`
-    : `<a href="${esc(href)}" target="_blank" rel="noreferrer">`;
+    ? `<a href="#telegram-link"${cls} data-telegram-link="${esc(href)}">`
+    : `<a href="${esc(href)}"${cls} target="_blank" rel="noreferrer">`;
 }
 
 function tagFor(e) {

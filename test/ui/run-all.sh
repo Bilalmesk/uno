@@ -204,5 +204,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: a poll, a shared contact, a pin and a dice, each with the
+# payload the core now carries, plus the honest card when it is absent.
+run node test/ui/media-cards.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

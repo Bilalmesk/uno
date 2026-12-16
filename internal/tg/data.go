@@ -59,6 +59,64 @@ type MediaInfo struct {
 	// URL is a link preview's own address, kept so a preview that carries no
 	// site name and no title can still name where it points.
 	URL string `json:"url,omitempty"`
+	// Poll, Location, Contact and Dice carry what Telegram actually told us about
+	// media it named. Until now these kinds arrived as a name with no payload, so
+	// the only honest card the interface could draw said "Uno cannot show this
+	// kind of message yet" for a poll whose question and options were already in
+	// the message.
+	Poll     *PollInfo     `json:"poll,omitempty"`
+	Location *LocationInfo `json:"location,omitempty"`
+	Contact  *ContactInfo  `json:"contact,omitempty"`
+	Dice     *DiceInfo     `json:"dice,omitempty"`
+}
+
+// PollInfo is a poll as the window needs it: the question, the options with
+// their counts, and the flags that decide what the card has to say out loud —
+// a quiz is not a poll, a closed poll takes no more votes, and an anonymous poll
+// must not be drawn as if it named its voters.
+type PollInfo struct {
+	ID          int64        `json:"id,omitempty"`
+	Question    string       `json:"question,omitempty"`
+	Options     []PollOption `json:"options,omitempty"`
+	Voters      int64        `json:"voters,omitempty"`
+	Quiz        bool         `json:"quiz,omitempty"`
+	Multiple    bool         `json:"multiple,omitempty"`
+	Closed      bool         `json:"closed,omitempty"`
+	Anonymous   bool         `json:"anonymous,omitempty"`
+	ResultsHide bool         `json:"results_hidden,omitempty"`
+	MembersOnly bool         `json:"members_only,omitempty"`
+}
+
+type PollOption struct {
+	Text    string `json:"text"`
+	Count   int64  `json:"count,omitempty"`
+	Chosen  bool   `json:"chosen,omitempty"`
+	Correct bool   `json:"correct,omitempty"`
+}
+
+// LocationInfo keeps the coordinates. A pin with no coordinates is not a
+// location, it is a caption.
+type LocationInfo struct {
+	Lat     float64 `json:"lat,omitempty"`
+	Long    float64 `json:"long,omitempty"`
+	Address string  `json:"address,omitempty"`
+	// Live marks a shared location that keeps moving for a while.
+	Live   bool `json:"live,omitempty"`
+	Period int  `json:"period,omitempty"`
+}
+
+// ContactInfo is a shared contact card.
+type ContactInfo struct {
+	Name  string `json:"name,omitempty"`
+	Phone string `json:"phone,omitempty"`
+	User  int64  `json:"user,omitempty"`
+}
+
+// DiceInfo is a dice or darts message: the suit it was rolled on and the value
+// it landed on, which is the entire point of the message.
+type DiceInfo struct {
+	Value int    `json:"value,omitempty"`
+	Suit  string `json:"suit,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -708,6 +766,65 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 }
 
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
+// locationFromTG keeps the coordinates a pin was built from. A location with
+// neither coordinate is not a location, so it yields nothing rather than a card
+// that promises a place and cannot show one.
+func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
+	switch g := geo.(type) {
+	case *tg.GeoPoint:
+		if g == nil || (g.Lat == 0 && g.Long == 0) {
+			return nil
+		}
+		return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
+	}
+	return nil
+}
+
+// pollFromTG flattens a poll and its results into what the card needs. The
+// options come from the results when Telegram sent them, because the voters
+// variant carries the count, whether this account chose it, and — in a quiz —
+// whether it was the right answer. Before any votes exist the options come from
+// the poll itself, so a fresh poll still shows its full list.
+func pollFromTG(poll *tg.Poll, results *tg.PollResults) *PollInfo {
+	if poll == nil {
+		return nil
+	}
+	info := &PollInfo{
+		ID:          poll.ID,
+		Question:    strings.TrimSpace(poll.Question.Text),
+		Quiz:        poll.Quiz,
+		Multiple:    poll.MultipleChoice,
+		Closed:      poll.Closed,
+		Anonymous:   !poll.PublicVoters,
+		ResultsHide: poll.HideResultsUntilClose,
+		MembersOnly: poll.SubscribersOnly,
+	}
+	for _, answer := range poll.Answers {
+		a, ok := answer.(*tg.PollAnswer)
+		if !ok || a == nil {
+			continue
+		}
+		info.Options = append(info.Options, PollOption{Text: strings.TrimSpace(a.Text.Text)})
+		if results != nil {
+			// The results carry an opaque param, not the option's text, so the
+			// count can only be matched back to the option it belongs to through
+			// the same param the answer was created with.
+			for _, v := range results.Results {
+				if string(v.Option) == string(a.Option) {
+					info.Options[len(info.Options)-1].Count = int64(v.Voters)
+					info.Options[len(info.Options)-1].Chosen = v.Chosen
+					info.Options[len(info.Options)-1].Correct = v.Correct
+					break
+				}
+			}
+		}
+	}
+	if results != nil {
+		info.Voters = int64(results.TotalVoters)
+	}
+	return info
+}
+
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to
 	// take the core down.
@@ -859,14 +976,35 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
-	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", MediaInfo{Kind: "geo"}
+	case *tg.MessageMediaGeo:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, false, 0)}
+	case *tg.MessageMediaGeoLive:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, int(v.Period))}
 	case *tg.MessageMediaContact:
-		return "contact", MediaInfo{Kind: "contact"}
+		if v == nil {
+			return "contact", MediaInfo{Kind: "contact"}
+		}
+		return "contact", MediaInfo{Kind: "contact", Contact: &ContactInfo{
+			Name:  strings.TrimSpace(strings.Join([]string{v.FirstName, v.LastName}, " ")),
+			Phone: strings.TrimSpace(v.PhoneNumber),
+			User:  v.UserID,
+		}}
 	case *tg.MessageMediaPoll:
-		return "poll", MediaInfo{Kind: "poll"}
+		if v == nil {
+			return "poll", MediaInfo{Kind: "poll"}
+		}
+		return "poll", MediaInfo{Kind: "poll", Poll: pollFromTG(&v.Poll, &v.Results)}
 	case *tg.MessageMediaDice:
-		return "dice", MediaInfo{Kind: "dice"}
+		if v == nil {
+			return "dice", MediaInfo{Kind: "dice"}
+		}
+		return "dice", MediaInfo{Kind: "dice", Dice: &DiceInfo{Value: v.Value, Suit: v.Emoticon}}
 	case *tg.MessageMediaEmpty:
 		return "", MediaInfo{}
 	}

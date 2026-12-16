@@ -677,14 +677,21 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusBadGateway, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

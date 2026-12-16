@@ -44,8 +44,7 @@ var (
 
 type dialogActionRPC interface {
 	MessagesGetPeerDialogs(context.Context, []tg.InputDialogPeerClass) (*tg.MessagesPeerDialogs, error)
-	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
-	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+	readHistoryRPC
 	MessagesMarkDialogUnread(context.Context, *tg.MessagesMarkDialogUnreadRequest) (bool, error)
 	MessagesToggleDialogPin(context.Context, *tg.MessagesToggleDialogPinRequest) (bool, error)
 	FoldersEditPeerFolders(context.Context, []tg.InputFolderPeer) (tg.UpdatesClass, error)
@@ -460,8 +459,13 @@ func applyDialogAction(ctx context.Context, api dialogActionRPC, target *tg.Inpu
 	}
 }
 
-func readDialogHistory(ctx context.Context, api dialogActionRPC, peer tg.InputPeerClass, maxID int) error {
-	if maxID <= 0 {
+type readHistoryRPC interface {
+	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
+	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+}
+
+func readDialogHistory(ctx context.Context, api readHistoryRPC, peer tg.InputPeerClass, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("a positive Telegram message ID is required")
 	}
 	if ch, ok := peer.(*tg.InputPeerChannel); ok {

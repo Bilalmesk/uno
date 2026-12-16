@@ -22,6 +22,27 @@ func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbo
 	return err
 }
 
+// ConfirmReadThrough must not consume a new arrival or a newer receipt while
+// Telegram is answering an older read. Unlike a dialog refresh there is no
+// authoritative unread count for messages after the requested boundary.
+func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (bool, error) {
+	// A previous build put local stand-ins in top_message and sometimes
+	// read_inbox. Repair only a proven boundary in this exact chat. An older
+	// receipt must not consume a newer cached row, even between insertion and
+	// TouchDialog. The composite (peer_key,msg_id) index bounds both checks.
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, read_inbox=?2,
+ top_message=CASE WHEN top_message>2147483647 THEN ?2 ELSE top_message END
+ WHERE peer_key=?1 AND (read_inbox<=?2 OR read_inbox>2147483647)
+ AND (top_message<=?2 OR (top_message>2147483647 AND EXISTS (
+ SELECT 1 FROM messages WHERE peer_key=?1 AND msg_id=?2 AND deleted=0)))
+ AND NOT EXISTS (SELECT 1 FROM messages WHERE peer_key=?1 AND msg_id>?2 AND msg_id<=2147483647 AND deleted=0)`, key, maxID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
 // CacheDialogActionPlacement keeps Telegram's archive/pin combination
 // together, since Telegram can unpin a conversation when it moves.
 func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, folder int, pinned bool) error {

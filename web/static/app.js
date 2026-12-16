@@ -5052,8 +5052,8 @@ async function openPeer(key, around = 0, linked = null) {
   const refusal = linked?.joinUnconfirmed ? 'Could not confirm membership. Reopen this channel to check.' :
     (retainPreview && channelJoin.refusal) || '';
   const fromLink = linked !== null || mayJoin;
-  const linkAccount = fromLink ? signedInAccount() : '';
-  const scope = fromLink ? chatMenuScope() : '';
+  const linkAccount = signedInAccount();
+  const scope = chatMenuScope();
   if (fromLink && (!linkAccount || accountView.changing)) return false;
   closeChannelJoin();
   closeChatInvite();
@@ -5180,12 +5180,16 @@ async function openPeer(key, around = 0, linked = null) {
     // Chats may have taken the reader back to the list during this request.
     // Keep the loaded history, but do not mark an unseen chat as read.
     if (!$('#app').classList.contains('reading')) return true;
-    const maxID = state.messages.reduce((top, m) => Math.max(top, m.msg_id), 0);
+    // A local stand-in has a synthetic id, not a Telegram read boundary.
+    const maxID = state.messages.reduce((top, m) => m.peer_key === key &&
+      Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top, m.msg_id) : top, 0);
     const row = state.dialogs.find((d) => d.peer.key === key);
-    if (maxID && !channelPreview && (row || !key.startsWith('channel:'))) {
+    const sameSession = () => !accountView.changing && linkAccount && signedInAccount() === linkAccount && chatMenuScope() === scope;
+    if (maxID && !channelPreview && sameSession() && (row || !key.startsWith('channel:'))) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
+      // A successful request is not proof the badge can be cleared: a
+      // newer arrival may already be cached. Wait for scoped dialog_meta.
     }
-    if (maxID && !channelPreview && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
     return true;
   } catch (err) {
     await preview;
@@ -5575,11 +5579,19 @@ async function retrySend(id) {
   }
 }
 
+// A pending preview can outlive the local placeholder. It is not a
+// Telegram ordering, replay or read cursor, even in an older snapshot.
+function telegramCursor(id) {
+  return Number.isInteger(id) && id > 0 && id <= 2147483647 ? id : 0;
+}
+
 function touchDialog(key, msg) {
   const row = state.dialogs.find((d) => d.peer.key === key);
   if (row && msg) {
     row.last = msg;
-    row.dialog.top_message = msg.msg_id;
+    if (telegramCursor(msg.msg_id)) {
+      row.dialog.top_message = Math.max(telegramCursor(row.dialog.top_message), msg.msg_id);
+    }
     row.dialog.order_ts = msg.ts;
     state.dialogs.sort((a, b) => (b.dialog.pinned - a.dialog.pinned) || (b.dialog.order_ts - a.dialog.order_ts));
     renderDialogs();
@@ -6980,6 +6992,16 @@ function handleEvent(name, payload) {
     case 'dialog_meta': {
       const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
       if (!d) break;
+      if (payload.read_through != null) {
+        const limit = payload.read_through;
+        if (!signedInAccount() || accountView.changing || !telegramCursor(limit) ||
+            (d.top_message <= 2147483647 && d.top_message > limit) ||
+            (state.active === payload.peer_key && state.messages.some(m =>
+              m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647))) break;
+        // Older builds used local placeholder IDs as real dialog cursors.
+        if (d.top_message > 2147483647) d.top_message = limit;
+        if (d.read_inbox > 2147483647) d.read_inbox = 0;
+      }
       if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
         if (Object.hasOwn(payload, name)) d[name] = payload[name];
@@ -7203,10 +7225,12 @@ function requestUnknownChatRefresh() {
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
-  const top = Math.max(row.dialog.top_message || 0, row.last?.msg_id || 0);
+  if (!telegramCursor(msg.msg_id)) return false;
+  const top = Math.max(telegramCursor(row.dialog.top_message), telegramCursor(row.last?.msg_id));
   if (edited || msg.msg_id <= top) {
     // Edits/replays can refresh the exact latest preview only. They cannot
     // move a chat or create any unread work for the reader.
+    if (row.last?.msg_id > 2147483647) return false;
     const previousEdit = row.last?.edit_ts || 0;
     const nextEdit = msg.edit_ts || 0;
     if (msg.msg_id !== top || nextEdit < previousEdit ||
@@ -7217,7 +7241,7 @@ function applyDialogMessage({ msg, edited, unread }) {
   row.last = msg;
   row.dialog.top_message = msg.msg_id;
   row.dialog.order_ts = Math.max(row.dialog.order_ts || 0, msg.ts || 0);
-  if (unread && msg.msg_id > (row.dialog.read_inbox || 0)) row.dialog.unread = (row.dialog.unread || 0) + 1;
+  if (unread && msg.msg_id > telegramCursor(row.dialog.read_inbox)) row.dialog.unread = (row.dialog.unread || 0) + 1;
   return true;
 }
 

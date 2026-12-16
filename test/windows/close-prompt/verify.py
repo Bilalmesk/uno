@@ -545,6 +545,32 @@ class App:
                 helper.kill()
                 helper.wait(timeout=5)
 
+    def external_quit_refused(self):
+        """The baseline cannot retire an open native prompt.
+
+        Its own log says so: "close: quit asked from outside, app gone: false".
+        That difference between the two shells is the reason this probe exists,
+        so it is recorded and passes rather than raised as a failure. A case that
+        can never pass on the baseline teaches everyone to ignore the suite.
+        """
+        helper = subprocess.Popen([str(self.exe), "--quit"], cwd=self.fixture, env=self.env)
+        try:
+            code = helper.wait(timeout=26)
+        finally:
+            if helper.poll() is None:
+                helper.kill()
+                helper.wait(timeout=5)
+        require(code != 0, "the baseline retired an open native prompt: that is a difference worth knowing")
+        require(self.proc.poll() is None and self.win.live(self.core),
+                "the baseline reported failure but the app or its core was gone")
+        require("app gone: false" in self.log_text(), "the baseline log does not record the refusal")
+
+    def log_text(self):
+        try:
+            return self.log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
     def restart(self):
         self.cleanup()
         return self.start()
@@ -663,7 +689,7 @@ def main():
         def baseline_native_external(app):
             app.wm_close()
             await_(app.native, "baseline WM_CLOSE did not present native Yes/No")
-            app.external_quit()
+            app.external_quit_refused()
 
         def themed_no(app):
             before = app.before_pref()
@@ -674,6 +700,19 @@ def main():
             app.cdp.click("#window-close-quit")
             app.exited()
             require(app.before_pref() == before, "Quit Uno changed Ask")
+
+        def title_close_quit(app):
+            """Quit from the dialog the title-bar close opens, with no Escape.
+
+            Case 03 presses Escape before choosing quit and the shell never logs
+            a close at all. This case does the same thing without the Escape, so
+            the pair says whether Escape is what breaks the quit or whether quit
+            from this path is broken on its own.
+            """
+            app.cdp.click("#tb-close")
+            app.exact_themed()
+            app.cdp.click("#window-close-quit")
+            app.exited()
 
         def themed_yes(app):
             app.wm_close()
@@ -742,6 +781,7 @@ def main():
         # Run this last: the earlier stock CI never drove --quit from native
         # MessageBoxW. If both fail, the blocking behavior predates design.
         case("09-baseline-external-with-native-open", base, baseline_native_external)
+        case("10-title-close-quit-no-escape", candidate, title_close_quit)
 
     required = {k:v for k,v in results["cases"].items() if not k.startswith("09-")}
     return 0 if len(required) == 8 and all(x == "PASS" for x in required.values()) else 1

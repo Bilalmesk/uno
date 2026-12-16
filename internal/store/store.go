@@ -365,8 +365,14 @@ ON CONFLICT(key) DO UPDATE SET
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
   username    = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
   phone       = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
-  photo_id    = excluded.photo_id,
-  photo_dc    = excluded.photo_dc,
+  -- A photo is only replaced by a row that carries one. Telegram sends
+  -- UserEmpty and ChannelForbidden objects, which have no photo at all, for
+  -- people and channels it is only naming; taking their zero would wipe an
+  -- avatar that is still correct. A person who removes their photo keeps the
+  -- old one here until the peer is dropped: telling "no photo" from "photo not
+  -- included" needs a flag on the write, which is the next step if that shows.
+  photo_id    = CASE WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
+  photo_dc    = CASE WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,

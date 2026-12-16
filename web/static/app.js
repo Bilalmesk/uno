@@ -3547,7 +3547,16 @@ const ENTITY_TAGS = {
   spoiler: ['<span class="spoiler">', '</span>'],
   mention: ['<span class="mention">', '</span>'],
   hashtag: ['<span class="mention">', '</span>'],
+  cashtag: ['<span class="mention">', '</span>'],
   command: ['<span class="mention">', '</span>'],
+  // A card number and a TON address are things to read, not things to open.
+  bankcard: ['<code class="inline">', '</code>'],
+  tonaddress: ['<code class="inline">', '</code>'],
+  // Telegram's edit diff: what was added, what was removed, and a replacement,
+  // which is the removed text followed by the added one.
+  diffadd: ['<ins class="diff-add">', '</ins>'],
+  diffdel: ['<del class="diff-del">', '</del>'],
+  diffreplace: ['<span class="diff-replace">', '</span>'],
 };
 
 // safeHref decides what a message is allowed to link to. Anything else - and
@@ -3582,6 +3591,11 @@ function tagFor(e) {
     if (!e.doc) return null;
     return [`<span class="cemoji" data-doc="${esc(e.doc)}">`, '</span>'];
   }
+  if (e.t === 'quote' && e.collapsed) return ['<span class="qblock collapsed">', '</span>'];
+  if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
+    const iso = new Date(e.date * 1000).toISOString();
+    return [`<time datetime="${esc(iso)}">`, '</time>'];
+  }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
     if (!href) return null;
@@ -3605,9 +3619,9 @@ function renderText(m) {
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
-    if (e.t === 'url' || e.t === 'email') {
+    if (e.t === 'url' || e.t === 'email' || e.t === 'phone') {
       const raw = text.slice(e.o, e.o + e.l);
-      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : raw);
+      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : e.t === 'phone' ? 'tel:' + raw : raw);
       if (!href) continue;
       at(e.o).open.push(messageLinkTag(href));
       at(e.o + e.l).close.push('</a>');

@@ -49,8 +49,9 @@ func TestMediaFromTG(t *testing.T) {
 		{
 			name: "a photo that Telegram emptied",
 			in:   &tg.MessageMediaPhoto{Photo: &tg.PhotoEmpty{ID: 111}},
-			kind: "",
-			why:  "nothing to draw and nothing to fetch",
+			kind: "photo",
+			why:  "nothing to draw and nothing to fetch, but the page says it was a photo rather than nothing",
+			info: func(i MediaInfo) bool { return i.Missing },
 		},
 		{
 			name: "an image sent as a file, with a name",
@@ -161,8 +162,9 @@ func TestMediaFromTG(t *testing.T) {
 		{
 			name: "an emptied document",
 			in:   &tg.MessageMediaDocument{Document: &tg.DocumentEmpty{ID: 333}},
-			kind: "",
-			why:  "nothing to fetch",
+			kind: "file",
+			why:  "a document Telegram named but did not send: nothing to fetch, but the page still says what it was",
+			info: func(i MediaInfo) bool { return i.Missing },
 		},
 	}
 

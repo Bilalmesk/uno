@@ -42,6 +42,14 @@ type MediaInfo struct {
 	Duration    int    `json:"duration,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
+	// Missing marks a media Telegram named but did not send: an empty photo, an
+	// empty document, an empty webpage. The page draws a card that says what it
+	// was instead of a blank line, and the log says which shape arrived.
+	Missing bool `json:"missing,omitempty"`
+	// Pending marks a preview Telegram is still generating. It is not withheld
+	// and must not be drawn as if it were: the page shows a quiet loading state
+	// that the real preview replaces.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -532,7 +540,122 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 			sm.MediaJSON = string(b)
 		}
 	}
+	// A link or a button that goes missing on a real account has to be traceable
+	// to the update that carried it. Every ingest path builds its row here, so
+	// this is the one place that sees the message as Telegram sent it. Only a
+	// message that carried markup says anything, so a busy account stays quiet
+	// and a plain text message logs nothing.
+	if n := len(msg.Entities); n > 0 || msg.ReplyMarkup != nil {
+		log.Printf("uno: message %d in %s: media=%q entities=%d%s buttons=%d",
+			msg.ID, peerKey, kind, n, entityTypesOf(msg.Entities), inlineButtonCount(sm.InlineButtons))
+	}
+	if kind == "" && strings.TrimSpace(sm.Text) == "" {
+		// Nothing to draw: say which shape arrived, because a screenshot of a
+		// blank line cannot.
+		log.Printf("uno: message %d in %s: nothing to render: media=%T", msg.ID, peerKey, msg.Media)
+	}
+	if msg.ReplyMarkup != nil && sm.InlineButtons == "" {
+		if sm.TTL != 0 {
+			log.Printf("uno: message %d in %s: a %T reply markup was not kept: the message is timed", msg.ID, peerKey, msg.ReplyMarkup)
+		} else {
+			log.Printf("uno: message %d in %s: a %T reply markup produced no buttons", msg.ID, peerKey, msg.ReplyMarkup)
+		}
+	}
 	return sm
+}
+
+// entityTypesOf names the entity types a message carried, so the log line can
+// say what arrived without printing the message itself.
+func entityTypesOf(list []tg.MessageEntityClass) string {
+	if len(list) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(list))
+	for _, e := range list {
+		names = append(names, strings.TrimPrefix(fmt.Sprintf("%T", e), "*tg.MessageEntity"))
+	}
+	return " (" + strings.Join(names, ",") + ")"
+}
+
+// serviceName names the service messages worth drawing, in the reader's terms.
+// A person who was sent a gift should see that a gift was sent even when Uno
+// cannot draw the gift itself.
+func serviceName(a tg.MessageActionClass) string {
+	switch a.(type) {
+	case *tg.MessageActionGiftPremium, *tg.MessageActionGiftStars,
+		*tg.MessageActionGiftTon, *tg.MessageActionStarGift, *tg.MessageActionStarGiftUnique:
+		return "gift"
+	case *tg.MessageActionGiftCode:
+		return "giftcode"
+	case *tg.MessageActionGiveawayLaunch:
+		return "giveaway"
+	case *tg.MessageActionGiveawayResults:
+		return "giveawayresults"
+	case *tg.MessageActionPrizeStars:
+		return "prize"
+	case *tg.MessageActionPinMessage:
+		return "pinned"
+	case *tg.MessageActionChatAddUser, *tg.MessageActionChatJoinedByLink,
+		*tg.MessageActionChatJoinedByRequest:
+		return "joined"
+	case *tg.MessageActionChatDeleteUser:
+		return "left"
+	case *tg.MessageActionPhoneCall:
+		if v, ok := a.(*tg.MessageActionPhoneCall); ok && v.Duration > 0 {
+			return "callended"
+		}
+		return "callstarted"
+	case *tg.MessageActionGroupCall, *tg.MessageActionGroupCallScheduled:
+		return "videocall"
+	case *tg.MessageActionChatEditTitle:
+		return "titlechanged"
+	case *tg.MessageActionChatEditPhoto, *tg.MessageActionChatDeletePhoto:
+		return "photochanged"
+	}
+	return "other"
+}
+
+// serviceForCache builds the row for a service message: a kind and a short name
+// and no text, so the page draws a card and the search index stays free of it.
+func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
+	sm := store.Message{
+		PeerKey: peerKey,
+		MsgID:   msg.ID,
+		TS:      int64(msg.Date),
+		Out:     msg.Out,
+	}
+	if sk, ok := PeerKey(msg.FromID); ok {
+		sm.SenderKey = sk
+	}
+	name := serviceName(msg.Action)
+	sm.MediaKind = "service"
+	if b, err := json.Marshal(MediaInfo{Kind: "service", Name: name}); err == nil {
+		sm.MediaJSON = string(b)
+	}
+	log.Printf("uno: service message %d in %s: action=%T name=%s", msg.ID, peerKey, msg.Action, name)
+	return sm
+}
+
+// unpackServices keeps the service messages a page carries. They used to be
+// dropped before anything could draw them, so a gift or a giveaway simply was
+// not there.
+func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
+	var raw []tg.MessageClass
+	switch v := res.(type) {
+	case *tg.MessagesMessages:
+		raw = v.Messages
+	case *tg.MessagesMessagesSlice:
+		raw = v.Messages
+	case *tg.MessagesChannelMessages:
+		raw = v.Messages
+	}
+	out := make([]*tg.MessageService, 0)
+	for _, mc := range raw {
+		if svc, ok := mc.(*tg.MessageService); ok && svc != nil {
+			out = append(out, svc)
+		}
+	}
+	return out
 }
 
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
@@ -554,11 +677,11 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// A photo that is missing, or present as a typed nil, is a real shape
 		// in Telegram's replies and used to take the core down.
 		if v == nil || v.Photo == nil {
-			return "", MediaInfo{}
+			return "photo", MediaInfo{Kind: "photo", Missing: true}
 		}
 		ph, ok := v.Photo.AsNotEmpty()
 		if !ok || ph == nil {
-			return "", MediaInfo{}
+			return "photo", MediaInfo{Kind: "photo", Missing: true}
 		}
 		info := MediaInfo{
 			Kind:       "photo",
@@ -586,11 +709,11 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 
 	case *tg.MessageMediaDocument:
 		if v == nil || v.Document == nil {
-			return "", MediaInfo{}
+			return "file", MediaInfo{Kind: "file", Missing: true}
 		}
 		doc, ok := v.Document.AsNotEmpty()
 		if !ok || doc == nil {
-			return "", MediaInfo{}
+			return "file", MediaInfo{Kind: "file", Missing: true}
 		}
 		info := MediaInfo{
 			Kind:       "file",
@@ -672,10 +795,17 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		if v == nil {
 			return "", MediaInfo{}
 		}
-		if wp, ok := v.Webpage.(*tg.WebPage); ok && wp != nil {
-			return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+		switch wp := v.Webpage.(type) {
+		case *tg.WebPage:
+			if wp != nil {
+				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+			}
+		case *tg.WebPagePending:
+			// Still being generated. The preview arrives later; until then this
+			// is a loading state, not a message Telegram withheld.
+			return "page", MediaInfo{Kind: "page", Pending: true}
 		}
-		// A webpage that is not there is not a preview of anything.
+		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
 	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
 		return "geo", MediaInfo{Kind: "geo"}
@@ -840,10 +970,21 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 		return nil, err
 	}
 	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
 			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+		}
+		// Service messages are inserted, never upserted: a gift card must not be
+		// able to change a real message's row.
+		for _, svc := range services {
+			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
 				return err
 			}
 		}
@@ -881,6 +1022,7 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 		return nil, err
 	}
 	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
 	found := false
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
 		m.absorbEntities(users, chats)
@@ -892,6 +1034,15 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 				return err
 			}
 			found = found || msg.ID == id
+		}
+		for _, svc := range services {
+			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
+				return err
+			}
+			found = found || svc.ID == id
 		}
 		return nil
 	})
@@ -1562,6 +1713,21 @@ func entitiesToSlices(e tg.Entities) ([]tg.UserClass, []tg.ChatClass) {
 // onAnyNewMessage takes a message from any kind of chat: private, group or
 // channel.
 func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.MessageClass) error {
+	if svc, ok := mc.(*tg.MessageService); ok && svc != nil {
+		key, ok := PeerKey(svc.PeerID)
+		if !ok {
+			return nil
+		}
+		users, chats := entitiesToSlices(e)
+		m.absorbEntities(users, chats)
+		sm := serviceForCache(key, svc)
+		if err := m.st.InsertServiceMessage(sm); err != nil {
+			return nil
+		}
+		_ = m.st.TouchDialog(key, svc.ID, int64(svc.Date), 0)
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+		return nil
+	}
 	msg, ok := mc.(*tg.Message)
 	if !ok {
 		return nil

@@ -133,8 +133,12 @@ func TestInFlightHistoryDoesNotRestoreConfirmedAutoDelete(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("synthetic refill did not finish")
 			}
-			if !errors.Is(after.err, ErrHistoryRefillStale) {
-				t.Fatalf("%s claimed its discarded refill completed: err=%v", route, after.err)
+			// The page applies and skips only the row that was removed for its
+			// timer. Rejecting the whole page is what one chat's timer used to
+			// do to every page in flight; the guarantee under test is the row,
+			// not the error.
+			if after.err != nil {
+				t.Fatalf("%s rejected the whole page instead of skipping the removed row: %v", route, after.err)
 			}
 			_, msgErr := st.GetMessage(key, id)
 			hits, indexErr := st.SearchPeer("syntheticexpire", key, 5)
@@ -150,7 +154,10 @@ func TestInFlightHistoryDoesNotRestoreConfirmedAutoDelete(t *testing.T) {
 	}
 }
 
-func TestUnrelatedTimedDeletionMakesVerifiedExactRefillRetryable(t *testing.T) {
+// An exact refill must not be thrown away because a different chat removed a
+// row for its timer. It applies, the unrelated deletion still takes effect, and
+// a genuine live miss is still not served from the cache.
+func TestUnrelatedTimedDeletionDoesNotDisturbExactRefill(t *testing.T) {
 	m, st := keepManager(t)
 	const target = "channel:9"
 	const anchor = 316
@@ -198,14 +205,14 @@ func TestUnrelatedTimedDeletionMakesVerifiedExactRefillRetryable(t *testing.T) {
 	}})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
+	type exactResult struct {
+		rows []store.Message
+		err  error
+	}
+	done := make(chan exactResult, 1)
 	go func() {
-		got, err := m.HistoryAround(ctx, target, anchor)
-		if len(got) != 0 {
-			done <- errors.New("discarded exact reply exposed a body")
-			return
-		}
-		done <- err
+		rows, err := m.HistoryAround(ctx, target, anchor)
+		done <- exactResult{rows: rows, err: err}
 	}()
 	select {
 	case <-arrived:
@@ -217,15 +224,21 @@ func TestUnrelatedTimedDeletionMakesVerifiedExactRefillRetryable(t *testing.T) {
 	}
 	close(release)
 	select {
-	case err := <-done:
-		if !errors.Is(err, ErrHistoryRefillStale) {
-			t.Fatalf("unrelated confirmed deletion looked like a permanent miss: %v", err)
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("an unrelated timed deletion failed the exact request: %v", got.err)
+		}
+		if len(got.rows) != 1 || got.rows[0].Text != "synthetic verified anchor" {
+			t.Fatalf("the exact reply was not applied: %d rows, err=%v", len(got.rows), got.err)
 		}
 	case <-ctx.Done():
 		t.Fatal("exact request did not return")
 	}
-	if saved, err := st.GetMessage(target, anchor); err != nil || saved.Text != "synthetic saved anchor" {
-		t.Fatalf("discarded exact reply or other chat's deletion changed this anchor: %v", err)
+	if _, err := st.GetMessage("channel:10", anchor); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the timed row in the other chat survived its confirmed deletion: %v", err)
+	}
+	if saved, err := st.GetMessage(target, anchor); err != nil || saved.Text != "synthetic verified anchor" {
+		t.Fatalf("the applied exact reply did not refresh this anchor: %+v %v", saved, err)
 	}
 	if got, err := m.HistoryAround(ctx, target, anchor); err != nil || len(got) != 1 || got[0].Text != "synthetic verified anchor" {
 		t.Fatalf("same-scope retry did not yield fresh exact anchor: %d, %v", len(got), err)

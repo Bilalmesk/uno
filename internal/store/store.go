@@ -100,6 +100,11 @@ type Store struct {
 
 	refillMu        sync.Mutex
 	autoDeleteEpoch uint64
+	// removals and droppedGen are the row-scoped half of the refill guard: what
+	// was removed for its timer, and the newest generation dropped from the
+	// record. Both are guarded by refillMu.
+	removals   []autoDeleteRemoval
+	droppedGen uint64
 }
 
 const schema = `
@@ -472,6 +477,19 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // An older history or dialog snapshot may still carry fresh reaction counts,
 // but it cannot undo an edit to the text, entities, media or keyboard. Telegram
 // supplies edits in seconds; an equal timestamp is not evidence of staleness.
+// InsertServiceMessage stores a service message: a gift, a giveaway, a pin. It
+// never touches an existing row, so it cannot change a real message's media kind
+// or entities, and it writes no text, so it never enters the search index as if
+// it were something a person wrote.
+func (s *Store) InsertServiceMessage(m Message) error {
+	_, err := s.db.Exec(`
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
+VALUES (?, ?, ?, ?, '', ?, ?, '', ?, 0, 0, '', 0, '', 0)
+ON CONFLICT(peer_key, msg_id) DO NOTHING`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.MediaKind, m.MediaJSON, boolInt(m.Out))
+	return err
+}
+
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.UpsertMessageWithRemoval(m)
 	return err
@@ -498,13 +516,29 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
-  text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text ELSE excluded.text END,
-  media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind ELSE excluded.media_kind END,
-  media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json ELSE excluded.media_json END,
-  entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities ELSE excluded.entities END,
+  -- Telegram sends the same message more than once and not every copy carries
+  -- every field: a dialog refresh or a bare update can arrive without the media,
+  -- the entities or the keyboard. For the same version, an empty incoming field
+  -- keeps what the row already knows, so a partial copy cannot blank a photo, a
+  -- link or a keyboard that a complete copy had already filled. A real edit
+  -- raises edit_ts, and then the incoming value wins, including an emptied one.
+  text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+              WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+              ELSE excluded.text END,
+  media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind
+                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_kind = '' THEN messages.media_kind
+                    ELSE excluded.media_kind END,
+  media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json
+                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_json = '' THEN messages.media_json
+                    ELSE excluded.media_json END,
+  entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities
+                  WHEN excluded.edit_ts = messages.edit_ts AND excluded.entities = '' THEN messages.entities
+                  ELSE excluded.entities END,
   edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
   reactions = excluded.reactions,
-  inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons ELSE excluded.inline_buttons END,
+  inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
+                        WHEN excluded.edit_ts = messages.edit_ts AND excluded.inline_buttons = '' THEN messages.inline_buttons
+                        ELSE excluded.inline_buttons END,
   -- A message that came back without media keeps the timer it already had.
   ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END,
   -- Missing timer data in a partial/offline snapshot cannot make a known
@@ -529,7 +563,7 @@ RETURNING text, deleted, auto_delete`,
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
-		s.autoDeleteEpoch++
+		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {

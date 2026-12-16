@@ -134,7 +134,10 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 		delete(session.peers, peerKey)
 	}
 	m.mu.Unlock()
-	if current && confirmed {
+	// A pending answer can also arrive as an Ok result, so confirmed alone is
+	// not enough: deleting the reservation here for a request that is only
+	// waiting would unlock the window on the way out of the call that locked it.
+	if current && confirmed && !pending {
 		defer func() {
 			m.mu.Lock()
 			defer m.mu.Unlock()

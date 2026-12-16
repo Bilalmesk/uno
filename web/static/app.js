@@ -2988,9 +2988,12 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
 
 function cancelEdit() {
   state.editing = null;
+  const composer = $('#composer');
+  composer.value = '';
+  composer.style.height = 'auto';
+  // The cancel control disappears. Hand focus back before hiding it.
+  if (document.activeElement === $('#edit-cancel')) composer.focus({ preventScroll: true });
   $('#edit-bar').hidden = true;
-  $('#composer').value = '';
-  $('#composer').style.height = 'auto';
 }
 
 async function saveEdit() {
@@ -6319,6 +6322,7 @@ function bindApp() {
   $('#edit-cancel').addEventListener('click', cancelEdit);
   $('#reply-cancel').addEventListener('click', () => {
     state.replyTo = null;
+    $('#composer').focus({ preventScroll: true });
     $('#reply-bar').hidden = true;
   });
   $('#messages').addEventListener('focusin', event => {

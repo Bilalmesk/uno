@@ -37,6 +37,16 @@ const puppeteer = require('puppeteer-core');
       await messageMenu();
       await page.click(menu + ' [data-message-menu-action="reply"]');
       await page.type('#composer', 'Unsent draft');
+      const focusedID = () => page.evaluate(() => document.activeElement.id);
+      await page.focus('#reply-cancel');
+      await page.keyboard.press('Space');
+      assert.equal(await page.$eval('#reply-bar', el => el.hidden), true);
+      assert.equal(await page.$eval('#composer', el => el.value), 'Unsent draft');
+      assert.equal(await focusedID(), 'composer', 'dismissing a reply returns keyboard focus to the unsent draft');
+      assert.equal(await page.$eval('#reply-cancel', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'إلغاء الرد' : 'Cancel reply');
+      await messageMenu();
+      await page.click(menu + ' [data-message-menu-action="reply"]');
       const before = await stateOf();
       assert.equal(before[2].visible, true, 'reply strip is visible before selection');
       await messageMenu();
@@ -140,6 +150,19 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => state.editing), 416, 'Escape exits selection without cancelling an edit');
       assert.equal(await page.$eval('#composer', el => el.value), edit);
       assert.equal((await stateOf())[6].visible, true);
+
+      await page.focus('#edit-cancel');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#edit-bar', el => el.hidden), true);
+      assert.equal(await focusedID(), 'composer', 'dismissing an edit returns focus to the composer');
+      assert.equal(await page.$eval('#edit-cancel', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'إلغاء التعديل' : 'Cancel edit');
+      await page.evaluate(() => startEdit(416));
+      await page.focus('#edit-cancel');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#edit-bar', el => el.hidden), true);
+      assert.equal(await focusedID(), 'composer', 'Escape from the edit cancel button also returns focus');
+      await page.evaluate(() => startEdit(416));
 
       await messageMenu();
       await page.click(menu + ' [data-message-menu-action="select"]');

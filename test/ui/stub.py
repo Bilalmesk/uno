@@ -158,6 +158,14 @@ EMOJI_MANY_MESSAGES = MESSAGES + [
   {**msg(440, now - 3, MANY_TEXT, sender="user:1"), "entities": json.dumps(MANY_ENTITIES)},
 ]
 
+# A paid star reaction: a count and no emoji and no document, which is the row
+# the guard in reactionsToJSON used to drop. Its own mode, so the shared
+# fixture keeps exactly what the other harnesses assert.
+REACTION_MESSAGES = MESSAGES + [
+  {**msg(441, now - 4, "that one deserves a paid star", sender="user:2"),
+   "reactions": '[{"kind": "paid", "count": 5, "chosen": false}]'},
+]
+
 STATS = {"typing": 0, "emoji_asked": {}}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -232,7 +240,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY,
-             'app-emoji-many': STATE_READY,
+             'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -244,6 +252,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
+            if MODE == 'app-reactions':
+                msgs = list(REACTION_MESSAGES)
             if MODE == 'app-emoji-many':
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':

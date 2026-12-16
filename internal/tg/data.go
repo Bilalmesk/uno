@@ -301,7 +301,9 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 			// word made the pill read "star" and sent an ordinary star back.
 			one.DocID = strconv.FormatInt(v.DocumentID, 10)
 		}
-		if (one.Emoji == "" && one.DocID == "") || r.Count == 0 {
+		// A paid star has neither an emoji nor a document, so the guard has to
+		// admit a row that only names its kind.
+		if (one.Emoji == "" && one.DocID == "" && one.Kind == "") || r.Count == 0 {
 			continue
 		}
 		one.Count = r.Count

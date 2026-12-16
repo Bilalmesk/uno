@@ -129,6 +129,27 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   p = await pill('nice. and the history?');
   check('the other pill is locked again once premium lapses', p.tag === 'SPAN' && p.disabled === 'true', `${p.tag}/${p.disabled}`);
 
+  // --- a paid star reaction is a row of its own: it has a count and no emoji
+  // and no document, so it used to be dropped from the pill row entirely.
+  const paid = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.msg')].find((m) => m.textContent.includes('that one deserves a paid star'));
+    if (!row) return null;
+    const p = row.querySelector('.reaction.paid');
+    if (!p) return null;
+    return {
+      tag: p.tagName,
+      text: p.textContent.replace(/\s+/g, ' ').trim(),
+      title: p.getAttribute('title') || '',
+      react: p.getAttribute('data-react') || '',
+      doc: p.getAttribute('data-react-doc') || '',
+    };
+  });
+  check('a paid reaction is drawn as its own pill', paid !== null, JSON.stringify(paid));
+  check('it keeps its count', Boolean(paid) && /5/.test(paid.text), paid && paid.text);
+  check('it says what it is', Boolean(paid) && /Paid/.test(paid.title), paid && paid.title);
+  check('it is not a button that would send an emoji', Boolean(paid) && paid.tag === 'SPAN' && paid.react === '' && paid.doc === '',
+    JSON.stringify(paid));
+
   await browser.close();
   let failed = 0;
   for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }

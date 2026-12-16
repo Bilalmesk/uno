@@ -20,6 +20,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     defaultViewport: { width: 1200, height: 800 },
   });
   const page = await browser.newPage();
+  // Blob URLs are counted from inside the page: a video document that is
+  // evicted or dropped on an account switch has to give its bytes back, or the
+  // cap bounds nothing and asking again makes a second blob for the same file.
+  await page.evaluateOnNewDocument(() => {
+    window.__blobs = { created: 0, revoked: 0 };
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (b) => { window.__blobs.created++; return create(b); };
+    URL.revokeObjectURL = (u) => { window.__blobs.revoked++; return revoke(u); };
+  });
   const console_errors = [];
   const bad = [];
   page.on('console', (m) => { if (m.type() === 'error') console_errors.push(m.text()); });
@@ -93,6 +103,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { t: el.currentTime, paused: el.paused, err: el.error ? el.error.code : 0 };
   });
   check('the video is actually running', Boolean(playing) && playing.t > 0 && playing.err === 0, JSON.stringify(playing));
+
+  const blobs = await page.evaluate(() => window.__blobs);
+  check('the video document made a blob', blobs.created >= 1, JSON.stringify(blobs));
+  check('and it is still held while the document is on screen', blobs.revoked === 0, JSON.stringify(blobs));
+
+  // Switching account throws the resolved set away, which has to release the
+  // blob URLs it was holding.
+  await page.evaluate(async () => {
+    await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'need_phone' }) });
+    await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'ready', self_id: 5012345679 }) });
+  });
+  await sleep(2500);
+  const after = await page.evaluate(() => window.__blobs);
+  check('a dropped document gives its blob back', after.revoked >= blobs.created, JSON.stringify(after));
 
   await browser.close();
   let failed = 0;

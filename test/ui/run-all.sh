@@ -127,7 +127,7 @@ kill $p12 2>/dev/null
 
 # The account's own premium flag is part of the status, so this group gets its
 # own stub: the harness flips it mid-run to watch the same pill both ways.
-p14=$(start_stub 8918); sleep 1
+p14=$(start_stub 8918 app-reactions); sleep 1
 run node test/ui/custom-reaction-gate.js http://127.0.0.1:8918/#peer=user:1
 kill $p14 2>/dev/null
 

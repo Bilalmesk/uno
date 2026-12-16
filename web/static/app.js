@@ -3563,6 +3563,24 @@ const CUSTOM_EMOJI_FAIL_LIMIT = 3;
 
 // Trim by count and by bytes, oldest first: the map is a cache, and a long
 // session with hundreds of animated emoji must not hold all of them.
+// A video document holds a blob URL, and a blob URL pins its bytes for the
+// life of the page until it is revoked. Evicting the entry alone would keep
+// those bytes and make a second blob when the document is asked for again, so
+// the cap would bound nothing for video.
+function releaseCustomEmoji(one) {
+  if (one && one.blobUrl) {
+    URL.revokeObjectURL(one.blobUrl);
+    one.blobUrl = '';
+  }
+}
+
+function dropCustomEmojiArt(id) {
+  const one = customEmojiArt.get(id);
+  if (!one) return;
+  releaseCustomEmoji(one);
+  customEmojiArt.delete(id);
+}
+
 function trimCustomEmojiArt() {
   let bytes = 0;
   for (const one of customEmojiArt.values()) bytes += (one?.data?.length || 0);
@@ -3570,11 +3588,12 @@ function trimCustomEmojiArt() {
     (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT || bytes > CUSTOM_EMOJI_ART_BYTES)) {
     const [id, one] = customEmojiArt.entries().next().value;
     bytes -= (one?.data?.length || 0);
-    customEmojiArt.delete(id);
+    dropCustomEmojiArt(id);
   }
 }
 
 function resetCustomEmojiCache() {
+  for (const one of customEmojiArt.values()) releaseCustomEmoji(one);
   customEmojiArt = new Map();
   customEmojiFailures = new Map();
   customEmojiRounds = 0;
@@ -3662,7 +3681,7 @@ function paintCustomEmoji() {
     // come. Bounded, so a server that always defers cannot spin.
     const deferred = reply?.deferred || [];
     for (const id of deferred) {
-      customEmojiArt.delete(String(id));
+      dropCustomEmojiArt(String(id));
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(String(id))}"]`)) {
         delete el.dataset.painted;
       }
@@ -3674,7 +3693,7 @@ function paintCustomEmoji() {
     }
   }).catch(() => {
     // A failed batch is not remembered, so the next pass retries it.
-    for (const id of ids) customEmojiArt.delete(id);
+    for (const id of ids) dropCustomEmojiArt(id);
   }).finally(() => {
     customEmojiPending = false;
     if (customEmojiAgain) {

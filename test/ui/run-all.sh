@@ -218,5 +218,8 @@ run node test/ui/mark-all-read.js
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js
 run node test/ui/tab-unread-counts.js
+# Self-contained: an album read as one post, timed once, sized, and a mixed
+# album labelled as what it actually contains.
+run node test/ui/albums.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

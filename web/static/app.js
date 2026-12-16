@@ -371,6 +371,8 @@ const AR = {
   'Marked {n} chats as read.': 'تم تعليم {n} محادثات كمقروءة.',
   'No unread chats in this tab.': 'لا محادثات غير مقروءة في هذا التبويب.',
   'Could not mark all chats as read.': 'تعذّر تعليم كل المحادثات كمقروءة.',
+  /* An album is one post, and it says how many pieces it has. */
+  '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -4450,6 +4452,26 @@ async function activateInlineButton(btn) {
   }
 }
 
+/* Telegram posts an album as several messages sharing one grouped id. Reading
+   that id is what makes an album look like one post rather than a stack of
+   unrelated photos, each with its own timestamp. Members are consecutive, so
+   walking outwards from this message finds the run it belongs to. */
+function albumInfo(m) {
+  const gid = Number(mediaInfoOf(m).grouped_id) || 0;
+  if (!gid) return null;
+  const list = state.messages;
+  const at = list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
+  if (at < 0) return null;
+  let start = at;
+  while (start > 0 && (Number(mediaInfoOf(list[start - 1]).grouped_id) || 0) === gid) start--;
+  let end = at;
+  while (end + 1 < list.length && (Number(mediaInfoOf(list[end + 1]).grouped_id) || 0) === gid) end++;
+  const members = list.slice(start, end + 1);
+  // A mixed album must not be labelled as photos it does not contain.
+  const allPhotos = members.every((x) => x.media_kind === 'photo');
+  return { gid, first: start === at, last: end === at, count: members.length, allPhotos };
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -4468,19 +4490,21 @@ function messageMarkup(m, ctx) {
   // bubble, the actions and the keyboard the message arrived with.
   const media = Boolean(m.media_kind) && m.media_kind !== 'page';
   const keyboard = inlineKeyboardHTML(m);
+  const album = albumInfo(m);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
+        ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}

@@ -3502,6 +3502,12 @@ function bubbleContent(m) {
       const repeatsText = title !== '' && title === (m.text || '').trim();
       if (site || (title && !repeatsText)) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+      } else {
+        // A preview with no site name, no title and no text of its own used to
+        // draw an empty bubble: a message that arrived and showed nothing. The
+        // domain is enough to say what it is, and the address is already here.
+        const host = linkHost(info.url);
+        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
@@ -3544,6 +3550,17 @@ function bubbleContent(m) {
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
+}
+
+// linkHost is the readable part of a link preview's address, or empty when the
+// address is missing or cannot be parsed.
+function linkHost(url) {
+  if (typeof url !== 'string' || !url) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
 }
 
 // Entity tags, keyed by the type the core sends.

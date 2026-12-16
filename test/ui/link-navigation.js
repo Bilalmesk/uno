@@ -447,7 +447,12 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.click(link(908));
     await page.waitForSelector('#channel-join', { visible: true });
     await page.click('#channel-join-btn');
-    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('admin needs to approve'));
+    // Wait on the join being answered, not on the copy: a regression in the
+    // copy must read as the copy, not as a hang in a selector.
+    await page.waitForFunction(() => window.linkNav.joins === 2);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.match(await page.$eval('#channel-join-status', (e) => e.textContent),
+      /admin needs to approve/, 'a pending request says the request is waiting');
     assert.equal(await page.$eval('#composer', (el) => el.disabled), true, 'a pending request does not unlock the composer');
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), true);
     assert.equal(await page.$eval('#channel-join-status', (e) => e.textContent.includes('Joined on Telegram')), false,

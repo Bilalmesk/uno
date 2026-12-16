@@ -3072,6 +3072,7 @@ function ctxBefore(idx) {
 }
 
 const pendingInlineActions = new Set();
+const inlineFocusViews = new WeakMap();
 
 function inlineButtonAccount() {
   const account = signedInAccount();
@@ -3122,6 +3123,39 @@ function inlineKeyboardHTML(m) {
   }).join('');
   return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}
     <span class="inline-key-status" role="status"${waiting ? '' : ' hidden'}>${esc(t('Waiting for the bot…'))}</span></div>` : '';
+}
+
+function inlineButtonFocusIdentity(button) {
+  const { inlineUrl, inlineProof, inlineRow, inlineCol } = button.dataset;
+  const label = $('.inline-key-label', button)?.textContent;
+  if (inlineUrl) {
+    // Two link controls may show the same name and destination. Keep the
+    // original visible slot as well, rather than moving to its first copy.
+    const row = button.parentElement;
+    return JSON.stringify([inlineUrl, label, [...row.parentElement.children].indexOf(row), [...row.children].indexOf(button)]);
+  }
+  return JSON.stringify([inlineProof, inlineRow, inlineCol, label]);
+}
+
+function inlineFocusCurrent(target) {
+  return target && target.account && target.account === inlineButtonAccount() && target.peer === state.active &&
+    target.load === state.chatLoad && !state.searchTarget && !state.selectMode;
+}
+
+function captureInlineFocus(box) {
+  const button = document.activeElement;
+  const view = inlineFocusViews.get(button);
+  if (!inlineFocusCurrent(view) || !box.contains(button)) return null;
+  return { ...view, button, identity: inlineButtonFocusIdentity(button) };
+}
+
+function restoreInlineFocus(box, target) {
+  if (!inlineFocusCurrent(target) || target.button.isConnected || document.activeElement !== document.body) return false;
+  const row = $(`.msg[data-id="${CSS.escape(target.id)}"]`, box);
+  const exact = row && $$('.inline-key', row).find(button => inlineButtonFocusIdentity(button) === target.identity);
+  if (!exact && row) row.tabIndex = -1;
+  (exact || row || box).focus({ preventScroll: true });
+  return true;
 }
 
 function setInlineButtonWaiting(btn, waiting) {
@@ -3264,6 +3298,7 @@ function messageBox() {
 // specific, which is how a jump to an old message lands on it.
 function renderMessages(forceFrom) {
   const box = $('#messages');
+  const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
     ? document.activeElement.dataset : null;
@@ -3338,7 +3373,7 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
-  } else if (focusedDownload?.peer === state.active) {
+  } else if (!restoreInlineFocus(box, focusedInline) && focusedDownload?.peer === state.active) {
     const next = $$('.video-download', box).find((b) =>
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
@@ -3467,6 +3502,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
   const row = rowFor(msg.msg_id);
   const focus = document.activeElement;
   const wasFocused = row?.contains(focus);
+  const focusedInline = wasFocused && captureInlineFocus(box);
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   if (row) {
     // Keep the existing dividers, but never transplant a player from the old
@@ -3474,7 +3510,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
     const revised = $('.msg', nodesFromHTML(messageMarkup(msg, ctxBefore(idx))));
     if (!revised) { renderMessages(); return; }
     row.replaceWith(revised);
-    if (wasFocused) {
+    if (wasFocused && !restoreInlineFocus(box, focusedInline)) {
       const check = focus.matches('.select-check') && $('.select-check', revised);
       revised.tabIndex = -1;
       (check || revised).focus({ preventScroll: true });
@@ -6241,6 +6277,14 @@ function bindApp() {
   $('#reply-cancel').addEventListener('click', () => {
     state.replyTo = null;
     $('#reply-bar').hidden = true;
+  });
+  $('#messages').addEventListener('focusin', event => {
+    const button = event.target;
+    if (!button.matches('.inline-key')) return;
+    const id = button.closest('.msg')?.dataset.id;
+    if (id) inlineFocusViews.set(button, {
+      id, account: inlineButtonAccount(), peer: state.active, load: state.chatLoad,
+    });
   });
   $('#messages').addEventListener('click', (e) => {
     // A chat that could not load offers the retry where the failure is shown.

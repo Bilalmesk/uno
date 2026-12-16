@@ -143,6 +143,12 @@ p16=$(start_stub 8920 app-paged); sleep 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
 kill $p16 2>/dev/null
 
+# Custom emoji are documents keyed by id, with their own message list and their
+# own mode so the shared fixture is untouched.
+p17=$(start_stub 8921 app-emoji); sleep 1
+run node test/ui/custom-emoji-entities.js http://127.0.0.1:8921/#peer=user:1
+kill $p17 2>/dev/null
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 python3 -m http.server 8666 --bind 127.0.0.1 --directory docs >/tmp/site-8666.log 2>&1 &

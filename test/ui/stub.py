@@ -123,6 +123,17 @@ PAGED = [msg(i, now - (500 - i) * 60, "history line %d" % i, out=(i % 3 == 0)) f
 PAGED.append({**msg(421, now - 5, "that quote is old", sender="user:1"), "reply_to": 305})
 PAGED.append({**msg(422, now - 4, "that quote is gone", sender="user:1"), "reply_to": 999})
 
+# A message with two custom emoji entities. Its own list, in its own mode, so
+# the shared fixture the other harnesses read keeps exactly what they assert.
+EMOJI_TEXT = "premium \U0001F600 and a plain one \U0001F44D"
+EMOJI_MESSAGES = MESSAGES + [
+  {**msg(430, now - 3, EMOJI_TEXT, sender="user:1"),
+   "entities": json.dumps([
+       {"t": "custom", "o": 8, "l": 2, "doc": "5361600000000000001"},
+       {"t": "custom", "o": 26, "l": 2, "doc": "5361600000000000002"},
+   ])},
+]
+
 STATS = {"typing": 0}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -194,6 +205,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
+             'app-emoji': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -203,6 +215,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            if MODE == 'app-emoji':
+                msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -221,6 +235,23 @@ class H(http.server.SimpleHTTPRequestHandler):
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
+        if p == '/api/emoji':
+            # The core answers by document id; two ids in one request is the
+            # batch the page is supposed to make.
+            query = parse_qs(urlparse(self.path).query)
+            ids = [i for i in (query.get('doc') or [''])[0].split(',') if i]
+            STATS.setdefault("emoji_requests", []).append(ids)
+            png = base64.b64encode(_make_png()).decode()
+            out = {}
+            for doc in ids:
+                if doc == "5361600000000000001":
+                    out[doc] = {"mime": "image/png", "size": 0, "data": png}
+                elif doc == "5361600000000000002":
+                    # A .tgs is gzipped Lottie: nothing an img can draw.
+                    out[doc] = {"mime": "application/x-tgsticker", "size": 0, "data": png}
+                else:
+                    out[doc] = {"error": "that custom emoji is not available"}
+            return self._json({"emoji": out})
         if p == '/api/ghost': return self._json(GHOST)
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)

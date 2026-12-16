@@ -1087,6 +1087,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   background: var(--fill-1);
   border: 1px solid var(--popup-border);
 }
+/* A custom emoji is drawn inside the line of text, at the size of the text
+   around it, and keeps the plain emoji it wraps until its document arrives. */
+.cemoji { display: inline-block; line-height: 1; vertical-align: -0.25em; }
+.cemoji img, .cemoji video { height: 1.25em; width: auto; vertical-align: -0.25em; }
 .reaction.mine { color: #cfe3ff; background: rgba(90, 160, 255, 0.20); border-color: rgba(90, 160, 255, 0.45); }
 /* A custom reaction the account cannot add: it keeps its count and its shape,
    but it is not a control and it must not look like one. */

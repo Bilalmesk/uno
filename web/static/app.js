@@ -792,6 +792,8 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
 
 function hydrateImages(root) {
   $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
+  // Custom emoji are documents too, and they are drawn once the rows exist.
+  paintCustomEmoji();
 }
 
 // A full chat list can have hundreds of avatars while the Windows pipe only
@@ -3424,6 +3426,12 @@ function messageLinkTag(href) {
 }
 
 function tagFor(e) {
+  if (e.t === 'custom') {
+    // The span holds the plain emoji the entity wraps until the document is
+    // drawn, so a failed or slow load leaves a real character, never a hole.
+    if (!e.doc) return null;
+    return [`<span class="cemoji" data-doc="${esc(e.doc)}">`, '</span>'];
+  }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
     if (!href) return null;
@@ -3472,6 +3480,49 @@ function renderText(m) {
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
   return out;
+}
+
+// Custom emoji are documents, not characters: the entity only carries an id.
+// They are fetched in one batch per render pass and deduped by id, because a
+// message full of premium emoji must not become a request each. What arrives
+// decides how it is drawn: a still picture becomes an img, a WebM becomes a
+// video, and anything this build cannot draw (a .tgs) keeps the character the
+// entity wrapped.
+const customEmojiSeen = new Set();
+let customEmojiPending = false;
+
+function paintCustomEmoji() {
+  if (customEmojiPending) return;
+  const spans = [...document.querySelectorAll('#messages .cemoji[data-doc]')]
+    .filter((el) => !el.dataset.painted && !customEmojiSeen.has(el.dataset.doc));
+  if (!spans.length) return;
+  const ids = [...new Set(spans.map((el) => el.dataset.doc))];
+  for (const id of ids) customEmojiSeen.add(id);
+  customEmojiPending = true;
+  const chunk = ids.slice(0, 100);
+  api(`/api/emoji?doc=${chunk.map(encodeURIComponent).join(',')}`).then((reply) => {
+    const found = reply?.emoji || {};
+    for (const [id, one] of Object.entries(found)) {
+      const drawable = one && !one.error && typeof one.data === 'string' &&
+        (/^image\//i.test(one.mime || '') || /^video\/webm$/i.test(one.mime || ''));
+      for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
+        el.dataset.painted = '1';
+        if (!drawable) continue;
+        const src = `data:${one.mime};base64,${one.data}`;
+        el.textContent = '';
+        const media = /^video\/webm$/i.test(one.mime)
+          ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
+          : Object.assign(document.createElement('img'), { src, alt: '' });
+        el.append(media);
+      }
+    }
+    // An id that came back with an error keeps its fallback and is not asked
+    // for again this session.
+  }).catch(() => {
+    for (const id of chunk) customEmojiSeen.delete(id);
+  }).finally(() => {
+    customEmojiPending = false;
+  });
 }
 
 function quoteText(m) {

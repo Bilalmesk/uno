@@ -161,6 +161,13 @@ type Manager struct {
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 
+	// emojiMu guards emoji, which holds custom emoji documents resolved by
+	// document id. emojiFlight serialises the requests, so two renders asking
+	// for the same ids issue one call rather than two.
+	emojiMu     sync.Mutex
+	emojiFlight sync.Mutex
+	emoji       map[int64]MediaInfo
+
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
 	synthMu   sync.Mutex
@@ -185,22 +192,22 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
-	updaterMu          sync.Mutex
-	updater            updateApplier
-	newUpdater         func() updateApplier
-	reloadForGap       func(context.Context) error
-	client             *telegram.Client
-	inlineButtonKey    [32]byte
-	dispatcher         *tg.UpdateDispatcher
-	cancel             context.CancelFunc
-	runContext         context.Context
-	runDone            chan struct{}
-	connected          chan struct{}
-	connectOnce        sync.Once
-	sessionIO          sync.Mutex
-	sessionPath        string
-	legacySessionPath  string
-	verifyAccount      func(int64) error
+	updaterMu         sync.Mutex
+	updater           updateApplier
+	newUpdater        func() updateApplier
+	reloadForGap      func(context.Context) error
+	client            *telegram.Client
+	inlineButtonKey   [32]byte
+	dispatcher        *tg.UpdateDispatcher
+	cancel            context.CancelFunc
+	runContext        context.Context
+	runDone           chan struct{}
+	connected         chan struct{}
+	connectOnce       sync.Once
+	sessionIO         sync.Mutex
+	sessionPath       string
+	legacySessionPath string
+	verifyAccount     func(int64) error
 	// downloadMedia is the downloader MediaFile uses. It is a field so a test
 	// can drive the thumbnail path, including its recovery from an expired
 	// file reference, without a Telegram client. nil means the connected
@@ -209,9 +216,9 @@ type Manager struct {
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
-	profileVerified    atomic.Bool
-	signOutUnconfirmed atomic.Bool
-	background         sync.WaitGroup
+	profileVerified     atomic.Bool
+	signOutUnconfirmed  atomic.Bool
+	background          sync.WaitGroup
 }
 
 // New builds a manager. Call Start to connect.

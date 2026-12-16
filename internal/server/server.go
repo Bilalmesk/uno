@@ -123,6 +123,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	// so the same two files are also served encoded. Without these the page
 	// asked for a picture and got nothing it could decode.
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
+	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/avatar-b64", s.handleAvatarBase64)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
@@ -1200,6 +1201,49 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeFileBase64(w, path, mime)
+}
+
+// handleEmoji serves custom emoji documents by id, several at a time. The page
+// asks by document id and never sees an access hash or a file reference: those
+// stay in the core, the same split the shell uses for its own token.
+func (s *Server) handleEmoji(w http.ResponseWriter, r *http.Request) {
+	var ids []int64
+	for _, part := range strings.Split(r.URL.Query().Get("doc"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) >= 100 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		fail(w, http.StatusBadRequest, errors.New("doc is required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	out := make(map[string]any, len(ids))
+	for _, id := range ids {
+		key := strconv.FormatInt(id, 10)
+		path, mime, err := s.mgr.CustomEmojiFile(ctx, id)
+		if err != nil {
+			out[key] = map[string]any{"error": err.Error()}
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			out[key] = map[string]any{"error": err.Error()}
+			continue
+		}
+		out[key] = map[string]any{"mime": mime, "size": len(raw), "data": base64.StdEncoding.EncodeToString(raw)}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"emoji": out})
 }
 
 // handleAvatarBase64 is the same for a profile photo.

@@ -55,6 +55,11 @@ func TestTheSameMessageAppliedTwiceLeavesOneRow(t *testing.T) {
 // A re-fetch does not only repeat a message, it can bring an older copy of one
 // that was edited while the app was closed. The newer copy must survive both
 // orders, or a catch-up can roll an edit back.
+//
+// Two copies with different text and no edit date at all cannot be ordered by
+// the client, and the protocol does not produce them: an edit carries its date.
+// With equal edit dates the incoming text wins, so the worst case there is
+// last-writer-wins, not a broken row.
 func TestAnOlderCopyCannotRollBackANewerEdit(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -94,6 +99,16 @@ func TestAnOlderCopyCannotRollBackANewerEdit(t *testing.T) {
 			}
 			if len(hits) != 0 {
 				t.Fatalf("the replaced text is still searchable: %d hit(s)", len(hits))
+			}
+			// Zero hits for the replaced text is also what a lost index row
+			// looks like, so the surviving text has to be found again, by the
+			// right message.
+			found, err := st.Search("editedtext", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(found) != 1 || found[0].MsgID != 11 {
+				t.Fatalf("the surviving text is not searchable as message 11: %+v", found)
 			}
 		})
 	}

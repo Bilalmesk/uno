@@ -2,6 +2,11 @@ module uno
 
 go 1.26.0
 
+// Pinned here and not only in the workflow: the two standard-library advisories
+// GO-2026-7052 and GO-2026-7051 are closed by the toolchain, so a build outside
+// CI, or a job that forgets setup-go, has to get the same Go without being told.
+toolchain go1.26.12
+
 require (
 	github.com/gotd/log v0.1.0
 	github.com/gotd/td v0.180.0

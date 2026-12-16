@@ -241,6 +241,15 @@ const puppeteer = require('puppeteer-core');
       await openPeer('user:1');
       await settle(200);
       const ackOnly = row.unread;
+      // The guard before the request, not after it: with a switch already in
+      // flight when the chat opens there is no read request at all. Deleting
+      // sameSession() from the read path turns this from 0 into 1.
+      accountView.changing = true;
+      const beforeChanging = calls.length;
+      await openPeer('user:1');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const duringSwitch = calls.length - beforeChanging;
+      accountView.changing = false;
       const event = {peer_key:'user:1', read_through:501, read_inbox:501, unread:0};
       window.__unoEvent('dialog_meta', event, 'retired');
       const retired = row.unread;
@@ -257,12 +266,12 @@ const puppeteer = require('puppeteer-core');
       await open;
       state.status.self.id = oldID;
       accountView.snapshot = originalAccount;
-      return { calls, before, refused, newer, switched, pending, afterPending, ackOnly, retired, accepted, repaired };
+      return { calls, before, refused, newer, switched, pending, afterPending, ackOnly, duringSwitch, retired, accepted, repaired };
     });
     assert.deepEqual(receipt, {
       calls: Array(4).fill({peer: 'user:1', max_id: 501}),
       before: 2, refused: 2, newer: 3, switched: 2, pending: [501,1000000000004], afterPending:[502,3,502],
-      ackOnly: 2, retired: 2, accepted: 0, repaired: [501,501,0],
+      ackOnly: 2, duringSwitch: 0, retired: 2, accepted: 0, repaired: [501,501,0],
     });
     console.log('Chat history previews local messages, skips identical redraws, and ignores stale loads without marking previews read.');
   } finally {

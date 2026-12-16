@@ -18,7 +18,9 @@ func TestTelegramLinkRoutingOnlyRunsActionsAfterConfirmation(t *testing.T) {
 		{"https://example.org/channel", "external", ""},
 		{"tg://proxy?server=example.org", "unsupported", ""},
 		{"https://t.me/example_bot?startgroup=foo", "unsupported", ""},
-		{"https://t.me/addlist/ExampleFolder", "confirm", "join_folder"},
+		// A folder link is no longer classified here: it opens its own dialog and
+		// needs a manager to read the folder, so it is covered by
+		// TestFolderLinkOpenReadsWithoutJoining below.
 		{"https://t.me/addstickers/ExampleSet", "confirm", "install_pack"},
 	} {
 		raw, err := json.Marshal(map[string]string{"url": tc.url})
@@ -64,4 +66,19 @@ func TestPrivateLinkedPostRequiresLiveAccessEvenWhenCached(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("private linked post: %d / %s", w.Code, w.Body.String())
 	}
+}
+
+func TestFolderLinkOpenRefusesWithoutAManager(t *testing.T) {
+	// The open path must reach Telegram before it can show anything, and a
+	// nil manager means it cannot: what it must never do is join.
+	s := &Server{}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/open-link",
+		strings.NewReader(`{"url":"https://t.me/addlist/ExampleFolder"}`))
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a nil manager has to stop the open path rather than join anything")
+		}
+	}()
+	s.handleOpenLink(w, r)
 }

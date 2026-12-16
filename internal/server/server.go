@@ -78,6 +78,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
@@ -433,12 +434,23 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
+	// A folder link opens its own dialog: what the folder carries is read here,
+	// and nothing is joined until the dialog's button asks for it.
+	if link.Chatlist != "" {
+		preview, err := s.mgr.PreviewFolderLink(ctx, link.Chatlist)
+		if err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind": "confirm", "action": "add_folder", "folder": preview,
+		})
+		return
+	}
 	// Opening a conversation is read-only. Invite/folder membership and
 	// installed packs must never change without a second, explicit step.
 	action := ""
 	switch {
-	case link.Chatlist != "":
-		action = "join_folder"
 	case link.StickerSet != "":
 		action = "install_pack"
 	}

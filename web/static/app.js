@@ -77,6 +77,19 @@ const AR = {
   'This invite changed. Close this card and open the link again.': 'تغيّرت الدعوة. أغلق هذه البطاقة وافتح الرابط مجددًا.',
   'Could not confirm the join. Check your chats before trying again.': 'تعذّر تأكيد الانضمام. تحقّق من محادثاتك قبل المحاولة مجددًا.',
 
+  'Add Folder': 'إضافة مجلد',
+  'Do you want to add the chat folder {name} and join its groups and channels?': 'هل تريد إضافة مجلد المحادثات {name} والانضمام إلى مجموعاته وقنواته؟',
+  'This folder is already in your chat folders.': 'هذا المجلد موجود بالفعل في مجلدات محادثاتك.',
+  '1 chat to join': 'محادثة واحدة للانضمام',
+  '{n} chats to join': '{n} محادثات للانضمام',
+  'Select All': 'تحديد الكل', 'Deselect All': 'إلغاء تحديد الكل',
+  'Add {name}': 'إضافة {name}', 'Add {name} {n}': 'إضافة {name} {n}',
+  'Asking Telegram to add this folder…': 'جارٍ الطلب من تيليجرام إضافة هذا المجلد…',
+  'Folder added on Telegram.': 'تمت إضافة المجلد في تيليجرام.',
+  'Telegram could not read this folder link.': 'تعذّر على تيليجرام قراءة رابط هذا المجلد.',
+  '{n} members': '{n} عضوًا', '{n} subscribers': '{n} مشتركًا',
+  'contact': 'جهة اتصال',
+
   'Support report': 'تقرير الدعم',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
@@ -4009,6 +4022,7 @@ async function openPeer(key, around = 0, linked = null) {
   clearBotLink();
   closeChannelJoin();
   closeChatInvite();
+  closeFolderAdd();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;
@@ -5959,7 +5973,6 @@ async function enterApp() {
 let linkNavigation = 0;
 let chatInvite = null;
 const linkConfirmations = {
-  join_folder: 'Add this Telegram chat folder?',
   install_pack: 'Install this Telegram sticker or emoji pack?',
 };
 const inviteJoinFailed = 'Could not confirm the join. Check your chats before trying again.';
@@ -6112,6 +6125,132 @@ async function joinPublicChannel() {
   }
 }
 
+// A folder link is not an invite and not a channel: it is a folder plus the
+// chats it carries. Opening it reads that list; nothing is joined until the
+// button says so, and only the rows left ticked are joined.
+let folderAdd = null;
+
+function closeFolderAdd() {
+  const view = folderAdd;
+  folderAdd = null;
+  const dialog = $('#folder-add');
+  if (!dialog) return;
+  if (dialog.open) dialog.close();
+  $('#folder-add-list').replaceChildren();
+  $('#folder-add-status').textContent = '';
+  $('#folder-add-status').removeAttribute('data-error');
+  $('#folder-add-submit').disabled = false;
+  if (view && view.origin?.isConnected) view.origin.focus({ preventScroll: true });
+}
+
+function folderAddRows() {
+  return [...$('#folder-add-list').querySelectorAll('.folder-add-row')];
+}
+
+function folderAddSelected() {
+  return folderAddRows().filter((row) => row.querySelector('input').checked)
+    .map((row) => row.dataset.peer);
+}
+
+function folderAddSync() {
+  const view = folderAdd;
+  if (!view) return;
+  const rows = folderAddRows();
+  const chosen = folderAddSelected();
+  const total = rows.length;
+  $('#folder-add-count').textContent = total === 1
+    ? t('1 chat to join')
+    : t('{n} chats to join').replace('{n}', String(total));
+  $('#folder-add-toggle').textContent = chosen.length === total ? t('Deselect All') : t('Select All');
+  const submit = $('#folder-add-submit');
+  submit.textContent = chosen.length === 0
+    ? t('Add {name}').replace('{name}', view.folder.title)
+    : t('Add {name} {n}').replace('{name}', view.folder.title).replace('{n}', String(chosen.length));
+  submit.disabled = view.sent || chosen.length === 0;
+}
+
+function showFolderAdd(folder, route, current, origin) {
+  if (!folder || typeof folder.title !== 'string' || !Array.isArray(folder.chats) || !folder.chats.length) {
+    toast(t('Telegram could not read this folder link.'), true);
+    return;
+  }
+  const dialog = $('#folder-add');
+  folderAdd = { folder, route, current, origin, sent: false };
+  $('#folder-add-title').textContent = t('Add Folder');
+  $('#folder-add-description').textContent = folder.already
+    ? t('This folder is already in your chat folders.')
+    : t('Do you want to add the chat folder {name} and join its groups and channels?').replace('{name}', folder.title);
+  const list = $('#folder-add-list');
+  list.replaceChildren(...folder.chats.map((chat) => {
+    const row = document.createElement('li');
+    row.className = 'folder-add-row';
+    row.dataset.peer = chat.peer;
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = true;
+    input.id = 'folder-add-' + chat.peer.replace(':', '-');
+    const label = document.createElement('label');
+    label.htmlFor = input.id;
+    const name = document.createElement('span');
+    name.className = 'folder-add-name';
+    name.dir = 'auto';
+    name.textContent = chat.title;
+    const meta = document.createElement('span');
+    meta.className = 'folder-add-meta';
+    meta.textContent = folderChatMeta(chat);
+    label.append(name, meta);
+    row.append(input, label);
+    return row;
+  }));
+  $('#folder-add-status').textContent = folder.already ? '' : '';
+  $('#folder-add-status').removeAttribute('data-error');
+  const submit = $('#folder-add-submit');
+  submit.hidden = !!folder.already;
+  dialog.showModal();
+  folderAddSync();
+  const first = list.querySelector('input');
+  (first || $('#folder-add-cancel')).focus({ preventScroll: true });
+}
+
+function folderChatMeta(chat) {
+  if (!chat.subscribers) return chat.kind === 'user' ? t('contact') : '';
+  const n = new Intl.NumberFormat(dateLocale()).format(chat.subscribers);
+  if (chat.kind === 'channel') return t('{n} subscribers').replace('{n}', n);
+  return t('{n} members').replace('{n}', n);
+}
+
+function toggleFolderAddAll() {
+  const rows = folderAddRows();
+  const allOn = rows.every((row) => row.querySelector('input').checked);
+  rows.forEach((row) => { row.querySelector('input').checked = !allOn; });
+  folderAddSync();
+}
+
+async function submitFolderAdd() {
+  const view = folderAdd;
+  if (!view || view.sent) return;
+  const peers = folderAddSelected();
+  if (!peers.length) return;
+  view.sent = true;
+  const submit = $('#folder-add-submit');
+  const status = $('#folder-add-status');
+  submit.disabled = true;
+  status.textContent = t('Asking Telegram to add this folder…');
+  try {
+    await view.route(view.folder.slug, peers);
+    if (folderAdd !== view) return;
+    status.textContent = t('Folder added on Telegram.');
+    closeFolderAdd();
+    void refreshDialogs();
+  } catch (err) {
+    if (folderAdd !== view) return;
+    view.sent = false;
+    status.textContent = t(err?.message || 'Could not add this folder. Try again.');
+    status.setAttribute('data-error', '');
+    folderAddSync();
+  }
+}
+
 async function openTelegramLinkPeer(result) {
   if (result.peer_details?.key === result.peer) {
     if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
@@ -6144,6 +6283,12 @@ async function openLink(raw, origin = document.activeElement) {
     if (result?.kind === 'confirm') {
       if (result.action === 'join_chat') {
         showChatInvite(result.invite_preview, route, current, origin);
+        return;
+      }
+      if (result.action === 'add_folder') {
+        showFolderAdd(result.folder, (slug, peers) => withTimeout(api('/api/folder/add', {
+          method: 'POST', body: JSON.stringify({ slug, peers }),
+        }), 35000, 'Telegram did not answer about that folder.'), current, origin);
         return;
       }
       const question = Object.hasOwn(linkConfirmations, result.action) && linkConfirmations[result.action];
@@ -7121,6 +7266,13 @@ function bindApp() {
 
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
   $('#channel-join-btn').addEventListener('click', joinPublicChannel);
+  $('#folder-add-toggle').addEventListener('click', toggleFolderAddAll);
+  $('#folder-add-cancel').addEventListener('click', () => closeFolderAdd());
+  $('#folder-add-submit').addEventListener('click', submitFolderAdd);
+  $('#folder-add').addEventListener('change', (event) => {
+    if (event.target.matches('.folder-add-row input')) folderAddSync();
+  });
+  $('#folder-add').addEventListener('cancel', (event) => { event.preventDefault(); closeFolderAdd(); });
   $('#bot-link-dismiss').addEventListener('click', () => {
     clearBotLink();
     loadBotIntro();

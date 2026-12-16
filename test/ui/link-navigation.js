@@ -33,6 +33,15 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
       const channel = { key:'channel:51', title:'Resolved channel', id:51, kind:'channel' };
       const bot = { key:'user:61', title:'Resolved fixture bot', id:61, kind:'user', bot:true };
       const privateChat = { key:'channel:71', title:'Private fixture group', id:71, kind:'channel', group:true };
+      const folderChats = [
+        { peer:'channel:81', title:'Alexander [ Public Users ]', kind:'group', subscribers:25159 },
+        { peer:'channel:82', title:'ILLEGAL SERVER', kind:'channel', subscribers:28117 },
+        { peer:'channel:83', title:'Courses Hub [ Updates ]', kind:'group', subscribers:56171 },
+        { peer:'channel:84', title:'Alex content lists', kind:'channel', subscribers:15281 },
+        { peer:'channel:85', title:'English Tutorial', kind:'channel', subscribers:4102 },
+        { peer:'channel:86', title:'مجلد الدورات', kind:'group', subscribers:903 },
+      ];
+      stat.folder = { title:'Courses hub', slug:'fixture_folder', chats:folderChats, already:false };
       const linkTargets = [
         ['Open public post', 'tg://resolve?domain=fixture_news&post=73'],
         ['Open bot', 'https://t.me/fixture_bot?start=fixture_91'],
@@ -42,6 +51,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
         ['External example', 'https://example.com/docs'],
         ['Slow link', 'https://t.me/slow_fixture'],
         ['Open public channel', 'https://t.me/fixture_news'],
+        ['Add folder', 'https://t.me/addlist/fixture_folder'],
       ];
       function message(peer, id, text, entities = []) {
         return { peer_key:peer.key, sender_key:peer.key, msg_id:id,
@@ -94,11 +104,16 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
               case linkTargets[5][1]: return reply({kind:'external'});
               case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true});
+              case linkTargets[8][1]: return reply({kind:'confirm',action:'add_folder',folder:stat.folder});
             }
           }
           if (u.pathname === '/api/channel/join') {
             stat.joins = (stat.joins || 0) + 1;
             return reply({ ok: true, peer: body.peer });
+          }
+          if (u.pathname === '/api/folder/add') {
+            stat.folderAdds = (stat.folderAdds || 0) + 1;
+            return reply({ ok: true, joined: body.peers.length });
           }
           if (u.pathname === '/api/messages') {
             const key = u.searchParams.get('peer');
@@ -332,6 +347,164 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), false);
     await source();
     assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'opening another chat clears the join banner');
+    await source();
+    await page.click(link(909));
+    await page.waitForSelector('#folder-add[open]');
+    await new Promise((r) => setTimeout(r, 250));
+    const folderShots = process.env.INVITE_DIRECT_SHOTS || '';
+    const folderShot = async (name) => { if (folderShots) await page.screenshot({ path: require('node:path').join(folderShots, name + '.png') }); };
+    await folderShot('folder-add-all');
+    assert.deepEqual(await page.evaluate(() => window.linkNav.prompts), [], 'a folder link never uses a system confirmation');
+    assert.equal(await page.$eval('#folder-add-title', (e) => e.textContent), 'Add Folder');
+    assert.match(await page.$eval('#folder-add-description', (e) => e.textContent), /Courses hub/);
+    const rows = () => page.$$eval('#folder-add-list .folder-add-row', els => els.map(el => ({
+      peer: el.dataset.peer, name: el.querySelector('.folder-add-name').textContent,
+      checked: el.querySelector('input').checked,
+    })));
+    const rowState = await rows();
+    assert.equal(rowState.length, 6, 'the dialog lists every chat the folder carries');
+    assert.ok(rowState.every(r => r.checked), 'every chat starts checked');
+    assert.equal(await page.$eval('#folder-add-count', (e) => e.textContent), '6 chats to join');
+    assert.equal(await page.$eval('#folder-add-submit', (e) => e.textContent), 'Add Courses hub 6');
+    assert.deepEqual(await page.evaluate(() => (window.linkNav.folderAdds || 0)), 0, 'opening a folder link joins nothing');
+
+    await page.evaluate(() => {
+      for (const id of ['folder-add-channel-82', 'folder-add-channel-85']) document.getElementById(id).click();
+    });
+    assert.equal(await page.$eval('#folder-add-count', (e) => e.textContent), '6 chats to join', 'the header still counts the chats on offer');
+    assert.equal(await page.$eval('#folder-add-submit', (e) => e.textContent), 'Add Courses hub 4');
+    await folderShot('folder-add-two-unchecked');
+
+    assert.equal(await page.$eval('#folder-add-toggle', (e) => e.textContent), 'Select All', 'the control offers the inverse of the current state');
+    await page.click('#folder-add-toggle');
+    assert.equal((await rows()).filter(r => r.checked).length, 6, 'Select All restores every box');
+    assert.equal(await page.$eval('#folder-add-toggle', (e) => e.textContent), 'Deselect All');
+    await page.click('#folder-add-toggle');
+    assert.equal((await rows()).filter(r => r.checked).length, 0, 'Deselect All clears every box');
+    assert.equal(await page.$eval('#folder-add-count', (e) => e.textContent), '6 chats to join');
+    assert.equal(await page.$eval('#folder-add-submit', (e) => e.disabled), true, 'nothing selected adds nothing');
+    await page.click('#folder-add-toggle');
+    assert.equal((await rows()).filter(r => r.checked).length, 6, 'and back on again');
+    await page.evaluate(() => {
+      for (const id of ['folder-add-channel-82', 'folder-add-channel-85']) document.getElementById(id).click();
+    });
+    assert.equal(await page.$eval('#folder-add-submit', (e) => e.textContent), 'Add Courses hub 4');
+    await page.click('#folder-add-submit');
+    await page.waitForSelector('#folder-add[open]', { hidden: true });
+    await new Promise((r) => setTimeout(r, 250));
+    await folderShot('folder-add-after');
+    if (process.env.INVITE_DIRECT_SHOTS) {
+      // Identify, rather than guess at, the floating bar that shows up over the
+      // message list once the dialog closes.
+      const hover = await page.evaluate(() => {
+        const at = document.elementFromPoint(500, 570);
+        const chain = [];
+        for (let n = at; n && chain.length < 5; n = n.parentElement) {
+          chain.push({ tag: n.tagName, id: n.id, cls: typeof n.className === 'string' ? n.className : '' });
+        }
+        const bars = [...document.querySelectorAll('body *')]
+          .filter((e) => {
+            if (e.closest('#folder-add') || e.closest('dialog')) return false;
+            const cs = getComputedStyle(e);
+            if (cs.position !== 'absolute' && cs.position !== 'fixed') return false;
+            const r = e.getBoundingClientRect();
+            return r.width > 60 && r.height > 12 && cs.visibility !== 'hidden' && cs.display !== 'none' &&
+              e.querySelectorAll('button, [role="menuitem"]').length >= 3;
+          })
+          .map((e) => {
+            const r = e.getBoundingClientRect();
+            return { id: e.id, cls: String(e.className), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+          });
+        return { at: chain, bars };
+      });
+      console.log('HOVERPROBE ' + JSON.stringify(hover));
+      await page.mouse.move(1150, 740);
+      await new Promise((r) => setTimeout(r, 300));
+      await folderShot('folder-add-after-neutral');
+    }
+    // The dialog localizes with the shell around it, not only in spite of it.
+    await source();
+    await page.evaluate(() => { LANG = 'ar'; applyLocale(); });
+    await page.click(link(909));
+    await page.waitForSelector('#folder-add[open]');
+    const arabic = await page.evaluate(() => ({
+      title: document.querySelector('#folder-add-title').textContent,
+      cancel: document.querySelector('#folder-add-cancel').textContent.trim(),
+      count: document.querySelector('#folder-add-count').textContent,
+      submit: document.querySelector('#folder-add-submit').textContent,
+    }));
+    assert.equal(arabic.title, '\u0625\u0636\u0627\u0641\u0629 \u0645\u062c\u0644\u062f', 'the folder dialog title is translated, not left in English');
+    assert.equal(arabic.cancel, '\u0625\u0644\u063a\u0627\u0621', 'the dialog cancel reads like the rest of the shell');
+    assert.ok(arabic.count.indexOf('chats to join') === -1, 'the chat count is translated');
+    assert.ok(arabic.submit.indexOf('Add ') !== 0, 'the add button is translated');
+    await new Promise((r) => setTimeout(r, 400));
+    await folderShot('folder-add-arabic');
+    await page.click('#folder-add-cancel');
+    await page.evaluate(() => { LANG = 'en'; applyLocale(); });
+    assert.deepEqual(await page.evaluate(() => window.linkNav.requests
+      .filter(({ path }) => path === '/api/folder/add').map(({ body }) => body)),
+      [{ slug: 'fixture_folder', peers: ['channel:81', 'channel:83', 'channel:84', 'channel:86'] }],
+      'the button adds the folder with exactly the chats left ticked');
+
+    // The combined flow: a public channel preview joined, then a folder link.
+    // They act on the same view, so a stray bar or a stale checkbox set would
+    // show up here and nowhere else.
+    await source();
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    const barFresh = await page.evaluate(() => ({
+      buttonShown: !document.querySelector('#channel-join-btn').hidden,
+      buttonEnabled: !document.querySelector('#channel-join-btn').disabled,
+      buttonText: document.querySelector('#channel-join-btn').textContent,
+      status: document.querySelector('#channel-join-status').textContent,
+      composerLocked: document.querySelector('#composer').disabled,
+    }));
+    assert.deepEqual(barFresh, { buttonShown: true, buttonEnabled: true, buttonText: 'Join', status: 'You are previewing this channel. Join to post and to keep it in your chats.', composerLocked: true },
+      'the join bar starts fresh on a new preview, with the composer locked while the join is undecided');
+    await page.click('#channel-join-btn');
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('Joined on Telegram.'));
+    assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'a joined preview unlocks the composer');
+    // Back to the chat that holds the folder link: no chat switch may carry the
+    // join bar or its lock across.
+    await source();
+    assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'the join bar does not follow the reader into the next chat');
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'the join lock does not follow the reader either');
+    await page.click(link(909));
+    await page.waitForSelector('#folder-add[open]');
+    assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'the folder dialog never appears behind a live channel join bar');
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'the folder dialog does not inherit the join lock');
+    assert.equal((await rows()).filter((r) => r.checked).length, 6, 'the folder dialog opens fresh, not with the previous run boxes');
+    assert.equal(await page.$eval('#folder-add-submit', (el) => el.disabled), false);
+    await page.click('#folder-add-cancel');
+    assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'cancelling the folder dialog does not bring the join bar back');
+    // And the other direction: a folder dialog must not leave anything in the
+    // join bar the next preview inherits.
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    const barAfterFolder = await page.evaluate(() => ({
+      buttonShown: !document.querySelector('#channel-join-btn').hidden,
+      buttonEnabled: !document.querySelector('#channel-join-btn').disabled,
+      buttonText: document.querySelector('#channel-join-btn').textContent,
+      status: document.querySelector('#channel-join-status').textContent,
+      composerLocked: document.querySelector('#composer').disabled,
+    }));
+    assert.deepEqual(barAfterFolder, { buttonShown: true, buttonEnabled: true, buttonText: 'Join', status: 'You are previewing this channel. Join to post and to keep it in your chats.', composerLocked: true },
+      'a folder dialog leaves nothing behind in the channel join bar');
+    await source();
+    assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true);
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), false);
+
+    await source();
+    await page.click(link(909));
+    await page.waitForSelector('#folder-add[open]');
+    await page.evaluate(() => { window.linkNav.folder = { ...window.linkNav.folder, already: true }; });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#folder-add[open]', { hidden: true });
+    await page.click(link(909));
+    await page.waitForSelector('#folder-add[open]');
+    assert.equal(await page.$eval('#folder-add-submit', (e) => e.hidden), true, 'a folder already added offers no button');
+    await page.click('#folder-add-cancel');
 
     await page.click(link(905));
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Fixture proxy links are unsupported'));

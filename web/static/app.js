@@ -336,6 +336,15 @@ Object.assign(AR, {
   'Telegram gift': 'هدية تيليجرام', 'Collectible gift': 'هدية قابلة للاقتناء',
 });
 
+// Context menus for the chat header, photo viewer, and series episodes.
+Object.assign(AR, {
+  'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
+  'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
+  'Close sticker': 'إغلاق الملصق',
+  'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
+  'Viewer actions': 'إجراءات العارض',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -2071,6 +2080,173 @@ function bindVideoPreviewMenu(history) {
   });
 }
 
+/* ---------- shared popup menu helpers ---------- */
+
+// Place a popup menu at the pointer, or beside its trigger for keyboard
+// opens, inside the viewport. RTL menus align to the trigger's start edge.
+function placePopupMenu(menu, point, bounds) {
+  menu.style.left = menu.style.top = '0px';
+  const rtl = document.documentElement.dir === 'rtl';
+  const box = bounds || { left: point.x, right: point.x, top: point.y, bottom: point.y };
+  const x = point ? point.x : (rtl ? box.right : box.left);
+  const y = point ? point.y : box.bottom;
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const top = y + h > window.innerHeight - 8 ? (point ? point.y : box.top) - h : y;
+  menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+}
+
+function focusMenuFirst(menu) {
+  menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+}
+
+// Roving focus and Escape/Tab dismissal shared by the newer context menus.
+function bindPopupMenuKeys(menu, close) {
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      close(true);
+      return;
+    }
+    const items = $$('[role="menuitem"]', menu);
+    const index = items.indexOf(document.activeElement);
+    let next;
+    switch (event.key) {
+      case 'ArrowDown': next = (index + 1) % items.length; break;
+      case 'ArrowUp': next = (index + items.length - 1) % items.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = items.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    items[next]?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) close(false);
+  });
+}
+
+function menuItemMarkup(attr, action, label, icon) {
+  return `<button type="button" role="menuitem" tabindex="-1" ${attr}="${esc(action)}">` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${esc(label)}</span></button>`;
+}
+
+/* ---------- chat header context menu ---------- */
+
+const chatHeaderMenuItems = {
+  copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
+  profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
+  search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
+  vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
+  reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
+};
+let chatHeaderMenuTarget = null;
+
+function chatHeaderMenuModel() {
+  if (accountView.changing || state.status?.state !== 'ready' || !state.active || !signedInAccount() ||
+      !chatMenuScope() || $('#chat-pane').hidden || $('#app').hidden) return null;
+  const peer = peerOf(state.active);
+  if (!peer) return null;
+  const saved = !isDeletedPeer(peer) && state.active === savedMessagesKey();
+  const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
+  const actions = [];
+  if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
+  actions.push('profile', 'search', 'vault', 'reload');
+  return { title, actions };
+}
+
+function chatHeaderMenuCurrent(target) {
+  const model = target && chatHeaderMenuModel();
+  return Boolean(model && target.peer === state.active && target.account === signedInAccount() &&
+    target.scope === chatMenuScope() && target.load === state.chatLoad && target.title === model.title);
+}
+
+function closeChatHeaderMenu(restore = false) {
+  const target = chatHeaderMenuTarget;
+  if (!target) return;
+  chatHeaderMenuTarget = null;
+  $('#chat-header-menu').hidden = true;
+  $('#chat-header-menu-actions').replaceChildren();
+  if (restore && chatHeaderMenuCurrent(target)) {
+    const header = $('.chat-head');
+    const trigger = target.trigger?.isConnected && header.contains(target.trigger) ? target.trigger : $('#btn-peer-profile');
+    if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
+    else $('#messages').focus({ preventScroll: true });
+  }
+}
+
+function showChatHeaderMenu(trigger, point) {
+  const model = chatHeaderMenuModel();
+  if (!model) return false;
+  closeChatHeaderMenu();
+  const menu = $('#chat-header-menu');
+  chatHeaderMenuTarget = {
+    peer: state.active, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad,
+    title: model.title, actions: model.actions,
+    trigger: trigger && $('.chat-head').contains(trigger) && trigger.matches('button') ? trigger : null,
+  };
+  $('#chat-header-menu-title').textContent = model.title;
+  $('#chat-header-menu-actions').innerHTML = model.actions.map(action => {
+    const [label, icon] = chatHeaderMenuItems[action];
+    return menuItemMarkup('data-chat-header-action', action, t(label), icon);
+  }).join('');
+  menu.setAttribute('aria-label', `${t('Chat actions')}: ${model.title}`);
+  menu.hidden = false;
+  placePopupMenu(menu, point, (chatHeaderMenuTarget.trigger || $('.chat-head')).getBoundingClientRect());
+  focusMenuFirst(menu);
+  return true;
+}
+
+function bindChatHeaderMenu() {
+  const header = $('.chat-head');
+  const menu = $('#chat-header-menu');
+  header.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
+    if (event.target.closest('input, textarea, select, a, [contenteditable]:not([contenteditable="false"])')) return;
+    if (showChatHeaderMenu(event.target.closest('button'), { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  header.addEventListener('keydown', event => {
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    if (showChatHeaderMenu(event.target, null)) event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const button = event.target.closest('[data-chat-header-action]');
+    if (!button) return;
+    const action = button.dataset.chatHeaderAction;
+    const target = chatHeaderMenuTarget;
+    const model = chatHeaderMenuCurrent(target) ? chatHeaderMenuModel() : null;
+    const allowed = Boolean(model && target.actions.includes(action) && model.actions.includes(action));
+    closeChatHeaderMenu(true);
+    if (!allowed) return;
+    if (action === 'copy_name') {
+      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
+      navigator.clipboard.writeText(target.title).then(() => {
+        if (chatHeaderMenuCurrent(target)) toast(t('Copied'));
+      }, () => toast(t('Could not copy'), true));
+      return;
+    }
+    if (action === 'profile') { void openPeerProfile(); return; }
+    if (action === 'search') { if (state.active) openSearch(state.active); return; }
+    if (action === 'vault') { void openVault(state.active); return; }
+    if (action === 'reload') reloadCurrentHistory();
+  });
+  bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));
+  document.addEventListener('pointerdown', event => {
+    if (chatHeaderMenuTarget && !menu.contains(event.target)) closeChatHeaderMenu(false);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (chatHeaderMenuTarget && !menu.contains(event.target) && !header.contains(event.target)) closeChatHeaderMenu(false);
+  });
+  window.addEventListener('resize', () => closeChatHeaderMenu(true));
+}
+
 /* ---------- conversation ---------- */
 
 // maybeSendTyping tells Telegram you are typing, at most once every few
@@ -2284,6 +2460,9 @@ function peerSubtitle(peer) {
 function renderChatHead(peer) {
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
+  if (chatHeaderMenuTarget && (chatHeaderMenuTarget.peer !== peer.key || chatHeaderMenuTarget.title !== title)) {
+    closeChatHeaderMenu(false);
+  }
   $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
@@ -3753,6 +3932,7 @@ function chatHistoryFailure() {
 
 function resetConversation() {
   cancelDraftSave();
+  closeChatHeaderMenu(false);
   closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
@@ -6003,6 +6183,7 @@ const vaultState = { peer: '', data: null, request: 0 };
 async function openVault(peer) {
   const box = $('#vault');
   if (!box) return;
+  closeVaultMenu(false);
   vaultState.peer = peer || state.active || '';
   box.hidden = false;
   $('#vault-title').textContent = 'Series';
@@ -6013,6 +6194,7 @@ async function openVault(peer) {
 }
 
 function closeVault() {
+  closeVaultMenu(false);
   const box = $('#vault');
   if (box) box.hidden = true;
   ++vaultState.request;
@@ -6034,6 +6216,7 @@ async function refreshVault() {
 }
 
 function renderVault(data) {
+  closeVaultMenu(false);
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
@@ -6070,6 +6253,140 @@ function renderVault(data) {
 }
 
 const tmdbSettings = { revision: 0, busy: false };
+
+/* ---------- series episode context menu ---------- */
+
+const vaultMenuItems = {
+  download: ['Download episode', '<path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3"/>'],
+  copy_name: ['Copy episode name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
+};
+let vaultMenuTarget = null;
+
+function vaultEpisodeName(button) {
+  const data = button.dataset;
+  const title = data.title || '';
+  const season = Number(data.seasonN || 0);
+  const episode = Number(data.ep || 0);
+  const suffix = (season ? ' S' + String(season).padStart(2, '0') : '') +
+    (episode ? 'E' + String(episode).padStart(2, '0') : '');
+  const quality = data.quality || '';
+  return (title + suffix).trim() + (quality ? ' · ' + quality : '');
+}
+
+function vaultMenuModel(button) {
+  if (!button || !button.isConnected || !$('#vault-body')?.contains(button) ||
+      !button.classList.contains('vault-ep') || $('#vault').hidden || accountView.changing ||
+      state.status?.state !== 'ready' || !vaultState.peer || !chatMenuScope()) return null;
+  const actions = [];
+  if (!button.disabled && !button.classList.contains('queued')) actions.push('download');
+  actions.push('copy_name');
+  return { actions, name: vaultEpisodeName(button) };
+}
+
+function vaultEpisodeButton(target) {
+  const button = target?.button;
+  if (!button || !button.isConnected || !$('#vault-body')?.contains(button)) return null;
+  const data = button.dataset;
+  if (data.msg !== target.msg || data.title !== target.title || data.seasonN !== target.seasonN ||
+      data.ep !== target.ep || data.quality !== target.quality) return null;
+  return button;
+}
+
+function vaultMenuCurrent(target) {
+  if (!target || !target.scope || target.scope !== chatMenuScope() ||
+      target.account !== signedInAccount() || accountView.changing || state.status?.state !== 'ready' ||
+      !target.peer || target.peer !== vaultState.peer || target.request !== vaultState.request ||
+      $('#vault').hidden) return false;
+  return Boolean(vaultEpisodeButton(target));
+}
+
+function closeVaultMenu(restore = false) {
+  const target = vaultMenuTarget;
+  if (!target) return;
+  vaultMenuTarget = null;
+  const menu = $('#vault-menu');
+  menu.hidden = true;
+  $('#vault-menu-actions').replaceChildren();
+  if (restore && vaultMenuCurrent(target)) {
+    const button = vaultEpisodeButton(target);
+    if (button?.getClientRects().length) button.focus({ preventScroll: true });
+  }
+}
+
+function showVaultMenu(button, point) {
+  const model = vaultMenuModel(button);
+  if (!model) return false;
+  closeVaultMenu(false);
+  const menu = $('#vault-menu');
+  const data = button.dataset;
+  vaultMenuTarget = {
+    button, peer: vaultState.peer, request: vaultState.request, scope: chatMenuScope(),
+    account: signedInAccount(), msg: data.msg || '', title: data.title || '',
+    seasonN: data.seasonN || '', ep: data.ep || '', quality: data.quality || '',
+    name: model.name, actions: model.actions,
+  };
+  $('#vault-menu-title').textContent = model.name;
+  $('#vault-menu-actions').innerHTML = model.actions.map(action => {
+    const [label, icon] = vaultMenuItems[action];
+    return menuItemMarkup('data-vault-action', action, t(label), icon);
+  }).join('');
+  menu.setAttribute('aria-label', `${t('Episode actions')}: ${model.name}`);
+  menu.hidden = false;
+  placePopupMenu(menu, point, button.getBoundingClientRect());
+  focusMenuFirst(menu);
+  return true;
+}
+
+function bindVaultMenu() {
+  const body = $('#vault-body');
+  const menu = $('#vault-menu');
+  if (!body || !menu) return;
+  body.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
+    const button = event.target.closest('.vault-ep');
+    if (!button || !body.contains(button)) return;
+    if (showVaultMenu(button, { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+  body.addEventListener('keydown', event => {
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    const button = event.target.closest('.vault-ep');
+    if (button && showVaultMenu(button, null)) event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-vault-action]');
+    if (!item) return;
+    const action = item.dataset.vaultAction;
+    const target = vaultMenuTarget;
+    const button = vaultMenuCurrent(target) ? vaultEpisodeButton(target) : null;
+    const model = button ? vaultMenuModel(button) : null;
+    const allowed = Boolean(model && target.actions.includes(action) && model.actions.includes(action));
+    closeVaultMenu(true);
+    if (!allowed || !button) return;
+    if (action === 'download') {
+      void queueVaultDownload(button);
+      return;
+    }
+    if (action === 'copy_name') {
+      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
+      navigator.clipboard.writeText(target.name).then(() => {
+        if (vaultMenuCurrent(target)) toast(t('Copied'));
+      }, () => {
+        if (vaultMenuCurrent(target)) toast(t('Could not copy'), true);
+      });
+    }
+  });
+  bindPopupMenuKeys(menu, restore => closeVaultMenu(restore));
+  document.addEventListener('pointerdown', event => {
+    if (vaultMenuTarget && !menu.contains(event.target)) closeVaultMenu(false);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (vaultMenuTarget && !menu.contains(event.target) && !event.target.closest('.vault-ep')) closeVaultMenu(false);
+  });
+  window.addEventListener('resize', () => closeVaultMenu(true));
+}
 
 async function loadTMDBSettings() {
   const request = ++tmdbSettings.revision;
@@ -6423,7 +6740,149 @@ async function loadViewerImage(target, retry = false) {
   feedback.hidden = true;
 }
 
+/* ---------- photo and sticker viewer context menu ---------- */
+
+const viewerMenuItems = {
+  save: ['Save image', '<path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3"/>'],
+  close: ['Close the photo', '<path d="m6 6 12 12M18 6 6 18"/>'],
+};
+let viewerMenuTarget = null;
+
+function viewerMenuModel() {
+  const box = $('#viewer');
+  const target = viewerTarget;
+  if (!box.open || !target || accountView.changing || !currentViewerMessage(target)) return null;
+  const img = $('#viewer-img');
+  const src = img.getAttribute('src') || '';
+  // One-time and already-deleted media keep Telegram's protection.
+  const save = box.dataset.state === 'ready' && !img.hidden && !target.ttl && !target.deleted &&
+    /^data:image\/(?:jpeg|png|webp|gif|avif|bmp);base64,[a-z0-9+/=]+$/i.test(src);
+  return { actions: save ? ['save', 'close'] : ['close'], kind: target.kind, src: save ? src : '' };
+}
+
+function viewerMenuCurrent(target) {
+  if (!target || viewerTarget !== target.viewer || !$('#viewer').open || accountView.changing ||
+      target.account !== signedInAccount() || !currentViewerMessage(target.viewer)) return false;
+  return true;
+}
+
+function closeViewerMenu(restore = false) {
+  const target = viewerMenuTarget;
+  if (!target) return;
+  viewerMenuTarget = null;
+  const menu = $('#viewer-menu');
+  menu.hidden = true;
+  menu.replaceChildren();
+  if (restore && viewerMenuCurrent(target)) {
+    const box = $('#viewer');
+    const trigger = target.trigger && box.contains(target.trigger) && target.trigger.getClientRects().length
+      ? target.trigger : $('#viewer-close');
+    (trigger || box).focus({ preventScroll: true });
+  }
+}
+
+function showViewerMenu(point, trigger) {
+  const model = viewerMenuModel();
+  if (!model) return false;
+  closeViewerMenu(false);
+  const box = $('#viewer');
+  const menu = $('#viewer-menu');
+  const anchor = trigger && box.contains(trigger) && trigger.matches('button') ? trigger : $('#viewer-close');
+  viewerMenuTarget = {
+    viewer: viewerTarget, account: signedInAccount(), actions: model.actions,
+    kind: model.kind, src: model.src, trigger: anchor,
+  };
+  menu.innerHTML = model.actions.map(action => {
+    const [label, icon] = action === 'save'
+      ? [model.kind === 'sticker' ? 'Save sticker' : 'Save image', viewerMenuItems.save[1]]
+      : [model.kind === 'sticker' ? 'Close sticker' : 'Close the photo', viewerMenuItems.close[1]];
+    return menuItemMarkup('data-viewer-action', action, t(label), icon);
+  }).join('');
+  menu.setAttribute('aria-label', `${t('Viewer actions')}: ${t(model.kind === 'sticker' ? 'Sticker' : 'Photo')}`);
+  menu.hidden = false;
+  placePopupMenu(menu, point, (anchor || box).getBoundingClientRect());
+  focusMenuFirst(menu);
+  return true;
+}
+
+function saveViewerImage(target) {
+  if (!viewerMenuCurrent(target) || !target.src || target.src !== $('#viewer-img').getAttribute('src')) return;
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(target.src);
+  if (!match) { toast(t('Could not save the image.'), true); return; }
+  let blob = null;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: match[1].toLowerCase() });
+  } catch (err) {
+    blob = null;
+  }
+  if (!blob) { toast(t('Could not save the image.'), true); return; }
+  const subtype = match[1].toLowerCase().split('/')[1];
+  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}.${ext}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } catch (err) {
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast(t('Could not save the image.'), true);
+    return;
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast(t(target.kind === 'sticker' ? 'Sticker saved.' : 'Photo saved.'));
+}
+
+function bindViewerMenu() {
+  const viewer = $('#viewer');
+  const menu = $('#viewer-menu');
+  if (!viewer || !menu) return;
+  viewer.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || event.target.closest('#viewer-menu')) return;
+    if (event.target.closest('a, input, textarea, select, [contenteditable]')) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    const point = { x: event.clientX, y: event.clientY };
+    if (showViewerMenu(point, event.target.closest('button'))) event.preventDefault();
+  });
+  viewer.addEventListener('keydown', event => {
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.target.closest('#viewer-menu')) return;
+    if (!(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    if (showViewerMenu(null, event.target.closest('button'))) event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-viewer-action]');
+    if (!item) return;
+    const action = item.dataset.viewerAction;
+    const target = viewerMenuTarget;
+    const model = viewerMenuCurrent(target) ? viewerMenuModel() : null;
+    const allowed = Boolean(model && target.actions.includes(action) && model.actions.includes(action));
+    closeViewerMenu(true);
+    if (!allowed) return;
+    if (action === 'save') { saveViewerImage(target); return; }
+    if (action === 'close') closeViewer(true);
+  });
+  bindPopupMenuKeys(menu, restore => closeViewerMenu(restore));
+  document.addEventListener('pointerdown', event => {
+    if (viewerMenuTarget && !menu.contains(event.target)) closeViewerMenu(false);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (viewerMenuTarget && !menu.contains(event.target) && !viewer.contains(event.target)) closeViewerMenu(false);
+  });
+  window.addEventListener('resize', () => closeViewerMenu(true));
+}
+
 function closeViewer(restore = true) {
+  closeViewerMenu(false);
   const box = $('#viewer');
   const target = viewerTarget;
   if (!target && !box.open) return;
@@ -6622,6 +7081,8 @@ function bindApp() {
     void saveVideo(button);
   });
   bindPhotoViewer();
+  bindViewerMenu();
+  bindVaultMenu();
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
@@ -7241,6 +7702,7 @@ async function boot() {
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();
+        bindChatHeaderMenu();
         bindLinks();
         bindAccounts();
         bound = true;

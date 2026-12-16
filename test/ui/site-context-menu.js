@@ -1,0 +1,475 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// Right-click and keyboard menus for the surfaces that sit outside the side
+// bar and message bubbles: the chat header, an open photo/sticker, and the
+// series episodes. Each menu must work from the pointer and the keyboard,
+// stay inside the viewport in LTR and RTL, never run a synthetic click, and
+// refuse actions whose chat, account, or data revision changed after opening.
+const LABELS = {
+  en: {
+    chatActions: 'Chat actions', copyChat: 'Copy chat name', profile: 'View chat profile',
+    search: 'Search in this chat', series: 'Series in this channel', reload: 'Reload history',
+    viewerActions: 'Viewer actions', photo: 'Photo', saveImage: 'Save image', closePhoto: 'Close the photo',
+    photoSaved: 'Photo saved.', copied: 'Copied',
+    episodeActions: 'Episode actions', downloadEpisode: 'Download episode', copyEpisode: 'Copy episode name',
+  },
+  ar: {
+    chatActions: 'إجراءات المحادثة', copyChat: 'نسخ اسم المحادثة', profile: 'عرض ملف المحادثة',
+    search: 'بحث في هذه المحادثة', series: 'المسلسلات في هذه القناة', reload: 'إعادة تحميل السجل',
+    viewerActions: 'إجراءات العارض', photo: 'صورة', saveImage: 'حفظ الصورة', closePhoto: 'إغلاق الصورة',
+    photoSaved: 'تم حفظ الصورة.', copied: 'تم النسخ',
+    episodeActions: 'إجراءات الحلقة', downloadEpisode: 'تنزيل الحلقة', copyEpisode: 'نسخ اسم الحلقة',
+  },
+};
+const HEADER_MENU = '#chat-header-menu';
+const VIEWER_MENU = '#viewer-menu';
+const VAULT_MENU = '#vault-menu';
+const headerItem = action => `${HEADER_MENU} [data-chat-header-action="${action}"]`;
+const viewerItem = action => `${VIEWER_MENU} [data-viewer-action="${action}"]`;
+const vaultItem = action => `${VAULT_MENU} [data-vault-action="${action}"]`;
+const EPISODE = '.vault-series[data-key="the-sniffer"] .vault-ep[data-msg="501"][data-quality="1080p"]';
+const EPISODE_NAME = 'The Sniffer S01E01 · 1080p';
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitUntil(check, message, timeout = 5000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (await check()) return;
+    await sleep(50);
+  }
+  throw new Error('timed out: ' + message);
+}
+
+(async () => {
+  const root = (process.argv[2] || 'http://127.0.0.1:8907/').split('#')[0];
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'],
+  });
+  try {
+    for (const [lang, width, height] of [['en', 1100, 760], ['ar', 380, 560]]) {
+      const context = await browser.createBrowserContext();
+      try {
+        await testLanguage(context, root, lang, width, height);
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('Chat header, photo/sticker viewer, and series episode context menus passed in English and Arabic/RTL.');
+  } finally {
+    await browser.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });
+
+async function testLanguage(context, root, lang, width, height) {
+  const L = LABELS[lang];
+  const errors = [];
+  const requests = { messages: 0, peerProfile: 0, downloads: [] };
+  await context.overridePermissions(new URL(root).origin, ['clipboard-read', 'clipboard-sanitized-write']);
+  const page = await context.newPage();
+  await page.setViewport({ width, height });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/messages') requests.messages++;
+    if (url.pathname === '/api/vault/download') requests.downloads.push(JSON.parse(req.postData() || '{}'));
+    if (url.pathname === '/api/peer-profile') {
+      requests.peerProfile++;
+      return req.respond({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ peer: url.searchParams.get('peer'), kind: 'user', live: true }),
+      });
+    }
+    return req.continue();
+  });
+  await page.goto(root + '#peer=user:1', { waitUntil: 'networkidle2' });
+  await page.waitForSelector('#chat-pane', { visible: true });
+  // Photo thumbnails load lazily when they enter the viewport, so bring the
+  // fixture photo into view before waiting for its image.
+  const showPhoto = async () => {
+    await page.waitForSelector('.msg[data-id="411"]');
+    await page.$eval('.msg[data-id="411"]', el => el.scrollIntoView({ block: 'center' }));
+    await page.waitForSelector('.msg[data-id="411"] .shot img:not([hidden])', { visible: true });
+  };
+  await showPhoto();
+  const visible = selector => page.waitForSelector(`${selector}:not([hidden])`, { visible: true });
+  const hidden = selector => page.waitForSelector(selector, { hidden: true });
+  const activeAction = attribute => page.evaluate(name => document.activeElement?.dataset?.[name] || '', attribute);
+  const contextKey = async () => {
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('F10');
+    await page.keyboard.up('Shift');
+  };
+  const insideViewport = selector => page.$eval(selector, el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
+      r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+  });
+  const writeClipboard = text => page.evaluate(value => navigator.clipboard.writeText(value), text);
+  const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const toastShown = expected => page.waitForFunction(value =>
+    [...document.querySelectorAll('#toasts .toast')].some(el => el.textContent.trim() === value), {}, expected);
+
+  // ---------- chat header ----------
+  assert.equal(await page.$eval('#chat-title', el => el.textContent.trim()), 'Bilal Meskine');
+  await writeClipboard('clipboard before');
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  assert.equal(await page.$eval(HEADER_MENU, el => el.getAttribute('role')), 'menu');
+  assert.equal(await page.$eval('#chat-header-menu-title', el => el.textContent), 'Bilal Meskine');
+  assert.equal(await page.$eval(HEADER_MENU, el => el.getAttribute('aria-label')), `${L.chatActions}: Bilal Meskine`);
+  assert.deepEqual(await page.$$eval(`${HEADER_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
+    [L.copyChat, L.profile, L.search, L.series, L.reload]);
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  assert.equal(await insideViewport(HEADER_MENU), true);
+
+  // A DOM click cannot activate an item, and the menu stays open for a real one.
+  await page.$eval(headerItem('copy_name'), el => el.click());
+  await sleep(80);
+  assert.equal(await page.$eval(HEADER_MENU, el => el.hidden), false, 'synthetic activation leaves the header menu open');
+  assert.equal(await readClipboard(), 'clipboard before', 'synthetic activation does not copy');
+
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeAction('chatHeaderAction'), 'profile');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  await page.keyboard.press('End');
+  assert.equal(await activeAction('chatHeaderAction'), 'reload');
+  await page.keyboard.press('Home');
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-peer-profile',
+    'Escape returns focus to the button under the header menu');
+
+  // Right-click another header button and restore focus to that button.
+  await page.click('#btn-chat-search', { button: 'right' });
+  await visible(HEADER_MENU);
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-chat-search');
+
+  // Keyboard open restores the focused button too.
+  await page.focus('#btn-vault');
+  await contextKey();
+  await visible(HEADER_MENU);
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-vault');
+
+  // Outside pointerdown dismisses without restoring focus over the new target.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click('#composer');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
+
+  // A menu opened at the far edge stays inside the viewport.
+  const head = await page.$eval('.chat-head', el => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, right: r.right };
+  });
+  await page.mouse.click(Math.round(head.right - 4), Math.round((head.top + head.bottom) / 2), { button: 'right' });
+  await visible(HEADER_MENU);
+  assert.equal(await insideViewport(HEADER_MENU), true, 'header menu clamps inside the viewport at the edge');
+  await page.click('#composer');
+  await hidden(HEADER_MENU);
+
+  // A right-click on an editable field keeps the browser's own menu.
+  await page.evaluate(() => {
+    window.addEventListener('contextmenu', event => {
+      window.__nativeComposer = event.isTrusted && !event.defaultPrevented;
+    }, { once: true });
+  });
+  await page.click('#composer', { button: 'right' });
+  assert.equal(await page.evaluate(() => window.__nativeComposer), true);
+  assert.equal(await page.$eval(HEADER_MENU, el => el.hidden), true);
+
+  // Changing the account scope after opening refuses the action.
+  const originalSnapshot = await page.evaluate(() => accountView.snapshot);
+  const profileCalls = requests.peerProfile;
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.evaluate(() => { accountView.snapshot = { scope: 'b'.repeat(32) }; });
+  await page.click(headerItem('profile'));
+  await hidden(HEADER_MENU);
+  assert.equal(await page.$eval('#peer-profile', el => el.open), false, 'stale scope cannot open the profile dialog');
+  assert.equal(requests.peerProfile, profileCalls);
+  await page.evaluate(value => { accountView.snapshot = value; }, originalSnapshot);
+
+  // Copy chat name.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click(headerItem('copy_name'));
+  await hidden(HEADER_MENU);
+  await page.waitForFunction(() => navigator.clipboard.readText().then(value => value === 'Bilal Meskine'));
+  await toastShown(L.copied);
+
+  // View chat profile.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click(headerItem('profile'));
+  await page.waitForSelector('#peer-profile[open]');
+  assert.equal(await page.$eval(HEADER_MENU, el => el.hidden), true);
+  await page.click('#peer-profile-close');
+  await page.waitForFunction(() => !document.querySelector('#peer-profile').open);
+
+  // Search in this chat.
+  await page.click('#btn-chat-search', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click(headerItem('search'));
+  await page.waitForSelector('#overlay:not([hidden])');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'palette-input');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#overlay', { hidden: true });
+
+  // Reload history.
+  const beforeReload = requests.messages;
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click(headerItem('reload'));
+  await hidden(HEADER_MENU);
+  await waitUntil(() => requests.messages > beforeReload, 'reload requests the history again');
+  await sleep(200);
+  await showPhoto();
+
+  // ---------- photo viewer ----------
+  await page.click('.msg[data-id="411"] .shot img');
+  await page.waitForFunction(() =>
+    document.querySelector('#viewer').open && document.querySelector('#viewer').dataset.state === 'ready');
+  await page.evaluate(() => {
+    window.__viewerDownloads = { blobs: [], clicks: [] };
+    URL.createObjectURL = blob => {
+      window.__viewerDownloads.blobs.push({ type: blob.type, size: blob.size });
+      return 'blob:fixture';
+    };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function () {
+      window.__viewerDownloads.clicks.push({
+        download: this.download, href: this.getAttribute('href'), hidden: this.hidden, connected: this.isConnected,
+      });
+    };
+  });
+  await page.click('#viewer-img', { button: 'right' });
+  await visible(VIEWER_MENU);
+  assert.equal(await page.$eval(VIEWER_MENU, el => el.getAttribute('role')), 'menu');
+  assert.equal(await page.$eval(VIEWER_MENU, el => el.getAttribute('aria-label')), `${L.viewerActions}: ${L.photo}`);
+  assert.deepEqual(await page.$$eval(`${VIEWER_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
+    [L.saveImage, L.closePhoto]);
+  assert.equal(await activeAction('viewerAction'), 'save');
+  assert.equal(await insideViewport(VIEWER_MENU), true);
+  assert.equal(await page.$eval(VIEWER_MENU, el => el.parentElement.id), 'viewer', 'viewer menu lives inside its dialog');
+
+  await page.$eval(viewerItem('save'), el => el.click());
+  await sleep(80);
+  assert.equal(await page.$eval(VIEWER_MENU, el => el.hidden), false, 'synthetic activation leaves the viewer menu open');
+  assert.deepEqual(await page.evaluate(() => window.__viewerDownloads), { blobs: [], clicks: [] },
+    'synthetic activation writes no file');
+
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeAction('viewerAction'), 'close');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await activeAction('viewerAction'), 'save');
+  await page.keyboard.press('End');
+  assert.equal(await activeAction('viewerAction'), 'close');
+  await page.keyboard.press('Home');
+  assert.equal(await activeAction('viewerAction'), 'save');
+  await page.keyboard.press('Escape');
+  await hidden(VIEWER_MENU);
+  assert.equal(await page.$eval('#viewer', el => el.open), true, 'Escape closes only the menu, not the photo');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
+
+  // Shift+F10 on the viewer's focused close button opens the same menu.
+  await contextKey();
+  await visible(VIEWER_MENU);
+  assert.equal(await activeAction('viewerAction'), 'save');
+  await page.click(viewerItem('save'));
+  await hidden(VIEWER_MENU);
+  assert.equal(await page.$eval('#viewer', el => el.open), true, 'saving keeps the photo open');
+  await toastShown(L.photoSaved);
+  const downloads = await page.evaluate(() => window.__viewerDownloads);
+  assert.equal(downloads.blobs.length, 1);
+  assert.equal(downloads.blobs[0].type, 'image/png');
+  assert.ok(downloads.blobs[0].size > 0, 'the saved photo has bytes');
+  assert.equal(downloads.clicks.length, 1);
+  assert.equal(downloads.clicks[0].download, 'uno-photo-411.png');
+  assert.equal(downloads.clicks[0].href, 'blob:fixture');
+  assert.equal(downloads.clicks[0].hidden, true);
+  assert.equal(downloads.clicks[0].connected, true, 'the temporary download link is attached when clicked');
+
+  // A changed account scope refuses both save and close.
+  const viewerSnapshot = await page.evaluate(() => accountView.snapshot);
+  await page.click('#viewer-img', { button: 'right' });
+  await visible(VIEWER_MENU);
+  await page.evaluate(() => { accountView.snapshot = { scope: 'b'.repeat(32) }; });
+  await page.click(viewerItem('save'));
+  await hidden(VIEWER_MENU);
+  assert.equal(await page.$eval('#viewer', el => el.open), true);
+  assert.equal(await page.evaluate(() => window.__viewerDownloads.blobs.length), 1, 'stale scope cannot save');
+  await page.evaluate(value => { accountView.snapshot = value; }, viewerSnapshot);
+
+  // Selected caption text keeps the browser's own menu.
+  await page.evaluate(() => {
+    const name = document.querySelector('#viewer-name');
+    name.textContent = 'Selected caption';
+    const range = document.createRange();
+    range.selectNodeContents(name);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    window.addEventListener('contextmenu', event => {
+      window.__viewerNativeSelection = event.isTrusted && !event.defaultPrevented;
+    }, { once: true });
+  });
+  await page.click('#viewer-name', { button: 'right' });
+  assert.equal(await page.evaluate(() => window.__viewerNativeSelection), true);
+  assert.equal(await page.$eval(VIEWER_MENU, el => el.hidden), true);
+  await page.evaluate(() => getSelection().removeAllRanges());
+
+  // Close the photo from the menu and return focus to its opener.
+  await page.click('#viewer-img', { button: 'right' });
+  await visible(VIEWER_MENU);
+  await page.click(viewerItem('close'));
+  await page.waitForFunction(() => !document.querySelector('#viewer').open);
+  assert.equal(await page.$eval('#viewer', el => el.hidden), true);
+  await page.waitForFunction(() => Boolean(document.activeElement?.closest('.msg[data-id="411"] [data-view-image]')));
+
+  // One-time and deleted media keep their protection: no Save action.
+  for (const [id, extra, label] of [[7777, { ttl: true }, 'one-time'], [7778, { deleted: true }, 'deleted']]) {
+    await page.evaluate(({ id, extra }) => {
+      const message = {
+        peer_key: 'user:1', msg_id: id, sender_key: 'user:1', ts: Math.floor(Date.now() / 1000),
+        text: 'Protected photo', media_kind: 'photo', media_json: '{"w":320,"h":200}',
+        out: false, reply_to: 0, edit_ts: 0, ...extra,
+      };
+      state.messages.push(message);
+      window.__protectedMessage = message;
+      openViewer(message);
+    }, { id, extra });
+    await page.waitForFunction(() =>
+      document.querySelector('#viewer').open && document.querySelector('#viewer').dataset.state === 'ready');
+    await page.click('#viewer-img', { button: 'right' });
+    await visible(VIEWER_MENU);
+    assert.deepEqual(await page.$$eval(`${VIEWER_MENU} [role="menuitem"]`, els => els.map(el => el.dataset.viewerAction)),
+      ['close'], `${label} media cannot be saved from the viewer`);
+    await page.keyboard.press('Escape');
+    await hidden(VIEWER_MENU);
+    assert.equal(await page.$eval('#viewer', el => el.open), true);
+    await page.click('#viewer-img', { button: 'right' });
+    await visible(VIEWER_MENU);
+    await page.click(viewerItem('close'));
+    await page.waitForFunction(() => !document.querySelector('#viewer').open);
+    await page.evaluate(() => {
+      state.messages = state.messages.filter(message => message !== window.__protectedMessage);
+      delete window.__protectedMessage;
+    });
+  }
+
+  // ---------- series episodes ----------
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.click(headerItem('vault'));
+  await hidden(HEADER_MENU);
+  await page.waitForSelector('#vault:not([hidden])');
+  await page.waitForSelector(EPISODE, { visible: true });
+
+  await page.click(EPISODE, { button: 'right' });
+  await visible(VAULT_MENU);
+  assert.equal(await page.$eval(VAULT_MENU, el => el.getAttribute('role')), 'menu');
+  assert.equal(await page.$eval('#vault-menu-title', el => el.textContent), EPISODE_NAME);
+  assert.equal(await page.$eval(VAULT_MENU, el => el.getAttribute('aria-label')), `${L.episodeActions}: ${EPISODE_NAME}`);
+  assert.deepEqual(await page.$$eval(`${VAULT_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
+    [L.downloadEpisode, L.copyEpisode]);
+  assert.equal(await activeAction('vaultAction'), 'download');
+  assert.equal(await insideViewport(VAULT_MENU), true);
+  assert.equal(await page.$eval(VAULT_MENU, el => el.parentElement.id), 'vault', 'viewer/vault menus stay inside their layer');
+
+  await writeClipboard('clipboard before');
+  await page.$eval(vaultItem('copy_name'), el => el.click());
+  await sleep(80);
+  assert.equal(await page.$eval(VAULT_MENU, el => el.hidden), false, 'synthetic activation leaves the episode menu open');
+  assert.equal(await readClipboard(), 'clipboard before', 'synthetic activation does not copy an episode name');
+  assert.equal(requests.downloads.length, 0);
+
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeAction('vaultAction'), 'copy_name');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await activeAction('vaultAction'), 'download');
+  await page.keyboard.press('End');
+  assert.equal(await activeAction('vaultAction'), 'copy_name');
+  await page.keyboard.press('Home');
+  assert.equal(await activeAction('vaultAction'), 'download');
+  await page.keyboard.press('Escape');
+  await hidden(VAULT_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('vault-ep') &&
+    document.activeElement.dataset.msg === '501'), true, 'Escape returns focus to the episode button');
+
+  await contextKey();
+  await visible(VAULT_MENU);
+  assert.equal(await activeAction('vaultAction'), 'download');
+  await page.keyboard.press('Escape');
+  await hidden(VAULT_MENU);
+
+  // Copy the episode name without queueing a download.
+  await page.click(EPISODE, { button: 'right' });
+  await visible(VAULT_MENU);
+  await page.click(vaultItem('copy_name'));
+  await hidden(VAULT_MENU);
+  await page.waitForFunction(name => navigator.clipboard.readText().then(value => value === name), {}, EPISODE_NAME);
+  assert.equal(requests.downloads.length, 0, 'copying an episode name never queues a download');
+
+  // Right-clicking a normal vault button keeps the browser menu.
+  await page.evaluate(() => {
+    window.addEventListener('contextmenu', event => {
+      window.__vaultNative = event.isTrusted && !event.defaultPrevented;
+    }, { once: true });
+  });
+  await page.click('.vault-tmdb-open', { button: 'right' });
+  assert.equal(await page.evaluate(() => window.__vaultNative), true);
+  assert.equal(await page.$eval(VAULT_MENU, el => el.hidden), true);
+
+  // Download the episode from the menu.
+  await page.click(EPISODE, { button: 'right' });
+  await visible(VAULT_MENU);
+  await page.click(vaultItem('download'));
+  await hidden(VAULT_MENU);
+  await waitUntil(() => requests.downloads.length === 1, 'menu download queues one episode');
+  assert.deepEqual(requests.downloads[0], {
+    peer: 'user:1', msg_id: 501, variant: '1080p', size: 700, file_id: 9001, name: 'The Sniffer S01E01',
+  });
+  await page.waitForFunction(selector => document.querySelector(selector)?.classList.contains('queued'), {}, EPISODE);
+  assert.equal(await page.$eval(EPISODE, el => el.disabled), true);
+  await page.waitForSelector('.download-row');
+
+  // A refresh redraw closes the menu with the old episode button.
+  const other = '.vault-series[data-key="the-sniffer"] .vault-ep[data-msg="501"][data-quality="720p"]';
+  await page.click(other, { button: 'right' });
+  await visible(VAULT_MENU);
+  await page.evaluate(() => renderVault(vaultState.data));
+  await hidden(VAULT_MENU);
+
+  // A stale vault revision cannot run an action captured before the change.
+  await writeClipboard('clipboard before');
+  await page.click(other, { button: 'right' });
+  await visible(VAULT_MENU);
+  await page.evaluate(() => { vaultState.request++; });
+  await page.click(vaultItem('download'));
+  await hidden(VAULT_MENU);
+  await sleep(120);
+  assert.equal(requests.downloads.length, 1, 'stale vault revision cannot queue another download');
+  await page.click(other, { button: 'right' });
+  await visible(VAULT_MENU);
+  await page.evaluate(() => { vaultState.request++; });
+  await page.click(vaultItem('copy_name'));
+  await hidden(VAULT_MENU);
+  await sleep(80);
+  assert.equal(await readClipboard(), 'clipboard before', 'stale vault revision cannot copy a stale episode name');
+
+  await page.click('#vault-close');
+  await page.waitForSelector('#vault', { hidden: true });
+  assert.deepEqual(errors, [], `no page errors in ${lang}`);
+}

@@ -33,6 +33,10 @@ const state = {
   readInbox: 0,
   folder: 'all',
   chatFocus: null,
+  // peer key -> { action, until }. Typing is reported for every private chat
+  // the account can see, not only the open one, and the row shows it too.
+  typingPeers: new Map(),
+  typingPeersTimer: 0,
   replyTo: null,
   about: null,
   selectMode: false,
@@ -241,6 +245,26 @@ const AR = {
   'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
   'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
+  /* Chat-row and header states. Every one of these is painted after boot, so
+     applyLocale never sees it: it reaches Arabic only if t() is called AND the
+     identical English sentence is a key in this table. */
+  'You': 'أنت', 'you': 'أنت', 'them': 'طرف آخر',
+  'Replying to {who}': 'ردّ على {who}',
+  'No messages yet': 'لا رسائل بعد', 'Attachment': 'مرفق',
+  'Draft': 'مسودة', 'You were mentioned': 'تم ذكرك',
+  'Marked as unread': 'معلَّم كغير مقروء',
+  'online': 'متصل', 'offline': 'غير متصل',
+  'last seen recently': 'آخر ظهور قريبًا',
+  'last seen within a week': 'آخر ظهور خلال أسبوع',
+  'last seen within a month': 'آخر ظهور خلال شهر',
+  'last seen just now': 'آخر ظهور الآن',
+  'last seen {n} min ago': 'آخر ظهور قبل {n} دقيقة',
+  'last seen {n} h ago': 'آخر ظهور قبل {n} ساعة',
+  'last seen': 'آخر ظهور',
+  'typing…': 'يكتب…', 'recording a voice message…': 'يسجّل رسالة صوتية…',
+  'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
+  'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
+  'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
   'Manage your Uno experience': 'خصّص تجربة Uno',
   'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
   'Account and device': 'الحساب والجهاز', 'Media Vault': 'خزنة الوسائط',
@@ -1818,13 +1842,89 @@ function bindSelectionHistory() {
   }, true);
 }
 
-function previewOf(d) {
+/* A chat row has to answer the same three questions every other client answers:
+   who spoke, what they sent, and whether you have something unsent waiting in
+   that chat. `last` already carries sender_key and out, and a draft is already
+   in localStorage, so none of this needs the core. */
+const PREVIEW_MEDIA = { photo: 'Photo', video: 'Video', voice: 'Voice message',
+  audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
+
+function selfPeerKey() {
+  const id = state.status?.self?.id;
+  return id ? `user:${id}` : '';
+}
+
+// A private chat is already named after the person who spoke, so only your own
+// message needs a prefix there. A group names its speaker, because one row is
+// not one person. A channel post is written by the channel itself, and printing
+// the channel's own name inside the channel's own row reads as a mistake.
+function previewPrefix(d, m) {
+  const kind = folderCategory(d.peer);
+  if (kind === 'user') return m.out ? `${t('You')}: ` : '';
+  if (kind === 'channel') return '';
+  const senderKey = m.sender_key || '';
+  if (senderKey && senderKey === selfPeerKey()) return `${t('You')}: `;
+  const who = senderKey ? peerTitle(peerOf(senderKey), '') : '';
+  return who ? `${who}: ` : '';
+}
+
+// Which chats hold an unsent draft. Drafts are stored per peer under a profile
+// prefix, so one scan answers for the whole list.
+function draftPeerKeys() {
+  const found = new Set();
+  const marker = profileKey('uno-draft:');
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(marker)) continue;
+      if ((localStorage.getItem(key) || '').trim()) found.add(key.slice(marker.length));
+    }
+  } catch (e) { /* storage can be full or blocked; drafts are best effort */ }
+  return found;
+}
+
+// Typing arrives for any private chat, not only the open one. It is held for
+// the same five seconds the header holds it, and the row shows it in place of
+// the preview rather than beside it, the way the message list does.
+function noteTypingPeer(peerKey, action) {
+  if (!peerKey) return false;
+  const known = state.typingPeers.get(peerKey);
+  // "cancel" is not a state to hold. It is the end of one, and holding it would
+  // keep "typing…" on the row until the timeout instead of clearing it now.
+  if (!action || action === 'cancel') {
+    if (!known) return false;
+    state.typingPeers.delete(peerKey);
+    return true;
+  }
+  if (known?.action === action) known.until = Date.now() + 5000;
+  else state.typingPeers.set(peerKey, { action, until: Date.now() + 5000 });
+  return true;
+}
+function liveTyping(peerKey) {
+  const live = state.typingPeers.get(peerKey);
+  if (!live) return '';
+  if (live.until < Date.now()) { state.typingPeers.delete(peerKey); return ''; }
+  // typingLabel already answers "what is this action called", including the
+  // unknown case. A second fallback here would resurrect the label for an action
+  // that deliberately has none.
+  return typingLabel(live.action);
+}
+
+// A chat is muted by its own setting or by the account default for its kind,
+// exactly the test matchesFolder uses to exclude it.
+function dialogMuted(d, now) {
+  const until = d.dialog.mute_until ?? state.chatFolders.mute_default?.[folderCategory(d.peer)];
+  return Number(until) > now;
+}
+
+function previewOf(d, context = {}) {
+  const typing = context.typing ?? '';
+  if (typing) return typing;
   const m = d.last;
-  if (!m) return 'No messages yet';
-  const prefix = m.out ? 'You: ' : '';
+  if (!m) return t('No messages yet');
+  const prefix = (context.draft ? `${t('Draft')}: ` : '') + previewPrefix(d, m);
   if (m.media_kind) {
-    const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
-    const label = map[m.media_kind] || 'Attachment';
+    const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
     return prefix + (m.text ? `${label} · ${m.text}` : label);
   }
   return prefix + m.text;
@@ -1865,18 +1965,33 @@ function renderDialogs() {
   const available = (key) => rows.some((d) => d.peer.key === key);
   if (chatMenuTarget && (!available(chatMenuTarget.peer) || chatMenuTarget.scope !== chatMenuScope())) closeChatRowMenu();
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
+  const drafts = draftPeerKeys();
+  const clock = Date.now();
   list.innerHTML = rows.map((d) => {
     const active = state.active === d.peer.key;
     const tab = tabKey === d.peer.key ? 0 : -1;
-    const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
+    // Mute, a manual unread mark and a mention all change what a row means, and
+    // today none of them draw anything: a muted chat looks exactly like a chat
+    // you have chosen to follow, and a chat you marked unread shows no badge at
+    // all even though the chat menu counts it as unread.
+    const isMuted = dialogMuted(d, clock / 1000);
+    const mentions = d.dialog.unread_mentions > 0;
+    const badge = d.dialog.unread > 0
+      ? `<span class="badge${isMuted ? ' muted' : ''}">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>`
+      : mentions
+        ? `<span class="badge mention" role="img" aria-label="${esc(t('You were mentioned'))}">@</span>`
+        : d.dialog.unread_mark
+          ? `<span class="row-dot" role="img" aria-label="${esc(t('Marked as unread'))}"></span>`
+          : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
-    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
+    const typing = liveTyping(d.peer.key);
+    return `<div class="row${active ? ' active' : ''}${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview">${esc(previewOf(d))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing }))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
     </div>`;
@@ -2585,11 +2700,11 @@ function maybeSendTyping() {
 // typingLabel turns a typing update into the subtitle shown in the chat header.
 function typingLabel(action) {
   switch (action) {
-    case 'recording': return 'recording a voice message…';
-    case 'uploading': return 'sending a file…';
-    case 'sticker': return 'choosing a sticker…';
+    case 'recording': return t('recording a voice message…');
+    case 'uploading': return t('sending a file…');
+    case 'sticker': return t('choosing a sticker…');
     case 'cancel': return '';
-    default: return 'typing…';
+    default: return t('typing…');
   }
 }
 
@@ -2750,19 +2865,22 @@ function showDeletedPeer(key, redrawDialogs = true) {
 
 function statusLabel(peer) {
   if (!peer || peer.kind !== 'user' || isDeletedPeer(peer)) return '';
+  // A locale-aware number, because "last seen 7 min ago" is read by the same
+  // person who reads the unread badge in Arabic numerals.
+  const count = (n) => new Intl.NumberFormat(dateLocale()).format(n);
   switch (peer.status) {
-    case 'online': return 'online';
-    case 'recently': return 'last seen recently';
-    case 'last_week': return 'last seen within a week';
-    case 'last_month': return 'last seen within a month';
+    case 'online': return t('online');
+    case 'recently': return t('last seen recently');
+    case 'last_week': return t('last seen within a week');
+    case 'last_month': return t('last seen within a month');
     case 'offline': {
-      if (!peer.status_at) return 'offline';
+      if (!peer.status_at) return t('offline');
       const when = new Date(peer.status_at * 1000);
       const mins = Math.round((Date.now() - when.getTime()) / 60000);
-      if (mins < 1) return 'last seen just now';
-      if (mins < 60) return `last seen ${mins} min ago`;
-      if (mins < 1440) return `last seen ${Math.round(mins / 60)} h ago`;
-      return 'last seen ' + dayOf(peer.status_at).toLowerCase();
+      if (mins < 1) return t('last seen just now');
+      if (mins < 60) return t('last seen {n} min ago').replace('{n}', count(mins));
+      if (mins < 1440) return t('last seen {n} h ago').replace('{n}', count(Math.round(mins / 60)));
+      return `${t('last seen')} ${dayOf(peer.status_at).toLowerCase()}`;
     }
     default: return '';
   }
@@ -3984,8 +4102,8 @@ function startReply(msgID) {
 }
 
 function renderReplyText(target) {
-  const who = target.out ? 'you' : peerTitle(peerOf(target.sender_key), 'them');
-  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  const who = target.out ? t('you') : peerTitle(peerOf(target.sender_key), t('them'));
+  $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', who)}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
 }
 
 function startForward(msgID) {
@@ -3994,7 +4112,7 @@ function startForward(msgID) {
   state.forwardID = state.forwardIDs[0];
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
-  $('#palette-input').placeholder = 'Forward to which chat?';
+  $('#palette-input').placeholder = t('Forward to which chat?');
   // A chat picker has no attachment filters and no message count.
   state.searchSnapshot = null;
   renderSearchFilters();
@@ -5820,7 +5938,7 @@ function openSearch(peer = null) {
   const input = $('#palette-input');
   renderSearchFilters();
   renderSearchResults();
-  const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
+  const label = peer ? t('Search cached messages in this chat') : t('Search every message you have cached');
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   input.focus();
@@ -6827,20 +6945,30 @@ function handleEvent(name, payload) {
       break;
     }
     case 'typing': {
-      if (!payload || !state.active || payload.user_key !== state.active || isDeletedPeer(peerOf(state.active))) break;
-      const label = typingLabel(payload.action);
-      const sub = $('#chat-sub');
-      if (!label) {
-        const peer = peerOf(state.active);
-        sub.textContent = peer ? peerSubtitle(peer) : '';
-        break;
+      if (!payload?.user_key) break;
+      // The row keeps its own copy of who is typing, so a conversation you are
+      // not looking at can still say so in the list.
+      const changed = noteTypingPeer(payload.user_key, payload.action);
+      if (!isDeletedPeer(peerOf(payload.user_key)) && payload.user_key === state.active) {
+        const label = typingLabel(payload.action);
+        const sub = $('#chat-sub');
+        if (!label) {
+          const peer = peerOf(state.active);
+          sub.textContent = peer ? peerSubtitle(peer) : '';
+        } else {
+          sub.textContent = label;
+          clearTimeout(state.typingTimer);
+          state.typingTimer = setTimeout(() => {
+            const peer = peerOf(state.active);
+            sub.textContent = peer ? peerSubtitle(peer) : '';
+          }, 5000);
+        }
       }
-      sub.textContent = label;
-      clearTimeout(state.typingTimer);
-      state.typingTimer = setTimeout(() => {
-        const peer = peerOf(state.active);
-        sub.textContent = peer ? peerSubtitle(peer) : '';
-      }, 5000);
+      if (changed && !$('#app').hidden) {
+        renderDialogs();
+        clearTimeout(state.typingPeersTimer);
+        state.typingPeersTimer = setTimeout(renderDialogs, 5200);
+      }
       break;
     }
     case 'status': {
@@ -6933,6 +7061,11 @@ function applyDialogs(data, changes = []) {
     if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
   }
   state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
+  // The core sends the peer behind each dialog's last message, because a group
+  // row names its speaker and the list is painted long before that group's
+  // history is opened. Without them the speaker is unknowable for any chat the
+  // person has not opened.
+  if (data.senders && typeof data.senders === 'object') rememberPeers(data.senders);
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();

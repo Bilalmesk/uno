@@ -204,5 +204,9 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: it serves web/static itself. What a chat row says — who spoke,
+# what they sent, and whether the chat is muted, marked unread, mentions you, or
+# is holding a draft you never sent.
+run node test/ui/chat-row-legibility.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

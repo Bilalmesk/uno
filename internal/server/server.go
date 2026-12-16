@@ -344,6 +344,12 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DialogView, 0, len(dialogs))
 	unresolved := 0
+	// A group row names the person who spoke last, and the chat list is painted
+	// long before that group's history is ever opened. Without the sender here
+	// the name is unknowable for every chat the person has not opened, so the
+	// row falls back to showing no speaker at all.
+	senders := map[string]store.Peer{}
+	seenSender := map[string]bool{}
 	for _, d := range dialogs {
 		peer, err := s.st.GetPeer(d.PeerKey)
 		if err != nil {
@@ -355,10 +361,19 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		view := DialogView{Peer: peer, Dialog: d}
 		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
 			view.Last = &last[0]
+			if key := last[0].SenderKey; key != "" && key != d.PeerKey && !seenSender[key] {
+				seenSender[key] = true
+				if sender, err := s.st.GetPeer(key); err == nil {
+					senders[key] = sender
+				}
+			}
 		}
 		out = append(out, view)
 	}
 	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
+	if len(senders) > 0 {
+		payload["senders"] = senders
+	}
 	if folders, err := s.st.ChatFolders(); err != nil {
 		log.Printf("uno: could not read cached Telegram folders: %v", err)
 	} else {

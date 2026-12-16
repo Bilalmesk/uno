@@ -144,6 +144,40 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Entity offsets are UTF-16 code units, and the page slices JS strings with
+# them. These messages put an emoji before a span, inside a span, an Arabic word
+# with combining marks inside a link, and a custom emoji next to both, so a
+# naive byte or code-point count lands on the wrong letters.
+def _u16(text):
+  return len(text.encode('utf-16-le')) // 2
+
+def _span(text, sub, start=0):
+  index = text.index(sub, start)
+  return _u16(text[:index]), _u16(sub)
+
+ENTITY_BEFORE = "\U0001F600 bold word here"
+ENTITY_INSIDE = "start \U0001F600 end"
+ENTITY_ARABIC = "انظر مَرْحَبًا هنا"
+ENTITY_CUSTOM = "\U0001F600\U0001F600 done"
+ENTITY_MESSAGES = [
+  {**msg(490, now - 40, ENTITY_BEFORE, sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": _span(ENTITY_BEFORE, "bold word here")[0],
+                            "l": _span(ENTITY_BEFORE, "bold word here")[1]}])},
+  {**msg(491, now - 30, ENTITY_INSIDE, sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": _span(ENTITY_INSIDE, "\U0001F600 end")[0],
+                            "l": _span(ENTITY_INSIDE, "\U0001F600 end")[1]}])},
+  {**msg(492, now - 20, ENTITY_ARABIC, sender="user:1"),
+   "entities": json.dumps([{"t": "texturl", "o": _span(ENTITY_ARABIC, "مَرْحَبًا")[0],
+                            "l": _span(ENTITY_ARABIC, "مَرْحَبًا")[1],
+                            "u": "https://example.com/greet"}])},
+  {**msg(493, now - 10, ENTITY_CUSTOM, sender="user:1"),
+   "entities": json.dumps([
+     {"t": "custom", "o": 0, "l": 2, "doc": "5361600000000000001"},
+     {"t": "custom", "o": 2, "l": 2, "doc": "5361600000000000002"},
+     {"t": "bold", "o": _span(ENTITY_CUSTOM, "done")[0], "l": _span(ENTITY_CUSTOM, "done")[1]},
+   ])},
+]
+
 # Every way a message can arrive and draw nothing, one message per class. This
 # mode exists so a harness can assert that none of them renders as an empty
 # bubble; it is not a fixture any other harness reads.
@@ -343,8 +377,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities-all': STATE_READY,
-             'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-live': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -376,6 +411,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-entities':
+                msgs = list(ENTITY_MESSAGES)
+
             if MODE == 'app-entities-all':
                 msgs = list(ENTITY_ALL)
 

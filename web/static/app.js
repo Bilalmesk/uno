@@ -4909,7 +4909,10 @@ async function openPeer(key, around = 0, linked = null) {
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
-  const channelPreview = mayJoin ? { peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false, pending: pendingJoin } : null;
+  const channelPreview = mayJoin ? {
+    peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false,
+    pending: pendingJoin, joinRequest: linked?.joinRequest === true || (retainPreview && channelJoin.joinRequest === true),
+  } : null;
   if (channelPreview) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
@@ -7184,6 +7187,21 @@ function showChatInvite(preview, route, current, origin) {
   const dialog = $('#chat-invite');
   chatInvite = { preview, route, current, origin, sent: false };
   const kind = t(preview.type === 'channel' ? 'Telegram channel' : 'Telegram group');
+  // A scam or fake badge is the reason this screen exists: an invite for one
+  // must never look like an invite for the other.
+  const badge = (id, on, text) => {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = !on;
+    el.textContent = on ? t(text) : '';
+  };
+  badge('#chat-invite-verified', preview.verified === true, 'Verified');
+  badge('#chat-invite-scam', preview.scam === true, 'Scam');
+  badge('#chat-invite-fake', preview.fake === true, 'Fake');
+  const people = Number(preview.participants) || 0;
+  badge('#chat-invite-participants', people > 0,
+    people === 1 ? '1 member' : '{count} members'.replace('{count}', String(people)));
+  $('#chat-invite').classList.toggle('warned', preview.scam === true || preview.fake === true);
   $('#chat-invite-title').textContent = t('Telegram invite');
   $('#chat-invite-name').textContent = preview.title || kind;
   $('#chat-invite-kind').textContent = kind;
@@ -7280,7 +7298,7 @@ function showChannelJoin(view, title) {
     'You are previewing this channel. Join to post and to keep it in your chats.');
   view.status = status;
   const button = $('#channel-join-btn');
-  button.textContent = t('Join');
+  button.textContent = t(view.joinRequest ? 'Request to join' : 'Join');
   button.disabled = view.pending;
   button.hidden = view.pending;
   bar.hidden = false;
@@ -7504,6 +7522,7 @@ async function openTelegramLinkPeer(result) {
   const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
   return openPeer(result.peer, post, {
     verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
+    joinRequest: result.join_request === true,
     joinPending: result.join_pending === true,
   });
 }

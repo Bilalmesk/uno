@@ -344,6 +344,13 @@ func (m *Manager) openUsernameLink(ctx context.Context, rpc usernameLinkRPC, lin
 				// Neither the presence nor absence of a cached dialog changes
 				// Telegram's membership signal for this resolved channel.
 				canJoin := canJoinChannel(!channel.Left, nil, peer.Key)
+				if !canJoin {
+					// This read says the account is in the channel, so a request
+					// that was only waiting has been answered: drop the
+					// reservation instead of leaving the composer locked for the
+					// rest of the run.
+					m.settleChannelJoinPending(peer.Key)
+				}
 				if !current() {
 					return "", 0, false, errStaleLinkRead
 				}

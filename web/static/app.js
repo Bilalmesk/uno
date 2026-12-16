@@ -4459,14 +4459,29 @@ async function runSearch(q) {
 function dismissSearch() {
   const target = searchReturn;
   closeOverlays();
-  if (!target || !target.account || target.account !== signedInAccount() || target.scope !== chatMenuScope() ||
-      target.chatLoad !== state.chatLoad || accountView.changing || $('#app').hidden) return;
-  const { launcher } = target;
-  if (!launcher?.isConnected || !launcher.getClientRects().length ||
-      launcher === document.body || $('#overlay').contains(launcher)) return;
-  // Returning to the sidebar input must not immediately open search again.
+  const { launcher } = target || {};
+  if (target && target.account && target.account === signedInAccount() && target.scope === chatMenuScope() &&
+      target.chatLoad === state.chatLoad && !accountView.changing && !$('#app').hidden &&
+      launcher?.isConnected && launcher.getClientRects().length &&
+      launcher !== document.body && !$('#overlay').contains(launcher)) {
+    // Returning to the sidebar input must not immediately open search again.
+    restoringSearchLauncher = true;
+    try { launcher.focus({ preventScroll: true }); }
+    finally { restoringSearchLauncher = false; }
+    return;
+  }
+  // The launcher is gone or the view changed while the palette was open, so
+  // there is nothing to return to. Move the keyboard out of the overlay that
+  // just closed: the history when it is on screen, otherwise the sidebar
+  // search field, which must not reopen the palette on the way in.
+  const history = $('#messages'), sidebar = $('#search');
+  const landing = history.getClientRects().length ? history : sidebar.getClientRects().length ? sidebar : null;
+  if (!landing) {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return;
+  }
   restoringSearchLauncher = true;
-  try { launcher.focus({ preventScroll: true }); }
+  try { landing.focus({ preventScroll: true }); }
   finally { restoringSearchLauncher = false; }
 }
 

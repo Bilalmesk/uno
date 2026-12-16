@@ -94,6 +94,27 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await focused(), 'palette-input');
       assert.equal(await keyboard.$eval('#palette-input', el => el.value), 'old', 'typing after Escape starts the next query without losing the first letter');
       assert.equal(await keyboard.$eval('#search', el => el.value), '');
+      // A change under the palette leaves nothing to return to. The keyboard
+      // must land on the history, not inside the overlay that just closed.
+      await keyboard.focus('#search');
+      await keyboard.waitForFunction(() => !document.querySelector('#overlay').hidden);
+      await keyboard.evaluate(() => { accountView.changing = true; });
+      await keyboard.keyboard.press('Escape');
+      assert.equal(await keyboard.$eval('#overlay', el => el.hidden), true);
+      const stranded = await keyboard.evaluate(() => {
+        const active = document.activeElement, overlay = document.querySelector('#overlay');
+        return {
+          id: active.id,
+          insideHiddenOverlay: overlay.hidden && overlay.contains(active),
+          historyVisible: document.querySelector('#messages').getClientRects().length > 0,
+        };
+      });
+      assert.equal(stranded.insideHiddenOverlay, false,
+        'a blocked return never strands the keyboard inside the overlay that closed');
+      if (stranded.historyVisible) {
+        assert.equal(stranded.id, 'messages', 'a blocked return keeps the keyboard on the history');
+      }
+      await keyboard.evaluate(() => { accountView.changing = false; });
       await keyboard.close();
     }
     assert.equal(latestFocus, 'messages', 'Back to latest lands keyboard focus on the current history');

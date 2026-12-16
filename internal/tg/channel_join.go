@@ -38,9 +38,37 @@ type channelJoinSession struct {
 	peers  map[string]ChannelJoinStatus
 }
 
-// UpdatePendingJoinRequests describes the admin queue, not this account's
-// request. A successful envelope may include unrelated updates. Check exactly
-// this account in the requested channel before granting the composer access.
+// updatesAskForApproval reports whether a join answer carries
+// UpdatePendingJoinRequests naming this channel. On its own that update does
+// not say whose request it describes, so it is read beside the membership
+// check rather than instead of it: membership decides "joined", and this
+// decides "waiting for an admin" rather than "unconfirmed" when the account is
+// not in the channel yet.
+func updatesAskForApproval(result tg.MessagesChatInviteJoinResultClass, channelID int64) bool {
+	joined, ok := result.(*tg.MessagesChatInviteJoinResultOk)
+	if !ok || joined == nil || joined.Updates == nil {
+		return false
+	}
+	updates, ok := joined.Updates.(*tg.Updates)
+	if !ok || updates == nil {
+		return false
+	}
+	for _, update := range updates.Updates {
+		pending, ok := update.(*tg.UpdatePendingJoinRequests)
+		if !ok || pending == nil {
+			continue
+		}
+		if channel, ok := pending.Peer.(*tg.PeerChannel); ok && channel != nil && channel.ChannelID == channelID {
+			return true
+		}
+	}
+	return false
+}
+
+// The membership read is the authoritative signal: it is asked of the channel
+// itself and it fails closed. A successful envelope may include unrelated
+// updates, so the pending signal is only consulted once membership has been
+// asked and answered.
 func joinedSelf(ctx context.Context, session *channelJoinSession, channel *tg.InputChannel) bool {
 	result, err := session.client.API().ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{
 		Channel: channel, Participant: &tg.InputPeerSelf{},
@@ -138,6 +166,7 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 	pending := typed && rpcErr != nil && rpcErr.Code == 400 && rpcErr.Message == "INVITE_REQUEST_SENT"
 	joined, supported := result.(*tg.MessagesChatInviteJoinResultOk)
 	accepted := err == nil && supported && joined != nil && joined.Updates != nil
+	waiting := accepted && updatesAskForApproval(result, peer.ID)
 
 	m.mu.Lock()
 	current := m.channelJoin == session && m.channelJoinCurrent(session)
@@ -180,8 +209,18 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 	m.mu.Lock()
 	current = m.channelJoin == session && m.channelJoinCurrent(session)
 	if !current || !verified || ctx.Err() != nil {
+		if current && waiting && ctx.Err() == nil {
+			// The join was accepted and the answer names this channel's admin
+			// queue, and the account is not in the channel yet. That is a
+			// request waiting for approval, not an unknown outcome.
+			session.peers[peerKey] = channelJoinPending
+			m.mu.Unlock()
+			return channelJoinPending, nil
+		}
 		// A read failure is not permission to submit the same join twice.
-		session.peers[peerKey] = channelJoinUnconfirmed
+		if current {
+			session.peers[peerKey] = channelJoinUnconfirmed
+		}
 		m.mu.Unlock()
 		return "", ErrJoinUnconfirmed
 	}

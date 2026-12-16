@@ -152,9 +152,14 @@ func TestPublicChannelJoinEvidence(t *testing.T) {
 	}{
 		{"unrelated queue", nil, 70, &tg.ChannelParticipantSelf{UserID: 2}, channelJoined, ""},
 		{"own channel queue", nil, 61, &tg.ChannelParticipant{UserID: 2}, channelJoined, ""},
-		{"other identity", nil, 61, &tg.ChannelParticipantSelf{UserID: 3}, "", "Could not confirm membership. Reopen this channel to check."},
-		{"not a member", nil, 61, &tg.ChannelParticipantLeft{}, "", "Could not confirm membership. Reopen this channel to check."},
+		// The case the two signals exist for: the join was accepted, the answer
+		// names this channel's admin queue, and the account is not in the
+		// channel yet. That is a request waiting for approval, and calling it
+		// unconfirmed would tell a person their request went nowhere.
+		{"own queue, not yet a member", nil, 61, &tg.ChannelParticipantLeft{}, channelJoinPending, ""},
+		{"own queue, another identity", nil, 61, &tg.ChannelParticipantSelf{UserID: 3}, channelJoinPending, ""},
 		{"missing proof", nil, 70, nil, "", "Could not confirm membership. Reopen this channel to check."},
+		{"own queue, unreadable proof", nil, 61, nil, "", "Could not confirm membership. Reopen this channel to check."},
 		{"typed pending", tgerr.New(400, "INVITE_REQUEST_SENT"), 0, nil, channelJoinPending, ""},
 		{"limit", fmt.Errorf("wrapped: %w", tgerr.New(400, "CHANNELS_TOO_MUCH")), 0, nil, "", "You have reached your Telegram channel limit. Leave another chat first."},
 		{"blocked", tgerr.New(400, "USER_BANNED_IN_CHANNEL"), 0, nil, "", "Telegram has restricted this account in this channel."},

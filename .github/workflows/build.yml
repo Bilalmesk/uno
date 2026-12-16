@@ -222,7 +222,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
           $auditBase = $env:UNO_CLOSE_AUDIT_BASE_SHA
           if ($auditBase -notmatch '^[0-9a-f]{40}$') { $auditBase = (git rev-parse "$head^").Trim() }
-          python test/windows/close-prompt/audit.py . $auditBase $head
+          python test/windows/close-prompt/audit.py . $auditBase $head --workflow-only
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
           cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }

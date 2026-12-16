@@ -2791,10 +2791,15 @@ function bubbleContent(m) {
     const size = Number.isFinite(info.size) && info.size > 0 ? bytes(info.size) : '';
     const facts = [[extension || (name !== label ? label : ''), extension ? 'ltr' : 'auto'],
       [size, 'ltr'], [mediaDuration(info.duration), 'ltr']].filter(([value]) => value);
+    // Each fact is isolated so a number and its unit cannot be split by the
+    // surrounding text, but the line itself reads left to right whatever the
+    // chat's direction: facts in separate runs inside an RTL paragraph come out
+    // in the reverse order, and the order Telegram gave them is not ours to
+    // change.
     const sub = isDocument ? facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')
       : esc(facts.map(([value]) => value).join(' · '));
     html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
+      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub"${isDocument ? ' dir="ltr"' : ''}>${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;

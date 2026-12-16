@@ -3,7 +3,7 @@
      The MSI stays attached to the release for anyone who wants it directly. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
-  <Bundle Name="Uno" Version="0.1.64" Manufacturer="Bilal"
+  <Bundle Name="Uno" Version="0.1.65" Manufacturer="Bilal"
           UpgradeCode="c2c4f0a1-8d2b-4a55-9a5e-1f6f5d0c7b31"
           IconSourceFile="packaging\uno.ico">
     <BootstrapperApplication>
@@ -25,7 +25,7 @@
     </BootstrapperApplication>
 
     <Chain>
-      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.64-x64.msi" Vital="yes" Compressed="yes" />
+      <MsiPackage Id="UnoMsi" SourceFile="dist\uno-0.1.65-x64.msi" Vital="yes" Compressed="yes" />
     </Chain>
   </Bundle>
 </Wix>

@@ -3547,9 +3547,12 @@ const CUSTOM_EMOJI_ART_LIMIT = 512;
 const CUSTOM_EMOJI_ART_BYTES = 8 << 20;
 const CUSTOM_EMOJI_DEFERRED_RETRIES = 3;
 // One cache, keyed by document id, holding the bytes themselves. A row rendered
-// later is drawn from it instead of asking again, and an id that failed is
-// remembered as failed so a redraw does not retry it forever. It is bounded and
-// belongs to one signed-in account.
+// later is drawn from it instead of asking again. A document that fails to come
+// down is never stored here: the span stays unpainted so a later pass asks for
+// it again, its failure count is kept separately, and after three tries the
+// plain character stays, at the cost of one request per later render, because
+// the count is keyed by id and only cleared when a document finally arrives. The
+// cache is bounded and belongs to one signed-in account.
 let customEmojiArt = new Map();
 let customEmojiFailures = new Map();
 let customEmojiPending = false;

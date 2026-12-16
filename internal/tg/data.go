@@ -1105,14 +1105,59 @@ func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text 
 	return m.standInMessage(peerKey, rand.Int63(), text, "", "", 0), nil
 }
 
-// DeleteMessages removes messages for both sides and drops them from the cache.
+// deleteRPC is the pair of calls a delete can make. Channels and supergroups
+// are not messages.deleteMessages: that method takes ids alone and cannot reach
+// a channel, so a channel delete sent through it comes back successful and
+// deletes nothing. Naming both calls here is what makes the choice testable
+// without a connection.
+type deleteRPC interface {
+	MessagesDeleteMessages(context.Context, *tg.MessagesDeleteMessagesRequest) (*tg.MessagesAffectedMessages, error)
+	ChannelsDeleteMessages(context.Context, *tg.ChannelsDeleteMessagesRequest) (*tg.MessagesAffectedMessages, error)
+}
+
 // DeleteMessages removes messages. Revoke deletes them for everyone, otherwise
-// only from this account's side.
+// only from this account's side. The cache follows Telegram, never the other
+// way round: nothing is dropped locally unless the call that deletes it
+// succeeded.
 func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int, revoke bool) error {
+	m.mu.Lock()
+	var api deleteRPC
+	if m.client != nil {
+		api = m.client.API()
+	}
+	m.mu.Unlock()
+	return m.deleteMessages(ctx, api, peerKey, ids, revoke)
+}
+
+// deleteMessages is DeleteMessages against a named client, so a test can see
+// which call a chat actually makes.
+func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey string, ids []int, revoke bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if _, err := m.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
+	if api == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return err
+	}
+	if ch, isChannel := ip.(*tg.InputPeerChannel); isChannel {
+		// A supergroup is a channel to Telegram, so both take this branch.
+		//
+		// Telegram has no "delete for me" in a channel: channels.deleteMessages
+		// always deletes for everyone. Asking for one person's copy is therefore
+		// a local hide, which is what Telegram's own clients do, and it is the
+		// only case here that does not talk to the server at all.
+		if revoke {
+			if _, err := api.ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{
+				Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash},
+				ID:      ids,
+			}); err != nil {
+				return humanError(err)
+			}
+		}
+	} else if _, err := api.MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
 		Revoke: revoke,
 		ID:     ids,
 	}); err != nil {

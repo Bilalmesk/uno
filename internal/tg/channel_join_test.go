@@ -26,7 +26,7 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 	var replyErr error = fmt.Errorf("wrapped service response: %w", tgerr.New(400, "INVITE_REQUEST_SENT"))
 	var reply tg.MessagesChatInviteJoinResultClass
 	var duringRPC, duringRefresh func()
-	m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+	original := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
 		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
 			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 				req, ok := in.(*tg.ChannelsJoinChannelRequest)
@@ -54,6 +54,7 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 			}
 		}),
 	}})
+	m.client = original
 	// The concurrent attempt must not reach Telegram even before the pending
 	// reply arrives. The same preview remains pending across subsequent calls.
 	duringRPC = func() {
@@ -107,4 +108,26 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 		m.ChannelJoinPending("channel:52") {
 		t.Fatalf("late retired-session result was used: %q %v", status, err)
 	}
+	m.client = original
+
+	// A switch installs a new client rather than clearing the old one, which is
+	// the shape a real account switch produces, so the guard has to notice a
+	// different object and not only its absence.
+	replyErr = tgerr.New(400, "INVITE_REQUEST_SENT")
+	replaced := telegram.NewClient(2, "unused", telegram.Options{})
+	duringRPC = func() { m.client = replaced }
+	if status, err := m.JoinChannel(t.Context(), "channel:52"); status != "" || err == nil ||
+		m.ChannelJoinPending("channel:52") {
+		t.Fatalf("a reply from a replaced client was used: %q %v", status, err)
+	}
+
+	// And the connection leaving the ready state during the RPC is the same
+	// fact seen from the other side.
+	replyErr = tgerr.New(400, "INVITE_REQUEST_SENT")
+	duringRPC = func() { m.state = StateConnecting }
+	if status, err := m.JoinChannel(t.Context(), "channel:52"); status != "" || err == nil ||
+		m.ChannelJoinPending("channel:52") {
+		t.Fatalf("a reply landing after the state left ready was used: %q %v", status, err)
+	}
+	m.state = StateReady
 }

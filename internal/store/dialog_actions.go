@@ -23,3 +23,51 @@ func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, fold
 	_, err := s.db.ExecContext(ctx, "UPDATE dialogs SET folder = ?, pinned = ? WHERE peer_key = ?", folder, boolInt(pinned), key)
 	return err
 }
+
+// ClearDialogHistory empties one chat's cached history after Telegram confirmed
+// the clear, keeping the conversation row in the list.
+func (s *Store) ClearDialogHistory(key string) error {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0,
+top_message = 0, read_inbox = 0, read_outbox = 0 WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteDialog removes a conversation from the cache after Telegram confirmed
+// that the account left or deleted it.
+func (s *Store) DeleteDialog(key string) error {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM dialogs WHERE peer_key = ?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM peers WHERE key = ?`, key); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

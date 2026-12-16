@@ -320,6 +320,15 @@ const AR = {
   'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
   'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
   'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
+  'Mute notifications': 'كتم الإشعارات', 'Unmute notifications': 'إلغاء كتم الإشعارات',
+  'Copy username': 'نسخ اسم المستخدم', 'View chat profile': 'عرض ملف المحادثة',
+  'Clear history': 'مسح السجل', 'Delete chat': 'حذف المحادثة',
+  'Leave group': 'مغادرة المجموعة', 'Leave channel': 'مغادرة القناة',
+  'Muted': 'مكتومة', 'Unmuted': 'أُلغي الكتم',
+  'History cleared.': 'تم مسح السجل.', 'Chat deleted.': 'تم حذف المحادثة.', 'Left the chat.': 'تمت مغادرة المحادثة.',
+  'Clear the history of {name}?': 'هل تريد مسح سجل المحادثة {name}؟',
+  'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
+  'Leave {name}?': 'هل تريد مغادرة {name}؟',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -1836,11 +1845,12 @@ function renderDialogs() {
     const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
+    const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
@@ -1892,6 +1902,8 @@ function bindChatList() {
 const chatMenuLabels = {
   open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
   archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
+  mute: 'Mute notifications', unmute: 'Unmute notifications', copy_username: 'Copy username',
+  view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
@@ -1901,9 +1913,17 @@ const chatMenuIcons = {
   unarchive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-10 5 3-3 3 3m-3-3v6"/>',
   pin: '<path d="M7 4h10l-2 5 2 4v2H7v-2l2-4-2-5zm5 11v5"/>',
   unpin: '<path d="m4 4 16 16M9 4h8l-2 5 2 4m-5 2v5M7 15v-2l2-4"/>',
+  mute: '<path d="M18 8a6 6 0 0 0-9.3-5M6 9v3l-2 3h11m3-2 2 2M10 19a2 2 0 0 0 4 0"/><path d="m3 3 18 18"/>',
+  unmute: '<path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M18 4l3 3m0-3-3 3"/>',
+  copy_username: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  view_profile: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+  clear_history: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="m10 11 4 4m0-4-4 4"/>',
+  delete: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  leave: '<path d="M10 5H5v14h5M14 8l4 4-4 4m4-4H9"/>',
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
+const pendingChatMenuConfirm = new Map();
 
 function chatMenuScope() {
   return accountView.snapshot?.scope || signedInAccount() || '';
@@ -1923,6 +1943,16 @@ function closeChatRowMenu(restore = false) {
   if (restore && chatMenuScope() === target.scope) row?.focus({ preventScroll: true });
 }
 
+function chatMenuMuted(dialog, now = Date.now() / 1000) {
+  const until = dialog.dialog.mute_until;
+  return typeof until === 'number' && until > now;
+}
+
+function chatMenuLeaveLabel(peer) {
+  if (peer.kind === 'channel' && !peer.group) return 'Leave channel';
+  return 'Leave group';
+}
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1931,6 +1961,15 @@ function chatMenuActions(dialog) {
   actions.push(unread ? 'mark_read' : 'mark_unread');
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
+  actions.push(chatMenuMuted(dialog) ? 'unmute' : 'mute');
+  const saved = !isDeletedPeer(peerOf(peer)) && (peer === savedMessagesKey() ||
+    state.status?.self?.id && peer === 'user:' + state.status.self.id);
+  if (saved) return actions;
+  if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
+  if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
+  actions.push('clear_history');
+  if (peer.startsWith('channel:')) actions.push('leave');
+  else actions.push('delete');
   return actions;
 }
 
@@ -1944,10 +1983,13 @@ function showChatRowMenu(row, point) {
   row.setAttribute('aria-expanded', 'true');
   const menu = $('#chat-row-menu');
   $('#chat-row-menu-title').textContent = peerTitle(dialog.peer, t('Unnamed'));
-  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
-    `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
-      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
-    </button>`).join('');
+  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action => {
+    const label = action === 'leave' ? chatMenuLeaveLabel(dialog.peer) : chatMenuLabels[action];
+    const danger = action === 'delete' || action === 'leave' ? ' class="danger"' : '';
+    return `<button type="button" role="menuitem" tabindex="-1"${danger} data-chat-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(label))}</span>
+    </button>`;
+  }).join('');
   menu.style.left = '0px';
   menu.style.top = '0px';
   menu.hidden = false;
@@ -1974,6 +2016,32 @@ async function runChatMenuAction(action) {
     openPeer(target.peer);
     return;
   }
+  if (action === 'copy_username') {
+    if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
+    navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
+      if (current()) toast(t('Copied'));
+    }, () => toast(t('Could not copy'), true));
+    return;
+  }
+  if (action === 'view_profile') {
+    if (state.active === target.peer) { void openPeerProfile(); return; }
+    void openPeer(target.peer).then(() => {
+      if (current() && state.active === target.peer) void openPeerProfile();
+    });
+    return;
+  }
+  if (action === 'clear_history' || action === 'delete' || action === 'leave') {
+    const title = peerTitle(dialog.peer, t('Unnamed'));
+    const question = action === 'clear_history' ? `Clear the history of ${title}?`
+      : action === 'delete' ? `Delete the chat with ${title}? This removes its history from your account.`
+        : `Leave ${title}?`;
+    const confirmKey = target.scope + '|' + target.peer;
+    if (pendingChatMenuConfirm.has(confirmKey)) return;
+    pendingChatMenuConfirm.set(confirmKey, true);
+    let ok = false;
+    try { ok = confirm(t(question)); } finally { pendingChatMenuConfirm.delete(confirmKey); }
+    if (!ok || !current()) return;
+  }
   const actionKey = target.scope + '|' + target.peer;
   pendingChatMenuActions.add(actionKey);
   let confirmed = false;
@@ -1985,6 +2053,25 @@ async function runChatMenuAction(action) {
     if (!current()) return;
     if (result?.ok !== true) throw new Error('action not confirmed');
     confirmed = true;
+    if (['clear_history', 'delete', 'leave'].includes(action)) {
+      if (action === 'clear_history') {
+        toast(t('History cleared.'));
+        if (state.active === target.peer) void openPeer(target.peer);
+      } else {
+        toast(t(action === 'delete' ? 'Chat deleted.' : 'Left the chat.'));
+        if (state.active === target.peer) {
+          resetConversation();
+          $('#chat-pane').hidden = true;
+          $('#empty-chat').hidden = false;
+          $('#app').classList.remove('reading');
+        }
+      }
+      await fetchDialogSnapshot(current);
+      return;
+    }
+    if (['mute', 'unmute'].includes(action)) {
+      toast(t(action === 'mute' ? 'Muted' : 'Unmuted'));
+    }
     await fetchDialogSnapshot(current);
   } catch (err) {
     if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
@@ -6384,6 +6471,36 @@ function handleEvent(name, payload) {
     case 'peer_deleted':
       showDeletedPeer(payload?.peer_key || '');
       break;
+    case 'dialog_cleared':
+      if (payload?.peer_key) {
+        if (state.active === payload.peer_key) void openPeer(payload.peer_key);
+        const row = state.dialogs.find((entry) => entry.peer.key === payload.peer_key);
+        if (row) {
+          row.dialog.unread = 0;
+          row.dialog.unread_mark = false;
+          row.dialog.top_message = 0;
+          row.dialog.read_inbox = 0;
+          row.dialog.read_outbox = 0;
+          row.last = null;
+          renderDialogs();
+        }
+      }
+      break;
+    case 'dialog_removed': {
+      const key = payload?.peer_key;
+      if (!key) break;
+      const before = state.dialogs.length;
+      state.dialogs = state.dialogs.filter((entry) => entry.peer.key !== key);
+      delete state.peers[key];
+      if (state.active === key) {
+        resetConversation();
+        $('#chat-pane').hidden = true;
+        $('#empty-chat').hidden = false;
+        $('#app').classList.remove('reading');
+      }
+      if (state.dialogs.length !== before) renderDialogs();
+      break;
+    }
     case 'reset':
       pendingDialogSnapshot = null;
       state.dialogs = [];
@@ -6455,7 +6572,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

@@ -270,6 +270,25 @@ async function open(browser, port, lang) {
     await page.evaluate(() => { accountView.snapshot = null; });
     await page.keyboard.press('Escape');
     await sleep(300);
+    // With one profile the suffix must not appear at all. The row check above
+    // compares the title's own text node, so a stray suffix would not fail it.
+    await pushArrival(page, app, { peer: 'user:2', id: 1402 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const single = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#notifications-list .notification-row')];
+      const fresh = rows.find((r) => r.dataset.msgId === '1402');
+      return {
+        rows: rows.map((r) => r.dataset.msgId),
+        has: !!fresh?.querySelector('.notification-account'),
+        title: (fresh?.querySelector('.notification-title')?.firstChild?.textContent || '').trim(),
+      };
+    });
+    check('with one account the notification carries no account suffix',
+      single.has === false && single.title.length > 0, JSON.stringify(single));
+    await page.keyboard.press('Escape');
+    await sleep(300);
 
     // 10. The panel is capped, so it cannot grow without bound. Push more
     // arrivals than the cap allows and count what survived.

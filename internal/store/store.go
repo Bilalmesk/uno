@@ -503,13 +503,29 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
-  text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text ELSE excluded.text END,
-  media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind ELSE excluded.media_kind END,
-  media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json ELSE excluded.media_json END,
-  entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities ELSE excluded.entities END,
+  -- Telegram sends the same message more than once and not every copy carries
+  -- every field: a dialog refresh or a bare update can arrive without the media,
+  -- the entities or the keyboard. For the same version, an empty incoming field
+  -- keeps what the row already knows, so a partial copy cannot blank a photo, a
+  -- link or a keyboard that a complete copy had already filled. A real edit
+  -- raises edit_ts, and then the incoming value wins, including an emptied one.
+  text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+              WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+              ELSE excluded.text END,
+  media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind
+                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_kind = '' THEN messages.media_kind
+                    ELSE excluded.media_kind END,
+  media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json
+                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_json = '' THEN messages.media_json
+                    ELSE excluded.media_json END,
+  entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities
+                  WHEN excluded.edit_ts = messages.edit_ts AND excluded.entities = '' THEN messages.entities
+                  ELSE excluded.entities END,
   edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
   reactions = excluded.reactions,
-  inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons ELSE excluded.inline_buttons END,
+  inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
+                        WHEN excluded.edit_ts = messages.edit_ts AND excluded.inline_buttons = '' THEN messages.inline_buttons
+                        ELSE excluded.inline_buttons END,
   -- A message that came back without media keeps the timer it already had.
   ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END,
   -- Missing timer data in a partial/offline snapshot cannot make a known

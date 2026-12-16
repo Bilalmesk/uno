@@ -17,6 +17,14 @@ type ChatInvitePreview struct {
 	Title         string `json:"title"`
 	Type          string `json:"type"`
 	RequestNeeded bool   `json:"request_needed"`
+	// The rest of what the invite itself says about the chat. A scam channel's
+	// invite is the one screen where the badge matters most, so dropping it
+	// makes a scam indistinguishable from a real channel.
+	Participants int  `json:"participants"`
+	Verified     bool `json:"verified"`
+	Scam         bool `json:"scam"`
+	Fake         bool `json:"fake"`
+	HasPhoto     bool `json:"has_photo"`
 }
 
 type ChatInviteResult struct {
@@ -37,6 +45,8 @@ var (
 	errInvitePaid        = errors.New("Uno does not support joining with a Telegram Stars subscription.")
 	errInviteChanged     = errors.New("This invite changed. Close this card and open the link again.")
 	errInviteJoin        = errors.New("Could not confirm the join. Check your chats before trying again.")
+	errInviteChannelCap  = errors.New("This account is in as many channels as Telegram allows. Leave one, then try again.")
+	errInviteGroupCap    = errors.New("This account is in as many groups as Telegram allows. Leave one, then try again.")
 )
 
 // ResolveChatInvite is read-only unless an exact preview was explicitly
@@ -109,7 +119,18 @@ func checkChatInvite(ctx context.Context, rpc chatInviteRPC, hash string, confir
 		if v.Broadcast || (v.Channel && !v.Megagroup) {
 			kind = "channel"
 		}
-		preview := ChatInvitePreview{Title: strings.TrimSpace(v.Title), Type: kind, RequestNeeded: v.RequestNeeded}
+		preview := ChatInvitePreview{
+			Title:         strings.TrimSpace(v.Title),
+			Type:          kind,
+			RequestNeeded: v.RequestNeeded,
+			Participants:  v.ParticipantsCount,
+			Verified:      v.Verified,
+			Scam:          v.Scam,
+			Fake:          v.Fake,
+		}
+		if _, ok := v.Photo.(*tg.ChatPhoto); ok {
+			preview.HasPhoto = true
+		}
 		if confirmed == nil {
 			return ChatInviteResult{Preview: &preview}, noPeer, nil
 		}
@@ -149,6 +170,12 @@ func inviteError(err, fallback error) error {
 		return errInviteExpired
 	case tgerr.Is(err, "STARS_PAYMENT_REQUIRED"):
 		return errInvitePaid
+	// These two are not something a retry can fix, so they must not read like a
+	// failure that might work next time.
+	case tgerr.Is(err, "CHANNELS_TOO_MUCH"):
+		return errInviteChannelCap
+	case tgerr.Is(err, "USERS_TOO_MUCH"):
+		return errInviteGroupCap
 	}
 	return fallback
 }

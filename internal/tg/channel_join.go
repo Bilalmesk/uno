@@ -31,6 +31,26 @@ type channelJoinSession struct {
 	peers  map[string]bool
 }
 
+// updatesAskForApproval reports whether a join answer says the account is
+// waiting for an admin. Telegram sends UpdatePendingJoinRequests in that case,
+// which is the only signal that a join has not taken effect yet.
+func updatesAskForApproval(result tg.MessagesChatInviteJoinResultClass) bool {
+	joined, ok := result.(*tg.MessagesChatInviteJoinResultOk)
+	if !ok || joined == nil || joined.Updates == nil {
+		return false
+	}
+	updates, ok := joined.Updates.(*tg.Updates)
+	if !ok || updates == nil {
+		return false
+	}
+	for _, update := range updates.Updates {
+		if _, waiting := update.(*tg.UpdatePendingJoinRequests); waiting {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) channelJoinCurrent(s *channelJoinSession) bool {
 	return s != nil && m.client == s.client && m.self != nil && m.self.ID == s.selfID &&
 		m.state == StateReady && m.logoutCleanup == 0
@@ -81,6 +101,12 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 	})
 	rpcErr, typed := tgerr.As(err)
 	pending := typed && rpcErr != nil && rpcErr.Code == 400 && rpcErr.Message == "INVITE_REQUEST_SENT"
+	// A channel that only admits people with an admin's approval answers the
+	// join with a pending-join update rather than an error. Reading it is what
+	// keeps "joined" from being said about an account that is only waiting.
+	if !pending {
+		pending = updatesAskForApproval(result)
+	}
 	joined, supported := result.(*tg.MessagesChatInviteJoinResultOk)
 	confirmed := err == nil && supported && joined != nil && joined.Updates != nil
 	m.mu.Lock()

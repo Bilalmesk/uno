@@ -1129,6 +1129,36 @@ function setFolderPosition(position) {
   revealFolderChip(folders);
 }
 
+// Static line icons for the side rail when Telegram did not supply an emoji.
+const folderIconPaths = {
+  all: 'M4 5h16v14H4z M4 13h4l2 3h4l2-3h4',
+  unread: 'M5 5h14v10H9l-4 4z M9 10h6',
+  groups: 'M2 19v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1 M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M17 5a3 3 0 0 1 0 6 M16 14h2a4 4 0 0 1 4 4v1',
+  channels: 'M3 11v5h5l8 3V6l-8 5z M8 16l2 4 M19 10l2-2 M19 15l2 2',
+  archive: 'M4 8h16v12H4z M3 4h18v4H3z M9 12h6',
+};
+
+function folderIcon(id, emoticon) {
+  const hasEmoji = emoticon && /\p{Extended_Pictographic}/u.test(emoticon);
+  if (!hasEmoji && !Object.hasOwn(folderIconPaths, id)) return null;
+  const glyph = document.createElement('span');
+  glyph.className = 'folder-icon';
+  glyph.setAttribute('aria-hidden', 'true');
+  if (hasEmoji) {
+    glyph.textContent = emoticon;
+  } else {
+    glyph.classList.add('folder-icon-default');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', folderIconPaths[id]);
+    svg.append(path);
+    glyph.append(svg);
+  }
+  return glyph;
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
@@ -1161,21 +1191,20 @@ function renderFolderChips() {
       chip.dataset.folder = id;
       chip.setAttribute('aria-haspopup', 'menu');
       chip.setAttribute('aria-expanded', 'false');
-      chip.dir = 'auto';
       chip.title = title;
       const label = document.createElement('span');
       label.className = 'folder-label';
-      if (icon && /\p{Extended_Pictographic}/u.test(icon)) {
-        const glyph = document.createElement('span');
-        glyph.setAttribute('aria-hidden', 'true');
-        glyph.textContent = icon + ' ';
-        label.append(glyph);
-      }
-      label.append(document.createTextNode(title)); // Telegram titles are text, never markup.
+      // Align the control to the interface direction. Only the title's text
+      // runs in its own direction, so icon and count don't swap sides.
+      label.dir = 'auto';
+      label.textContent = title;
       const badge = document.createElement('bdi');
       badge.className = 'folder-badge';
+      badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
+      const glyph = folderIcon(id, icon);
+      if (glyph) chip.append(glyph);
       chip.append(label, badge);
       return chip;
     }));
@@ -4596,13 +4625,16 @@ function openSearch(peer = null) {
 
 async function runSearch(q) {
   const request = ++state.searchRequest;
+  const current = () => request === state.searchRequest && !$('#overlay').hidden && !state.forwardID;
   const box = $('#palette-results');
-  if (!q.trim()) { box.innerHTML = ''; return; }
+  // A newly opened scope has no results until its own request answers.
+  box.replaceChildren();
+  if (!q.trim()) return;
   const params = new URLSearchParams({ q });
   if (state.searchPeer) params.set('peer', state.searchPeer);
   try {
     const data = await api('/api/search?' + params);
-    if (request !== state.searchRequest) return;
+    if (!current()) return;
     const hits = data.hits || [];
     if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
     box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
@@ -4610,13 +4642,14 @@ async function runSearch(q) {
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
     $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
+      if (!current()) return;
       const id = Number(b.dataset.message);
       if (!Number.isSafeInteger(id) || id <= 0) return;
       closeOverlays();
       openPeer(b.dataset.peer, id);
     }));
   } catch (err) {
-    if (request === state.searchRequest) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (current()) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
   }
 }
 
@@ -6533,6 +6566,8 @@ function bindApp() {
     clearTimeout(searchTimer);
     const q = e.target.value;
     const inputRequest = ++state.searchRequest;
+    // Clear old clickable results during the debounce, not after the reply.
+    $('#palette-results').replaceChildren();
     searchTimer = setTimeout(() => {
       if (inputRequest === state.searchRequest) runSearch(q);
     }, 180);

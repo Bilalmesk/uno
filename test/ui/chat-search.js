@@ -118,7 +118,82 @@ const puppeteer = require('puppeteer-core');
       await keyboard.close();
     }
     assert.equal(latestFocus, 'messages', 'Back to latest lands keyboard focus on the current history');
-    console.log('Scoped search jumps to the exact cached hit. Escape preserves edits and Back to latest restores history focus.');
+    const pending = await browser.newPage();
+    await pending.goto(process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1', { waitUntil: 'networkidle2' });
+    await pending.waitForSelector('.msg[data-id="402"]');
+    await pending.evaluate(() => {
+      const searches = window.pendingCachedSearches = [];
+      const jumps = window.cachedSearchJumps = [];
+      const previous = window.fetch;
+      window.fetch = (url, init) => {
+        const target = new URL(url, location.href);
+        if (target.pathname === '/api/search') {
+          return new Promise(resolve => searches.push({
+            query: target.searchParams.get('q'), peer: target.searchParams.get('peer'), resolve,
+          }));
+        }
+        if (target.pathname === '/api/messages' && target.searchParams.has('around')) {
+          jumps.push({
+            peer: target.searchParams.get('peer'), around: target.searchParams.get('around'),
+          });
+        }
+        return previous(url, init);
+      };
+    });
+    const release = (index, peer_key, msg_id) => pending.evaluate((index, peer_key, msg_id) => {
+      window.pendingCachedSearches[index].resolve(Response.json({ hits: [{ peer_key, msg_id, text: 'Synthetic result' }] }));
+    }, index, peer_key, msg_id);
+    await pending.click('#search');
+    await pending.type('#palette-input', 'old');
+    await pending.waitForFunction(() => window.pendingCachedSearches.length === 1);
+    await release(0, 'user:2', 222);
+    await pending.waitForSelector('.hit[data-message="222"]');
+
+    // Change from all chats to the open chat without closing the palette.
+    // The old all-chat result must not be the next tab stop.
+    await pending.keyboard.down('Control');
+    await pending.keyboard.press('f');
+    await pending.keyboard.up('Control');
+    await pending.waitForFunction(() => window.pendingCachedSearches.length === 2);
+    await pending.keyboard.press('Tab');
+    const oldHitFocused = await pending.evaluate(() => document.activeElement.matches('.hit[data-message="222"]'));
+    if (oldHitFocused) await pending.keyboard.press('Enter');
+    assert.deepEqual(await pending.evaluate(() => window.cachedSearchJumps), [],
+      'Enter must never navigate to an old result in a different chat');
+    assert.equal(oldHitFocused, false, 'a stale hit from another scope must not be a tab stop');
+    assert.equal(await pending.$('#palette-results .hit'), null, 'pending scope must not show results from the previous scope');
+    await release(1, 'user:1', 666);
+    await pending.waitForSelector('.hit[data-message="666"]');
+
+    const replaceQuery = async value => {
+      await pending.focus('#palette-input');
+      await pending.keyboard.down('Control');
+      await pending.keyboard.press('a');
+      await pending.keyboard.up('Control');
+      await pending.keyboard.type(value);
+    };
+    await replaceQuery('middle');
+    assert.equal(await pending.$('#palette-results .hit'), null, 'changing the query clears hits before the debounce completes');
+    await pending.waitForFunction(() => window.pendingCachedSearches.length === 3);
+    await replaceQuery('new');
+    await pending.waitForFunction(() => window.pendingCachedSearches.length === 4);
+    await release(3, 'user:1', 888);
+    await pending.waitForSelector('.hit[data-message="888"]');
+    // The older request finishes after the current result is already rendered.
+    await release(2, 'user:1', 777);
+    await pending.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await pending.$$eval('#palette-results .hit', els => els.map(el => el.dataset.message)), ['888']);
+    assert.deepEqual(await pending.evaluate(() => window.pendingCachedSearches.map(({ peer, query }) => [peer, query])), [
+      [null, 'old'], ['user:1', 'old'], ['user:1', 'middle'], ['user:1', 'new'],
+    ]);
+    await pending.focus('#palette-input');
+    await pending.keyboard.press('Tab');
+    assert.equal(await pending.evaluate(() => document.activeElement.dataset.message), '888');
+    await pending.keyboard.press('Enter');
+    await pending.waitForFunction(() => window.cachedSearchJumps.length === 1);
+    assert.deepEqual(await pending.evaluate(() => window.cachedSearchJumps), [{ peer: 'user:1', around: '888' }]);
+    await pending.close();
+    console.log('Scoped search jumps to the exact current hit, rejects stale hits and preserves edits and history focus.');
   } finally {
     await browser.close();
   }

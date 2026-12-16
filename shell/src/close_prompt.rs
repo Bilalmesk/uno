@@ -129,14 +129,15 @@ impl Prompt {
                 let Some(p) = self.0.take() else {
                     return Received::default();
                 };
+                let log = late.then(|| {
+                    format!(
+                        "close: {} was answered {waited} ms after the ask, past the deadline; taking it because the dialog was presented",
+                        p.id
+                    )
+                });
                 return Received {
                     answer: Some((p.id, choice)),
-                    log: late.then(|| {
-                        format!(
-                            "close: {} was answered {waited} ms after the ask, past the deadline; taking it because the dialog was presented",
-                            p.id
-                        )
-                    }),
+                    log,
                 };
             }
             Reply::Answer(_, _) => {

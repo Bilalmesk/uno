@@ -149,6 +149,7 @@ async function runLanguage(context, width, height, lang) {
       throw gateMissing(before, needle);
     }
     assert.match(text, needle);
+    return text;
   };
   const toast = expected => page.waitForFunction(value =>
     [...document.querySelectorAll('#toasts .toast')].some(el => el.textContent.trim() === value), {}, expected);
@@ -267,7 +268,18 @@ async function runLanguage(context, width, height, lang) {
   await open('chat:3');
   assert.equal(await label('leave'), L.leaveGroup);
   assert.equal(await page.$(item('delete')), null, 'a basic group is not deleted');
-  await acceptedConfirm(/Weekend group/, () => activate('leave'));
+  // Leaving a basic group clears its history and its downloaded media, so the
+  // confirmation has to say both. Pinned exactly, because a warning that can be
+  // quietly edited away is not a warning.
+  const leaveText = await acceptedConfirm(/Weekend group/, () => activate('leave'));
+  if (ar) {
+    assert.doesNotMatch(leaveText, /This also clears/, 'the Arabic confirmation must not be English');
+    assert.match(leaveText, /مسح سجل المحادثة/, 'the Arabic confirmation says the history is cleared');
+  } else {
+    assert.equal(leaveText,
+      "Leave Weekend group? This also clears the chat's history and downloaded media from your account.",
+      'the group leave confirmation must say what it does');
+  }
   await hidden();
   await toast(L.left);
   assert.deepEqual(actions.at(-1), { peer: 'chat:3', action: 'leave' });

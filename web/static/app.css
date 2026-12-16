@@ -483,7 +483,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
    number gains a digit: the count changes, the name should not. */
 .folder-badge {
   flex: none;
-  min-inline-size: 2.4em;
+  /* The count is capped at "99+", so the widest badge that can ever exist is
+     known. Making that the floor keeps every badge the same width in every font,
+     which is the point: a count gaining a digit must not shift the folder name
+     beside it. A floor sized for one digit is not enough once the cap appears. */
+  min-inline-size: 2.9em;
   padding: 2px 4px;
   border-radius: 99px;
   color: var(--text);

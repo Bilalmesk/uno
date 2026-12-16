@@ -2096,7 +2096,7 @@ function notifyOfMessage(msg) {
   const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   const preview = previewOf({ peer: entry?.peer || {}, last: msg });
   const account = notificationAccountName();
-  state.notifications.unshift({
+  const notification = {
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
     account,
@@ -2104,11 +2104,62 @@ function notifyOfMessage(msg) {
     // the same peer key means a different chat under a different login.
     owner: signedInAccount(),
     preview,
-  });
+  };
+  state.notifications.unshift(notification);
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
   renderNotificationBadge();
+  notifyShell(notification);
   return true;
 }
+
+// The desktop shell shows a toast for what this page already decided is news.
+// Nothing here decides anything, and the payload carries the owning account so
+// an activation can be checked exactly like a click in the panel.
+function notifyShell(notification) {
+  if (!useBridge()) return;
+  try {
+    window.ipc.postMessage(JSON.stringify({
+      id: 0,
+      path: '/__shell/notify',
+      method: 'POST',
+      account_scope: '',
+      body: {
+        title: notification.title,
+        preview: notification.preview,
+        account: notification.account,
+        owner: notification.owner,
+        peer: notification.peer_key,
+        msg_id: notification.msg_id,
+      },
+      token: BRIDGE_TOKEN,
+    }));
+  } catch (err) {
+    // A toast that cannot be shown must never break the bell that recorded it.
+  }
+}
+
+// A toast belongs to the account that received it, the same rule the panel's
+// click path applies. The launch is JSON, so a peer key cannot be split into the
+// wrong fields, and it has to be a peer key before anything is opened: a wrong
+// key is a wrong chat.
+window.__unoToastActivated = (launch) => {
+  let toast;
+  try {
+    toast = JSON.parse(String(launch || ''));
+  } catch (err) {
+    return;
+  }
+  const peer = typeof toast?.peer === 'string' ? toast.peer : '';
+  const msgId = Number(toast?.msg_id) || 0;
+  const owner = typeof toast?.owner === 'string' ? toast.owner : '';
+  if (!/^(user|chat|channel):[1-9][0-9]*$/.test(peer) || !msgId || !owner) return;
+  if (owner !== signedInAccount()) return;
+  // A switch in flight means the session is moving: the peer this toast names
+  // belongs to the account on the way out, and the one arriving has its own
+  // chat under the same key.
+  if (accountView.changing) return;
+  void openPeer(peer, msgId);
+};
 
 function renderNotificationBadge() {
   const button = $('#btn-notifications');

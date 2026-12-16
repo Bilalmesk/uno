@@ -272,6 +272,9 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
+  'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
+  'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
+  'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -2395,7 +2398,7 @@ function stopVideoWait(intent, status = '') {
   if (restoreFocus) $('.play.video', ui)?.focus({ preventScroll: true });
 }
 
-function videoURL(raw) {
+function playbackURL(raw) {
   try {
     const url = new URL(raw);
     if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && !url.username && !url.password) return url.href;
@@ -2433,7 +2436,7 @@ async function playVideo(btn) {
   }, VIDEO_FAST_START_MS);
   let source;
   try {
-    source = videoURL((await job)?.url);
+    source = playbackURL((await job)?.url);
     if (!source) throw new Error('no media URL');
   } catch (_) {
     stopVideoWait(intent, t('Video could not be played. Try again.'));
@@ -2505,25 +2508,66 @@ async function playVideo(btn) {
   player.src = source;
 }
 
-// Preserve existing voice and audio playback independently of video preparation.
+// Voice messages and audio tracks use the same local audio controls, but
+// leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
   if (btn.classList.contains('video')) return playVideo(btn);
-  if (btn.dataset.busy) return;
+  const { peer, id, kind } = btn.dataset;
+  if (!['voice', 'audio'].includes(kind) || state.active !== peer || state.selectMode ||
+      accountView.changing || btn.dataset.busy) return;
+  const surface = btn.closest('.audio-surface');
+  const status = surface && $('.audio-status', surface);
+  if (!status) return;
+  const scope = chatMenuScope(), load = state.chatLoad, started = performance.now();
+  const current = () => surface.isConnected && state.active === peer && state.chatLoad === load &&
+    chatMenuScope() === scope && !accountView.changing;
+  const quick = () => document.hasFocus() && performance.now() - started < VIDEO_FAST_START_MS;
+  const mayAutoplay = document.hasFocus();
+  const failed = () => { if (current()) status.textContent = t('Audio could not be played. Try again.'); };
   btn.dataset.busy = '1';
-  const sub = btn.querySelector('.play-sub');
-  if (sub) sub.textContent = 'Preparing…';
+  btn.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Preparing audio…');
   try {
-    const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
-    const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
+    const result = await api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`);
+    if (!current() || !btn.isConnected) return;
+    const src = playbackURL(result?.url);
+    if (!src) { failed(); return; }
+    const player = document.createElement('audio');
     player.className = 'player';
     player.controls = true;
-    player.autoplay = true;
-    if (btn.dataset.kind !== 'voice') player.playsInline = true;
-    player.src = info.url;
+    player.preload = 'auto';
+    player.tabIndex = 0;
+    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
+    const visible = () => current() && player.isConnected;
+    player.addEventListener('error', () => {
+      if (!visible()) return;
+      const focused = document.activeElement === player;
+      player.replaceWith(btn);
+      player.removeAttribute('src');
+      player.load();
+      failed();
+      if (focused) btn.focus({ preventScroll: true });
+    }, { once: true });
+    player.addEventListener('canplay', () => {
+      if (!visible()) return;
+      if (mayAutoplay && quick()) {
+        player.play().catch(() => {
+          if (visible()) status.textContent = t('Audio ready. Press Play in the player.');
+        });
+      } else {
+        status.textContent = t('Audio ready. Press Play in the player.');
+      }
+    }, { once: true });
+    player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
+    const focused = document.activeElement === btn;
     btn.replaceWith(player);
-  } catch (err) {
+    if (focused) player.focus({ preventScroll: true });
+    player.src = src;
+  } catch (_) {
+    failed();
+  } finally {
     delete btn.dataset.busy;
-    if (sub) sub.textContent = err.message || 'That media could not be played.';
+    btn.removeAttribute('aria-disabled');
   }
 }
 
@@ -2707,18 +2751,20 @@ function bubbleContent(m) {
     const length = mediaDuration(info.duration);
     const sub = [size, length].filter(Boolean).join(' · ');
     const ico = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
-    // A voice note and an audio file are the same card: a play control and a
-    // shape. The bars are derived from the message id and the duration, so they
-    // stay the same between redraws.
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
-      const bars = waveform(m.msg_id, info.duration || 0);
-      const title = m.media_kind === 'audio' && typeof info.name === 'string' && info.name.trim()
-        ? info.name : '';
-      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-        <span class="play-ico">${ico}</span>
-        <span class="wave" aria-hidden="true">${bars}</span>
-        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
-      </button>`;
+      const voice = m.media_kind === 'voice';
+      const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
+      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
+      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
+      html += `<div class="audio-surface">
+        <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
+          data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${ico}</span>${bars}
+          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+        </button>
+        <p class="audio-status" role="status"></p>
+      </div>`;
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;

@@ -208,5 +208,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: a chat row says when it was last used, not just what time
+# it was, in English and in Arabic.
+run node test/ui/chat-row-times.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

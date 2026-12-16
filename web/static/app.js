@@ -648,6 +648,19 @@ function timeOf(ts) {
   return new Date(ts * 1000).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
+/* A chat row has to say when, not just what time. A row whose last message is
+   from three days ago showing "07:51 PM" reads as if it happened today, so a
+   clock is only used for today and the label carries the distance from there. */
+function rowTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return timeOf(ts);
+  const days = Math.floor((today.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000);
+  if (days >= 2 && days <= 6) return d.toLocaleDateString(dateLocale(), { weekday: 'long' });
+  return dayOf(ts);
+}
+
 function dayOf(ts) {
   const d = new Date(ts * 1000);
   const today = new Date();
@@ -1878,7 +1891,7 @@ function renderDialogs() {
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
+      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts) : ''}</span>${badge}</div>
     </div>`;
   }).join('');
   hydrateAvatars(list);

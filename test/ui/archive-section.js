@@ -29,12 +29,17 @@ const puppeteer = require('puppeteer-core');
       // A held action, for the row that moves the scope while it is in flight.
       let holdPeer = '';
       let heldAction = null;
+      // Holds the dialog list refresh, so a row can replace the list and know
+      // nothing else replaces it underneath the assertion.
+      let holdDialogs = false;
+      let heldDialogs = null;
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       await page.setRequestInterception(true);
       page.on('request', req => {
         const url = new URL(req.url());
         if (url.pathname !== '/api/dialogs' && url.pathname !== '/api/dialog/action') return req.continue();
         if (url.pathname === '/api/dialogs') {
+          if (holdDialogs) { heldDialogs = req; return; }
           return req.respond({ status: 200, contentType: 'application/json',
             body: JSON.stringify({ dialogs }) });
         }
@@ -45,7 +50,9 @@ const puppeteer = require('puppeteer-core');
           return;
         }
         if (failPeer && data.peer === failPeer) {
-          return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
+          // Late enough that a row can change the list under the request.
+          return setTimeout(() => req.respond({ status: 200, contentType: 'application/json',
+            body: JSON.stringify({ ok: false }) }), 150);
         }
         const entry = dialogs.find(d => d.peer.key === data.peer);
         if (entry) {
@@ -197,6 +204,27 @@ const puppeteer = require('puppeteer-core');
       await page.evaluate((id) => { state.status.self.id = id; }, oldID);
       holdPeer = '';
       heldAction = null;
+
+      // The case that tells identity from a key lookup: a scope change replaces
+      // the list with a different object under the same peer key, as another
+      // account's list would. A refused reply must leave that object alone, and
+      // the click and the replacement happen in one turn so the order is not a
+      // race.
+      failPeer = 'user:2';
+      await page.evaluate(() => {
+        const button = document.querySelector('#chatlist .row[data-peer="user:2"] [data-row-archive]');
+        const target = state.dialogs.find(d => d.peer.key === 'user:2');
+        button.click();
+        const replacement = { ...target, dialog: { ...target.dialog, folder: 1 } };
+        state.dialogs = state.dialogs.map(d => d === target ? replacement : d);
+        window.__replacement = replacement;
+      });
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.equal(await page.evaluate(() => window.__replacement.dialog.folder), 1,
+        'a refused reply from the old session must not rewrite the replacement row');
+      assert.equal(await page.evaluate(() => state.dialogs.includes(window.__replacement)), true,
+        'the replacement row is still the one in the list');
+      failPeer = '';
 
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }

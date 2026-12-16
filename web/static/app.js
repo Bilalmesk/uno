@@ -2450,12 +2450,13 @@ async function runRowArchive(button) {
     // refetch first so the empty state renders with fresh data.
     await fetchDialogSnapshot(current);
   } catch (err) {
-    // Revert by identity, not by session: if this chat is still in the list its
-    // folder must not stay optimistic, whatever the account did meanwhile. If
-    // the row is gone there is nothing left to correct.
-    const row = state.dialogs.find((entry) => entry.peer.key === peer);
-    if (row) {
-      row.dialog.folder = before;
+    // Revert by identity, not by key. A scope change can leave a different
+    // object under the same peer key in the list, and that one belongs to
+    // another account: only the object this click started with may be
+    // corrected, and a reply from one session must never rewrite the next
+    // session's data. If that object is gone there is nothing to correct.
+    if (state.dialogs.includes(dialog)) {
+      dialog.dialog.folder = before;
       renderDialogs();
       toast(t('Could not confirm the update. Check the chat list before trying again.'), true);
     }

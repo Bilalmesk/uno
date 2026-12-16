@@ -39,6 +39,18 @@
   --fill-3: rgba(255, 255, 255, 0.14);
   --code-surface: rgba(0, 0, 0, 0.35);
   --text-dim: var(--text-2);
+  /* States that were painted with a fixed white or black alpha. The same rule
+     that reads well on a dark bubble goes flat on a light one, so every theme
+     names these and no shared rule carries a raw alpha. */
+  --error-fg: #ffb3b3;
+  --error-bg: rgba(255, 107, 107, .10);
+  --error-border: rgba(255, 107, 107, .28);
+  --reaction-mine-fg: #cfe3ff;
+  --reaction-mine-bg: rgba(90, 160, 255, .20);
+  --reaction-mine-border: rgba(90, 160, 255, .45);
+  --deleted-foreground: #f0a24a;
+  --deleted-background: rgba(240, 162, 74, .10);
+  --deleted-border: rgba(240, 162, 74, .50);
 }
 
 [data-theme="telegram-light"],
@@ -79,6 +91,19 @@
   --fill-3: rgba(0, 0, 0, 0.12);
   --code-surface: rgba(112, 117, 121, 0.10);
   --text-dim: var(--text-2);
+  /* Telegram Light is where the fixed alphas broke: #ffb3b3 on a white card
+     measures 1.54:1, and the chip for a reaction you cast measured 1.09:1.
+     These are the same states, rebuilt from the theme's own palette and each
+     checked at 4.5:1 or better against the surface it actually sits on. */
+  --error-fg: #9b1c15;
+  --error-bg: rgba(229, 57, 53, .08);
+  --error-border: rgba(229, 57, 53, .28);
+  --reaction-mine-fg: #1c4f8f;
+  --reaction-mine-bg: rgba(51, 144, 236, .14);
+  --reaction-mine-border: rgba(51, 144, 236, .40);
+  --deleted-foreground: #71450f;
+  --deleted-background: rgba(240, 162, 74, .14);
+  --deleted-border: rgba(240, 162, 74, .55);
 }
 
 [data-theme="uno"],
@@ -153,6 +178,11 @@
   --fill-3: rgba(255, 255, 255, 0.14);
   --code-surface: rgba(0, 0, 0, 0.35);
   --text-dim: var(--text-2);
+  /* Graphite's accent is amber, so a reaction you cast should not borrow
+     Telegram Dark's blue. */
+  --reaction-mine-fg: #ffd9b0;
+  --reaction-mine-bg: rgba(255, 159, 67, .18);
+  --reaction-mine-border: rgba(255, 159, 67, .42);
 }
 
 /* Opt-in color themes. Existing theme IDs and the default stay unchanged. */
@@ -191,6 +221,15 @@
   --fill-2: #53362819;
   --fill-3: #53362826;
   --code-surface: #5336280e;
+  /* Parchment is a light palette too, so it needs the same correction the
+     Telegram Light card needed: warm ink on a warm tint, not Telegram's dark
+     theme text carried over onto cream. */
+  --error-fg: #8c1f16;
+  --error-bg: rgba(159, 41, 64, .08);
+  --error-border: rgba(159, 41, 64, .30);
+  --reaction-mine-fg: #2c4f79;
+  --reaction-mine-bg: rgba(133, 61, 43, .10);
+  --reaction-mine-border: rgba(133, 61, 43, .32);
 }
 
 [data-theme="tideline"] {
@@ -220,6 +259,25 @@
   --bubble-out-link: #9fedfb;
   --popup-bg: #1b3141;
   --popup-border: #4c7182;
+  /* Tideline declared 25 of the 39 tokens the interface reads and inherited
+     the rest from Telegram Dark. That worked by accident. Named here so the
+     theme owns its own fills, radii, shadow and states. */
+  --fill-1: rgba(236, 249, 252, 0.07);
+  --fill-2: rgba(236, 249, 252, 0.12);
+  --fill-3: rgba(236, 249, 252, 0.18);
+  --code-surface: rgba(8, 33, 43, 0.55);
+  --radius: 14px;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb9c4;
+  --error-bg: rgba(255, 152, 169, .14);
+  --error-border: rgba(255, 152, 169, .38);
+  --reaction-mine-fg: #9fedfb;
+  --reaction-mine-bg: rgba(130, 222, 240, .18);
+  --reaction-mine-border: rgba(130, 222, 240, .42);
+  --deleted-foreground: #ffd9a8;
+  --deleted-background: rgba(255, 193, 120, .14);
+  --deleted-border: rgba(255, 193, 120, .42);
 }
 
 [data-theme="fern"] {
@@ -249,6 +307,23 @@
   --bubble-out-link: #eff7a9;
   --popup-bg: #263c31;
   --popup-border: #577363;
+  /* Same as Tideline: the theme inherits almost half the tokens it uses. */
+  --fill-1: rgba(239, 249, 239, 0.07);
+  --fill-2: rgba(239, 249, 239, 0.12);
+  --fill-3: rgba(239, 249, 239, 0.18);
+  --code-surface: rgba(14, 27, 22, 0.55);
+  --radius: 14px;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffc1c4;
+  --error-bg: rgba(255, 157, 162, .14);
+  --error-border: rgba(255, 157, 162, .38);
+  --reaction-mine-fg: #e6f4bd;
+  --reaction-mine-bg: rgba(198, 223, 145, .18);
+  --reaction-mine-border: rgba(198, 223, 145, .42);
+  --deleted-foreground: #ffe1b6;
+  --deleted-background: rgba(255, 205, 140, .14);
+  --deleted-border: rgba(255, 205, 140, .42);
 }
 
 :is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) :is(.primary, .send, .badge, .bubble .play-ico) {
@@ -265,6 +340,15 @@
 }
 
 * { box-sizing: border-box; }
+
+/* A monospace stack for code inside a message. `--mono` was read by
+   .bubble code and .bubble pre and declared nowhere, so an undefined custom
+   property made font-family fall back to inherit: code blocks rendered in the
+   proportional UI font, in every theme, on every platform. Windows first,
+   because that is where Uno ships. */
+:root {
+  --mono: "Cascadia Mono", "Consolas", "SF Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+}
 
 /* Author display rules would otherwise win over the UA rule for [hidden]. */
 [hidden] { display: none !important; }
@@ -321,7 +405,7 @@ a { color: var(--accent); }
 .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.error { margin: 14px 0 0; padding: 11px 13px; border-radius: 10px; background: rgba(255, 107, 107, .1); border: 1px solid rgba(255, 107, 107, .28); color: #ffb3b3; font-size: 13px; line-height: 1.45; }
+.error { margin: 14px 0 0; padding: 11px 13px; border-radius: 10px; background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-fg); font-size: 13px; line-height: 1.45; }
 .fineprint { margin: 20px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 
 /* app shell */
@@ -594,8 +678,8 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
-.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
-.quote:hover { background: rgba(255,255,255,.09); }
+.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: var(--fill-1); display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
+.quote:hover { background: var(--fill-2); }
 .quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .quote-name { font-size: 11.5px; font-weight: 600; color: var(--accent); }
@@ -630,7 +714,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .page-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .msg.out .bubble .page-site { color: rgba(255, 255, 255, .7); }
 .bubble .file { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 190px; }
-.bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, .1); display: grid; place-items: center; flex: none; }
+.bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: var(--fill-2); display: grid; place-items: center; flex: none; }
 .bubble .file-name { font-size: 13px; font-weight: 600; }
 .bubble .file-sub { font-size: 11.5px; color: var(--muted); }
 .msg.out .bubble .file-sub { color: rgba(255, 255, 255, .7); }
@@ -660,7 +744,8 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble video.player { max-width: min(420px, 100%); border-radius: 11px; display: block; }
 .bubble audio.player { width: 260px; max-width: 100%; }
 
-.jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); }
+.jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); transition: background .15s, color .15s, border-color .15s; }
+.jump:hover { background: var(--panel); border-color: var(--control-focus, var(--accent)); color: var(--text); }
 
 .bot-link-start { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
 .bot-link-start[hidden] { display: none; }
@@ -703,6 +788,14 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   outline: 2px solid var(--control-focus, var(--accent));
   outline-offset: 2px;
 }
+/* These controls had no focus rule at all and fell back to the browser
+   default, which is a thin line that vanishes on most of these surfaces. One
+   ring, the same colour the rest of the window already uses. */
+:is(.icon-btn, .jump, .retry, .link-btn, .ghost, .ghost-btn, .vault-ep, .rail-avatar,
+    .tb-controls button, .emoji-pop button, .react-picker button):focus-visible {
+  outline: 2px solid var(--control-focus, var(--accent));
+  outline-offset: 2px;
+}
 @media (max-width: 460px) {
   /* Keep the larger hit areas without taking width from the editor. */
   .composer {
@@ -741,12 +834,37 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 /* overlays */
 .overlay { position: fixed; inset: 0; background: rgba(5, 7, 11, .62); backdrop-filter: blur(6px); display: grid; place-items: start center; padding-top: 12vh; z-index: 40; }
-.palette { width: min(620px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }
-.palette-field { display: flex; align-items: center; gap: 11px; padding: 15px 17px; border-bottom: 1px solid var(--line-soft); color: var(--muted); }
+.palette { width: min(620px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; display: flex; flex-direction: column; }
+/* The markup runs field → count → results → filters so Tab from the field
+   reaches the first result. These orders paint the chips back above the
+   results they filter, which is where a reader expects them. */
+.palette-field { order: 1; display: flex; align-items: center; gap: 11px; padding: 15px 17px; border-bottom: 1px solid var(--line-soft); color: var(--muted); }
 .palette-field input { flex: 1; background: none; border: none; outline: none; font-size: 15px; color: var(--text); }
-.palette-results { max-height: 52vh; overflow-y: auto; padding: 8px; }
+.palette-count { order: 3; }
+.palette-results { order: 4; max-height: 52vh; overflow-y: auto; padding: 8px; }
+/* Cached-search filters. Same chip shape the chat folders already use, so the
+   palette does not invent a second control language. */
+.palette-filters { order: 2; display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 14px 0; }
+.palette-filters[hidden] { display: none; }
+.palette-chip {
+  min-block-size: 30px; padding: 5px 11px; border: 1px solid var(--line);
+  border-radius: 99px; background: transparent; color: var(--text-2);
+  font-size: 12.5px; font-weight: 550; line-height: 1.3;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.palette-chip:hover { background: var(--panel-2); color: var(--text); }
+.palette-chip[aria-pressed="true"] {
+  background: var(--accent-soft); border-color: var(--control-focus, var(--accent));
+  color: var(--text); font-weight: 700;
+}
+.palette-chip:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--muted); }
+.palette-count:empty { display: none; }
 .hit { display: block; width: 100%; text-align: start; padding: 11px 13px; border-radius: 11px; transition: background .14s; }
 .hit:hover { background: var(--panel-2); }
+/* Arrow keys move real focus between results, so the active result is simply
+   the focused one and needs no second highlight state. */
+.hit:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
 .hit-title { font-size: 13px; font-weight: 600; }
 .hit-text { margin-top: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hit-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
@@ -906,9 +1024,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
 #update-details-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 55vh; overflow-y: auto; }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
-.toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }
-.toast.bad { border-color: rgba(255, 107, 107, .4); color: var(--danger); }
+.toast.bad { border-color: var(--error-border); color: var(--error-fg); }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }
@@ -933,14 +1051,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 /* message actions, formatting and quotes */
 .bubble { position: relative; }
 .msg-actions { position: absolute; top: -10px; inset-inline-end: 6px; display: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
-.msg:hover .msg-actions { display: flex; }
+/* A `display: none` subtree leaves the tab order, so a rule keyed to
+   :hover alone made these seven buttons unreachable to anyone who never
+   touches the mouse. .msg-more already used the focus-within pattern for
+   media messages; text messages now use the same one. */
+.msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
 .msg-actions button { width: 24px; height: 22px; border-radius: 6px; font-size: 12px; color: var(--text-2); display: grid; place-items: center; }
 .msg-actions button:hover { background: var(--panel); color: var(--text); }
+.msg-actions button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
 .bubble a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(91,140,255,.35); }
 .msg.out .bubble a { color: #fff; border-bottom-color: rgba(255,255,255,.4); }
 .bubble b { font-weight: 650; }
-.bubble code.inline { font-family: var(--mono); font-size: 12.4px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
-.bubble pre.block { margin: 4px 0; padding: 9px 11px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 9px; font-family: var(--mono); font-size: 12.4px; overflow-x: auto; white-space: pre; }
+.bubble code.inline { font-family: var(--mono); font-size: 12.4px; background: var(--fill-2); padding: 1px 5px; border-radius: 5px; }
+.bubble pre.block { margin: 4px 0; padding: 9px 11px; background: var(--code-surface); border: 1px solid var(--line); border-radius: 9px; font-family: var(--mono); font-size: 12.4px; overflow-x: auto; white-space: pre; }
 .bubble .qblock { display: block; padding-inline-start: 9px; border-inline-start: 3px solid var(--accent); color: var(--text-2); }
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
@@ -1010,9 +1133,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   border: 1px solid var(--popup-border);
 }
 .list-banner.error {
-  color: #ffb4a8;
-  background: rgba(255, 96, 72, 0.10);
-  border-color: rgba(255, 96, 72, 0.28);
+  color: var(--error-fg);
+  background: var(--error-bg);
+  border-color: var(--error-border);
 }
 .list-banner .link-btn {
   margin-inline-start: auto;
@@ -1040,9 +1163,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   max-width: 520px;
   padding: 14px 16px;
   border-radius: 12px;
-  color: #ffb4a8;
-  background: rgba(255, 96, 72, 0.10);
-  border: 1px solid rgba(255, 96, 72, 0.28);
+  color: var(--error-fg);
+  background: var(--error-bg);
+  border: 1px solid var(--error-border);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -1093,12 +1216,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
    around it, and keeps the plain emoji it wraps until its document arrives. */
 .cemoji { display: inline-block; line-height: 1; vertical-align: -0.25em; }
 .cemoji img, .cemoji video { height: 1.25em; width: auto; vertical-align: -0.25em; }
-.reaction.mine { color: #cfe3ff; background: rgba(90, 160, 255, 0.20); border-color: rgba(90, 160, 255, 0.45); }
+.reaction.mine { color: var(--reaction-mine-fg); background: var(--reaction-mine-bg); border-color: var(--reaction-mine-border); }
 /* A custom reaction the account cannot add: it keeps its count and its shape,
    but it is not a control and it must not look like one. */
 .reaction.locked { cursor: default; opacity: .72; }
 .react-picker {
-  position: absolute; right: 8px; top: -42px; z-index: 20;
+  position: absolute; inset-inline-end: 8px; inset-block-start: -42px; z-index: 20;
   display: flex; gap: 2px; padding: 6px; border-radius: 12px;
   background: var(--popup-bg); border: 1px solid var(--popup-border);
   box-shadow: var(--popup-shadow);
@@ -1189,13 +1312,13 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
-.titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid rgba(255,255,255,.06); -webkit-app-region: drag; user-select: none; }
+.titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid var(--line-soft); -webkit-app-region: drag; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }
 .tb-name { font-size: 12px; font-weight: 600; color: var(--text-dim, var(--text-2)); }
 .tb-controls { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 .tb-controls button { width: 38px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--text-dim, var(--text-2)); font-size: 12px; cursor: pointer; display: grid; place-items: center; }
-.tb-controls button:hover { background: rgba(255,255,255,.08); }
+.tb-controls button:hover { background: var(--fill-2); color: var(--text); }
 .tb-controls .tb-close:hover { background: #d64545; color: #fff; }
 body { padding-top: 34px; }
 #app, #login, #boot { height: calc(100vh - 34px); }
@@ -1329,7 +1452,7 @@ body { padding-top: 34px; }
 .extra-row em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); }
 
 /* A message the other person deleted but Uno kept, and the text an edit replaced. */
-.deleted-mark { display: inline-block; margin: 0 0 4px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: #f0a24a; border: 1px solid rgba(240, 162, 74, .5); background: rgba(240, 162, 74, .1); }
+.deleted-mark { display: inline-block; margin: 0 0 4px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
 .msg:has(.deleted-mark) .body { opacity: .72; }
 .superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }
 

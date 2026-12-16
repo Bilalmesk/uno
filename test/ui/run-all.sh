@@ -27,6 +27,7 @@ run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/search-generation.js http://127.0.0.1:8901/
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
@@ -200,5 +201,12 @@ run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 kill $p13 2>/dev/null
 
 run node test/ui/contract.js
+# Three self-contained harnesses: each serves web/static itself, so they need
+# no stub and no fixed port. They hold the states a theme can break to the same
+# 4.5:1 bar the chat already holds its timestamps to, keep the message action
+# row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
+run node test/ui/theme-state-contrast.js
+run node test/ui/message-actions-keyboard.js
+run node test/ui/search-filters.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

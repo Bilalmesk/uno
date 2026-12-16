@@ -821,6 +821,18 @@ function drawStickerFrame(live, now) {
     live.canvas.dataset.failed = '1';
     return;
   }
+  if (!drawn.painted && !live.blank) {
+    // Nothing was painted: an empty canvas is never the answer, so the card
+    // says so and the canvas goes away rather than sitting there blank.
+    live.blank = true;
+    live.held = true;
+    liveStickers.delete(live);
+    if (live.card) live.card.dataset.state = 'blank';
+    if (live.status) live.status.textContent = t('This sticker cannot be drawn yet.');
+    live.canvas.remove();
+    console.warn('uno: sticker drew nothing: ' + (drawn.unsupported.join(', ') || 'no shapes'));
+    return;
+  }
   if (drawn.unsupported.length && !live.reported) {
     live.reported = true;
     live.held = true;
@@ -829,8 +841,8 @@ function drawStickerFrame(live, now) {
   }
 }
 
-function startSticker(canvas, doc, started) {
-  const live = { canvas, doc, started, held: stickerReducedMotion(), reported: false };
+function startSticker(canvas, doc, started, card = null, status = null) {
+  const live = { canvas, doc, started, held: stickerReducedMotion(), reported: false, blank: false, card, status };
   liveStickers.add(live);
   drawStickerFrame(live, performance.now());
   if (!live.held) runStickerTicker();
@@ -868,7 +880,7 @@ async function showSticker(card) {
     }
     const loaded = await doc;
     if (!card.isConnected) return;
-    startSticker(canvas, loaded, performance.now());
+    startSticker(canvas, loaded, performance.now(), card, status);
     card.dataset.state = 'ready';
   } catch (err) {
     // Contained to this card: a malformed document must not take out the row,
@@ -3763,6 +3775,7 @@ function drawCustomEmoji(el, one) {
     // An animated premium emoji is the same format as a .tgs sticker. If it
     // cannot be drawn the plain character stays, which is what used to happen
     // to every one of them.
+    const character = el.textContent;
     el.textContent = '';
     const canvas = document.createElement('canvas');
     canvas.className = 'cemoji-canvas';
@@ -3778,7 +3791,7 @@ function drawCustomEmoji(el, one) {
         startSticker(canvas, doc, performance.now());
       } catch (err) {
         canvas.remove();
-        el.textContent = '\u2B50';
+        el.textContent = character || '\u2B50';
         console.warn('uno: emoji sticker failed: ' + (err?.sticker || err?.message || err));
       }
     })();

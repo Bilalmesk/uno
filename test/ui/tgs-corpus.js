@@ -1,0 +1,128 @@
+// The .tgs corpus run: evidence, not a test.
+//
+// This is deliberately not part of run-all.sh and not part of the build. It
+// downloads real Telegram stickers once, runs the renderer over them offline,
+// and prints how many decoded, how many drew anything, and which unsupported
+// feature each document hit, ranked. The files are hostile input: they are
+// parsed, never executed, and the page is switched offline before the first one
+// is handed over, so a document cannot reach the network.
+//
+//   node test/ui/tgs-corpus.js --fetch /tmp/uno-tgs-corpus
+//   node test/ui/tgs-corpus.js /tmp/uno-tgs-corpus
+//
+// The deterministic fixtures in test/ui/tgs/ stay the tests. This script only
+// says how the renderer does against documents nobody here wrote.
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const puppeteer = require('puppeteer-core');
+
+const SOURCE = 'jimmckeeth/TelegramStickerBrowser';
+const PACKS = 8;
+const PER_PACK = 3;
+
+function fetchCorpus(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const tree = execFileSync('gh', ['api', `repos/${SOURCE}/git/trees/HEAD?recursive=1`], { encoding: 'utf8' });
+  const paths = JSON.parse(tree).tree.map((t) => t.path).filter((p) => p.endsWith('.tgs'));
+  const packs = new Map();
+  for (const p of paths) {
+    const pack = p.split('/')[1];
+    if (!packs.has(pack)) packs.set(pack, []);
+    packs.get(pack).push(p);
+  }
+  let taken = 0;
+  for (const [pack, items] of [...packs.entries()].sort()) {
+    if (taken >= PACKS * PER_PACK) break;
+    for (const p of items.slice(0, PER_PACK)) {
+      const out = path.join(dir, p.replace(/\//g, '__'));
+      if (fs.existsSync(out)) continue;
+      const url = `https://raw.githubusercontent.com/${SOURCE}/HEAD/${encodeURI(p)}`;
+      execFileSync('curl', ['-sS', '-L', '--max-time', '30', '-o', out, url]);
+      taken++;
+    }
+  }
+  console.log(`fetched ${taken} new files into ${dir} from ${packs.size} packs`);
+}
+
+async function run(dir, page) {
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.tgs')).sort();
+  const rows = [];
+  for (const name of files) {
+    const b64 = fs.readFileSync(path.join(dir, name)).toString('base64');
+    const row = await page.evaluate(async (data) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const canvas = document.createElement('canvas');
+      try {
+        const doc = await window.UnoLottie.load(bytes);
+        const seen = new Set();
+        let painted = false;
+        let opaque = 0;
+        for (const frame of [doc.ip, (doc.ip + doc.op) / 2, doc.op - 1]) {
+          const drawn = window.UnoLottie.draw(canvas, doc, frame);
+          drawn.unsupported.forEach((u) => seen.add(u));
+          painted = painted || drawn.painted;
+          const px = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          let n = 0;
+          for (let i = 3; i < px.length; i += 4) if (px[i] > 8) n++;
+          opaque = Math.max(opaque, n);
+        }
+        return { ok: true, layers: doc.layers.length, frames: doc.op - doc.ip, unsupported: [...seen], painted, opaque };
+      } catch (err) {
+        return { ok: false, error: String(err.sticker || err.message) };
+      }
+    }, b64);
+    rows.push({ name, ...row });
+  }
+  return rows;
+}
+
+function histogram(rows) {
+  const decoded = rows.filter((r) => r.ok);
+  const drew = decoded.filter((r) => r.painted && r.opaque > 0);
+  const blank = decoded.filter((r) => !r.painted || r.opaque === 0);
+  const clean = decoded.filter((r) => r.painted && r.opaque > 0 && r.unsupported.length === 0);
+  const features = new Map();
+  for (const r of rows) for (const u of r.unsupported || []) features.set(u, (features.get(u) || 0) + 1);
+  console.log(`\n${rows.length} documents`);
+  console.log(`  decoded:            ${decoded.length}`);
+  console.log(`  drew something:     ${drew.length}`);
+  console.log(`  drew a blank canvas:${blank.length}   <- must be zero before this ships`);
+  console.log(`  drew with nothing unsupported: ${clean.length}`);
+  console.log('  unsupported features, by documents affected:');
+  for (const [feature, count] of [...features.entries()].sort((a, b) => b[1] - a[1])) {
+    console.log(`    ${String(count).padStart(3)}  ${feature}`);
+  }
+  for (const r of rows) {
+    const state = !r.ok ? `FAILED ${r.error}` : r.painted && r.opaque > 0 ? `${r.unsupported.length ? 'held' : 'clean'}` : 'BLANK';
+    console.log(`  ${r.name.padEnd(44)} ${state}${r.unsupported && r.unsupported.length ? '  ' + r.unsupported.join(', ') : ''}`);
+  }
+}
+
+(async () => {
+  const args = process.argv.slice(2);
+  const dir = args.find((a) => !a.startsWith('--')) || '/tmp/uno-tgs-corpus';
+  if (args.includes('--fetch')) fetchCorpus(dir);
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    const page = await browser.newPage();
+    const external = [];
+    page.on('request', (r) => {
+      let host = '';
+      try { host = new URL(r.url()).hostname; } catch { return; }
+      if (host && host !== '127.0.0.1' && host !== 'localhost') external.push(r.url());
+    });
+    await page.goto(process.env.UNO_STUB || 'http://127.0.0.1:8901/');
+    await page.addScriptTag({ url: '/lottie.js' });
+    await page.setOfflineMode(true);
+    const rows = await run(dir, page);
+    histogram(rows);
+    console.log(`\nexternal requests attempted: ${external.length}`);
+  } finally {
+    await browser.close();
+  }
+})();

@@ -144,7 +144,7 @@
 
   // A group's own items are drawn in order; a fill or stroke paints the paths
   // collected before it, which is how the exporter nests them.
-  function drawGroup(ctx, group, frame, unsupported, depth) {
+  function drawGroup(ctx, group, frame, unsupported, depth, tally) {
     if (depth > MAX_DEPTH) {
       unsupported.add('group nesting deeper than ' + MAX_DEPTH);
       return;
@@ -158,7 +158,7 @@
       if (!item || typeof item !== 'object') continue;
       if (item.ty === 'tr') continue; // applied above, not drawn
       if (item.ty === 'gr') {
-        drawGroup(ctx, item, frame, unsupported, depth + 1);
+        drawGroup(ctx, item, frame, unsupported, depth + 1, tally);
         continue;
       }
       if (item.ty === 'sh' || item.ty === 'el' || item.ty === 'rc') {
@@ -178,7 +178,7 @@
         ctx.save();
         ctx.globalAlpha *= color.alpha * (atScalar(item.o, frame, 100) / 100);
         ctx.fillStyle = color.css;
-        for (const path of pending) ctx.fill(path);
+        for (const path of pending) { ctx.fill(path); tally.paints++; }
         ctx.restore();
         continue;
       }
@@ -191,7 +191,7 @@
         ctx.lineWidth = Math.max(0.01, atScalar(item.w, frame, 1));
         ctx.lineCap = item.lc === 2 ? 'round' : item.lc === 1 ? 'square' : 'butt';
         ctx.lineJoin = item.lj === 2 ? 'round' : item.lj === 1 ? 'miter' : 'miter';
-        for (const path of pending) ctx.stroke(path);
+        for (const path of pending) { ctx.stroke(path); tally.paints++; }
         ctx.restore();
         continue;
       }
@@ -200,7 +200,7 @@
     ctx.restore();
   }
 
-  function drawLayer(ctx, layer, frame, unsupported, depth) {
+  function drawLayer(ctx, layer, frame, unsupported, depth, tally) {
     if (layer.ty !== 4) {
       // Text, images, precomps and solids are not in the subset. Naming them
       // matters: a sticker that is half text would otherwise look finished.
@@ -213,8 +213,8 @@
     const shapes = Array.isArray(layer.shapes) ? layer.shapes : [];
     for (const shape of shapes) {
       if (!shape || typeof shape !== 'object') continue;
-      if (shape.ty === 'gr') drawGroup(ctx, shape, frame, unsupported, depth + 1);
-      else drawGroup(ctx, { it: [shape, { ty: 'tr' }] }, frame, unsupported, depth + 1);
+      if (shape.ty === 'gr') drawGroup(ctx, shape, frame, unsupported, depth + 1, tally);
+      else drawGroup(ctx, { it: [shape, { ty: 'tr' }] }, frame, unsupported, depth + 1, tally);
     }
     ctx.restore();
   }
@@ -253,10 +253,13 @@
     return doc.ip + (frames > 0 ? played % frames : 0);
   }
 
-  // draw paints one frame and reports what it could not draw. The caller decides
-  // what to do with that: hold the frame, keep the plain character, or say so.
+  // draw paints one frame and reports what it could not draw, and whether it
+  // painted anything at all. The second half is the rule that matters: a
+  // document that ends as an empty canvas must fall back to the plain character
+  // or an honest placeholder, never to a blank box, whatever the coverage.
   function draw(canvas, doc, frame) {
     const unsupported = new Set();
+    const tally = { paints: 0 };
     const ratio = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
     const width = Math.round(doc.w * ratio);
     const height = Math.round(doc.h * ratio);
@@ -276,9 +279,9 @@
       const from = num(layer.ip, doc.ip);
       const to = num(layer.op, doc.op);
       if (frame < from || frame > to) continue;
-      drawLayer(ctx, layer, frame, unsupported, 0);
+      drawLayer(ctx, layer, frame, unsupported, 0, tally);
     }
-    return { unsupported: [...unsupported] };
+    return { unsupported: [...unsupported], painted: tally.paints > 0 };
   }
 
   window.UnoLottie = Object.freeze({ load, draw, frameFor, duration: (doc) => ((doc.op - doc.ip) / doc.fr) * 1000 });

@@ -18,7 +18,11 @@ function Get-UnoEntries {
 }
 function Invoke-Setup([string]$Setup, [string[]]$Options) {
     $p = Start-Process -FilePath $Setup -ArgumentList $Options -Wait -PassThru
-    if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode); see installer logs" }
+    # 3010 is ERROR_SUCCESS_REBOOT_REQUIRED and 1641 is
+    # ERROR_SUCCESS_REBOOT_INITIATED. Both are success codes an upgrade over a
+    # running shell can return, and treating them as failure failed a
+    # successful upgrade. Everything else still throws, including 1603.
+    if ($p.ExitCode -notin 0, 3010, 1641) { throw "Setup exited with $($p.ExitCode); see installer logs" }
 }
 function Quote-Argument([string]$Value) { '"{0}"' -f $Value }
 function Invoke-Bundle([string]$Setup, [string]$Log) {

@@ -468,8 +468,12 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	// cached history. The resolver never fetches a separate latest page.
 	verifyPost := link.Post > 0 && strings.HasPrefix(peer, "channel:")
 	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": verifyPost, "can_join": canJoin}
-	if canJoin && s.mgr.ChannelJoinPending(peer) {
-		out["join_pending"] = true
+	if canJoin {
+		if pending, unconfirmed := s.mgr.ChannelJoinPreview(peer); pending {
+			out["join_pending"] = true
+		} else if unconfirmed {
+			out["join_unconfirmed"] = true
+		}
 	}
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {

@@ -766,6 +766,13 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }
 .chat-invite-mark { display: grid; place-items: center; inline-size: 42px; block-size: 42px; margin-block-end: 4px; border: 1px solid var(--line); border-radius: 13px; color: var(--accent); background: var(--panel-2); }
 .chat-invite-mark svg { inline-size: 22px; block-size: 22px; }
+.chat-invite-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.invite-badge { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--text); background: var(--panel-2); }
+/* A scam or fake invite must be unmistakable, not a tint: this is the screen
+   where the badge is the whole point. */
+.invite-badge.warn { border-color: #d9534f; background: #d9534f; color: #fff; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
+.invite-badge.muted { color: var(--muted); }
+.chat-invite.warned .chat-invite-mark { border-color: #d9534f; color: #d9534f; }
 .chat-invite h3 { margin: 0; font-size: 19px; }
 .chat-invite p { max-inline-size: 100%; margin: 0; overflow-wrap: anywhere; }
 .chat-invite-kind { display: inline-block; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 11px; }

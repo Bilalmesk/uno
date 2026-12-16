@@ -122,11 +122,16 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
                 return reply({kind:'confirm',action:'join_chat',invite_preview:{
                   title:pending ? 'مجموعة أخبار تيليجرام الرسمية الطويلة للتأكد من احتواء العنوان' : 'Fixture news <b>channel</b>',
                   type:pending ? 'group' : 'channel',request_needed:pending,
+                  // The card must show what Telegram knows about the invite:
+                  // a scam invite that looks like any other is the bug.
+                  verified:stat.inviteMode !== 'scam', scam:stat.inviteMode === 'scam', fake:false,
+                  participants:stat.inviteMode === 'scam' ? 0 : 1234,
                 }});
               }
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
               case linkTargets[5][1]: return reply({kind:'external'});
-              case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true});
+              case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true,
+                join_request:stat.joinRequest === true});
               case linkTargets[8][1]: return reply({kind:'confirm',action:'add_folder',folder:{ ...stat.folder,
                 eligible:stat.folder.already ? [] : stat.folder.chats.map(chat => chat.peer) }});
             }
@@ -310,10 +315,28 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.waitForFunction(() => document.querySelector('#chat-invite-status').textContent.includes('Joined on Telegram.'));
     const inviteWrites = () => page.evaluate(() => window.linkNav.requests.filter(({path,body}) =>
       path === '/api/open-link' && body?.confirmed).map(({body}) => body.invite_preview));
-    assert.deepEqual(await inviteWrites(), [{title:'Fixture news <b>channel</b>',type:'channel',request_needed:false}]);
+    assert.deepEqual(await inviteWrites(), [{title:'Fixture news <b>channel</b>',type:'channel',request_needed:false,
+      verified:true,scam:false,fake:false,participants:1234}], 'the card is confirmed with the preview it showed');
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Source channel');
     await page.click('#chat-invite-cancel');
 
+    // The invite card carries Telegram's own verdict on the invite.
+    const badge = (id) => page.$eval(id, (e) => (e.hidden ? null : e.textContent));
+    assert.equal(await badge('#chat-invite-verified'), 'Verified', 'a verified invite says so');
+    assert.equal(await badge('#chat-invite-scam'), null, 'a clean invite is not branded');
+    assert.equal(await badge('#chat-invite-participants'), '1234 members', 'the card counts the members');
+    assert.equal(await page.$eval('#chat-invite', (e) => e.classList.contains('warned')), false);
+    await page.evaluate(() => { window.linkNav.inviteMode = 'scam'; });
+    await page.click(link(904));
+    await page.waitForSelector('#chat-invite[open]', {timeout:2000});
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await badge('#chat-invite-scam'), 'Scam', 'a scam invite is branded');
+    assert.equal(await badge('#chat-invite-verified'), null, 'and is not also called verified');
+    assert.equal(await badge('#chat-invite-participants'), null, 'no member count is invented for it');
+    assert.equal(await page.$eval('#chat-invite', (e) => e.classList.contains('warned')), true);
+    assert.equal(await page.$eval('#chat-invite-join', (e) => getComputedStyle(e).textTransform), 'none');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#chat-invite[open]', {hidden:true});
     await page.evaluate(() => { window.linkNav.inviteMode = 'member'; });
     await page.click(link(904));
     await page.waitForFunction(() => document.querySelector('#chat-title').textContent === 'Resolved fixture bot');
@@ -415,6 +438,16 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
     assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'joining unlocks the composer');
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), false);
+    // A channel that only admits approved people must not promise a join.
+    await source();
+    await page.evaluate(() => { window.linkNav.joinRequest = true; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    assert.equal(await page.$eval('#channel-join-btn', (e) => e.textContent), 'Request to join',
+      'an approval-only channel asks instead of joining');
+    await new Promise((r) => setTimeout(r, 150));
+    await shoot(page, 'public-channel-request');
+    await page.evaluate(() => { window.linkNav.joinRequest = false; });
     await source();
     assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'opening another chat clears the join banner');
     await source();

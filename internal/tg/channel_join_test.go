@@ -157,7 +157,7 @@ func TestJoinChannelReadsAPendingUpdateAsPending(t *testing.T) {
 				calls++
 				out.(*tg.MessagesChatInviteJoinResultBox).ChatInviteJoinResult = &tg.MessagesChatInviteJoinResultOk{
 					Updates: &tg.Updates{Updates: []tg.UpdateClass{
-						&tg.UpdatePendingJoinRequests{ParticipantsCount: 0},
+						&tg.UpdatePendingJoinRequests{Peer: &tg.PeerChannel{ChannelID: 61}, RequestsPending: 1},
 					}},
 				}
 				return nil

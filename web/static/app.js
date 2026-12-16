@@ -3698,12 +3698,12 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
-  closeChatInvite();
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  closeChatInvite();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;

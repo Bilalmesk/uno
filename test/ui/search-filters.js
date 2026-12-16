@@ -44,6 +44,11 @@ const HITS = [
   { peer_key: 'user:1', msg_id: 705, sender_key: 'user:1', ts: 1700000705, title: 'Karim El Yaagoubi', text: 'match: a document', media_kind: 'file', out: false, reply_to: 0, edit_ts: 0 },
 ];
 
+const LONG_QUERY = 'long cached list';
+const LONG_HITS = Array.from({length: 40}, (_, i) => ({
+  ...HITS[0], msg_id: 801 + i, text: 'Synthetic long result ' + (i + 1),
+}));
+
 const MESSAGES = [{
   peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701,
   text: 'the chat as it loads', media_kind: '', media_json: '', entities: '',
@@ -89,7 +94,7 @@ function serve() {
     }
     if (p === '/api/search') {
       seen.search.push(url.searchParams.get('q'));
-      return json(res, { hits: HITS });
+      return json(res, { hits: url.searchParams.get('q') === LONG_QUERY ? LONG_HITS : HITS });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -235,13 +240,40 @@ const snapshot = (page) => page.evaluate(() => ({
     await sleep(150);
     check('ArrowUp from the first result returns to the field',
       (await snapshot(page)).activeId === 'palette-input', (await snapshot(page)).activeId);
+    // Text editing stays native until focus moves into the result list.
+    const setCaret = () => page.$eval('#palette-input', input => {
+      input.focus();
+      input.setSelectionRange(2, 2);
+    });
+    const textSelection = () => page.$eval('#palette-input', input => ({
+      focused: document.activeElement === input, start: input.selectionStart, end: input.selectionEnd,
+    }));
+    await setCaret();
+    await page.keyboard.press('Home');
+    let selection = await textSelection();
+    check('Home in the query moves the caret without leaving the field',
+      selection.focused && selection.start === 0 && selection.end === 0, JSON.stringify(selection));
+    await setCaret();
+    await page.keyboard.press('End');
+    selection = await textSelection();
+    check('End in the query moves the caret without leaving the field',
+      selection.focused && selection.start === 5 && selection.end === 5, JSON.stringify(selection));
+    await setCaret();
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('End');
+    await page.keyboard.up('Shift');
+    selection = await textSelection();
+    check('Shift+End in the query keeps native text selection',
+      selection.focused && selection.start === 2 && selection.end === 5, JSON.stringify(selection));
+    await page.focus('#palette-input');
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('End');
     await sleep(150);
     const last = await snapshot(page);
-    check('End jumps to the last result', last.activeId === last.hits[last.hits.length - 1], `active=${last.activeId}`);
+    check('End from a result jumps to the last result', last.activeId === last.hits[last.hits.length - 1], `active=${last.activeId}`);
     await page.keyboard.press('Home');
     await sleep(150);
-    check('Home jumps to the first result', (await snapshot(page)).activeId === first.hits[0]);
+    check('Home from a result jumps to the first result', (await snapshot(page)).activeId === first.hits[0]);
 
     // 4. The rows are still real buttons: Enter on the focused one navigates.
     await page.keyboard.press('ArrowDown');
@@ -275,6 +307,31 @@ const snapshot = (page) => page.evaluate(() => ({
     check('reopening search resets the filter to All',
       reopened.pressed.join(',') === 'all' && reopened.hits.length === 5,
       `pressed=${reopened.pressed.join(',')} hits=${reopened.hits.join(',')}`);
+
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', LONG_QUERY);
+    await page.waitForSelector('#palette-results [data-message="840"]');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('End');
+    const focusedPosition = () => page.evaluate(() => {
+      const list = document.querySelector('#palette-results');
+      const item = document.activeElement;
+      const row = item.getBoundingClientRect(), view = list.getBoundingClientRect();
+      return {
+        id: item.dataset.message, scroll: list.scrollTop,
+        inside: row.top >= view.top - 1 && row.bottom <= view.bottom + 1,
+      };
+    });
+    const farEnd = await focusedPosition();
+    check('End scrolls the focused last match into view',
+      farEnd.id === '840' && farEnd.scroll > 0 && farEnd.inside, JSON.stringify(farEnd));
+    await page.keyboard.press('Home');
+    const farStart = await focusedPosition();
+    check('Home brings the focused first match back into view',
+      farStart.id === '801' && farStart.scroll < farEnd.scroll && farStart.inside, JSON.stringify(farStart));
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

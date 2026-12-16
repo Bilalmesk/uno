@@ -8553,32 +8553,32 @@ function bindApp() {
     if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
   });
 
-  /* Arrow keys move real focus between search results. The rows stay real
-     buttons in the tab order, so Enter and Space keep working exactly as they
-     did — this only adds the path every other menu in the window already has.
-     Up from the first result goes back to the field. */
+  /* ArrowDown enters from the query. Home, End and modified keys keep
+     their usual text-editing behavior there, and only result focus enables
+     plain result navigation. */
   $('#overlay').addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
     const view = state.searchSnapshot;
     if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
-    const hits = [...$('#palette-results').querySelectorAll('.hit')];
+    const hits = $$('#palette-results .hit');
     if (!hits.length) return;
-    const index = hits.indexOf(document.activeElement);
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = hits.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return;
     let target;
     switch (event.key) {
-      case 'ArrowDown': target = index < 0 ? 0 : Math.min(index + 1, hits.length - 1); break;
-      case 'ArrowUp':
-        if (index > 0) target = index - 1;
-        else if (index === 0) target = 'field';
-        else return;
-        break;
+      case 'ArrowDown': target = Math.min(index + 1, hits.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
       case 'Home': target = 0; break;
       case 'End': target = hits.length - 1; break;
       default: return;
     }
     event.preventDefault();
-    if (target === 'field') { $('#palette-input').focus({ preventScroll: true }); return; }
-    hits[target].focus({ preventScroll: true });
+    if (target === 'field') { field.focus({ preventScroll: true }); return; }
+    const hit = hits[target];
+    hit.focus({ preventScroll: true });
+    hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   $('#btn-settings').addEventListener('click', () => openSettingsAndExtras());

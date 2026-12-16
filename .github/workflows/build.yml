@@ -463,8 +463,11 @@ jobs:
           $bundleWxs = (Resolve-Path packaging/bundle.wxs).Path
           [xml]$bundleXml = Get-Content -LiteralPath $bundleWxs -Raw
           $bundleXml.DocumentElement.Bundle.SetAttribute('Version', $env:UNO_UPGRADE_FIXTURE_VERSION)
+          $bundleXml.DocumentElement.Bundle.Chain.MsiPackage.SetAttribute('SourceFile', $msi)
           $bundleXml.Save($bundleWxs)
           $setup = "fixture/Uno-Setup-$($env:UNO_UPGRADE_FIXTURE_VERSION)-fixture.exe"
+          wix extension add -g WixToolset.Bal.wixext/4.0.5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o $setup
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @{

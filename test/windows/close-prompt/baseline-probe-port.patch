@@ -1,0 +1,57 @@
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index c7b7ece..0cbcb34 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -394,6 +394,34 @@ fn is_external_web(url: &str) -> bool {
+     }
+ }
+ 
++/// The probe's debugger, for the close-conformance fixture only.
++///
++/// WebView2 opens a debugger only when the flag is on the browser process
++/// command line, and wry passes its own additional browser arguments, so an
++/// environment variable aimed at WebView2 never reaches the runtime. The
++/// baseline build in the probe therefore carries this: it changes nothing
++/// unless UNO_DEV_PROBE=1 and UNO_DEV_PROBE_PORT are both set, and it is here
++/// for observability, so the probe can drive the old shell and the new one the
++/// same way. The debugger is bound to loopback only.
++fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
++    if !probe {
++        return None;
++    }
++    let port: u16 = port?.trim().parse().ok()?;
++    if port == 0 {
++        return None;
++    }
++    Some(format!(
++        "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
++    ))
++}
++
++#[cfg_attr(not(windows), allow(dead_code))]
++fn developer_probe_args() -> Option<String> {
++    let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
++    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
++}
++
+ fn log_line(message: &str) {
+     use std::io::Write;
+     if let Ok(mut f) = std::fs::OpenOptions::new()
+@@ -762,7 +790,16 @@ fn main() {
+     let save_stdin = stdin.clone();
+     let shell_proxy = proxy.clone();
+     let window_proxy = proxy.clone();
+-    let webview = WebViewBuilder::new()
++    let mut webview_builder = WebViewBuilder::new();
++    #[cfg(windows)]
++    if let Some(args) = developer_probe_args() {
++        use wry::WebViewBuilderExtWindows;
++        log_line(&format!(
++            "probe: asked WebView2 for a loopback debugger: {args}"
++        ));
++        webview_builder = webview_builder.with_additional_browser_args(args);
++    }
++    let webview = webview_builder
+         .with_custom_protocol("uno".into(), move |_id, request| {
+             let path = request.uri().path().to_string();
+             // The address the webview actually asks for is the one thing the

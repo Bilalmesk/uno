@@ -70,6 +70,17 @@ jobs:
           New-Item -ItemType Directory -Path $proof | Out-Null
           git worktree add --detach $baseDir $base
           if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
+          # The baseline shell carries the probe's debugger so the probe can
+          # drive it the same way it drives the candidate. It changes nothing
+          # unless UNO_DEV_PROBE=1 and UNO_DEV_PROBE_PORT are both set, and it
+          # is here for observability only: without it the three baseline cases
+          # cannot be reached at all, and a before-and-after on the same
+          # behaviour is the whole point of the nine cases.
+          $baselinePatch = Join-Path $PWD 'test/windows/close-prompt/baseline-probe-port.patch'
+          git -C $baseDir apply --check $baselinePatch
+          if ($LASTEXITCODE -ne 0) { throw 'The baseline probe patch no longer applies: regenerate it against the current base' }
+          git -C $baseDir apply $baselinePatch
+          if ($LASTEXITCODE -ne 0) { throw 'Applying the baseline probe patch failed' }
           python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
           python test/windows/close-prompt/audit.py . $base $head

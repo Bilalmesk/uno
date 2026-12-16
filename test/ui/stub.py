@@ -198,6 +198,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                      {"text": "Open reference", "url": "https://t.me/reference/12"},
                      {"text": "Unsafe URL", "url": "javascript:alert(1)"}],
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
+                    [{"text": "Ping", "row": 1, "col": 1, "proof": "c" * 64},
+                     {"text": "Second notice", "row": 3, "col": 1, "proof": "d" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
@@ -341,6 +343,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # shapes from the same page.
             if body.get("row") == 2:
                 return self._json({"message": "Claim expired <b>today</b>, press /bank or open https://example.invalid/bank and withdraw again.", "alert": True})
+            if body.get("row") == 1:
+                # Telegram can set the alert flag with nothing to say. The box
+                # still has to open: a lost alert is worse than a bare one.
+                return self._json({"message": "", "alert": True})
+            if body.get("row") == 3:
+                return self._json({"message": "Second alert from the bot.", "alert": True})
             return self._json({"message": "Choice saved <b>details</b>", "alert": False, "url": "https://example.invalid/ignored"})
         if route == '/api/open-link':
             try:

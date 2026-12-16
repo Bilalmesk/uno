@@ -640,7 +640,7 @@ function toast(text, bad) {
 // timer: it waits for a person, and Enter or Escape both dismiss it. Short
 // informational notices stay toasts so they never block the window.
 let shellPromptOpen = false;
-let heldAlert = '';
+let heldAlerts = [];
 
 // The shell owns the window lifecycle, so its close prompt outranks a bot's
 // alert. The shell calls this with true before it presents that prompt, and
@@ -654,18 +654,22 @@ window.__unoShellDialog = (presenting) => {
     if (dialog?.open) dialog.close();
     return;
   }
-  if (!heldAlert) return;
-  const text = heldAlert;
-  heldAlert = '';
-  showAlert(text);
+  drainHeldAlerts();
 };
+
+// Held alerts are released in the order they arrived, one at a time, so a second
+// alert arriving behind the shell's prompt cannot overwrite the first.
+function drainHeldAlerts() {
+  if (shellPromptOpen || !heldAlerts.length) return;
+  showAlert(heldAlerts.shift());
+}
 
 function showAlert(text) {
   const dialog = $('#alert-modal');
   if (!dialog) return;
   // A prompt over the whole window is up: this waits for it. If the prompt ends
   // in a close the page goes away with the held alert, which is correct.
-  if (shellPromptOpen) { heldAlert = text; return; }
+  if (shellPromptOpen) { heldAlerts.push(text); return; }
   $('#alert-modal-text').textContent = text;
   $('#alert-modal-ok').textContent = t('OK');
   if (dialog.open) dialog.close();
@@ -1146,6 +1150,7 @@ function bindLogin() {
   });
 
   $('#alert-modal-ok').addEventListener('click', () => $('#alert-modal').close());
+  $('#alert-modal').addEventListener('close', () => drainHeldAlerts());
 
   $('#pw-toggle').addEventListener('click', () => {
     const input = $('#two-step-password');
@@ -3750,12 +3755,11 @@ async function activateInlineButton(btn) {
   setInlineButtonWaiting(btn, true);
   try {
     const result = await api('/api/bot-button', { method: 'POST', body: JSON.stringify({ peer, msg_id: id, ...action }) });
-    if (current() && typeof result?.message === 'string' && result.message) {
-      // Telegram says whether this answer was meant as a dialog. The text is
-      // not a reliable signal: the same words arrive either way.
-      if (result.alert) showAlert(result.message);
-      else toast(result.message);
-    }
+    // Telegram says whether this answer was meant as a dialog, and that flag
+    // decides on its own: an alert with an empty body still opens the box
+    // rather than being dropped, because a lost alert is worse than a bare one.
+    if (current() && result?.alert) showAlert(typeof result.message === 'string' ? result.message : '');
+    else if (current() && typeof result?.message === 'string' && result.message) toast(result.message);
   } catch (err) {
     if (current()) toast(err.message || t('The bot did not answer.'), true);
   } finally {

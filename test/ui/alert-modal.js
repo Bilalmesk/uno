@@ -121,6 +121,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   s = await state();
   check('OK closes it', s.open === false, JSON.stringify(s));
 
+  // --- an alert with nothing to say still opens, rather than being lost
+  await press('Ping');
+  s = await state();
+  check('an alert with an empty body still opens the dialog', s.open === true, JSON.stringify(s));
+  check('and it is empty rather than showing stale words', s.text === '', s.text);
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
   // --- the shell's close prompt outranks an alert from a bot
   await page.evaluate(() => window.__unoShellDialog(true));
   await press('الرجوع');
@@ -146,6 +154,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(200);
   s = await state();
   check('nothing is left behind after the prompt', s.open === false);
+
+  // --- two alerts behind the prompt are released in order, none overwritten
+  await page.evaluate(() => window.__unoShellDialog(true));
+  await press('الرجوع');
+  await press('Second notice');
+  s = await state();
+  check('neither held alert draws while the prompt is up', s.open === false, JSON.stringify(s));
+  await page.evaluate(() => window.__unoShellDialog(false));
+  await sleep(300);
+  s = await state();
+  check('the first held alert appears first', s.open === true && /Claim expired/.test(s.text), s.text);
+  if (s.open) await page.click('#alert-modal-ok');
+  await sleep(300);
+  s = await state();
+  check('the second follows it instead of being lost', s.open === true && /Second alert/.test(s.text), JSON.stringify(s));
+  if (s.open) await page.click('#alert-modal-ok');
+  await sleep(200);
+  s = await state();
+  check('and the queue is empty after that', s.open === false);
 
   await browser.close();
   let failed = 0;

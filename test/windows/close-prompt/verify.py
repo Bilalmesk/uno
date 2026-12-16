@@ -51,6 +51,15 @@ def is_fixture_page(raw):
         return False
 
 
+def page_without_query(raw):
+    """A page URL with its query stripped: the query carries the IPC token."""
+    try:
+        u = urlsplit(raw)
+    except (TypeError, ValueError):
+        return "<unparsable>"
+    return f"{u.scheme}://{u.netloc}{u.path}"
+
+
 def is_fixture_socket(raw, port):
     try:
         u = urlsplit(raw)
@@ -59,6 +68,53 @@ def is_fixture_socket(raw, port):
         ) and not u.query and not u.fragment
     except (TypeError, ValueError):
         return False
+
+
+TOKEN_IN_TEXT = re.compile(r"t=[0-9a-f]{32}")
+
+# The command lines of the last launch, kept for the result file so a failed run
+# leaves the evidence behind as an artifact.
+LAST_WEBVIEW2: list[str] = []
+
+
+def webview2_children(shell_pid):
+    """The shell's child processes with their command lines, tokens masked.
+
+    Whether --remote-debugging-port reached WebView2 is the first question a
+    failed CDP wait raises, and the process table answers it without guessing.
+    """
+    script = (
+        f"Get-CimInstance Win32_Process -Filter \"ParentProcessId={shell_pid}\" | "
+        "ForEach-Object { '{0}`t{1}' -f $_.Name, ($_.CommandLine -replace '\r?\n', ' ') }"
+    )
+    try:
+        done = subprocess.run(
+            [system_powershell(), "-NoProfile", "-NonInteractive", "-Command", script],
+            check=False, timeout=20, capture_output=True, text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out = []
+    for line in (done.stdout or "").splitlines():
+        if not line.strip():
+            continue
+        out.append(TOKEN_IN_TEXT.sub("t=<token>", line.strip()))
+    return out
+
+
+def report_webview2(shell_pid):
+    """Print what the runtime was actually started with, once per launch."""
+    children = webview2_children(shell_pid)
+    global LAST_WEBVIEW2
+    LAST_WEBVIEW2 = children
+    debug = [c for c in children if "remote-debugging-port" in c]
+    print(f"webview2 children of {shell_pid}: {len(children)}")
+    for child in children:
+        print(f"  {child}")
+    print(
+        "webview2 debug flag: "
+        + ("present" if debug else "absent from every child command line")
+    )
 
 
 def system_powershell():
@@ -252,17 +308,39 @@ class LoopbackWebSocket:
 
 class Cdp:
     def __init__(self, port, shell_pid):
+        # The three ways this can fail are different faults with different fixes,
+        # and one sentence for all of them is not a diagnosis. Keep the last state
+        # seen and put it in the timeout message.
+        state = {"seen": "no listener on the debug port"}
+
         def find():
             try:
                 with OPENER.open(f"http://127.0.0.1:{port}/json/list", timeout=0.35) as f:
                     data = json.load(f)
-                pages = [p for p in data if p.get("type") == "page" and is_fixture_page(p.get("url"))]
-                require(len(pages) < 2, "ambiguous WebView targets")
-                return pages[0] if pages else None
             except (OSError, ValueError):
+                state["seen"] = "no listener on the debug port"
                 return None
+            pages = [p for p in data if p.get("type") == "page" and is_fixture_page(p.get("url"))]
+            require(len(pages) < 2, "ambiguous WebView targets")
+            if pages:
+                return pages[0]
+            listed = [page_without_query(p.get("url")) for p in data if p.get("type") == "page"]
+            state["seen"] = (
+                "the debug port is listening and lists no page target"
+                if not listed
+                else "the debug port lists page targets that are not the fixture document: "
+                + ", ".join(sorted(set(listed)))
+            )
+            return None
 
-        p = await_(find, "real WebView2 CDP fixture target did not start")
+        try:
+            p = await_(find, "real WebView2 CDP fixture target did not start")
+        except TimeoutError:
+            # Printed, not raised: the case handler scrubs exception text that
+            # carries a URL, and the whole point here is to name the spelling the
+            # runtime used. The query is stripped, so no IPC token is printed.
+            print("cdp state: " + state["seen"], flush=True)
+            raise
         # Fail closed before opening a socket if another desktop owns the listener
         # or the platform does not honor the requested loopback binding.
         check = (
@@ -359,6 +437,7 @@ class App:
         self.core = self.win.open_core(await_(self.core_pid, "synthetic core PID not recorded"), self.stub)
         self.hwnd = await_(lambda: self.win.windows(self.proc.pid, "Uno"), "main Uno window absent")
         if web:
+            report_webview2(self.proc.pid)
             self.cdp = Cdp(self.port, self.proc.pid)
             await_(lambda: self.cdp.js("document.readyState === 'complete' && !!document.querySelector('#tb-close')"),
                    "fixture document is not interactive")
@@ -509,7 +588,16 @@ def main():
                     message = type(exc).__name__
                 results["cases"][label] = f"FAIL: {message}"
             finally:
+                if LAST_WEBVIEW2:
+                    results.setdefault("webview2_children", {})[label] = LAST_WEBVIEW2
                 app.cleanup()
+                # The shell's own log is the other half of a failed probe, and a
+                # temporary directory takes it away at exit.
+                try:
+                    if app.log.exists():
+                        shutil.copyfile(app.log, a.out / f"{label}-uno.log")
+                except OSError:
+                    pass
                 (a.out / "close-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
                 print(f"{label}: {results['cases'][label]}", flush=True)
 

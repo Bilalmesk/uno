@@ -84,6 +84,20 @@ jobs:
           }
           exit $code
 
+      # A failed probe used to leave nothing behind: the result file, the shell's
+      # own log and the WebView2 command lines all died with the runner, so the
+      # only way to find out why was to read this job's console output.
+      - name: Keep the probe's evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: close-prompt-probe
+          path: |
+            ${{ runner.temp }}/uno-close-native/result/close-results.json
+            ${{ runner.temp }}/uno-close-native/result/*-uno.log
+          if-no-files-found: warn
+          retention-days: 7
+
   # The setup window is its own .NET program. It is built on its own so a
   # mistake in it shows up as a red build without holding up the gates that
   # prove the installer and the app still work.

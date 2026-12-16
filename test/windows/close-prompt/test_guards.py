@@ -1,0 +1,117 @@
+import base64
+import hashlib
+import queue
+import socket
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+import verify as m
+
+TOKEN = "ab" * 16
+
+
+class HarnessSafety(unittest.TestCase):
+    def test_only_exact_fixture_page(self):
+        self.assertTrue(m.is_fixture_page(f"http://uno.localhost/index.html?t={TOKEN}#peer=user:1"))
+        for address in [
+            f"https://uno.localhost/index.html?t={TOKEN}",
+            f"http://uno.localhost.example/index.html?t={TOKEN}",
+            f"http://uno.localhost:7777/index.html?t={TOKEN}",
+            f"http://u@uno.localhost/index.html?t={TOKEN}",
+            f"http://uno.localhost/resource?t={TOKEN}",
+            f"http://uno.localhost/index.html?q=1&t={TOKEN}",
+            "http://uno.localhost/index.html?t=wrong",
+            "http://[invalid",
+            "",
+            None,
+        ]:
+            self.assertFalse(m.is_fixture_page(address), address)
+
+    def test_only_loopback_cdp(self):
+        self.assertTrue(m.is_fixture_socket("ws://127.0.0.1:19011/devtools/page/A-1", 19011))
+        for address in [
+            "ws://localhost:19011/devtools/page/A-1",
+            "ws://127.0.0.1:19012/devtools/page/A-1",
+            "ws://192.0.2.1:19011/devtools/page/A-1",
+            "ws://127.0.0.1:19011/devtools/browser/A-1",
+            "ws://127.0.0.1:19011/devtools/page/A-1?q=1",
+            "ws://127.0.0.1:19011/devtools/page/A-1#surprise",
+            "wss://127.0.0.1:19011/devtools/page/A-1",
+            None,
+        ]:
+            self.assertFalse(m.is_fixture_socket(address, 19011), address)
+
+    def test_loopback_websocket_handles_masking_fragments_and_ping(self):
+        errors = queue.Queue()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(3)
+            port = listener.getsockname()[1]
+
+            def fake_webview():
+                try:
+                    conn, _ = listener.accept()
+                    with conn, conn.makefile("rb") as stream:
+                        conn.settimeout(3)
+                        self.assertTrue(stream.readline().startswith(b"GET /devtools/page/check "))
+                        header = {}
+                        while (line := stream.readline()) != b"\r\n":
+                            name, value = line.split(b":", 1)
+                            header[name.lower()] = value.strip()
+                        key = header[b"sec-websocket-key"]
+                        accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+                        conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+
+                        def client_frame():
+                            first, length = stream.read(2)
+                            self.assertTrue(length & 128)
+                            mask = stream.read(4)
+                            data = stream.read(length & 127)
+                            return first, bytes(byte ^ mask[i % 4] for i, byte in enumerate(data))
+
+                        self.assertEqual(client_frame(), (0x81, b"request"))
+                        conn.sendall(b"\x01\x03abc\x89\x01x\x80\x03def")
+                        self.assertEqual(client_frame(), (0x8a, b"x"))
+                except BaseException as exc:
+                    errors.put(exc)
+
+            worker = threading.Thread(target=fake_webview)
+            worker.start()
+            try:
+                ws = m.LoopbackWebSocket(f"ws://127.0.0.1:{port}/devtools/page/check", port)
+                try:
+                    ws.send("request")
+                    self.assertEqual(ws.recv(), "abcdef")
+                finally:
+                    ws.close()
+            finally:
+                worker.join(4)
+            self.assertFalse(worker.is_alive())
+            if not errors.empty():
+                raise errors.get()
+
+    def test_default_refuses_non_hosted_or_self_hosted(self):
+        for env in [{}, {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows"},
+                    {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ENVIRONMENT": "self-hosted"},
+                    {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "RUNNER_ENVIRONMENT": "github-hosted"}]:
+            self.assertFalse(m.isolated(env, False))
+        self.assertTrue(m.isolated(
+            {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ENVIRONMENT": "github-hosted"}, False))
+
+    def test_linux_cannot_launch_any_fixture_even_with_vm_flag(self):
+        if m.os.name == "nt":
+            self.skipTest("this test is the non-Windows refusal")
+        args = ["proof", "--root", ".", "--baseline", "not-present-a", "--candidate", "not-present-b",
+                "--baseline-sha", "0"*40, "--candidate-sha", "1"*40, "--out", "not-created",
+                "--confirm-disposable-windows-vm", "--execute"]
+        with patch.object(sys, "argv", args), patch.object(m.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(AssertionError, "requires explicit execution"):
+                m.main()
+            spawn.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

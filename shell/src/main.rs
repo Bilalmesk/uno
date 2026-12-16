@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Instant;
 use std::sync::atomic::{AtomicU64, Ordering};
 mod close_prompt;
-use close_prompt::{Choice as CloseChoice, Prompt, RendererCall, Reply as CloseReply};
+use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Reply as CloseReply};
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -53,6 +53,8 @@ enum UserEvent {
     /// A window control pressed in the app's own title bar.
     Window(WindowCommand),
     CloseDialogReply { document: u64, reply: CloseReply },
+    #[cfg(windows)]
+    NativeCloseReply { id: String, answer: Option<bool> },
     SaveVideo { id: i64, scope: String, peer: String, msg_id: i64, format: String },
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
@@ -144,19 +146,18 @@ fn developer_close_answer() -> Option<bool> {
     }
 }
 
-fn ask_keep_running(window: &tao::window::Window) -> Option<bool> {
-    if let Some(answer) = developer_close_answer() {
-        return Some(answer);
-    }
-    let answer = rfd::MessageDialog::new()
+fn native_close_dialog(window: &tao::window::Window) -> rfd::MessageDialog {
+    rfd::MessageDialog::new()
         .set_parent(window)
         .set_title("Close Uno")
         .set_description(
             "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
         )
         .set_buttons(rfd::MessageButtons::YesNo)
-        .show();
-    match answer {
+}
+
+fn native_close_answer(dialog: rfd::MessageDialog) -> Option<bool> {
+    match dialog.show() {
         rfd::MessageDialogResult::Yes => Some(true),
         rfd::MessageDialogResult::No => Some(false),
         _ => None,
@@ -1029,6 +1030,7 @@ fn main() {
     }
 
     let mut close_prompt = Prompt::default();
+    let mut native_close = NativePrompt::default();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let mut wants_close = false;
@@ -1036,6 +1038,11 @@ fn main() {
         match event {
             Event::NewEvents(_) => {
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
+                    // A native modal used to block this queue. Keep its
+                    // decision exclusive, except for the explicit Quit command.
+                    if native_close.pending() && menu_event.id != *quit_now.id() {
+                        continue;
+                    }
                     if menu_event.id == *open_item.id() {
                         window.set_visible(true);
                         window.set_focus();
@@ -1148,6 +1155,12 @@ fn main() {
                     }
                 }
             }
+            #[cfg(windows)]
+            Event::UserEvent(UserEvent::NativeCloseReply { id, answer: result }) => {
+                if native_close.finish(&id) && action == CloseAction::Ask {
+                    answer = result.map(Some);
+                }
+            }
             Event::UserEvent(UserEvent::Quit) => {
                 log_line("close: quitting, asked from outside");
                 stop_core(&mut child);
@@ -1185,7 +1198,7 @@ fn main() {
         let document = close_document_epoch.load(Ordering::SeqCst);
         let mut fallback = action == CloseAction::Ask
             && close_prompt.deadline().is_some_and(|d| now >= d);
-        if wants_close && !fallback {
+        if wants_close && !fallback && !native_close.pending() {
             if action != CloseAction::Ask {
                 answer = Some(None);
             } else if let Some(scripted) = developer_close_answer() {
@@ -1218,7 +1231,33 @@ fn main() {
             }
             // Timeout or a renderer failure never closes or hides on its own.
             // Leave the decision to the existing native prompt.
-            answer = ask_keep_running(&window).map(Some);
+            #[cfg(windows)]
+            if let Some(id) = native_close.begin(close_nonce) {
+                let dialog = native_close_dialog(&window);
+                let reply_id = id.clone();
+                let native_proxy = proxy.clone();
+                // rfd supports modal Win32 dialogs on a worker. Calling show
+                // inside Tao's event callback buffers the installer Quit event
+                // until a person responds, which can stall an upgrade.
+                if thread::Builder::new()
+                    .name("uno-close-fallback".to_owned())
+                    .spawn(move || {
+                        let answer = native_close_answer(dialog);
+                        let _ = native_proxy.send_event(UserEvent::NativeCloseReply {
+                            id: reply_id,
+                            answer,
+                        });
+                    })
+                    .is_err()
+                {
+                    native_close.finish(&id);
+                    log_line("close: could not open native confirmation");
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                answer = native_close_answer(native_close_dialog(&window)).map(Some);
+            }
         }
 
         if let Some(answer) = answer {

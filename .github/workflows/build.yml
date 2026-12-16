@@ -20,6 +20,70 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Isolated proof for this draft only. Never starts an installer, release,
+  # login, or user data; all UI runs against the existing synthetic pipe core.
+  close-confirmation-native:
+    name: Window close confirmation on Windows (draft probe)
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'auto/review-themed-window-close'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build both exact shell revisions and check exit behavior
+        shell: pwsh
+        env:
+          UNO_CLOSE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          UNO_CLOSE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = $env:UNO_CLOSE_BASE_SHA
+          $head = $env:UNO_CLOSE_CANDIDATE_SHA
+          if ($base -notmatch '^[0-9a-f]{40}$' -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Expected exact PR SHAs' }
+          if ((git rev-parse HEAD).Trim() -ne $head) { throw 'Wrong candidate checkout' }
+          git merge-base --is-ancestor $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Update the draft from its current base before running native evidence' }
+          $proof = Join-Path $env:RUNNER_TEMP 'uno-close-native'
+          $baseDir = Join-Path $proof 'base'
+          $target = Join-Path $proof 'target'
+          $out = Join-Path $proof 'result'
+          New-Item -ItemType Directory -Path $proof | Out-Null
+          git worktree add --detach $baseDir $base
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
+          python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
+          python test/windows/close-prompt/audit.py . $base $head
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
+          cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }
+          $built = Join-Path $target 'release/uno-shell.exe'
+          $baseline = Join-Path $proof 'baseline-shell.exe'
+          $candidate = Join-Path $proof 'candidate-shell.exe'
+          Copy-Item $built $baseline
+          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
+          Copy-Item $built $candidate
+          python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
+          $code = $LASTEXITCODE
+          $result = Join-Path $out 'close-results.json'
+          if (Test-Path $result) {
+            $summary = Get-Content $result -Raw | ConvertFrom-Json
+            Write-Host "Baseline shell SHA-256: $($summary.baseline_exe_sha256)"
+            Write-Host "Candidate shell SHA-256: $($summary.candidate_exe_sha256)"
+            Write-Host "Synthetic core SHA-256: $($summary.synthetic_core_sha256)"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Close probe result SHA-256: $((Get-FileHash -Algorithm SHA256 $result).Hash)"
+          }
+          exit $code
+
   # The setup window is its own .NET program. It is built on its own so a
   # mistake in it shows up as a red build without holding up the gates that
   # prove the installer and the app still work.

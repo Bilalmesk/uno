@@ -18,6 +18,7 @@ import (
 type publicChannelRPC interface {
 	ContactsResolveUsername(context.Context, *tg.ContactsResolveUsernameRequest) (*tg.ContactsResolvedPeer, error)
 	MessagesGetHistory(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error)
+	MessagesImportChatInvite(context.Context, string) (tg.UpdatesClass, error)
 }
 
 // The three outcomes are separate on purpose: "private" and "not available"

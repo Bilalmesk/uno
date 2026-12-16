@@ -125,9 +125,14 @@ jobs:
     name: Window close confirmation on Windows (after merge)
     # The draft probe only runs while this work is a draft pull request, so
     # the guard would evaporate the moment it landed. This is the same probe
-    # on main. A paths filter on the push trigger would also filter tag
-    # pushes and stop a release build, so the filter is the first step here
-    # and everything expensive is skipped when the close path did not change.
+    # on main.
+    #
+    # Why the paths check is a step and not a filter on the trigger: a paths
+    # filter under on.push applies to tag pushes as well, and a release tag
+    # touches releases/vX.Y.Z.md and the version files, none of them on this
+    # list, so the release build would never run. A release tag that builds
+    # nothing is far worse than a Windows runner that starts, finds nothing to
+    # do, and exits in about twenty seconds. Do not "tidy" this into a filter.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 30

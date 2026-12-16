@@ -6458,6 +6458,11 @@ function handleEvent(name, payload) {
       if (applyDialogMessage(change)) {
         sortDialogActivity();
         renderDialogs();
+      } else if (!state.dialogs.some((d) => d.peer.key === msg.peer_key)) {
+        // A message for a chat the list has never loaded: there is no row to
+        // patch, and patching cannot create one, so the chat would stay
+        // invisible until something else refreshed the list. Ask for it now.
+        requestUnknownChatRefresh();
       }
       break;
     }
@@ -6632,6 +6637,20 @@ function hideListBanner() {
 function sortDialogActivity() {
   state.dialogs.sort((a, b) => (Number(!!b.dialog.pinned) - Number(!!a.dialog.pinned)) ||
     ((b.dialog.order_ts || 0) - (a.dialog.order_ts || 0)));
+}
+
+// requestUnknownChatRefresh asks for the chat list when a message arrives for a
+// chat that has no row yet. One request at a time, and not more often than a
+// burst of messages needs.
+let unknownChatRefreshAt = 0;
+let unknownChatRefreshBusy = false;
+function requestUnknownChatRefresh() {
+  if (unknownChatRefreshBusy) return;
+  const now = Date.now();
+  if (unknownChatRefreshAt && now - unknownChatRefreshAt < 5000) return;
+  unknownChatRefreshAt = now;
+  unknownChatRefreshBusy = true;
+  void fetchDialogSnapshot(() => true).finally(() => { unknownChatRefreshBusy = false; });
 }
 
 function applyDialogMessage({ msg, edited, unread }) {

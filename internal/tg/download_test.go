@@ -94,3 +94,54 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 		t.Fatalf("after a resume the file differs from the source (%d bytes vs %d)", len(got), len(data))
 	}
 }
+
+// A resumed download reports progress against the whole file size, never past
+// it. gotd's progress counter already includes WithOffset, so adding start a
+// second time made a half-finished file look complete and past 100%.
+func TestTransferProgressStaysWithinTheFileOnResume(t *testing.T) {
+	const part = 512 * 1024
+	data := make([]byte, 3*part+1234)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	size := int64(len(data))
+	client := &memoryFile{data: data}
+	loc := &tg.InputDocumentFileLocation{ID: 1, AccessHash: 1, FileReference: []byte{1, 2, 3}}
+	target := filepath.Join(t.TempDir(), "clip.part")
+	newBuilder := func(l tg.InputFileLocationClass) *downloader.Builder {
+		return downloader.NewDownloader().Download(client, l)
+	}
+
+	var seen []int64
+	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 0, 2, func(done int64) {
+		seen = append(seen, done)
+	}); err != nil {
+		t.Fatalf("first download: %v", err)
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != size {
+		t.Fatalf("first download progress = %v, want it to end at %d", seen, size)
+	}
+	for _, v := range seen {
+		if v < 0 || v > size {
+			t.Fatalf("progress %d is outside the file (size %d)", v, size)
+		}
+	}
+
+	if err := os.Truncate(target, part); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	seen = nil
+	if _, err := transfer(context.Background(), newBuilder, loc, target, size, part, 2, func(done int64) {
+		seen = append(seen, done)
+	}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != size {
+		t.Fatalf("resume progress = %v, want it to end at %d", seen, size)
+	}
+	for _, v := range seen {
+		if v < part || v > size {
+			t.Fatalf("resume progress %d jumped outside [%d, %d]", v, part, size)
+		}
+	}
+}

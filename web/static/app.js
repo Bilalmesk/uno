@@ -231,6 +231,11 @@ const AR = {
   'Above chats': 'فوق المحادثات', 'Side rail': 'الشريط الجانبي',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
+  'Remove this download from the list?': 'إزالة هذا التنزيل من القائمة؟',
+  'Nothing queued.': 'لا شيء في قائمة الانتظار.', 'Pause': 'إيقاف مؤقت', 'Resume': 'استئناف', 'Remove': 'إزالة',
+  'queued': 'في الانتظار', 'running': 'جارٍ التنزيل', 'paused': 'متوقف مؤقتًا', 'done': 'تم', 'failed': 'فشل', 'canceled': 'أُلغي',
+  'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
+  'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
@@ -5274,6 +5279,9 @@ function handleEvent(name, payload) {
     case 'dialogs':
       refreshDialogs();
       break;
+    case 'download':
+      applyDownloadEvent(payload);
+      break;
     case 'folders': {
       const session = state.status?.self?.id;
       api('/api/dialogs').then((data) => {
@@ -5420,7 +5428,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -5884,43 +5892,133 @@ async function queueVaultDownload(btn) {
   }
 }
 
-async function refreshDownloads() {
+// Downloads are a durable queue in the core. The panel draws a real progress
+// bar from the queue snapshot and updates it live from the core's "download"
+// events, so a 2 GB file does not look stuck at "queued" until it is done.
+let downloadsRequest = 0;
+
+function clampProgress(done, total) {
+  const t = Number(total || 0);
+  const d = Number(done || 0);
+  if (!Number.isFinite(t) || t <= 0) return { done: 0, total: 0, pct: 0 };
+  const safeDone = Number.isFinite(d) ? Math.max(0, Math.min(d, t)) : 0;
+  return { done: safeDone, total: t, pct: Math.floor((safeDone / t) * 100) };
+}
+
+function downloadRowHTML(d) {
+  const { done, total, pct } = clampProgress(d.offset, d.size);
+  const state = typeof d.state === 'string' ? d.state : '';
+  const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
+  const stateLabel = t(known.includes(state) ? state : 'queued');
+  const label = state === 'failed'
+    ? `${stateLabel}${d.last_error ? ' · ' + esc(d.last_error) : ''}`
+    : state === 'running' ? `${stateLabel} · ${pct}%`
+    : state === 'done' ? `${stateLabel}${total > 0 ? ' · ' + esc(bytes(total)) : ''}`
+    : stateLabel;
+  const active = state === 'queued' || state === 'running' || state === 'failed';
+  const name = esc(d.file_name || d.media_id || '');
+  const variant = d.variant ? ` · ${esc(d.variant)}` : '';
+  const title = esc(t('Downloads'));
+  return `<div class="download-row" data-id="${esc(d.id)}" data-state="${esc(state)}" role="group" aria-label="${title}: ${name}${variant}">
+    <div class="download-head">
+      <span class="download-name" dir="auto">${name}${variant}</span>
+      <span class="download-state" role="status">${label}</span>
+    </div>
+    <div class="download-bar" role="progressbar" aria-label="${name}${variant}" aria-valuemin="0" aria-valuemax="100"
+      aria-valuenow="${state === 'done' ? 100 : pct}"${total > 0 ? ` aria-valuetext="${esc(bytes(done))} / ${esc(bytes(total))}"` : ''}>
+      <span class="download-fill" style="--download-pct:${state === 'done' ? 100 : pct}%"></span>
+    </div>
+    <div class="download-facts"><bdi dir="ltr">${total > 0 ? esc(bytes(done)) + ' / ' + esc(bytes(total)) : ''}</bdi></div>
+    <div class="download-actions">
+      <button type="button" class="ghost-btn" data-act="pause" ${active ? '' : 'hidden'} aria-label="${esc(t('Pause'))}: ${name}">${esc(t('Pause'))}</button>
+      <button type="button" class="ghost-btn" data-act="resume" ${state === 'paused' ? '' : 'hidden'} aria-label="${esc(t('Resume'))}: ${name}">${esc(t('Resume'))}</button>
+      <button type="button" class="ghost-btn" data-act="remove" ${state === 'running' ? 'disabled' : ''} aria-label="${esc(t('Remove'))}: ${name}">${esc(t('Remove'))}</button>
+    </div>
+  </div>`;
+}
+
+function renderDownloads(rows) {
   const box = $('#vault-downloads');
   if (!box) return;
+  if (!rows.length) {
+    box.innerHTML = `<p class="vault-empty">${esc(t('Nothing queued.'))}</p>`;
+    return;
+  }
+  // Repainting must not throw focus away from a button someone is using.
+  const focused = document.activeElement?.closest('#vault-downloads [data-act]');
+  const focusID = focused?.closest('.download-row')?.dataset.id;
+  const focusAct = focused?.dataset.act;
+  box.innerHTML = rows.map(downloadRowHTML).join('');
+  if (focusID && focusAct) {
+    const again = $$('.download-row', box).find((row) => row.dataset.id === focusID)
+      ?.querySelector(`[data-act="${focusAct}"]:not([hidden]):not([disabled])`);
+    again?.focus({ preventScroll: true });
+  }
+}
+
+function applyDownloadEvent(p) {
+  if (!p || !p.id) return;
+  const box = $('#vault-downloads');
+  if (!box || $('#vault').hidden) return;
+  const row = $$('.download-row', box).find((el) => Number(el.dataset.id) === Number(p.id));
+  if (!row) { void refreshDownloads(); return; }
+  const current = { id: p.id, state: row.dataset.state, offset: 0, size: 0 };
+  const facts = $('.download-facts bdi', row);
+  const progress = $('[role="progressbar"]', row);
+  const state = p.state || current.state;
+  row.dataset.state = state;
+  if (typeof p.done === 'number' && typeof p.total === 'number') {
+    const clamped = clampProgress(p.done, p.total);
+    if (progress) {
+      progress.setAttribute('aria-valuenow', String(clamped.pct));
+      progress.setAttribute('aria-valuetext', `${bytes(clamped.done)} / ${bytes(clamped.total)}`);
+    }
+    $('.download-fill', row)?.style.setProperty('--download-pct', state === 'done' ? '100%' : clamped.pct + '%');
+    if (facts) facts.textContent = `${bytes(clamped.done)} / ${bytes(clamped.total)}`;
+  } else if (state === 'done') {
+    progress?.setAttribute('aria-valuenow', '100');
+    $('.download-fill', row)?.style.setProperty('--download-pct', '100%');
+  }
+  const stateEl = $('.download-state', row);
+  if (stateEl) {
+    const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
+    const stateLabel = t(known.includes(state) ? state : 'queued');
+    const pct = progress ? Number(progress.getAttribute('aria-valuenow') || 0) : 0;
+    const reason = state === 'failed' && typeof p.reason === 'string' ? ' · ' + p.reason : '';
+    stateEl.textContent = state === 'running' ? `${stateLabel} · ${pct}%`
+      : state === 'done' ? stateLabel : stateLabel + reason;
+  }
+  for (const act of ['pause', 'resume', 'remove']) {
+    const button = $(`[data-act="${act}"]`, row);
+    if (!button) continue;
+    if (act === 'pause') button.hidden = !(state === 'queued' || state === 'running' || state === 'failed');
+    if (act === 'resume') button.hidden = state !== 'paused';
+    if (act === 'remove') button.disabled = state === 'running';
+  }
+}
+
+async function refreshDownloads() {
+  const box = $('#vault-downloads');
+  if (!box || $('#vault').hidden) return;
+  const request = ++downloadsRequest;
   let data;
   try {
     data = await api('/api/downloads');
   } catch (err) {
-    box.innerHTML = `<p class="vault-empty">${esc(err.message || 'The download list could not be read.')}</p>`;
+    if (request !== downloadsRequest) return;
+    box.innerHTML = `<p class="vault-empty">${esc(t('The download list could not be read.'))}: ${esc(err.message || '')}</p>`;
     return;
   }
-  const rows = (data && data.downloads) || [];
-  if (!rows.length) {
-    box.innerHTML = '<p class="vault-empty">Nothing queued.</p>';
-    return;
-  }
-  box.innerHTML = rows.map((d) => {
-    const total = Number(d.size || 0);
-    const done = Number(d.offset || 0);
-    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-    const label = d.state === 'failed' ? `failed · ${esc(d.last_error || '')}`
-      : d.state === 'done' ? 'done'
-      : d.state === 'running' ? `${pct}%`
-      : d.state;
-    return `<div class="download-row" data-id="${d.id}" data-state="${esc(d.state)}">
-      <span class="download-name">${esc(d.file_name || d.media_id)}${d.variant ? ' · ' + esc(d.variant) : ''}</span>
-      <span class="download-state">${label}</span>
-      <button class="ghost-btn" data-act="pause" ${d.state === 'paused' || d.state === 'done' ? 'hidden' : ''}>Pause</button>
-      <button class="ghost-btn" data-act="resume" ${d.state === 'paused' ? '' : 'hidden'}>Resume</button>
-    </div>`;
-  }).join('');
+  if (request !== downloadsRequest) return;
+  renderDownloads((data && data.downloads) || []);
 }
 
 async function downloadAction(id, action) {
+  if (action === 'remove' && !confirm(t('Remove this download from the list?'))) return;
   try {
     await api('/api/downloads/action', { method: 'POST', body: JSON.stringify({ id: Number(id), action }) });
   } catch (err) {
-    console.warn('download action failed', err && err.message);
+    toast(err?.message || t('The download action could not be confirmed.'), true);
   }
   await refreshDownloads();
 }

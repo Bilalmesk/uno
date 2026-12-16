@@ -38,6 +38,12 @@ type Queue struct {
 // the app last closed.
 func NewQueue(m *Manager) *Queue {
 	q := &Queue{m: m}
+	// A file that was running when the app closed or crashed has no worker
+	// any more. Put it back in the queue before the loop starts, or it stays
+	// "running" for ever and is never picked up again.
+	if _, err := m.st.RequeueRunning(); err != nil {
+		log.Printf("uno: could not requeue interrupted downloads: %v", err)
+	}
 	// One pause for every bulk request, put back if the app closed mid-throttle.
 	if raw, ok := m.st.GetKV(floodKey); ok {
 		if until, err := strconv.ParseInt(raw, 10, 64); err == nil && until > 0 {

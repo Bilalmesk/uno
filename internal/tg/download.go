@@ -37,17 +37,29 @@ func transfer(ctx context.Context, newBuilder func(tg.InputFileLocationClass) *d
 		WithOffset(start).
 		WithSize(size).
 		WithThreads(threads)
+	// gotd counts progress from the start of the file, already including the
+	// offset given to WithOffset. Adding start again reported a resumed file as
+	// past 100% and made the bar jump on every resume.
+	last := start
 	if progress != nil {
 		builder = builder.WithProgress(func(done, total int64) {
-			progress(start + done)
+			if done > size {
+				done = size
+			}
+			if done > last {
+				last = done
+				progress(done)
+			}
 		})
 	}
 	if _, err := builder.Parallel(ctx, f); err != nil {
-		return start, err
+		// Keep the furthest byte confirmed written instead of dropping back to
+		// start: a resumed or interrupted file still shows how far it got.
+		return last, err
 	}
 	st, err := f.Stat()
 	if err != nil {
-		return start, err
+		return last, err
 	}
 	return st.Size(), nil
 }

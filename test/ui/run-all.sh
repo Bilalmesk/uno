@@ -45,6 +45,14 @@ pent=$(python3 test/ui/stub.py 8922 app-entities >/tmp/stub-8922.log 2>&1 & echo
 run node test/ui/entity-offsets.js http://127.0.0.1:8922/
 kill $pent 2>/dev/null
 
+pblank=$(python3 test/ui/stub.py 8919 app-blanks >/tmp/stub-8919.log 2>&1 & echo $!); sleep 1
+run node test/ui/message-blanks.js http://127.0.0.1:8919/
+kill $pblank 2>/dev/null
+
+pmedia=$(python3 test/ui/stub.py 8920 app-media >/tmp/stub-8920.log 2>&1 & echo $!); sleep 1
+run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
+kill $pmedia 2>/dev/null
+
 plive=$(python3 test/ui/stub.py 8921 app-live >/tmp/stub-8921.log 2>&1 & echo $!); sleep 1
 run node test/ui/live-message.js http://127.0.0.1:8921/
 kill $plive 2>/dev/null

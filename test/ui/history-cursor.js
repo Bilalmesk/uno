@@ -15,6 +15,7 @@ const puppeteer = require('puppeteer-core');
       const response = (messages, next, failed = false) => Response.json({
         messages: messages.map(msg), next_before: next, refresh_failed: failed, peers: {},
       });
+      report.live = id => handleEvent('message', {peer_key: 'user:1', message: msg(id)});
       report.finish = (rows, next, failed) => report.pending.shift()(response(rows, next, failed));
       window.fetch = (url, init) => {
         const u = new URL(url, location.href);
@@ -63,7 +64,21 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await page.evaluate(() => ({
       ids: state.messages.map(m => m.msg_id), reads: window.historyFixture.reads.length,
     })), {ids: [66], reads: 1});
-    console.log('PASS short and empty pages continue from their wire cursor, cache failures do not advance, older rows do not mark read, true end stops');
+    const visibleIDs = () => page.$$eval('#messages .msg', rows => rows.map(row => Number(row.dataset.id)));
+    assert.deepEqual(await visibleIDs(), [66], 'recovered history must render, not just enter memory');
+    await page.evaluate(() => window.historyFixture.live(102));
+    assert.deepEqual(await visibleIDs(), [66, 102], 'a live update must append immediately after the first recovered bubble');
+    assert.equal(await page.$$eval('#messages .divider:not(.unread)', days => days.length), 1,
+      'the first recovered bubble must seed the live row’s day and grouping context');
+    await older(66, [], 0);
+    await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      box.scrollTop = box.scrollHeight;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    assert.deepEqual(await visibleIDs(), [66, 102], 'scrolling to the bottom must not redraw duplicate recovered bubbles');
+    assert.equal(await page.evaluate(() => state.memTo), 2, 'the DOM window must track both rows');
+    console.log('PASS short and empty pages advance with no older-page reads; recovered and live bubbles stay unique after bottom scroll');
   } finally {
     await browser.close();
   }

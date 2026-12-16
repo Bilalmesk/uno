@@ -4510,6 +4510,11 @@ function prependWindow(from, to) {
   box.insertBefore(nodesFromHTML(html), at);
   if (head) head.remove();
   state.memFrom = from;
+  if (!head) {
+    // A placeholder-only page can leave no old DOM window to extend.
+    state.memTo = to + (oldHead ? 1 : 0);
+    state.msgCtx = ctx;
+  }
   trimBottom(box);
   const anchor = anchorID ? box.querySelector(`.msg[data-id="${anchorID}"]`) : null;
   if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
@@ -4954,6 +4959,8 @@ async function loadOlder() {
     }
     if (older.length) {
       state.messages = older.concat(state.messages);
+      // Cached window indices shift when the backing array gets new rows.
+      state.memTo += older.length;
       prependWindow(0, older.length);
     } else if (!state.messages.length && next === 0) {
       renderMessages();

@@ -144,7 +144,21 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
-STATS = {"typing": 0}
+# Thirty distinct custom emoji in one message, one document that fails the
+# first time it is asked for, and one animated emoji whose bytes only a video
+# element can play. The batch used to stop at 24 and the failure used to be
+# cached forever, so this fixture is what proves both.
+MANY_TEXT = " ".join(["\U0001F600"] * 32)
+# Each emoji is two UTF-16 units and a space separates them, so number i starts
+# at 3i. The last two are the failing document and the animated one.
+MANY_ENTITIES = [{"t": "custom", "o": 3 * i, "l": 2, "doc": str(5361600000000000101 + i)} for i in range(30)]
+MANY_ENTITIES.append({"t": "custom", "o": 90, "l": 2, "doc": "5361600000000000201"})
+MANY_ENTITIES.append({"t": "custom", "o": 93, "l": 2, "doc": "5361600000000000202"})
+EMOJI_MANY_MESSAGES = MESSAGES + [
+  {**msg(440, now - 3, MANY_TEXT, sender="user:1"), "entities": json.dumps(MANY_ENTITIES)},
+]
+
+STATS = {"typing": 0, "emoji_asked": {}}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
 # two qualities of one episode, and one film.
@@ -218,6 +232,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY,
+             'app-emoji-many': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -229,6 +244,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
+            if MODE == 'app-emoji-many':
+                msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
             if MODE == 'app-paged':
@@ -258,11 +275,28 @@ class H(http.server.SimpleHTTPRequestHandler):
             png = base64.b64encode(_make_png()).decode()
             out = {}
             for doc in ids:
+                asked = STATS["emoji_asked"]
+                asked[doc] = asked.get(doc, 0) + 1
                 if doc == "5361600000000000001":
                     out[doc] = {"mime": "image/png", "size": 0, "data": png}
                 elif doc == "5361600000000000002":
                     # A .tgs is gzipped Lottie: nothing an img can draw.
                     out[doc] = {"mime": "application/x-tgsticker", "size": 0, "data": png}
+                elif doc.startswith("53616000000000001") and doc[-3:].isdigit():
+                    # The batch fixture: thirty drawable documents.
+                    out[doc] = {"mime": "image/png", "size": 0, "data": png}
+                elif doc == "5361600000000000201":
+                    # Fails the first time it is asked for, then works: a stale
+                    # file reference, which is what the core has to refresh.
+                    if asked[doc] == 1:
+                        out[doc] = {"error": "FILE_REFERENCE_EXPIRED"}
+                    else:
+                        out[doc] = {"mime": "image/png", "size": 0, "data": png}
+                elif doc == "5361600000000000202":
+                    # An animated emoji: webm, which only a video can play.
+                    with open(os.path.join(HERE, 'clip.webm'), 'rb') as f:
+                        webm = f.read()
+                    out[doc] = {"mime": "video/webm", "size": len(webm), "data": base64.b64encode(webm).decode()}
                 else:
                     out[doc] = {"error": "that custom emoji is not available"}
             return self._json({"emoji": out})

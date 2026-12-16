@@ -1584,7 +1584,16 @@ function reactionsHTML(m) {
         : t('Custom emoji reactions need Telegram Premium.');
       const tag = allowed ? 'button type="button"' : 'span';
       const attr = allowed ? ` data-react-doc="${r.doc_id}"` : ' aria-disabled="true"';
-      return `<${tag} class="reaction custom${chosen ? ' mine' : ''}${allowed ? '' : ' locked'}"${attr} title="${esc(why)}">${esc(label)} <span>${r.count}</span></${allowed ? 'button' : 'span'}>`;
+      // The pill draws the document it stands for, through the same route the
+      // message body uses, and keeps the star only until it lands. Before this
+      // every custom reaction read as a star, so two of them looked the same.
+      const face = `<span class="cemoji" data-doc="${esc(r.doc_id)}">⭐</span>`;
+      return `<${tag} class="reaction custom${chosen ? ' mine' : ''}${allowed ? '' : ' locked'}"${attr} title="${esc(why)}">${face} <span>${r.count}</span></${allowed ? 'button' : 'span'}>`;
+    }
+    if (r.kind === 'paid') {
+      // A paid star reaction has a count and no emoji of its own: show the
+      // count rather than dropping the row, which is what used to happen.
+      return `<span class="reaction paid${chosen ? ' mine' : ''}" title="${esc(t('Paid reaction'))}">⭐ <span>${r.count}</span></span>`;
     }
     return `<button type="button" class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
   }).join('');
@@ -3542,9 +3551,15 @@ const CUSTOM_EMOJI_DEFERRED_RETRIES = 3;
 // remembered as failed so a redraw does not retry it forever. It is bounded and
 // belongs to one signed-in account.
 let customEmojiArt = new Map();
+let customEmojiFailures = new Map();
 let customEmojiPending = false;
 let customEmojiAgain = false;
 let customEmojiDeferredTries = 0;
+let customEmojiRounds = 0;
+// How many times one render may re-enter to paint the rest of its ids.
+const CUSTOM_EMOJI_MAX_ROUNDS = 8;
+// A document that fails is retried this many times before the character stays.
+const CUSTOM_EMOJI_FAIL_LIMIT = 3;
 
 // Trim by count and by bytes, oldest first: the map is a cache, and a long
 // session with hundreds of animated emoji must not hold all of them.
@@ -3561,22 +3576,47 @@ function trimCustomEmojiArt() {
 
 function resetCustomEmojiCache() {
   customEmojiArt = new Map();
+  customEmojiFailures = new Map();
+  customEmojiRounds = 0;
   customEmojiAgain = false;
   customEmojiDeferredTries = 0;
 }
 
+// Nothing hands a media element a data: URL here: the page's own CSP allows
+// media-src 'self' blob: and loopback http, and no data:. Images are fine,
+// video is not, so video bytes become a blob URL, cached on the entry so the
+// same document is converted once.
+function blobUrlFromBase64(data, mime) {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+}
+
+function customEmojiSrc(one) {
+  const mime = String(one.mime || '');
+  if (/^video\/(webm|mp4)$/i.test(mime)) {
+    if (!one.blobUrl) one.blobUrl = blobUrlFromBase64(one.data, mime);
+    return one.blobUrl;
+  }
+  return `data:${mime};base64,${one.data}`;
+}
+
 function drawCustomEmoji(el, one) {
-  el.dataset.painted = '1';
   if (!one || one.error || typeof one.data !== 'string') return;
   const mime = String(one.mime || '');
-  const isVideo = /^video\/webm$/i.test(mime);
-  if (!isVideo && !/^image\//i.test(mime)) return; // a .tgs: the character stays
-  const src = `data:${mime};base64,${one.data}`;
+  const isVideo = /^video\/(webm|mp4)$/i.test(mime);
+  if (!isVideo && !/^image\//i.test(mime)) {
+    el.dataset.painted = '1'; // a .tgs: the character stays
+    return;
+  }
+  const src = customEmojiSrc(one);
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
     : Object.assign(document.createElement('img'), { src, alt: '' });
   el.append(media);
+  el.dataset.painted = '1';
 }
 
 function paintCustomEmoji() {
@@ -3598,9 +3638,19 @@ function paintCustomEmoji() {
   api(`/api/emoji?doc=${ids.map(encodeURIComponent).join(',')}`).then((reply) => {
     const found = reply?.emoji || {};
     for (const id of ids) {
-      // An id the core did not answer for is remembered as unavailable rather
-      // than retried on every redraw.
       const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      if (one && one.error) {
+        // A transient failure must not be final: the span stays unpainted so a
+        // later pass asks again, and after a few tries the character stays put
+        // rather than the page asking for ever.
+        const tries = (customEmojiFailures.get(id) || 0) + 1;
+        customEmojiFailures.set(id, tries);
+        for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
+          if (tries >= CUSTOM_EMOJI_FAIL_LIMIT) el.dataset.painted = '1';
+        }
+        continue;
+      }
+      customEmojiFailures.delete(id);
       customEmojiArt.set(id, one);
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
         drawCustomEmoji(el, one);
@@ -3627,7 +3677,22 @@ function paintCustomEmoji() {
     for (const id of ids) customEmojiArt.delete(id);
   }).finally(() => {
     customEmojiPending = false;
-    if (customEmojiAgain) { customEmojiAgain = false; paintCustomEmoji(); }
+    if (customEmojiAgain) {
+      customEmojiAgain = false;
+      customEmojiRounds = 0;
+      paintCustomEmoji();
+      return;
+    }
+    // More than one batch was needed: 24 ids went in this pass and the rest of
+    // the row is still plain characters. Re-enter until nothing is left, with a
+    // bound so a document that never resolves cannot spin.
+    if (customEmojiRounds < CUSTOM_EMOJI_MAX_ROUNDS &&
+      document.querySelector('#messages .cemoji[data-doc]:not([data-painted])')) {
+      customEmojiRounds++;
+      paintCustomEmoji();
+      return;
+    }
+    customEmojiRounds = 0;
   });
 }
 

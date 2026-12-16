@@ -149,6 +149,12 @@ p17=$(start_stub 8921 app-emoji); sleep 1
 run node test/ui/custom-emoji-entities.js http://127.0.0.1:8921/#peer=user:1
 kill $p17 2>/dev/null
 
+# More custom emoji in one row than a request carries, a document that fails
+# once, and an animated emoji that is video: their own mode and message.
+p19=$(start_stub 8923 app-emoji-many); sleep 1
+run node test/ui/custom-emoji-batch.js http://127.0.0.1:8923/#peer=user:1
+kill $p19 2>/dev/null
+
 # A gif and a video sticker play: their own mode, with their own messages and
 # real video bytes on the media route.
 p18=$(start_stub 8922 app-anim); sleep 1

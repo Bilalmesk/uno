@@ -42,6 +42,9 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
       disabled: p.getAttribute('aria-disabled') || '',
       react: p.getAttribute('data-react') || '',
       doc: p.getAttribute('data-react-doc') || '',
+      face: p.querySelector('.cemoji[data-doc]')?.dataset.doc || '',
+      faceImg: Boolean(p.querySelector('.cemoji img')),
+      faceText: p.querySelector('.cemoji')?.textContent.trim() || '',
       mine: p.classList.contains('mine'),
       locked: p.classList.contains('locked'),
       cursor: getComputedStyle(p).cursor,
@@ -60,6 +63,10 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('its title says what Premium is for', /Telegram Premium/.test(p.title), p.title);
   check('it carries no react attribute to fall through on', p.react === '' && p.doc === '', `${p.react}/${p.doc}`);
   check('it does not look clickable', p.cursor === 'default', p.cursor);
+  // The pill is the document, not a star: before this every custom reaction
+  // read as one, so two different ones looked identical in a chat.
+  check('the pill draws the document it stands for', p.face === CUSTOM, p.face);
+  check('and it resolves to the picture, not the star placeholder', p.faceImg === true, p.faceText);
 
   posts.length = 0;
   await page.evaluate(() => {

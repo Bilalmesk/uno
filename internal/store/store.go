@@ -371,8 +371,8 @@ ON CONFLICT(key) DO UPDATE SET
   -- avatar that is still correct. A person who removes their photo keeps the
   -- old one here until the peer is dropped: telling "no photo" from "photo not
   -- included" needs a flag on the write, which is the next step if that shows.
-  photo_id    = CASE WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
-  photo_dc    = CASE WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
+  photo_id    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
+  photo_dc    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,

@@ -395,9 +395,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
+/* Wide enough for "99+" at every count, so the name never moves when the
+   number gains a digit: the count changes, the name should not. */
 .folder-badge {
   flex: none;
-  min-inline-size: 1.4em;
+  min-inline-size: 2.4em;
   padding: 2px 4px;
   border-radius: 99px;
   color: var(--text);

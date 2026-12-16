@@ -83,6 +83,8 @@ const puppeteer = require('puppeteer-core');
               badgeAtEnd: n.direction === 'rtl' ? b.right <= t.left + 1 : b.left >= t.right - 1,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
               target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
+              labelClipped: label.scrollWidth > label.clientWidth,
+              labelEllipsis: m.textOverflow,
               marker: on.content !== 'none', markerContrast: ratio(marker, bg),
               labelContrast: ratio(rgb(m.color), bg),
               badgeContrast: ratio(rgb(getComputedStyle(badge).color), comp(rgb(getComputedStyle(badge).backgroundColor), bg)),
@@ -113,7 +115,18 @@ const puppeteer = require('puppeteer-core');
           }
           assert.ok(ar.marker && ar.markerContrast >= 3 && !en.marker, name + ' distinguishes the applied filter beyond a color tint');
           if (placement === 'side') {
-            assert.equal(en.labelLines, 2, name + ' gives a long title two lines in the side rail');
+            assert.equal(en.labelLines, 1, name + ' keeps a long rail title on one line');
+            // One, two and three digit counts must all hold the same width, so
+            // the name never moves when the number grows.
+            {
+              const widths = await page.$$eval('#folders .chip .folder-badge', els => els
+                .filter(el => !el.hidden && el.textContent.trim())
+                .map(el => Math.round(el.getBoundingClientRect().width)));
+              assert.ok(widths.length >= 2 && widths.every(w => Math.abs(w - widths[0]) <= 1),
+                name + ' gives every count the same badge width, so the name does not shift: ' + widths.join('/'));
+            }
+            assert.ok(en.labelClipped && en.labelEllipsis === 'ellipsis',
+              name + ' shows a long rail title clipped with a visible ellipsis rather than broken mid-word');
             assert.equal(ar.visibleIcon, width >= 900);
             assert.equal(en.visibleIcon, false, 'unadorned custom folders keep the name space');
             assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, width >= 900);

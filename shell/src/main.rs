@@ -146,6 +146,36 @@ fn developer_close_answer() -> Option<bool> {
     }
 }
 
+/// The WebView2 flags the close probe needs, when the probe asks for them.
+///
+/// WebView2 opens a debugger only when the flag is on the browser process
+/// command line, and wry passes its own additional browser arguments, which is
+/// why the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable the probe used to set
+/// never reached the runtime. So the shell has to ask. UNO_DEV_PROBE_PORT is
+/// read once at startup; unset, empty, zero or unparsable means no debugger and
+/// a launch identical to a normal one. The debugger is bound to loopback only.
+///
+/// The port alone is not a wide enough gate for something that opens a DevTools
+/// port on a webview holding the page token, so the probe flag that already
+/// means "this launch is a probe" has to be set too: both, or nothing.
+fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
+    if !probe {
+        return None;
+    }
+    let port: u16 = port?.trim().parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some(format!(
+        "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+    ))
+}
+
+fn developer_probe_args() -> Option<String> {
+    let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
+    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
+}
+
 fn native_close_dialog(window: &tao::window::Window) -> rfd::MessageDialog {
     rfd::MessageDialog::new()
         .set_parent(window)
@@ -822,7 +852,18 @@ fn main() {
     let close_document_epoch = Arc::new(AtomicU64::new(0));
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
-    let webview = WebViewBuilder::new()
+    let mut webview_builder = WebViewBuilder::new();
+    if let Some(args) = developer_probe_args() {
+        // A shell that quietly opens a debugger is worse than one that refuses,
+        // so the request is written down before it is made. These are the
+        // additional arguments; the flags WebView2 adds for itself, like
+        // --embedded-browser-webview and --disable-features, are still there.
+        log_line(&format!(
+            "probe: asked WebView2 for a loopback debugger: {args}"
+        ));
+        webview_builder = webview_builder.with_additional_browser_args(args);
+    }
+    let webview = webview_builder
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
             // The address the webview actually asks for is the one thing the
@@ -1309,6 +1350,43 @@ fn close_label(action: CloseAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The probe's debugger is opt-in, loopback-only, and absent from a normal
+    // launch. A regression here would either break the probe or, worse, open a
+    // debugger on a machine nobody asked for one on.
+    #[test]
+    fn a_normal_launch_asks_for_no_debugger() {
+        assert_eq!(probe_browser_args(false, None), None);
+        assert_eq!(probe_browser_args(false, Some("")), None);
+        assert_eq!(probe_browser_args(false, Some("0")), None);
+        assert_eq!(probe_browser_args(false, Some("not-a-port")), None);
+        assert_eq!(probe_browser_args(false, Some("70000")), None);
+        // A port on its own is not a probe launch.
+        assert_eq!(probe_browser_args(false, Some("19011")), None);
+    }
+
+    #[test]
+    fn a_probe_flag_without_a_port_asks_for_no_debugger() {
+        assert_eq!(probe_browser_args(true, None), None);
+        assert_eq!(probe_browser_args(true, Some("")), None);
+        assert_eq!(probe_browser_args(true, Some("0")), None);
+        assert_eq!(probe_browser_args(true, Some("not-a-port")), None);
+    }
+
+    #[test]
+    fn a_probe_launch_asks_for_a_loopback_debugger() {
+        let args = probe_browser_args(true, Some("19011")).expect("both switches open the debugger");
+        assert_eq!(
+            args,
+            "--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1"
+        );
+        assert!(!args.contains("0.0.0.0"));
+        assert!(args.contains("--remote-debugging-address=127.0.0.1"));
+        assert_eq!(
+            probe_browser_args(true, Some(" 19011 ")).as_deref(),
+            Some("--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1")
+        );
+    }
 
     // The close button is the only way most people leave. Choosing "no" to the
     // tray prompt has to end the process; hiding it instead leaves an app that

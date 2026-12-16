@@ -66,6 +66,11 @@ const AR = {
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
   'Asking Telegram to join this channel…': 'جارٍ الطلب من تيليجرام الانضمام إلى هذه القناة…',
   'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  'that chat is private': 'هذه المحادثة خاصة',
+  'that chat cannot be opened from here': 'لا يمكن فتح هذه المحادثة من هنا',
+  'You have reached your Telegram channel limit. Leave another chat first.': 'بلغت الحد الأقصى لقنوات تيليجرام. غادر محادثة أخرى أولًا.',
+  'Telegram has restricted this account in this channel.': 'فرض تيليجرام قيودًا على هذا الحساب في هذه القناة.',
+  'Could not confirm membership. Reopen this channel to check.': 'تعذّر تأكيد العضوية. أعد فتح القناة للتحقّق.',
   'Could not join this channel. Try again.': 'تعذّر الانضمام إلى هذه القناة. حاول مجددًا.',
   'Joining…': 'جارٍ الانضمام…',
   'Join': 'انضمام', 'Request to join': 'طلب الانضمام',
@@ -4931,6 +4936,10 @@ async function openPeer(key, around = 0, linked = null) {
   const retainPreview = linked === null && channelJoinCurrent(channelJoin) && channelJoin.peer === key && !channelJoin.joined;
   const mayJoin = key.startsWith('channel:') && (linked?.canJoin === true || retainPreview);
   const pendingJoin = mayJoin && (linked?.joinPending === true || (retainPreview && channelJoin.pending));
+  // Capture the approval label and any refusal before closeChannelJoin clears the old view.
+  const joinRequest = linked?.joinRequest === true || (retainPreview && channelJoin.joinRequest === true);
+  const refusal = linked?.joinUnconfirmed ? 'Could not confirm membership. Reopen this channel to check.' :
+    (retainPreview && channelJoin.refusal) || '';
   const fromLink = linked !== null || mayJoin;
   const linkAccount = fromLink ? signedInAccount() : '';
   const scope = fromLink ? chatMenuScope() : '';
@@ -4980,7 +4989,7 @@ async function openPeer(key, around = 0, linked = null) {
   $('#app').classList.add('reading');
   const channelPreview = mayJoin ? {
     peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false,
-    pending: pendingJoin, joinRequest: linked?.joinRequest === true || (retainPreview && channelJoin.joinRequest === true),
+    pending: pendingJoin, joinRequest, refusal,
   } : null;
   if (channelPreview) {
     channelJoin = channelPreview;
@@ -7363,20 +7372,19 @@ function showChannelJoin(view, title) {
   if (!bar || !channelJoinCurrent(view)) return;
   $('#channel-join-label').textContent = title || t('Public channel');
   const status = $('#channel-join-status');
-  status.textContent = t(view.pending ? 'Request sent. A Telegram admin needs to approve it.' :
-    'You are previewing this channel. Join to post and to keep it in your chats.');
+  status.textContent = t(view.refusal || (view.pending ? 'Request sent. A Telegram admin needs to approve it.' :
+    'You are previewing this channel. Join to post and to keep it in your chats.'));
   view.status = status;
   const button = $('#channel-join-btn');
   button.textContent = t(view.joinRequest ? 'Request to join' : 'Join');
-  button.disabled = view.pending;
-  button.hidden = view.pending;
+  button.disabled = button.hidden = view.pending || !!view.refusal;
   bar.hidden = false;
   setChannelJoinLock(true);
 }
 
 async function joinPublicChannel(event) {
   const view = channelJoin;
-  if (!event.isTrusted || !channelJoinCurrent(view) || !view.status || view.busy || view.joined || view.pending) return;
+  if (!event.isTrusted || !channelJoinCurrent(view) || !view.status || view.busy || view.joined || view.pending || view.refusal) return;
   view.busy = true;
   const button = $('#channel-join-btn');
   const hadFocus = document.activeElement === button;
@@ -7407,9 +7415,23 @@ async function joinPublicChannel(event) {
   } catch (err) {
     if (!channelJoinCurrent(view)) return;
     view.busy = false;
-    view.status.textContent = t(err?.message || 'Could not join this channel. Try again.');
-    button.disabled = false;
-    button.textContent = t('Join');
+    let refusal = '';
+    switch (err?.code) {
+      case 'join_limit': refusal = 'You have reached your Telegram channel limit. Leave another chat first.'; break;
+      case 'join_restricted': refusal = 'Telegram has restricted this account in this channel.'; break;
+      case 'join_unconfirmed': refusal = 'Could not confirm membership. Reopen this channel to check.'; break;
+      default:
+        // Preserve the two safe channel errors from older cores, never arbitrary RPC diagnostics.
+        if (['that chat is private', 'that chat cannot be opened from here'].includes(err?.message)) refusal = err.message;
+    }
+    view.refusal = refusal;
+    view.status.textContent = t(refusal || 'Could not join this channel. Try again.');
+    button.textContent = t(view.joinRequest ? 'Request to join' : 'Join');
+    button.disabled = button.hidden = !!refusal;
+    if (hadFocus && [document.body, button].includes(document.activeElement)) {
+      if (view.refusal) view.status.tabIndex = -1;
+      (view.refusal ? view.status : button).focus({ preventScroll: true });
+    }
   }
 }
 
@@ -7593,6 +7615,7 @@ async function openTelegramLinkPeer(result) {
     verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
     joinRequest: result.join_request === true,
     joinPending: result.join_pending === true,
+    joinUnconfirmed: result.join_unconfirmed === true,
   });
 }
 

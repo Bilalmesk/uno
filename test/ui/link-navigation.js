@@ -65,7 +65,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
         stat.requests.push({ path, body });
         const reply = (data, status = 200) => {
           if (u.pathname === '/api/open-link' && body?.url === linkTargets[7][1] && data.kind === 'telegram') {
-            data = { ...data, can_join:!stat.publicMember, join_pending:stat.reopenPending === true };
+            data = { ...data, can_join:!stat.publicMember, join_pending:stat.reopenPending === true,
+              join_unconfirmed:stat.reopenUnconfirmed === true };
           }
           return window.__unoReply(id, status, data);
         };
@@ -138,6 +139,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
           }
           if (u.pathname === '/api/channel/join') {
             stat.joins = (stat.joins || 0) + 1;
+            if (stat.joinFailure) return reply({error:'Raw fixture RPC error',code:stat.joinFailure},502);
             return reply({ ok:true, peer:stat.joinWrongPeer ? 'channel:999' : body.peer, status:stat.joinStatus || 'joined' });
           }
           if (u.pathname === '/api/folder/add') {
@@ -686,6 +688,48 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent === 'Could not join this channel. Try again.');
     assert.equal(await page.$eval('#composer', e => e.disabled), true, 'a different peer cannot complete this join');
     await source();
+
+    for (const [code, expected, retry] of [
+      ['join_limit', 'You have reached your Telegram channel limit. Leave another chat first.', false],
+      ['join_restricted', 'Telegram has restricted this account in this channel.', false],
+      ['join_unconfirmed', 'Could not confirm membership. Reopen this channel to check.', false],
+      ['temporary', 'Could not join this channel. Try again.', true],
+    ]) {
+      await page.evaluate(code => Object.assign(window.linkNav, {
+        joinFailure:code, joinRequest:true, joinWrongPeer:false,
+      }), code);
+      const count = (await joins()).length;
+      await page.click(link(908));
+      await page.waitForSelector('#channel-join-btn', {visible:true});
+      await page.focus('#channel-join-btn');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(n => window.linkNav.requests.filter(r => r.path === '/api/channel/join').length === n, {}, count + 1);
+      const view = await page.evaluate(() => {
+        const button = document.querySelector('#channel-join-btn');
+        return {
+          text:document.querySelector('#channel-join-status').textContent,
+          retry:!button.disabled && !button.hidden, label:button.textContent,
+          locked:document.querySelector('#composer').disabled && document.querySelector('#btn-send').disabled,
+        };
+      });
+      assert.deepEqual(view, {text:expected, retry, label:'Request to join', locked:true}, code);
+      assert.equal((await joins()).length, count + 1, 'no background retry');
+      if (retry) {
+        await page.evaluate(() => openPeer('channel:51'));
+        assert.equal(await page.$eval('#channel-join-btn', e => e.textContent), 'Request to join', 'same-channel navigation preserves approval');
+      }
+      await source();
+      if (code === 'join_unconfirmed') {
+        await page.evaluate(() => { window.linkNav.reopenUnconfirmed = true; });
+        await page.click(link(908));
+        await page.waitForFunction(msg => document.querySelector('#channel-join-status').textContent === msg, {}, expected);
+        assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true, 'reopening an unresolved join cannot replay it');
+        assert.equal(await page.$eval('#composer', e => e.disabled), true);
+        assert.equal((await joins()).length, count + 1);
+        await page.evaluate(() => { window.linkNav.reopenUnconfirmed = false; });
+        await source();
+      }
+    }
 
     await page.click(link(905));
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Fixture proxy links are unsupported'));

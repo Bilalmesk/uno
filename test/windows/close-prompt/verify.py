@@ -609,6 +609,45 @@ def sha(path):
     return h.hexdigest()
 
 
+# What passing means, written down rather than counted. Every case the fixture
+# runs is expected to pass, including the baseline one, which asserts the old
+# shell's refusal instead of raising on it. A case added without a line here
+# fails at the moment it is added and says why, instead of turning the suite red
+# for a reason nobody can see; a case removed has the same effect.
+EXPECTED_CASES = (
+    "01-baseline-title-no",
+    "02-baseline-os-yes",
+    "03-themed-title-quit",
+    "04-themed-os-keep-and-restart",
+    "05-saved-quit",
+    "06-missing-renderer-native-no",
+    "07-external-with-themed-open",
+    "08-external-with-native-fallback-open",
+    "09-baseline-external-with-native-open",
+    "10-title-close-quit-no-escape",
+)
+
+
+def verdict(cases, expected=EXPECTED_CASES):
+    """0 when every expected case ran and passed, with a message when it did not."""
+    ran = set(cases)
+    missing = sorted(set(expected) - ran)
+    extra = sorted(ran - set(expected))
+    if missing or extra:
+        print(
+            "case set changed: missing %s, unexpected %s. Add or remove the label in "
+            "EXPECTED_CASES in verify.py, so that what passing means is written down."
+            % (missing or "none", extra or "none"),
+            flush=True,
+        )
+        return 1
+    failed = sorted(k for k, v in cases.items() if v != "PASS")
+    if failed:
+        print("failing cases: " + ", ".join(failed), flush=True)
+        return 1
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True, type=Path, help="Uno source root with test/pipe/stub")
@@ -783,8 +822,7 @@ def main():
         case("09-baseline-external-with-native-open", base, baseline_native_external)
         case("10-title-close-quit-no-escape", candidate, title_close_quit)
 
-    required = {k:v for k,v in results["cases"].items() if not k.startswith("09-")}
-    return 0 if len(required) == 8 and all(x == "PASS" for x in required.values()) else 1
+    return verdict(results["cases"])
 
 
 if __name__ == "__main__":

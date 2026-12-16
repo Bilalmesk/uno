@@ -172,6 +172,28 @@ BLANK_MESSAGES = [
   msg(466, now - 5, "\u200b\u200d\ufeff"),
 ]
 
+# One message per media class, so a harness can assert that each draws
+# something with a box rather than an empty bubble. A photo with no caption is
+# legitimately text-free, which is why text alone cannot be the assertion.
+def _media(i, kind, info):
+  return {**msg(i, now - 100 + i, "", sender="user:1"), "media_kind": kind,
+          "media_json": json.dumps({"kind": kind, **info})}
+
+MEDIA_MESSAGES = [
+  _media(470, "photo", {"w": 320, "h": 240}),
+  _media(471, "sticker", {"mime": "image/webp", "size": 900, "w": 512, "h": 512}),
+  _media(472, "video", {"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2}),
+  _media(473, "gif", {"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2}),
+  _media(474, "round", {"mime": "video/mp4", "size": 9000, "w": 240, "h": 240, "duration": 3}),
+  _media(475, "voice", {"mime": "audio/ogg", "size": 4000, "duration": 7}),
+  _media(476, "audio", {"mime": "audio/mpeg", "size": 9000, "duration": 120, "name": "track.mp3"}),
+  _media(477, "file", {"mime": "application/pdf", "size": 20000, "name": "lease.pdf"}),
+  _media(478, "geo", {}),
+  _media(479, "contact", {}),
+  _media(480, "dice", {}),
+  _media(481, "page", {"pending": True}),
+]
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -268,6 +290,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-blanks': STATE_READY,
+             'app-media': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -288,6 +311,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(ANIM_MESSAGES)
             if MODE == 'app-blanks':
                 msgs = list(BLANK_MESSAGES)
+            if MODE == 'app-media':
+                msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.

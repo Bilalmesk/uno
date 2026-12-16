@@ -130,6 +130,14 @@ const puppeteer = require('puppeteer-core');
         LANG = originalLanguage;
       }
       const notSubmittedAR = $('#attachment-error').textContent;
+      response = { status: 500, body: { error: 'an unnamed gateway fault', code: 'upload_part_lost' } };
+      try {
+        LANG = 'ar';
+        await sendAttachment();
+      } finally {
+        LANG = originalLanguage;
+      }
+      const unnamedAR = $('#attachment-error').textContent;
       response = { status: 502, body: { error: 'upstream reply lost', code: 'upload_not_submitted' } };
       await sendAttachment();
       const missingProof = $('#attachment-error').textContent;
@@ -151,7 +159,7 @@ const puppeteer = require('puppeteer-core');
       finishRead();
       await racing;
       return {
-        uncertain, busy, offline, notSubmitted, notSubmittedAR, missingProof, unreadable, caption, hasOriginalMode: !!original,
+        uncertain, busy, offline, notSubmitted, notSubmittedAR, unnamedAR, missingProof, unreadable, caption, hasOriginalMode: !!original,
         optionsAfterFailure, before, afterScope, after: requests.length,
         scopes: requests.map(r => r.account_scope),
         originalModes: requests.map(r => r.body.send_as_document ?? null),
@@ -166,18 +174,22 @@ const puppeteer = require('puppeteer-core');
     assert.match(native.offline, /isn.t connected to Telegram.*file wasn.t sent/i);
     assert.match(native.notSubmitted, /couldn.t finish uploading.*wasn.t sent to the chat/i);
     assert.match(native.notSubmittedAR, /تعذّر .* إكمال رفع .* لم يُرسَل إلى المحادثة/);
-    assert.match(native.missingProof, /Could not confirm the upload.*Check the chat/);
+    // An unnamed failure names its code, and the sentence around that code is
+    // the reader's language, not English with a code dropped into it.
+    assert.match(native.missingProof, /Could not confirm the upload \(upload_not_submitted\)\. Check the chat/);
+    assert.match(native.unnamedAR, /تعذّر تأكيد الإرسال \(upload_part_lost\)\. تحقّق من المحادثة/);
+    assert.doesNotMatch(native.unnamedAR, /Could not confirm the upload/);
     assert.equal(native.fileMatches, true, 'native review carries the original file name, MIME and bytes');
     assert.match(native.unreadable, /couldn.t read this file/i);
     assert.equal(native.caption, 'Keep this reviewed caption');
     assert.equal(native.optionsAfterFailure, native.hasOriginalMode ? true : undefined);
-    assert.equal(native.before, 6, 'only deliberate send attempts reached the bridge');
-    assert.equal(native.afterScope, 6, 'new profile scope must not inherit a reviewed upload');
-    assert.equal(native.after, 6, 'switching conversations while reading a file must not post it');
-    assert.deepEqual(native.scopes, Array(6).fill('synthetic-account-scope'));
+    assert.equal(native.before, 7, 'only deliberate send attempts reached the bridge');
+    assert.equal(native.afterScope, 7, 'new profile scope must not inherit a reviewed upload');
+    assert.equal(native.after, 7, 'switching conversations while reading a file must not post it');
+    assert.deepEqual(native.scopes, Array(7).fill('synthetic-account-scope'));
     const originalMode = native.hasOriginalMode ? true : null;
-    assert.deepEqual(native.originalModes, Array(6).fill(originalMode));
-    assert.deepEqual(native.recipients, Array(6).fill('user:2'));
+    assert.deepEqual(native.originalModes, Array(7).fill(originalMode));
+    assert.deepEqual(native.recipients, Array(7).fill('user:2'));
     console.log('Attachment review: ambiguous HTTP/native results, typed busy/read failures, preview, original mode and pre-post scope guard passed.');
   } finally {
     await browser.close();

@@ -178,6 +178,7 @@ const AR = {
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
@@ -4898,9 +4899,12 @@ async function sendAttachment() {
     // away the only part that says what went wrong. Keep the sentence, and put
     // the code in it so the next occurrence identifies itself.
     const reason = err?.code || (err?.status ? `status ${err.status}` : '');
+    // The code is a machine token, so it stays as it is in every language and
+    // the sentence around it is a template: an Arabic reader must not be handed
+    // the one English sentence in the interface that says their file failed.
     const message = named || (reason
-      ? `Could not confirm the upload (${reason}). Check the chat before trying again.`
-      : 'Could not confirm the upload. Check the chat before trying again.');
+      ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
+      : t('Could not confirm the upload. Check the chat before trying again.'));
     console.warn('uno: upload failed', {
       peer: draft.target, status: err?.status, code: err?.code,
       file: draft.file?.name, bytes: draft.file?.size,

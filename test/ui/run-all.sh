@@ -208,5 +208,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: an album read as one post, timed once, sized, and a mixed
+# album labelled as what it actually contains.
+run node test/ui/albums.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

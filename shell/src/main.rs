@@ -895,7 +895,17 @@ fn main() {
                         }),
                         _ => serde_json::json!({ "error": "unknown shell request" }),
                     };
-                    let script = format!("window.__unoReply({}, 200, {});", id, payload);
+                    // The request's own scope, not an empty one: the page records
+                    // the scope by path, and a reply whose scope it does not
+                    // recognise is a reply it cannot match to its request.
+                    let scope = value
+                        .get("account_scope")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let script = format!(
+                        "window.__unoReply({id}, 200, {payload}, \"{}\");",
+                        json_escape(scope)
+                    );
                     let _ = shell_proxy.send_event(UserEvent::Eval(script));
                     return;
                 }

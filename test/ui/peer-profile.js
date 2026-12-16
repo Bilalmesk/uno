@@ -171,6 +171,7 @@ const puppeteer = require('puppeteer-core');
       assert.match(await text(kind), lang === 'ar' ? /مشتركة/ : /Mutual contact/);
       assert.match(await text(rows), /\+12025550101/);
       assert.match(await text(rows), /literal <img>/);
+      assert.equal(await page.$eval('#peer-profile-rows dd bdi', el => el.dir), 'ltr');
       assert.deepEqual(await page.$$eval(modal+' h4 em,'+rows+' img,'+rows+' a', nodes => nodes.map(e => e.outerHTML)), []);
       assert.equal(await page.$eval(modal, el => {
         const r = el.getBoundingClientRect();
@@ -300,6 +301,18 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await text(name),'Other User');
       assert.match(await text(status),lang==='ar'?/المحفوظة/:/Showing saved details/);
       assert.doesNotMatch(await text(modal),/Synthetic sensitive raw error/);
+      await page.waitForSelector('#peer-profile-retry',{visible:true});
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval('#peer-profile-retry', el => el === document.activeElement), true);
+      const retryCount = await count();
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#peer-profile-close', el => el === document.activeElement), true);
+      assert.equal(await page.$eval('#peer-profile-rows', el => el.getAttribute('aria-busy')), 'true');
+      await page.waitForFunction(n => window.profileRequests.length === n,{},retryCount+1);
+      await reply({peer:'user:2',kind:'user',name:'Live after retry',about:'Recovered fixture',live:true});
+      await expectName('Live after retry');
+      assert.equal(await text(status),'');
+      assert.equal(await page.$eval('#peer-profile-retry', el => el.hidden),true);
       await close();
 
       await open('user:2');

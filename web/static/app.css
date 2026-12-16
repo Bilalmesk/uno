@@ -1348,26 +1348,94 @@ body { padding-top: 34px; }
 .premium-chip { position: absolute; inset-block-end: -2px; inset-inline-start: 50%; transform: translateX(-50%); font-size: 8.5px; letter-spacing: .04em; text-transform: uppercase; padding: 1px 4px; border-radius: 6px; background: #b39ddb; color: #1b1b22; }
 .rail-avatar { position: relative; }
 
-/* A small native modal isolates keyboard focus until the account is selected. */
+/* Account tools share the theme and a native focus boundary. */
 .login-accounts { margin-block-start: 14px; }
-.account-switcher { position: fixed; inset: auto; inset-inline-start: 70px; inset-block-end: 16px; margin: 0; width: min(340px, calc(100vw - 90px)); max-height: min(450px, calc(100vh - 42px)); padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
-.account-switcher[data-origin="login"] { inset: 0; width: min(340px, calc(100vw - 32px)); margin: auto; }
-.account-switcher::backdrop { background: rgba(0, 0, 0, .34); }
-.account-switch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 8px; }
-.account-switch-head h2 { margin: 0; font-size: 16px; }
-.account-switch-rows { display: grid; gap: 4px; overflow: auto; max-height: min(260px, calc(100vh - 184px)); }
-.account-switch-row { display: flex; align-items: center; gap: 10px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 9px; min-width: 0; padding: 7px 9px; text-align: start; }
-.account-switch-row:hover { background: var(--bg-2); }
-.account-switch-row[aria-current="true"] { border-color: var(--line); background: var(--accent-soft); }
-.account-switch-row .account-switch-avatar { flex: 0 0 32px; width: 32px; height: 32px; font-size: 12px; }
-.account-switch-details { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.account-switch-detail { font-size: 12px; color: var(--text-2); }
-.account-switch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.account-switch-current { color: var(--text-2); font-size: 12px; }
-.account-switch-add, .account-switch-settings, .account-switch-saved { display: block; width: 100%; margin-block-start: 10px; text-align: start; }
-.account-switch-saved svg { inline-size: 15px; block-size: 15px; vertical-align: -.15em; margin-inline-end: 4px; }
-.account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
+.rail-avatar { inline-size: 44px; block-size: 44px; padding: 3px; color: var(--text); background: var(--panel-2); }
+.rail-avatar:hover, .rail-avatar[aria-expanded="true"] { border-color: var(--control-focus, var(--accent)); }
+.rail-avatar-caret {
+  position: absolute; inset-inline-end: -4px; inset-block-start: -3px; display: grid; place-items: center;
+  inline-size: 18px; block-size: 18px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel);
+}
+.rail-avatar-face { color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 60%); }
+.rail-avatar-caret::before {
+  content: ""; inline-size: 4px; block-size: 4px; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg);
+}
+.identity-dialog svg {
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.rail-avatar[aria-expanded="true"] .rail-avatar-caret::before { transform: translateY(1px) rotate(225deg); }
+.identity-dialog {
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+  box-shadow: var(--shadow); padding: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
+.identity-dialog::backdrop { background: rgb(0 0 0 / 32%); }
+.identity-dialog > .identity-dialog-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-inline-size: 0;
+  padding: 10px 16px; border-block-end: 1px solid var(--line-soft);
+}
+.identity-dialog-head :is(h2, h3) { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.25; }
+.identity-dialog .identity-close {
+  inline-size: 40px; block-size: 40px; flex: 0 0 40px; color: var(--text-2); border: 1px solid var(--line);
+}
+.identity-close svg { inline-size: 18px; block-size: 18px; }
+.identity-dialog :is(button,summary):focus-visible, .rail-avatar:focus-visible {
+  outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px;
+}
+.identity-action {
+  display: flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 9px; min-inline-size: 0;
+  min-block-size: 44px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2);
+  color: var(--text); font-size: 12.5px; font-weight: 620; text-align: start; overflow-wrap: anywhere;
+}
+.identity-action svg { inline-size: 17px; block-size: 17px; flex-shrink: 0; }
+.identity-action:where(:hover, :focus-visible):not(:disabled) { border-color: var(--control-focus, var(--accent)); }
+
+.account-switcher {
+  position: fixed; inset: auto; inset-inline-start: min(76px, 22vw); inset-block-end: 12px; margin: 0;
+  inline-size: min(356px, calc(100vw - min(76px, 22vw) - 12px)); max-block-size: calc(100% - 24px);
+  overflow: auto;
+}
+.account-switcher[data-origin="login"] { inset: 0; inline-size: min(356px, calc(100vw - 24px)); margin: auto; }
+.account-switch-body { padding: 12px; }
+.account-switch-rows { display: grid; gap: 5px; max-block-size: min(300px, 45vh); overflow: auto; padding: 3px; margin: -3px; }
+.account-switch-row {
+  display: flex; align-items: center; gap: 9px; background: var(--panel); color: inherit;
+  border: 1px solid var(--line-soft); border-radius: 12px; min-inline-size: 0; min-block-size: 52px;
+  padding: 8px 10px; text-align: start;
+}
+button.account-switch-row:hover { background: var(--panel-2); border-color: var(--line); }
+.account-switch-row[aria-current="true"] { border-color: var(--line); background: var(--accent-soft); min-block-size: 68px; }
+.account-switch-row .account-switch-avatar { flex: 0 0 34px; inline-size: 34px; block-size: 34px; font-size: 12px; }
+.account-switch-row[aria-current="true"] .account-switch-avatar { flex-basis: 42px; inline-size: 42px; block-size: 42px; font-size: 15px; }
+.account-switch-details { flex: 1; min-inline-size: 0; display: grid; gap: 2px; }
+.account-switch-detail { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.account-switch-label { justify-self: start; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.account-switch-current {
+  align-self: center; max-inline-size: 40%; padding: 4px 6px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--panel); color: var(--text); font-size: 11px; overflow-wrap: anywhere;
+}
+.account-switch-arrow { flex: none; inline-size: 16px; block-size: 16px; color: var(--text-2); }
+:dir(rtl) .account-switch-arrow { transform: scaleX(-1); }
+.account-switch-actions { display: grid; gap: 7px; padding-block-start: 11px; margin-block-start: 11px; border-block-start: 1px solid var(--line-soft); }
+.account-switch-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.account-switch-quick:not(:has(button:not([hidden]))) { display: none; }
+.account-switch-add { background: var(--accent-soft); }
+.account-switch-status {
+  padding: 9px 10px; margin: 10px 0 0; display: flex; align-items: center; gap: 8px;
+  color: var(--text-2); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+}
 .account-switch-status:empty { display: none; }
+.identity-dialog[data-state="loading"] .peer-profile-status::before,
+.account-switcher[data-state="switching"] .account-switch-status::before {
+  content: ""; flex: 0 0 13px; block-size: 13px; border: 1.5px solid var(--line); border-top-color: var(--accent);
+  border-radius: 50%; animation: spin .9s linear infinite;
+}
+.account-switcher button:disabled { opacity: .62; cursor: wait; }
+.account-switch-row[data-pending] { border-color: var(--control-focus, var(--accent)); }
+@media (max-width: 315px) {
+  .account-switch-quick { grid-template-columns: 1fr; }
+}
 
 /* Editing a Telegram profile is separate from the device settings panel. */
 .my-profile {
@@ -1377,8 +1445,16 @@ body { padding-top: 34px; }
 }
 .my-profile form { display: grid; gap: 14px; }
 .my-profile h2, .my-profile p { margin: 0; }
-.my-profile header { display: grid; gap: 6px; padding: 0 0 12px; }
-.my-profile header p { color: var(--text-2); line-height: 1.45; }
+.my-profile .my-profile-heading {
+  display: flex; align-items: center; justify-content: start; gap: 12px;
+  padding: 0 0 12px; border-block-end: 1px solid var(--line-soft);
+}
+.my-profile-heading .avatar { inline-size: 44px; block-size: 44px; flex: 0 0 44px; }
+.my-profile-heading > div { min-inline-size: 0; }
+.my-profile-heading h2 { font-size: 19px; line-height: 1.2; }
+.my-profile-heading p, .my-profile .my-profile-hint { color: var(--text-2); line-height: 1.45; overflow-wrap: anywhere; }
+.my-profile-heading p { margin-block-start: 3px; }
+.my-profile .my-profile-hint { font-size: 13px; }
 .my-profile fieldset { display: grid; min-inline-size: 0; gap: 10px; margin: 0; padding: 0; border: 0; }
 .my-profile-names { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 10px; }
 .my-profile label { min-inline-size: 0; display: grid; gap: 5px; font-weight: 600; }
@@ -1390,7 +1466,7 @@ body { padding-top: 34px; }
 .my-profile #my-profile-limit, .my-profile #my-profile-status { color: var(--text-2); font-size: 12px; }
 .my-profile #my-profile-status:empty, .my-profile #my-profile-limit:empty { display: none; }
 .my-profile-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
-.my-profile-actions button { min-block-size: 38px; padding-inline: 12px; }
+.my-profile-actions button { inline-size: auto; min-block-size: 42px; margin: 0; padding-inline: 12px; }
 .my-profile-actions button:disabled { opacity: .55; cursor: default; }
 
 /* Settings tabs share one content area; inactive panels stay hidden. */
@@ -1695,24 +1771,32 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .msg.out .msg-more { order: -1; }
 
 /* Read-only chat profile; keep the data in this modal's lifetime only. */
-.peer-profile { --profile-secondary: color-mix(in srgb, var(--muted) 70%, var(--text)); color: var(--text); inline-size: min(456px, calc(100vw - 24px)); padding: 0; }
-.peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto;
-  scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.peer-profile .modal-body::-webkit-scrollbar { width: 8px; }
-.peer-profile .modal-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
-.peer-profile-identity { display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding-block-end: 12px; }
-.peer-profile .peer-profile-photo { inline-size: 58px; block-size: 58px; flex: 0 0 58px; font-size: 21px; }
+.peer-profile { inline-size: min(466px, calc(100% - 24px)); max-block-size: calc(100% - 24px); overflow: auto; }
+.peer-profile .modal-body { gap: 12px; max-height: none; padding: 12px 16px 16px; overflow: visible; }
+.peer-profile-identity {
+  display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding: 16px 13px;
+  background: linear-gradient(125deg, var(--accent-soft), transparent 95%), var(--panel-2);
+  border: 1px solid var(--line); border-radius: 13px;
+}
+.peer-profile .peer-profile-photo {
+  inline-size: 64px; block-size: 64px; flex: 0 0 64px; font-size: 22px;
+  box-shadow: 0 0 0 3px var(--panel), 0 0 0 4px var(--line);
+}
 .peer-profile-identity-text { min-inline-size: 0; }
-.peer-profile-identity h4 { margin: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
-.peer-profile-identity p { margin: .25rem 0 0; color: var(--profile-secondary); font-size: 13px; }
-.peer-profile-rows { display: grid; gap: 0; margin: 0; }
-.peer-profile-rows > div { border-block-start: 1px solid var(--line-soft); padding-block: 10px; }
-.peer-profile-rows dt { color: var(--profile-secondary); font-size: 12px; font-weight: 600; }
-.peer-profile-rows dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.peer-profile-rows dd[dir="auto"] { unicode-bidi: plaintext; }
-.peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
-.peer-profile-status:empty { display: none; }
-.peer-profile-rows[hidden] { display: none; }
+.peer-profile-identity h4 { margin: 0; font-size: clamp(17px, 3.8vw, 22px); line-height: 1.25; overflow-wrap: anywhere; }
+.peer-profile-kind { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 5px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+.peer-profile-verified { padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+.peer-profile-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--line); }
+.peer-profile-rows > div { display: grid; align-content: start; gap: 4px; min-inline-size: 0; padding: 11px 12px; background: var(--panel-2); }
+.peer-profile-rows > div:not([data-stat]), .peer-profile-rows > div[data-stat]:only-child { grid-column: 1 / -1; }
+.peer-profile-rows dt { color: var(--text-2); font-size: 12px; font-weight: 620; }
+.peer-profile-rows dd { margin: 0; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.peer-profile-rows dd > bdi { unicode-bidi: plaintext; }
+.peer-profile-rows [data-stat] dd { font-size: 19px; font-weight: 670; font-variant-numeric: tabular-nums; }
+.peer-profile-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; background: var(--panel-2); }
+.peer-profile-feedback:has(.peer-profile-status:empty):has(button[hidden]) { display: none; }
+.peer-profile-feedback button { min-block-size: 40px; padding-inline: 12px; margin-inline-start: auto; }
+.peer-profile-status { display: flex; align-items: center; gap: 7px; flex: 1 1 12rem; margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
 .profile-gifts { min-inline-size: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); }
 .profile-gifts summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; min-block-size: 42px; list-style: none; cursor: pointer; font-size: 14px; font-weight: 650; border-radius: 11px; }
 .profile-gifts summary::-webkit-details-marker { display: none; }
@@ -1732,6 +1816,8 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 @media (max-width: 480px) {
   .peer-profile-entry { gap: 8px; }
   .peer-profile .modal-body, .peer-profile > header { padding-inline: 14px; }
-  .peer-profile .peer-profile-photo { inline-size: 48px; block-size: 48px; flex-basis: 48px; font-size: 18px; }
+  .peer-profile .peer-profile-photo { inline-size: 52px; block-size: 52px; flex-basis: 52px; font-size: 18px; }
 }
-@media (prefers-reduced-motion: reduce) { .peer-profile { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .peer-profile, .peer-profile-status::before, .account-switch-status::before { animation: none !important; }
+}

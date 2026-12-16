@@ -122,6 +122,12 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       assert.equal(await page.$eval('#my-profile-bio', el => el.value), payload.bio);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'my-profile-first');
       assert.equal(await page.$eval('#my-profile-save', el => el.disabled), true);
+      assert.ok(await page.evaluate(() => {
+        const save = document.querySelector('#my-profile-save').getBoundingClientRect();
+        const cancel = document.querySelector('#my-profile-cancel').getBoundingClientRect();
+        return Math.abs(save.top - cancel.top) <= 1 && save.height >= 42 &&
+          save.left >= 0 && save.right <= innerWidth && save.bottom <= innerHeight;
+      }), 'Save and Cancel stay together and visible at initial compact height');
       assert.equal(await page.$eval('#my-profile', (el, lang) => {
         const rect = el.getBoundingClientRect();
         return el.open && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
@@ -167,6 +173,9 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       await page.waitForFunction(() => !document.querySelector('#my-profile').open);
       assert.deepEqual(writes, [{ account_id: payload.account_id, last_name: '', bio: remote.bio }]);
       assert.equal(await page.$eval('#account h4', el => el.textContent), payload.first_name);
+      assert.equal(await page.$eval('#my-profile-identity', el => el.textContent), '');
+      assert.equal(await page.$eval('#my-profile-photo', el => el.textContent), '');
+      assert.equal(await page.$eval('#btn-me .rail-avatar-face', el => el.textContent), 'EX', 'saved name immediately refreshes the launcher initials');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'my-profile-open');
 
       mode = 'uncertain';

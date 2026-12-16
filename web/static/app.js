@@ -131,7 +131,11 @@ const AR = {
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
-  'Account settings': 'إعدادات الحساب',
+  'Account settings': 'إعدادات الحساب', 'Switch to {name}': 'التبديل إلى {name}',
+  'Could not change accounts. Reopen this menu to check the active account.': 'تعذّر تغيير الحساب. أعد فتح هذه القائمة للتحقق من الحساب النشط.',
+  'Uno could not confirm the active account. Reopen Uno before switching again.': 'تعذّر على أونو تأكيد الحساب النشط. أعد فتح أونو قبل التبديل مجددًا.',
+  'Could not change accounts. Try again.': 'تعذّر تغيير الحسابات. حاول مجددًا.',
+  'Closing this menu does not cancel the change.': 'إغلاق هذه القائمة لا يلغي التغيير.',
   'Saved Messages': 'الرسائل المحفوظة', 'Your personal chat': 'محادثتك الشخصية',
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
@@ -156,7 +160,6 @@ const AR = {
   'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
   'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
-  'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
   'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات',
   'Chat folders': 'مجلدات المحادثات', 'Unread chats': 'المحادثات غير المقروءة', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
@@ -2838,7 +2841,7 @@ function cachedPeerProfile(peer) {
   };
 }
 
-function paintPeerProfile(profile, view, status = '') {
+function paintPeerProfile(profile, view) {
   const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
   const deleted = kind === 'deleted';
   const suppliedName = typeof profile.name === 'string' ? profile.name.trim() : '';
@@ -2850,9 +2853,15 @@ function paintPeerProfile(profile, view, status = '') {
   $('#peer-profile-name').textContent = name;
   const relationship = kind === 'user' && profile.contact === true
     ? (profile.mutual === true ? 'Mutual contact' : 'Telegram contact') : peerProfileTypes[kind];
-  $('#peer-profile-kind').textContent = (deleted ? '' : t(relationship)) +
-    (!deleted && profile.verified === true ? ' · ' + t('Verified') : '');
-  $('#peer-profile-kind').hidden = deleted;
+  const kindLabel = $('#peer-profile-kind');
+  kindLabel.replaceChildren(deleted ? '' : t(relationship));
+  kindLabel.hidden = deleted;
+  if (!deleted && profile.verified === true) {
+    const verified = document.createElement('span');
+    verified.className = 'peer-profile-verified';
+    verified.textContent = t('Verified');
+    kindLabel.append(verified);
+  }
   const photo = $('#peer-profile-photo');
   photo.setAttribute('style', avatarStyle(view.peer));
   photo.replaceChildren(initials(name));
@@ -2865,14 +2874,17 @@ function paintPeerProfile(profile, view, status = '') {
   }
   const rows = $('#peer-profile-rows');
   rows.replaceChildren();
-  const add = (label, value, dir = 'auto') => {
+  const add = (label, value, dir = 'auto', stat = false) => {
     if (typeof value !== 'string' || !value.trim()) return;
     const row = document.createElement('div');
     const dt = document.createElement('dt');
     dt.textContent = t(label);
     const dd = document.createElement('dd');
-    dd.dir = dir;
-    dd.textContent = value;
+    const text = document.createElement('bdi');
+    text.dir = dir;
+    text.textContent = value;
+    dd.append(text);
+    row.toggleAttribute('data-stat', stat);
     row.append(dt, dd);
     rows.append(row);
   };
@@ -2888,15 +2900,14 @@ function paintPeerProfile(profile, view, status = '') {
       const fmt = new Intl.NumberFormat(dateLocale());
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
-        add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+        add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count), 'auto', true);
       }
       if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
-        add('Online now', fmt.format(profile.online_count));
+        add('Online now', fmt.format(profile.online_count), 'auto', true);
       }
     }
   }
   rows.hidden = !rows.childElementCount;
-  $('#peer-profile-status').textContent = status ? t(status) : '';
   const gifts = $('#peer-profile-gifts');
   const eligible = profile.live === true && (
     (kind === 'user' && view.peer.startsWith('user:')) ||
@@ -2904,6 +2915,15 @@ function paintPeerProfile(profile, view, status = '') {
     (kind === 'channel' && view.peer.startsWith('channel:')));
   if (eligible) gifts.hidden = false;
   else resetProfileGiftPreview(gifts);
+}
+
+function paintPeerProfileStatus(phase) {
+  const dialog = $('#peer-profile');
+  dialog.dataset.state = phase;
+  $('#peer-profile-rows').setAttribute('aria-busy', String(phase === 'loading'));
+  $('#peer-profile-retry').hidden = phase !== 'unavailable';
+  $('#peer-profile-status').textContent = phase === 'loading' ? t('Loading profile details…') :
+    phase === 'unavailable' ? t('Showing saved details. Live profile information is unavailable.') : '';
 }
 
 function closePeerProfile() {
@@ -2914,41 +2934,60 @@ function closePeerProfile() {
   $('#peer-profile-photo').replaceChildren();
   $('#peer-profile-kind').replaceChildren();
   $('#peer-profile-rows').replaceChildren();
-  $('#peer-profile-status').replaceChildren();
+  paintPeerProfileStatus('');
   resetProfileGiftPreview($('#peer-profile-gifts'));
 }
 
-async function openPeerProfile() {
+async function loadPeerProfile(view) {
+  const dialog = $('#peer-profile');
+  if (view.loading || view.cached.kind === 'deleted' || !dialog.open || !peerProfileCurrent(view)) return;
+  view.loading = true;
+  if (document.activeElement === $('#peer-profile-retry')) $('#peer-profile-close').focus();
+  paintPeerProfileStatus('loading');
+  const apply = (profile, phase) => {
+    if (!dialog.open || !peerProfileCurrent(view)) return;
+    paintPeerProfile(profile, view);
+    paintPeerProfileStatus(phase);
+  };
+  try {
+    const request = api('/api/peer-profile?peer=' + encodeURIComponent(view.peer),
+      {cache: 'no-store', deadlineMs: 8500});
+    const profile = await (useBridge() ? request : withTimeout(request, 8500));
+    if (!dialog.open || !peerProfileCurrent(view)) return;
+    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) {
+      apply(view.cached, 'unavailable');
+      return;
+    }
+    apply(profile, profile.live === true || profile.kind === 'deleted' ? '' : 'unavailable');
+  } catch {
+    apply(view.cached, 'unavailable');
+  } finally {
+    view.loading = false;
+  }
+}
+
+function openPeerProfile() {
   const trigger = $('#btn-peer-profile');
   const peer = state.active && peerOf(state.active);
   const account = signedInAccount();
   const dialog = $('#peer-profile');
   if (dialog.open || accountView.changing || !account || !peer || trigger.dataset.peer !== state.active ||
       $('#chat-pane').hidden) return;
-  const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope() };
-  const cached = cachedPeerProfile(peer);
+  const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), cached: cachedPeerProfile(peer) };
   peerProfileView = view;
-  const savedNotice = 'Showing saved details. Live profile information is unavailable.';
-  paintPeerProfile(cached, view, cached.kind === 'deleted' ? '' : 'Loading profile details…');
+  paintPeerProfile(view.cached, view);
+  paintPeerProfileStatus('');
   dialog.showModal();
-  if (cached.kind === 'deleted') return;
-  try {
-    const profile = await withTimeout(api('/api/peer-profile?peer=' + encodeURIComponent(view.peer), {cache: 'no-store'}), 8500, savedNotice);
-    if (!peerProfileCurrent(view) || !dialog.open) return;
-    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) {
-      paintPeerProfile(cached, view, savedNotice);
-      return;
-    }
-    paintPeerProfile(profile, view, profile.live === true ? '' : savedNotice);
-  } catch {
-    if (peerProfileCurrent(view) && dialog.open) paintPeerProfile(cached, view, savedNotice);
-  }
+  void loadPeerProfile(view);
 }
 
 function bindPeerProfile() {
   const dialog = $('#peer-profile');
-  $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
+  $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) openPeerProfile(); });
   $('#peer-profile-close').addEventListener('click', closePeerProfile);
+  $('#peer-profile-retry').addEventListener('click', event => {
+    if (event.isTrusted && peerProfileView) void loadPeerProfile(peerProfileView);
+  });
   dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
   const gifts = $('#peer-profile-gifts');
   bindProfileGiftPreview(gifts, () => {
@@ -2960,9 +2999,12 @@ function bindPeerProfile() {
     event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
     if (event.key !== 'Tab') return;
     event.preventDefault();
-    const close = $('#peer-profile-close');
-    const entry = gifts.hidden ? close : $('summary', gifts);
-    (document.activeElement === close ? entry : close).focus({preventScroll: true});
+    const controls = [$('#peer-profile-close'), $('#peer-profile-retry'), $('summary', gifts)]
+      .filter(control => !control.closest('[hidden]'));
+    const index = controls.indexOf(document.activeElement);
+    const next = index === -1 ? (event.shiftKey ? controls.length - 1 : 0)
+      : (index + controls.length + (event.shiftKey ? -1 : 1)) % controls.length;
+    controls[next].focus();
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
@@ -4699,6 +4741,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  if (accountView.changing) return false;
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
@@ -5752,6 +5795,18 @@ function closeOverlays() {
 
 /* ---------- my Telegram profile ---------- */
 
+function ownAccountName(self) {
+  return [self?.first_name, self?.last_name].filter(Boolean).join(' ').trim();
+}
+
+function paintOwnPortrait(icon, self, name) {
+  const key = 'user:' + self.id;
+  const face = $('#btn-me .rail-avatar-face');
+  const image = face?.dataset.avatarShown === key && $('img', face);
+  icon.style.cssText = avatarStyle(key);
+  icon.replaceChildren(image ? image.cloneNode() : initials(name));
+}
+
 // This editor belongs to the signed-in account only. Drafts live in this
 // dialog, never in local storage or the account/peer cache.
 let myProfileEdit = null;
@@ -5774,7 +5829,11 @@ function clearMyProfile() {
   for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
   $('#my-profile-limit').textContent = '';
   $('#my-profile-status').textContent = '';
+  $('#my-profile-identity').replaceChildren();
+  $('#my-profile-photo').replaceChildren();
+  $('#my-profile-photo').removeAttribute('style');
   resetProfileGiftPreview($('#my-profile-gifts'));
+  if ($('#settings').open && !accountView.changing && signedInAccount()) $('#my-profile-open').focus({preventScroll: true});
 }
 
 function myProfileChanges(target) {
@@ -5874,6 +5933,7 @@ async function saveMyProfile(target) {
     // Never refresh unrelated account data or copy a Telegram bio into
     // app-wide state. Only the confirmed matching self header gets updated.
     state.status.self = { ...state.status.self, first_name: data.first_name, last_name: data.last_name };
+    renderRailIdentity();
     renderSettings();
     clearMyProfile();
     toast(t('Profile saved to Telegram.'));
@@ -5907,6 +5967,10 @@ function bindMyProfile() {
     const scope = chatMenuScope();
     if (!event.isTrusted || !settings.open || dialog.open || accountView.changing || !account || !scope) return;
     myProfileEdit = { account, scope, before: null, loading: false, saving: false, uncertain: false };
+    const self = state.status.self;
+    const name = ownAccountName(self) || t('Your account');
+    $('#my-profile-identity').textContent = name;
+    paintOwnPortrait($('#my-profile-photo'), self, name);
     dialog.showModal();
     $('#my-profile-title').focus();
     void loadMyProfile(myProfileEdit);
@@ -6403,6 +6467,8 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        dismissAccountSwitcher(false);
+        if (signedInAccount()) renderRailIdentity();
         closeViewer(false);
         invalidateSupportView();
       }
@@ -6483,6 +6549,10 @@ function handleEvent(name, payload) {
     }
     case 'core_exit': {
       ++linkNavigation;
+      accountSwitchOperation = null;
+      accountSwitchFeedback = null;
+      if (accountView.changing) setAccountSwitchBusy(false);
+      dismissAccountSwitcher(false);
       closeChannelJoin();
       closeChatInvite();
       closeFolderAdd();
@@ -6756,21 +6826,9 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
-  const account = state.status?.self?.id ?? null;
-  if (state.folderAccount !== account) {
-    state.folderAccount = account;
-    state.folder = 'all';
-    applyChatFolders(null);
-    resetCustomEmojiCache();
-  }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
+function renderRailIdentity() {
   if (state.status?.self) {
-    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const name = ownAccountName(state.status.self) || t('Your account');
     const el = $('#btn-me');
     const key = 'user:' + state.status.self.id;
     if (avatarAccount !== key) {
@@ -6785,11 +6843,31 @@ async function enterApp() {
       el.prepend(face);
     }
     face.dataset.avatar = key;
+    if (accountView.snapshot) {
+      el.title = name + ' · ' + t('Switch Telegram account');
+      el.setAttribute('aria-label', t('Telegram accounts') + ' · ' + t('Current') + ': ' + name);
+    }
     if (face.dataset.avatarShown !== key) face.textContent = initials(name);
     el.style.cssText = avatarStyle(key);
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  const account = state.status?.self?.id ?? null;
+  if (state.folderAccount !== account) {
+    state.folderAccount = account;
+    state.folder = 'all';
+    applyChatFolders(null);
+    resetCustomEmojiCache();
+  }
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
+  renderRailIdentity();
   await refreshDialogs();
   try { state.about = await api('/api/about'); } catch (e) {}
   unoUpdates.start(state.about?.version);
@@ -8194,6 +8272,12 @@ function bindApp() {
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    if (accountSwitchOperation) {
+      // The menu can be dismissed while the switch completes. Any edits
+      // still belong to the old account and must survive the eventual reload.
+      saveDraft();
+      return;
+    }
     scheduleDraftSave();
     maybeSendTyping();
   });
@@ -8573,38 +8657,49 @@ function validAccountSnapshot(data) {
 
 const signInStates = new Set(['unconfigured', 'need_phone', 'need_code', 'need_password', 'need_signup']);
 
+let accountSwitcherView = null;
+let accountSwitchOperation = null;
+let accountSwitchFeedback = null;
+let accountSelectionUnverified = false;
+
 function renderAccountSwitcher() {
   const list = $('#account-switch-rows');
-  const items = (accountView.snapshot?.profiles || []).filter((p) => /^(primary|[a-f0-9]{32})$/.test(p?.id || ''));
-  list.replaceChildren(...items.map((profile, i) => {
-    const active = profile.id === accountView.snapshot.active;
+  const activeID = accountView.snapshot.active;
+  const items = (accountView.snapshot.profiles || []).filter(p => /^(primary|[a-f0-9]{32})$/.test(p?.id || ''));
+  const rows = items.map((profile, i) => {
+    const active = profile.id === activeID;
     const self = active && signedInAccount() && state.status.self;
     const savedName = typeof profile.label === 'string' ? profile.label.trim() : '';
-    const name = (self && [self.first_name, self.last_name].filter(Boolean).join(' '))
-      || savedName || t('Account') + ' ' + (i + 1);
+    const name = ownAccountName(self) || savedName || t('Account') + ' ' + (i + 1);
     const needsSignIn = active && signInStates.has(state.status?.state);
-    // An inactive profile's missing cached name doesn't establish its sign-in state.
-    const detail = needsSignIn ? t('Finish signing in') : !self && !savedName ? t('No saved name') : '';
-    const row = document.createElement('button');
-    row.type = 'button';
+    const handle = typeof self?.username === 'string' && /^[a-z0-9_]{1,64}$/i.test(self.username) ? '@' + self.username : '';
+    // No requests, phone numbers, or claims about the other accounts' Telegram status.
+    const detail = needsSignIn ? t('Finish signing in') : handle || (!self && !savedName ? t('No saved name') : '');
+    const row = document.createElement(active ? 'div' : 'button');
+    if (!active) {
+      row.type = 'button';
+      row.setAttribute('aria-label', t('Switch to {name}').replace('{name}', () => name));
+    }
     row.className = 'account-switch-row';
     row.dataset.profile = profile.id;
     if (active) row.setAttribute('aria-current', 'true');
     const icon = document.createElement('span');
     icon.className = 'avatar account-switch-avatar';
     icon.setAttribute('aria-hidden', 'true');
-    icon.style.cssText = avatarStyle(profile.id);
-    icon.textContent = initials(name);
-    if (self) icon.dataset.avatar = 'user:' + self.id;
-    const label = document.createElement('span');
+    if (self) paintOwnPortrait(icon, self, name);
+    else {
+      icon.style.cssText = avatarStyle('profile:' + hue(profile.id));
+      icon.textContent = initials(name);
+    }
+    const label = document.createElement('bdi');
     label.className = 'account-switch-label';
-    label.dir = 'auto';
     label.textContent = name;
+    label.title = name;
     const details = document.createElement('span');
     details.className = 'account-switch-details';
     details.append(label);
     if (detail) {
-      const info = document.createElement('span');
+      const info = document.createElement('bdi');
       info.className = 'account-switch-detail';
       info.textContent = detail;
       details.append(info);
@@ -8615,10 +8710,51 @@ function renderAccountSwitcher() {
       current.className = 'account-switch-current';
       current.textContent = t('Current');
       row.append(current);
+    } else {
+      const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.setAttribute('class', 'account-switch-arrow');
+      arrow.setAttribute('viewBox', '0 0 24 24');
+      const path = document.createElementNS(arrow.namespaceURI, 'path');
+      path.setAttribute('d', 'm9 6 6 6-6 6');
+      arrow.append(path);
+      row.append(arrow);
     }
     return row;
-  }));
-  hydrateAvatars(list);
+  });
+  const current = rows.find(row => row.dataset.profile === activeID);
+  list.replaceChildren(current, ...rows.filter(row => row !== current));
+}
+
+function paintAccountSwitchStatus(phase, text = '') {
+  $('#account-switcher').dataset.state = phase;
+  $('#account-switch-status').textContent = text ? t(text) +
+    (phase === 'switching' ? ' ' + t('Closing this menu does not cancel the change.') : '') : '';
+}
+
+function repaintAccountSwitchControls() {
+  const dialog = $('#account-switcher');
+  const operation = accountSwitchOperation;
+  for (const launch of [$('#btn-me'), $('#login-accounts')]) {
+    launch.setAttribute('aria-busy', String(accountView.changing));
+  }
+  if (!dialog.open) return;
+  lockAccountSelection(accountView.changing || accountSelectionUnverified);
+  for (const button of $$('button[data-pending]', dialog)) button.removeAttribute('data-pending');
+  if (operation) {
+    const target = operation.id ? $$('button.account-switch-row', dialog)
+      .find(button => button.dataset.profile === operation.id) : $('#account-switch-add');
+    target?.setAttribute('data-pending', '');
+    paintAccountSwitchStatus('switching', operation.id ? 'Switching account…' : 'Preparing a new account…');
+  } else if (accountSwitchFeedback) {
+    paintAccountSwitchStatus('failed', accountSwitchFeedback);
+  } else {
+    paintAccountSwitchStatus('');
+  }
+}
+
+function lockAccountSelection(locked) {
+  for (const button of $$('button:not(#account-switch-close)', $('#account-switcher'))) button.disabled = locked;
 }
 
 function openAccountSwitcher(origin) {
@@ -8628,22 +8764,60 @@ function openAccountSwitcher(origin) {
   }
   const dialog = $('#account-switcher');
   if (dialog.open) return;
+  const launch = $(origin === 'rail' ? '#btn-me' : '#login-accounts');
+  const view = { launch, snapshot: accountView.snapshot, refresh: true };
+  accountSwitcherView = view;
   dialog.dataset.origin = origin;
   $('#account-switch-settings').hidden = origin !== 'rail' || !signedInAccount();
   $('#account-switch-saved').hidden = origin !== 'rail' || !savedMessagesKey();
-  $('#account-switch-status').textContent = '';
+  paintAccountSwitchStatus('');
   renderAccountSwitcher();
   dialog.showModal();
-  ($('[aria-current="true"]', dialog) || $('#account-switch-add')).focus();
-  const scope = accountView.snapshot.scope;
-  api('/api/accounts/bootstrap').then((data) => {
-    if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
-    if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
+  launch.setAttribute('aria-expanded', 'true');
+  repaintAccountSwitchControls();
+  // Menu lifetime and operation lifetime are separate. Reopening while a
+  // selection is pending only shows its status; an old snapshot isn't proof.
+  if (accountView.changing) return;
+  const { snapshot } = view;
+  api('/api/accounts/bootstrap', {deadlineMs: 4000}).then((data) => {
+    if (accountSwitcherView !== view || !view.refresh || !dialog.open || accountView.changing ||
+        accountView.snapshot !== snapshot) return;
+    if (!validAccountSnapshot(data)) return;
+    if (data.scope !== snapshot.scope || data.active !== snapshot.active) {
+      accountSelectionUnverified = true;
+      accountSwitchFeedback = 'Uno could not confirm the active account. Reopen Uno before switching again.';
+      // Do not adopt a new native scope into a document that still holds
+      // the old account's history and drafts.
+      repaintAccountSwitchControls();
+      if (dialog.contains(document.activeElement) && document.activeElement !== $('#account-switch-close')) {
+        $('#account-switch-close').focus();
+      }
+      return;
+    }
+    if (accountSelectionUnverified) {
+      accountSelectionUnverified = false;
+      accountSwitchFeedback = null;
+      repaintAccountSwitchControls();
+    }
+    if (JSON.stringify(data.profiles) === JSON.stringify(snapshot.profiles)) return;
     const focused = document.activeElement?.dataset.profile;
     accountView.snapshot = data;
     renderAccountSwitcher();
-    if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
+    if (focused) ($$('button.account-switch-row', dialog).find(button => button.dataset.profile === focused) ||
+      $('#account-switch-close')).focus();
   }).catch(() => {}); // A local refresh failure never empties the usable list.
+}
+
+function dismissAccountSwitcher(restore = true) {
+  const view = accountSwitcherView;
+  accountSwitcherView = null;
+  const dialog = $('#account-switcher');
+  if (dialog.open) dialog.close();
+  if (!view) return;
+  view.launch.setAttribute('aria-expanded', 'false');
+  $('#account-switch-rows').replaceChildren();
+  paintAccountSwitchStatus('');
+  if (restore && !view.launch.closest('[hidden]')) view.launch.focus({preventScroll: true});
 }
 
 function setAccountSwitchBusy(busy) {
@@ -8658,40 +8832,56 @@ function setAccountSwitchBusy(busy) {
     invalidateSupportView();
   }
   const dialog = $('#account-switcher');
-  dialog.setAttribute('aria-busy', String(busy));
-  for (const button of $$('button', dialog)) button.disabled = busy;
+  $('#account-switch-rows').setAttribute('aria-busy', String(busy));
+  repaintAccountSwitchControls();
   if (busy) {
     if (myProfileEdit) clearMyProfile();
-    $('#account-switch-status').focus();
+    if (dialog.open && accountSwitchOperation) $('#account-switch-status').focus();
   }
 }
 
-async function chooseAccount(id) {
-  if (!accountView.snapshot || accountView.changing || id === accountView.snapshot.active) return;
-  const status = $('#account-switch-status');
-  status.textContent = t(id ? 'Switching account…' : 'Preparing a new account…');
+async function chooseAccount(id, trigger) {
+  const view = accountSwitcherView;
+  if (!view || !$('#account-switcher').open || accountSelectionUnverified || !accountView.snapshot ||
+      accountView.changing || id === accountView.snapshot.active) return;
+  view.refresh = false; // A snapshot requested before this operation cannot reconcile it.
+  const operation = { id };
+  accountSwitchOperation = operation;
+  accountSwitchFeedback = null;
   setAccountSwitchBusy(true);
   saveDraft(); // The exact old profile still owns this document and draft.
   for (const media of $$('#chat audio, #chat video')) media.pause();
   try {
     const result = await api('/api/accounts/select', {
-      method: 'POST',
-      body: JSON.stringify(id ? { id } : { add: true }),
+      method: 'POST', body: JSON.stringify(id ? { id } : { add: true }), deadlineMs: 45000,
     });
-    if (result.reload) {
+    if (accountSwitchOperation !== operation) return;
+    if (result?.reload === true) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       location.reload();
       return;
     }
+    if (result?.reload !== false) throw new Error('Unconfirmed account switch');
+    accountSwitchOperation = null;
     setAccountSwitchBusy(false);
-    $('#account-switcher').close();
+    if (accountSwitcherView === view) dismissAccountSwitcher();
   } catch (err) {
-    // It is possible for the first request to have completed before the
-    // transport failed. Reopen the view rather than automatically repeating it.
+    if (accountSwitchOperation !== operation) return;
+    accountSwitchOperation = null;
+    // A native rejection can prove no change; a lost reply cannot. Don't
+    // retry automatically or surface arbitrary transport strings to the UI.
+    if ([400, 500].includes(err.status)) {
+      accountSwitchFeedback = 'Could not change accounts. Try again.';
+    } else {
+      accountSelectionUnverified = true;
+      accountSwitchFeedback = 'Could not change accounts. Reopen this menu to check the active account.';
+    }
     setAccountSwitchBusy(false);
-    status.textContent = err.message || t('Could not change accounts.');
+    if (accountSwitcherView === view && document.activeElement === $('#account-switch-status')) {
+      (trigger.disabled ? $('#account-switch-close') : trigger).focus({preventScroll: true});
+    }
   }
 }
 
@@ -8701,33 +8891,63 @@ function bindAccounts() {
   $('#login-accounts').addEventListener('click', () => openAccountSwitcher('login'));
   $('#login-accounts').hidden = !accountView.snapshot;
   if (accountView.snapshot) {
-    $('#btn-me').setAttribute('aria-haspopup', 'dialog');
-    $('#btn-me').setAttribute('aria-label', t('Switch Telegram account'));
+    for (const trigger of [$('#btn-me'), $('#login-accounts')]) {
+      trigger.setAttribute('aria-haspopup', 'dialog');
+      trigger.setAttribute('aria-controls', dialog.id);
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+    const launch = $('#btn-me');
+    launch.setAttribute('aria-label', t('Switch Telegram account'));
+    const caret = document.createElement('span');
+    caret.className = 'rail-avatar-caret';
+    caret.setAttribute('aria-hidden', 'true');
+    launch.append(caret);
   }
-  $('#account-switch-close').addEventListener('click', () => dialog.close());
+  $('#account-switch-close').addEventListener('click', () => dismissAccountSwitcher());
   $('#account-switch-saved').addEventListener('click', () => {
     const key = savedMessagesKey();
     if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !key) return;
     saveDraft();
-    dialog.close();
+    dismissAccountSwitcher();
     void openPeer(key);
   });
   $('#account-switch-settings').addEventListener('click', () => {
     if (!dialog.open || dialog.dataset.origin !== 'rail' || accountView.changing || !signedInAccount()) return;
-    dialog.close();
-    // Settings' normal Escape/close path should return to the rail launcher,
-    // not a button inside the account switcher that is now hidden.
-    $('#btn-me').focus({ preventScroll: true });
+    dismissAccountSwitcher();
+    // Settings' normal Escape/close returns to the rail, not a hidden shortcut.
     openSettingsAndExtras('settings-tab-account');
   });
-  dialog.addEventListener('cancel', (event) => {
-    if (accountView.changing) event.preventDefault();
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dismissAccountSwitcher(); });
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) dismissAccountSwitcher();
   });
-  $('#account-switch-rows').addEventListener('click', (event) => {
-    const row = event.target.closest('[data-profile]');
-    if (row) chooseAccount(row.dataset.profile);
+  $('#account-switch-rows').addEventListener('click', event => {
+    const row = event.target.closest('button[data-profile]');
+    if (row && event.isTrusted) void chooseAccount(row.dataset.profile, row);
   });
-  $('#account-switch-add').addEventListener('click', () => chooseAccount(null));
+  $('#account-switch-rows').addEventListener('keydown', event => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const buttons = $$('button.account-switch-row:not(:disabled)', dialog);
+    const i = buttons.indexOf(event.target);
+    if (i < 0) return;
+    const next = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: buttons.length - 1}[event.key];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    buttons[(next + buttons.length) % buttons.length]?.focus();
+  });
+  $('#account-switch-add').addEventListener('click', event => {
+    if (event.isTrusted) void chooseAccount(null, event.currentTarget);
+  });
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.key !== 'Tab') return;
+    const controls = $$('button:not(:disabled):not([hidden])', dialog);
+    const index = controls.indexOf(document.activeElement);
+    const next = index === -1 ? (event.shiftKey ? controls.length - 1 : 0)
+      : (index + controls.length + (event.shiftKey ? -1 : 1)) % controls.length;
+    event.preventDefault();
+    controls[next]?.focus();
+  });
 }
 
 function setBootStep(text) {

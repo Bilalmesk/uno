@@ -1,6 +1,7 @@
 import base64
 import json
 import os, re, sys, time as _t, http.server, socketserver
+from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..', 'web', 'static')
 
@@ -116,6 +117,12 @@ MESSAGES = [
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2}'),
 ]
 
+# The quote jump's fixture: a long history served in pages, a reply whose
+# original sits two pages back, and a reply whose original does not exist at all.
+PAGED = [msg(i, now - (500 - i) * 60, "history line %d" % i, out=(i % 3 == 0)) for i in range(300, 421)]
+PAGED.append({**msg(421, now - 5, "that quote is old", sender="user:1"), "reply_to": 305})
+PAGED.append({**msg(422, now - 4, "that quote is gone", sender="user:1"), "reply_to": 999})
+
 STATS = {"typing": 0}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -186,7 +193,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split('?')[0]
         if p == '/api/state':
-            return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
+            return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
+             'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
@@ -195,6 +203,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            if MODE == 'app-paged':
+                # Pages of 50, oldest first in the reply, so a jump has to walk
+                # back the way it would against the real core.
+                query = parse_qs(urlparse(self.path).query)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                rows = [m for m in PAGED if not before or m["msg_id"] < before]
+                return self._json({"messages": sorted(rows, key=lambda m: m["msg_id"])[-limit:],
+                                   "peers": P, "read_outbox": 404, "read_inbox": 404})
             if MODE == 'app-inline':
                 keyboard = json.dumps([
                     [{"text": "Choose <A>", "row": 0, "col": 1, "proof": "a" * 64},

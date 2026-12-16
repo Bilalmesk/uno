@@ -166,6 +166,9 @@ const AR = {
   'A giveaway finished here.': 'انتهى سحب في هذه المحادثة.',
   'A prize was awarded here.': 'مُنحت جائزة في هذه المحادثة.',
   'A service message.': 'رسالة خدمة.', 'OK': 'حسناً',
+  'Go to the original message': 'الانتقال إلى الرسالة الأصلية',
+  'Press to load the original message': 'اضغط لتحميل الرسالة الأصلية',
+  'That message is not in this chat any more.': 'هذه الرسالة لم تعد في هذه المحادثة.',
   'Custom emoji reactions need Telegram Premium.': 'تفاعلات الرموز المخصّصة تحتاج تيليجرام بريميوم.',
   'A message was pinned here.': 'تم تثبيت رسالة هنا.',
   'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
@@ -3463,9 +3466,75 @@ function quoteText(m) {
 function quoteHTML(m) {
   if (!m.reply_to) return '';
   const target = state.messages.find((x) => x.msg_id === m.reply_to);
-  if (!target) return '<div class="quote"><span class="quote-name">Reply</span><span class="quote-text">message not in view</span></div>';
+  // A quote is a way back to the message it quotes, so it is a button whether
+  // or not that message is loaded yet: pressing it is what fetches it.
+  const go = `type="button" class="quote" data-quote="${m.reply_to}" title="${esc(t('Go to the original message'))}"`;
+  if (!target) {
+    return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
+  }
   const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
-  return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></div>`;
+  return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
+}
+
+// A quote jump fetches history directly instead of riding the scroll path, and
+// it holds what it fetched until it knows the message is there. A failed jump
+// therefore changes nothing: no rows added, no window moved, one sentence said.
+// Landing on the exact message or saying it is gone are the only two outcomes.
+async function jumpToQuote(msgID) {
+  if (!Number.isSafeInteger(msgID) || msgID <= 0) return;
+  const load = state.chatLoad, key = state.active, scope = chatMenuScope();
+  const current = () => state.chatLoad === load && state.active === key &&
+    chatMenuScope() === scope && !accountView.changing;
+  if (state.messages.some((m) => m.msg_id === msgID)) return landOnMessage(msgID);
+  const collected = [];
+  let cursor = state.messages[0]?.msg_id || 0;
+  let found = false;
+  let pages = 0;
+  while (current() && !found && cursor && state.hasMore && pages < 40) {
+    pages++;
+    let data;
+    try {
+      data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${cursor}&limit=50`);
+    } catch (err) {
+      if (current()) toast(err.message, true);
+      return;
+    }
+    if (!current()) return;
+    const snapshot = Array.isArray(data.messages) ? data.messages : [];
+    const older = snapshot
+      .filter((m) => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < cursor)
+      .sort((a, b) => a.msg_id - b.msg_id);
+    if (!older.length) {
+      if (!data.refresh_failed && !snapshot.length) state.hasMore = false;
+      break;
+    }
+    rememberPeers(data.peers || {});
+    collected.unshift(...older);
+    found = older.some((m) => m.msg_id === msgID);
+    cursor = older[0].msg_id;
+  }
+  if (!current()) return;
+  if (!found) {
+    toast(t('That message is not in this chat any more.'), true);
+    return;
+  }
+  state.messages = collected.concat(state.messages);
+  landOnMessage(msgID);
+}
+
+// Put the window on one message and make it the thing the eye finds.
+function landOnMessage(msgID) {
+  const at = state.messages.findIndex((m) => m.msg_id === msgID);
+  if (at < 0) return;
+  renderMessages(Math.max(0, at - 2));
+  const row = document.querySelector(`#messages .msg[data-id="${msgID}"]`);
+  if (!row) {
+    toast(t('That message is not in this chat any more.'), true);
+    return;
+  }
+  row.scrollIntoView({ block: 'center' });
+  row.classList.add('linked');
+  setTimeout(() => row.classList.remove('linked'), 2400);
 }
 
 function startReply(msgID) {
@@ -7374,8 +7443,22 @@ function bindPhotoViewer() {
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
 // that points into a long chat has to land on the message, not on the chat.
-async function jumpToMessage(id) {
+async function jumpToMessage(id, missingText) {
   const load = state.chatLoad;
+  // A jump that fails must not leave the reader at the bottom of the chat with
+  // nothing said, so the position is remembered and restored on the way out.
+  const box = $('#messages');
+  const from = box ? box.scrollTop : 0;
+  const missing = missingText || 'That message is further back than this build can scroll. Open the chat and scroll up.';
+  // Loading pages moves the reader. Putting the position back once is not
+  // enough: the render that follows the last page settles afterwards, so the
+  // restore is repeated across the next frame and once more after it settles.
+  const putBack = () => {
+    if (!box || load !== state.chatLoad) return;
+    box.scrollTop = from;
+    requestAnimationFrame(() => { if (box && load === state.chatLoad) box.scrollTop = from; });
+    setTimeout(() => { if (box && load === state.chatLoad) box.scrollTop = from; }, 260);
+  };
   for (let i = 0; i < 20; i++) {
     if (state.messages.some((m) => m.msg_id === id)) break;
     if (!state.hasMore) break;
@@ -7388,14 +7471,16 @@ async function jumpToMessage(id) {
     // it rather than telling the reader to scroll.
     const idx = state.messages.findIndex((m) => m.msg_id === id);
     if (idx < 0) {
-      toast('That message is further back than this build can scroll. Open the chat and scroll up.');
+      putBack();
+      toast(missing);
       return;
     }
     renderMessages(idx);
   }
   const landed = document.querySelector(`.msg[data-id="${id}"]`);
   if (!landed) {
-    toast('That message is further back than this build can scroll. Open the chat and scroll up.');
+    putBack();
+    toast(missing);
     return;
   }
   landed.scrollIntoView({ block: 'center' });
@@ -7717,6 +7802,11 @@ function bindApp() {
       return;
     }
     if (state.searchTarget) return;
+    const quote = e.target.closest('.quote[data-quote]');
+    if (quote) {
+      void jumpToQuote(parseInt(quote.dataset.quote, 10));
+      return;
+    }
     const chip = e.target.closest('.reaction');
     if (chip) {
       // A pill the account may not click carries neither attribute. Without

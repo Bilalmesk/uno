@@ -46,6 +46,10 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Pending marks a preview Telegram is still generating. It is not withheld
+	// and must not be drawn as if it were: the page shows a quiet loading state
+	// that the real preview replaces.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -773,10 +777,17 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		if v == nil {
 			return "", MediaInfo{}
 		}
-		if wp, ok := v.Webpage.(*tg.WebPage); ok && wp != nil {
-			return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+		switch wp := v.Webpage.(type) {
+		case *tg.WebPage:
+			if wp != nil {
+				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+			}
+		case *tg.WebPagePending:
+			// Still being generated. The preview arrives later; until then this
+			// is a loading state, not a message Telegram withheld.
+			return "page", MediaInfo{Kind: "page", Pending: true}
 		}
-		// A webpage that is not there is not a preview of anything.
+		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
 	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
 		return "geo", MediaInfo{Kind: "geo"}

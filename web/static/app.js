@@ -3157,10 +3157,17 @@ function bubbleContent(m) {
     html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
   } else if (m.media_kind === 'page') {
     const info = mediaInfoOf(m);
-    const site = typeof info.mime === 'string' ? info.mime.trim() : '';
-    const title = typeof info.name === 'string' ? info.name.trim() : '';
-    if (site || (title && title !== (m.text || '').trim())) {
-      after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && title !== (m.text || '').trim() ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+    if (info.pending === true) {
+      // A preview Telegram is still generating is a loading state, not a
+      // message that lost something: the real preview replaces it when it lands.
+      after = `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+    } else {
+      const site = typeof info.mime === 'string' ? info.mime.trim() : '';
+      const title = typeof info.name === 'string' ? info.name.trim() : '';
+      const repeatsText = title !== '' && title === (m.text || '').trim();
+      if (site || (title && !repeatsText)) {
+        after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+      }
     }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);

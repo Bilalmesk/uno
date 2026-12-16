@@ -60,6 +60,16 @@ const puppeteer = require('puppeteer-core');
           media_json: JSON.stringify({ kind: 'service', name: 'gift' }),
         },
       });
+      // A preview Telegram is still generating: a loading state, not a loss.
+      window.__unoEvent('message', {
+        peer_key: 'user:1',
+        message: {
+          ...base, msg_id: 7705, sender_key: 'user:1', ts: now + 4,
+          text: 'A link with a preview still being made.',
+          media_kind: 'page',
+          media_json: JSON.stringify({ kind: 'page', pending: true }),
+        },
+      });
     });
     await page.waitForSelector('.msg[data-id="7702"]');
 
@@ -106,7 +116,16 @@ const puppeteer = require('puppeteer-core');
     const service = await page.$eval('.msg[data-id="7704"] .service-label', (el) => el.textContent);
     assert.equal(service, 'A gift was sent here.', 'a gift service message says a gift was sent');
 
-    console.log('Markup: text links, bot commands, web and callback buttons, a link preview inside a text bubble, a withheld photo and a gift card passed.');
+    const pending = await page.$eval('.msg[data-id="7705"]', (row) => ({
+      loading: row.querySelector('.page-pending')?.textContent.trim() || '',
+      withheld: Boolean(row.querySelector('.missing-media')),
+      text: row.querySelector('.body')?.textContent || '',
+    }));
+    assert.equal(pending.loading, 'Loading preview…', 'a preview still being made shows a loading state');
+    assert.equal(pending.withheld, false, 'a pending preview is not a message Telegram withheld');
+    assert.match(pending.text, /still being made/, 'the text still renders beside a pending preview');
+
+    console.log('Markup: text links, bot commands, web and callback buttons, a link preview inside a text bubble, a withheld photo, a gift card and a pending preview passed.');
   } finally {
     await browser.close();
   }

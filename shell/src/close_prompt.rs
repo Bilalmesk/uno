@@ -185,14 +185,25 @@ impl Prompt {
         let Some(p) = self.0.as_ref() else {
             return "no session".to_owned();
         };
-        let state = if p.shown && p.probe.is_some() {
+        let state = if self.awaiting_probe() {
             "presented, liveness probe outstanding"
-        } else if p.shown {
+        } else if self.presented() {
             "presented"
         } else {
             "asked but never presented"
         };
         format!("session {} {state}", p.id)
+    }
+
+    /// Whether the renderer has told us the dialog is on screen.
+    pub(crate) fn presented(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.shown)
+    }
+
+    /// Whether a liveness probe is outstanding, which is the only case where a
+    /// deadline with a presented dialog means the renderer stopped answering.
+    pub(crate) fn awaiting_probe(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.probe.is_some())
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {

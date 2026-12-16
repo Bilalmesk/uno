@@ -134,6 +134,16 @@ EMOJI_MESSAGES = MESSAGES + [
    ])},
 ]
 
+# A gif and a video sticker, in their own list and their own mode.
+ANIM_MESSAGES = MESSAGES + [
+  {**msg(431, now - 3, "look at this", sender="user:1"), "media_kind": "gif",
+   "media_json": json.dumps({"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2})},
+  {**msg(432, now - 2, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "video/webm", "size": 18754, "w": 512, "h": 512})},
+  {**msg(433, now - 1, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
+]
+
 STATS = {"typing": 0}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -207,7 +217,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -219,6 +229,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
+            if MODE == 'app-anim':
+                msgs = list(ANIM_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -302,6 +314,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             # encoded too, and the harness has to answer the same route or it
             # tests a page the app never loads. The picture is the same one the
             # plain route serves, at the same size, so a click lands on it.
+            query = parse_qs(urlparse(self.path).query)
+            msg_id = (query.get('id') or [''])[0]
+            if MODE == 'app-anim' and msg_id in ('431', '432'):
+                # A gif and a video sticker are videos, so they get real bytes
+                # the page can play rather than a picture it cannot.
+                with open(os.path.join(HERE, 'clip.mp4'), 'rb') as f:
+                    clip = f.read()
+                self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
+                return
             png = _make_png()
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return

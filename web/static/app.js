@@ -717,7 +717,20 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
-      if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
+      // A gif and a video sticker arrive as video, so the queue hands back the
+      // bytes for those as well. There is nothing to decode here: the element
+      // that plays them does that.
+      const isVideo = /^video\/(webm|mp4)$/.test(mime);
+      if (!reply?.data || (!isVideo && !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime))) return '';
+      if (isVideo) {
+        // A media element refuses a data: URL here ("rejected by URL safety
+        // check"), so video bytes go through a blob URL instead. Same bytes,
+        // same origin, and the element will play it.
+        const binary = atob(reply.data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return URL.createObjectURL(new Blob([bytes], { type: mime }));
+      }
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
       probe.src = src;
@@ -766,7 +779,9 @@ async function showInlineImage(card, retry = false) {
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  const src = await mediaSrc(image.dataset.media, retry);
+  const video = $('video[data-media]', card);
+  const media = video || image;
+  const src = await mediaSrc(media.dataset.media, retry);
   if (!card.isConnected) return;
   if (!src) {
     card.dataset.state = 'failed';
@@ -774,8 +789,13 @@ async function showInlineImage(card, retry = false) {
     if (button) button.hidden = false;
     return;
   }
-  image.src = src;
-  image.hidden = false;
+  media.src = src;
+  media.hidden = false;
+  if (video) {
+    // A gif and a video sticker play by themselves, muted, the way they do in
+    // every other client. A refusal to autoplay leaves the first frame up.
+    video.play?.().catch(() => {});
+  }
   const opener = $('[data-view-image]', card);
   if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
@@ -3143,6 +3163,24 @@ function inlineImage(m, kind) {
   </div>`;
 }
 
+// A gif or a video sticker plays. It is fetched when it is near the viewport,
+// not on render, so a chat full of them does not pull every file at once.
+function animationHTML(m, label) {
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  return `<div class="inline-preview inline-anim" data-state="new">
+    <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
+    <div class="inline-preview-fallback">
+      <strong>${esc(label)}</strong>
+      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
+      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+    </div>
+  </div>`;
+}
+
+function isVideoSticker(m) {
+  return m.media_kind === 'sticker' && /^video\/webm$/i.test(String(mediaInfoOf(m).mime || ''));
+}
+
 const videoSaves = new Set();
 
 function videoSaveEligible(m) {
@@ -3285,6 +3323,10 @@ function bubbleContent(m) {
   const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true;
   if (missing) {
     html += missingMediaHTML(m.media_kind);
+  } else if (m.media_kind === 'gif') {
+    html += animationHTML(m, 'GIF');
+  } else if (isVideoSticker(m)) {
+    html += animationHTML(m, t('Sticker'));
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
@@ -3343,7 +3385,7 @@ function bubbleContent(m) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
       }
     }
-  } else if (m.media_kind === 'gif' || m.media_kind === 'geo' || m.media_kind === 'contact' ||
+  } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.

@@ -149,6 +149,12 @@ p17=$(start_stub 8921 app-emoji); sleep 1
 run node test/ui/custom-emoji-entities.js http://127.0.0.1:8921/#peer=user:1
 kill $p17 2>/dev/null
 
+# A gif and a video sticker play: their own mode, with their own messages and
+# real video bytes on the media route.
+p18=$(start_stub 8922 app-anim); sleep 1
+run node test/ui/animations.js http://127.0.0.1:8922/#peer=user:1
+kill $p18 2>/dev/null
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 python3 -m http.server 8666 --bind 127.0.0.1 --directory docs >/tmp/site-8666.log 2>&1 &

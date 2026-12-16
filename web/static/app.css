@@ -592,7 +592,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
-.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; }
+.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
+.quote:hover { background: rgba(255,255,255,.09); }
+.quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 .quote-name { font-size: 11.5px; font-weight: 600; color: var(--accent); }
 .quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }

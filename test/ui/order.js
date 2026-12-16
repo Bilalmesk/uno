@@ -1,4 +1,5 @@
 const puppeteer = require('puppeteer-core');
+const { unreadBoundary, fixFixtureDates, atMidnight, sameDay } = require('./unread-boundary');
 
 // Screenshots land beside the run, wherever it is: a CI runner has no
 // /downloads, and a harness that cannot save a picture is not a failing app.
@@ -14,18 +15,24 @@ const URL = process.argv[2] || 'http://127.0.0.1:8854/#peer=user:1';
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'],
     defaultViewport: { width: 1280, height: 900 },
   });
-  const page = await browser.newPage();
-  await page.goto(URL, { waitUntil: 'networkidle2' });
-  await page.waitForSelector('.msg');
-  const ids = await page.$$eval('.msg', (rows) => rows.map((r) => Number(r.dataset.id)));
-  const ascending = ids.every((v, i) => i === 0 || v > ids[i - 1]);
-  const read = await page.evaluate(() => {
-    const div = document.querySelector('.divider.unread');
-    const next = div && div.nextElementSibling;
-    return next ? Number(next.getAttribute('data-id')) : null;
-  });
-  const pass = ascending && read === 405;
-  console.log(`${pass ? 'PASS' : 'FAIL'}  messages read oldest at the top and the unread divider sits on the first unread  [${ids.join(',')} unread-before ${read}]`);
-  await browser.close();
-  process.exit(pass ? 0 : 1);
-})();
+  let allPassed = true;
+  try {
+    for (const [fixtureTime, expectCalendar] of [[atMidnight, true], [sameDay, false]]) {
+      const page = await browser.newPage();
+      await page.emulateTimezone('UTC');
+      await page.evaluateOnNewDocument(fixFixtureDates, fixtureTime);
+      await page.goto(URL, { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg');
+      const ids = await page.$$eval('.msg', rows => rows.map(row => Number(row.dataset.id)));
+      const ascending = ids.every((id, i) => i === 0 || id > ids[i - 1]);
+      const unread = await page.evaluate(unreadBoundary);
+      const pass = ascending && unread.id === 405 && unread.calendar === expectCalendar;
+      allPassed = allPassed && pass;
+      console.log(`${pass ? 'PASS' : 'FAIL'}  messages read oldest at the top and the unread divider sits on the first unread  [${ids.join(',')} unread-before ${unread.id}, calendar divider: ${unread.calendar}, expected: ${expectCalendar}]`);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  process.exitCode = allPassed ? 0 : 1;
+})().catch(err => { console.error(err); process.exitCode = 1; });

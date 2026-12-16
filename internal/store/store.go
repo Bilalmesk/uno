@@ -516,7 +516,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
                     WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_kind = '' THEN messages.media_kind
                     ELSE excluded.media_kind END,
   media_json = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_json
-                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_kind = '' THEN messages.media_json
+                    WHEN excluded.edit_ts = messages.edit_ts AND excluded.media_json = '' THEN messages.media_json
                     ELSE excluded.media_json END,
   entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities
                   WHEN excluded.edit_ts = messages.edit_ts AND excluded.entities = '' THEN messages.entities

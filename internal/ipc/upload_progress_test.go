@@ -13,6 +13,11 @@ import (
 )
 
 func TestUploadProgressIsPrivateToNativeRequest(t *testing.T) {
+	t.Run("existing small upload", func(t *testing.T) { checkUploadProgress(t, "/api/upload-b64", 9) })
+	t.Run("large stage commit", func(t *testing.T) { checkUploadProgress(t, "/api/large-upload/send", tg.MaxLargeUploadSize) })
+}
+
+func checkUploadProgress(t *testing.T, path string, total int64) {
 	hub := tg.NewHub()
 	shared, unsubscribe := hub.Subscribe()
 	defer unsubscribe()
@@ -20,7 +25,7 @@ func TestUploadProgressIsPrivateToNativeRequest(t *testing.T) {
 	done := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		report := tg.UploadReporterFrom(r.Context())
-		if r.URL.Path != "/api/upload-b64" {
+		if r.URL.Path != path {
 			if report != nil {
 				t.Error("another request inherited the observer")
 			}
@@ -31,13 +36,13 @@ func TestUploadProgressIsPrivateToNativeRequest(t *testing.T) {
 			t.Error("missing upload observer")
 			return
 		}
-		report(tg.UploadProgress{Stage: "uploading", Acked: 4, Total: 9})
+		report(tg.UploadProgress{Stage: "uploading", Acked: total / 2, Total: total})
 		select {
 		case <-done:
 			return
 		case <-release:
 		}
-		report(tg.UploadProgress{Stage: "confirming", Acked: 9, Total: 9})
+		report(tg.UploadProgress{Stage: "confirming", Acked: total, Total: total})
 		select {
 		case <-done:
 			return
@@ -96,7 +101,7 @@ func TestUploadProgressIsPrivateToNativeRequest(t *testing.T) {
 		t.Fatal("no account scope")
 	}
 	scope := boot.Body.Scope
-	upload := Request{ID: 12, Method: "POST", Path: "/api/upload-b64", Scope: scope, Body: json.RawMessage(`{"request_id":777,"filename":"private.bin","peer":"user:9"}`)}
+	upload := Request{ID: 12, Method: "POST", Path: path, Scope: scope, Body: json.RawMessage(`{"request_id":777,"filename":"private.bin","peer":"user:9"}`)}
 	send(upload)
 	check := func(stage string, n int64) {
 		t.Helper()
@@ -108,18 +113,18 @@ func TestUploadProgressIsPrivateToNativeRequest(t *testing.T) {
 		}
 		if json.Unmarshal(line, &event) != nil || event.Event != "upload_progress" || event.Scope != scope ||
 			len(event.Data) != 4 || event.Data["stage"] != stage || event.Data["request_id"] != float64(12) ||
-			event.Data["acked"] != float64(n) || event.Data["total"] != float64(9) {
+			event.Data["acked"] != float64(n) || event.Data["total"] != float64(total) {
 			t.Fatalf("unexpected event: %s", line)
 		}
 	}
-	check("uploading", 4)
+	check("uploading", total/2)
 	send(Request{ID: 13, Path: "/api/state", Scope: scope})
 	var res Response
 	if json.Unmarshal(read(), &res) != nil || res.ID != 13 || res.Status != 200 {
 		t.Fatalf("state blocked: %+v", res)
 	}
 	close(release)
-	check("confirming", 9)
+	check("confirming", total)
 	send(Request{ID: 14, Path: "/api/accounts/select", Method: "POST", Scope: scope, Body: json.RawMessage(`{"add":true}`)})
 	results := map[int64]int{}
 	for range 2 {

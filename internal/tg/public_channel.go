@@ -134,8 +134,6 @@ func (m *Manager) readPublicChannel(ctx context.Context, rpc publicChannelRPC, u
 // channelError maps a refusal onto the outcome the window has to tell apart.
 func channelError(err error) error {
 	switch {
-	case tgerr.Is(err, "CHANNEL_PRIVATE"):
-		return errChannelPrivate
 	case tgerr.Is(err, "CHANNEL_INVALID", "PEER_ID_INVALID"):
 		return errChannelInvalid
 	default:

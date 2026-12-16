@@ -360,6 +360,9 @@ const AR = {
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   /* Clearing the tab you are reading. */
   'Mark all as read': 'تعليم الكل كمقروء',
+  'Marking {done} of {total}': 'تعليم {done} من {total}',
+  'Marked 1 chat as read.': 'تم تعليم محادثة واحدة كمقروءة.',
+  'Marked {n} chats as read.': 'تم تعليم {n} محادثات كمقروءة.',
   'No unread chats in this tab.': 'لا محادثات غير مقروءة في هذا التبويب.',
   'Could not mark all chats as read.': 'تعذّر تعليم كل المحادثات كمقروءة.',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
@@ -1850,14 +1853,33 @@ async function markAllReadInTab() {
   if (!targets.length) { toast(t('No unread chats in this tab.')); return; }
   const scope = chatMenuScope();
   const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
-  for (const d of targets) {
-    try {
-      await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: d.peer.key, max_id: d.dialog.top_message }) });
-    } catch (err) {
-      // Half-marked and quietly continuing is worse than saying it failed.
-      toast(t('Could not mark all chats as read.'), true);
-      return;
+  const button = $('#btn-mark-all-read');
+  const label = button?.getAttribute('aria-label');
+  let done = 0;
+  try {
+    for (const d of targets) {
+      // The scope is re-checked before every call, not only at the end: an
+      // account switch mid-run would otherwise post the old account's peer
+      // keys at the new one.
+      if (!current()) return;
+      try {
+        await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: d.peer.key, max_id: d.dialog.top_message }) });
+      } catch (err) {
+        // Half-marked and quietly continuing is worse than saying it failed.
+        toast(t('Could not mark all chats as read.'), true);
+        return;
+      }
+      done += 1;
+      // One request per chat is fine at ten and not at two hundred, so the
+      // window keeps painting and the control says where the run is.
+      if (button) button.setAttribute('aria-label', t('Marking {done} of {total}').replace('{done}', String(done)).replace('{total}', String(targets.length)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
+  } finally {
+    if (button && label !== null) button.setAttribute('aria-label', label);
+  }
+  if (done === targets.length) {
+    toast(targets.length === 1 ? t('Marked 1 chat as read.') : t('Marked {n} chats as read.').replace('{n}', String(targets.length)));
   }
   await fetchDialogSnapshot(current);
 }

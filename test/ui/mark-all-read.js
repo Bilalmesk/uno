@@ -119,7 +119,31 @@ async function open(browser, port, lang) {
     check('a chat with a numeric unread count shows it before anything is cleared',
       beforeRows['user:1'] === '2', JSON.stringify(beforeRows));
 
-    // 1. Clearing "All" clears the chats All shows.
+    // 1. An account switch during the run stops it. The scope is re-checked
+    // before every call, so the old account's peer keys are never posted at the
+    // new one. This runs first, on its own page, because it leaves the window
+    // in the switching state and the cases below need a window that is not.
+    const sw = await open(browser, port);
+    await sw.page.evaluate(() => {
+      const real = window.fetch;
+      let reads = 0;
+      window.fetch = (...args) => {
+        const call = real(...args);
+        if (String(args[0]).includes('/api/read') && ++reads === 1) setAccountSwitchBusy(true);
+        return call;
+      };
+    });
+    const beforeSwitch = state.reads.length;
+    await sw.page.click('#btn-mark-all-read');
+    await sleep(900);
+    check('a run stops when the account moves under it',
+      state.reads.length - beforeSwitch === 1, `${state.reads.length - beforeSwitch} calls after the switch`);
+    check('no uncaught page errors on the switching page', sw.errors.length === 0, sw.errors.slice(0, 2).join(' | '));
+    await sw.page.close();
+    // The switching page sent one read; the counts below are about this run.
+    state.reads.length = 0;
+
+    // 2. Clearing "All" clears the chats All shows.
     await page.click('#btn-mark-all-read');
     await sleep(900);
     const marked = state.reads.map((r) => r.peer).sort();
@@ -170,6 +194,7 @@ async function open(browser, port, lang) {
     check('it still works in the Arabic window', arMarked.includes('user:1'), arMarked.join(','));
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
+
   } catch (err) {
     check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
   } finally {

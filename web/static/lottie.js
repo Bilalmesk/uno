@@ -142,6 +142,150 @@
     return p;
   }
 
+  // sampleShape flattens a shape into points so a trim path can cut it by arc
+  // length. Trim is a fraction of the path's length, which a Path2D cannot
+  // answer, so the shape is walked as a polyline.
+  function sampleShape(shape, frame) {
+    const points = [];
+    let closed = true;
+    if (shape.ty === 'el') {
+      const center = vec(at(shape.p, frame, [0, 0]), 2);
+      const size = vec(at(shape.s, frame, [0, 0]), 2);
+      const rx = Math.abs(size[0]) / 2;
+      const ry = Math.abs(size[1]) / 2;
+      for (let n = 0; n < 64; n++) {
+        const a = (n / 64) * Math.PI * 2;
+        points.push([center[0] + Math.cos(a) * rx, center[1] + Math.sin(a) * ry]);
+      }
+      return { points, closed };
+    }
+    if (shape.ty === 'rc') {
+      const center = vec(at(shape.p, frame, [0, 0]), 2);
+      const size = vec(at(shape.s, frame, [0, 0]), 2);
+      const x = center[0] - Math.abs(size[0]) / 2;
+      const y = center[1] - Math.abs(size[1]) / 2;
+      const w = Math.abs(size[0]);
+      const h = Math.abs(size[1]);
+      const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+      for (let n = 0; n < 4; n++) {
+        const a = corners[n];
+        const b = corners[(n + 1) % 4];
+        for (let step = 0; step < 8; step++) {
+          const t = step / 8;
+          points.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      return { points, closed };
+    }
+    const k = shape.ks?.k;
+    if (!k || !Array.isArray(k.v) || !k.v.length) return null;
+    closed = !!k.c;
+    const v = k.v;
+    const i = k.i || [];
+    const o = k.o || [];
+    const last = closed ? v.length : v.length - 1;
+    points.push([num(v[0][0]), num(v[0][1])]);
+    for (let n = 1; n <= last; n++) {
+      const prev = (n - 1) % v.length;
+      const cur = n % v.length;
+      const c1 = [num(v[prev][0]) + num(o[prev]?.[0]), num(v[prev][1]) + num(o[prev]?.[1])];
+      const c2 = [num(v[cur][0]) + num(i[cur]?.[0]), num(v[cur][1]) + num(i[cur]?.[1])];
+      const end = [num(v[cur][0]), num(v[cur][1])];
+      const start = [num(v[prev][0]), num(v[prev][1])];
+      for (let step = 1; step <= 12; step++) {
+        const t = step / 12;
+        const u = 1 - t;
+        const x = u * u * u * start[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * end[0];
+        const y = u * u * u * start[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * end[1];
+        points.push([x, y]);
+      }
+    }
+    return { points, closed };
+  }
+
+  // trimSample keeps the part of the path between two fractions of its length,
+  // which is what a trim path with start, end and offset means.
+  function trimSample(sample, start, end, offset) {
+    const pts = sample.points;
+    if (pts.length < 2) return null;
+    let from = start + offset;
+    let to = end + offset;
+    if (sample.closed) {
+      from = ((from % 1) + 1) % 1;
+      to = ((to % 1) + 1) % 1;
+    } else {
+      from = Math.max(0, Math.min(1, from));
+      to = Math.max(0, Math.min(1, to));
+    }
+    if (to <= from) return null;
+    const walk = sample.closed ? [...pts, pts[0]] : pts;
+    const segs = [];
+    let total = 0;
+    for (let n = 1; n < walk.length; n++) {
+      const dx = walk[n][0] - walk[n - 1][0];
+      const dy = walk[n][1] - walk[n - 1][1];
+      const len = Math.hypot(dx, dy);
+      segs.push({ a: walk[n - 1], b: walk[n], len });
+      total += len;
+    }
+    if (!(total > 0)) return null;
+    const pointAt = (fraction) => {
+      let want = fraction * total;
+      for (const seg of segs) {
+        if (want <= seg.len || seg === segs[segs.length - 1]) {
+          const t = seg.len > 0 ? Math.max(0, Math.min(1, want / seg.len)) : 0;
+          return [seg.a[0] + (seg.b[0] - seg.a[0]) * t, seg.a[1] + (seg.b[1] - seg.a[1]) * t];
+        }
+        want -= seg.len;
+      }
+      return segs[segs.length - 1].b;
+    };
+    const path = new Path2D();
+    const head = pointAt(from);
+    path.moveTo(head[0], head[1]);
+    let walked = 0;
+    for (const seg of segs) {
+      const segFrom = walked / total;
+      const segTo = (walked + seg.len) / total;
+      walked += seg.len;
+      if (segTo <= from || segFrom >= to) continue;
+      if (segTo < to) path.lineTo(seg.b[0], seg.b[1]);
+      else break;
+    }
+    const tail = pointAt(to);
+    path.lineTo(tail[0], tail[1]);
+    return path;
+  }
+
+  // gradientOf builds the paint for a gradient fill or stroke. Stops are
+  // positions along the axis with their own alpha; a gradient that cannot be
+  // built returns null so the caller can say so instead of drawing black.
+  function gradientOf(item, frame, ctx) {
+    const stops = item?.g?.k?.k;
+    if (!Array.isArray(stops) || stops.length < 2) return null;
+    const type = num(item.g.p, 1);
+    const alpha = atScalar(item.o, frame, 100) / 100;
+    const start = vec(at(item.s, frame, [0, 0]), 2);
+    const end = vec(at(item.e, frame, [100, 0]), 2);
+    let paint;
+    if (type === 2) {
+      const radius = Math.hypot(end[0] - start[0], end[1] - start[1]) || 1;
+      paint = ctx.createRadialGradient(start[0], start[1], 0, start[0], start[1], radius);
+    } else {
+      paint = ctx.createLinearGradient(start[0], start[1], end[0], end[1]);
+    }
+    for (const stop of stops) {
+      if (!Array.isArray(stop) || stop.length < 4) continue;
+      const at = Math.max(0, Math.min(1, num(stop[0])));
+      const r = Math.max(0, Math.min(255, Math.round(num(stop[1], 0) * 255)));
+      const g = Math.max(0, Math.min(255, Math.round(num(stop[2], 0) * 255)));
+      const b = Math.max(0, Math.min(255, Math.round(num(stop[3], 0) * 255)));
+      const a = Math.max(0, Math.min(1, num(stop[4], 1))) * alpha;
+      paint.addColorStop(at, `rgba(${r}, ${g}, ${b}, ${a})`);
+    }
+    return paint;
+  }
+
   // A group's own items are drawn in order; a fill or stroke paints the paths
   // collected before it, which is how the exporter nests them.
   function drawGroup(ctx, group, frame, unsupported, depth, tally) {
@@ -163,35 +307,62 @@
       }
       if (item.ty === 'sh' || item.ty === 'el' || item.ty === 'rc') {
         const path = pathFromShape(item, frame);
-        if (path) pending.push(path);
+        if (path) pending.push({ path, shape: item });
         continue;
       }
       if (item.ty === 'tm') {
-        // A trim path changes where a stroke starts and ends along its length.
-        // Drawing the whole stroke instead would be a different picture.
-        unsupported.add('trim path');
+        // A trim path keeps one stretch of every path in its group, measured
+        // by length. Drawing the whole stroke instead would be a different
+        // picture, so the paths are resampled rather than left alone.
+        const start = atScalar(item.s, frame, 0) / 100;
+        const end = atScalar(item.e, frame, 100) / 100;
+        const offset = atScalar(item.o, frame, 0) / 360;
+        const trimmed = [];
+        for (const entry of pending) {
+          const sample = entry.shape ? sampleShape(entry.shape, frame) : null;
+          const cut = sample ? trimSample(sample, start, end, offset) : null;
+          trimmed.push({ path: cut || entry.path, shape: entry.shape });
+        }
+        pending = trimmed;
         continue;
       }
       if (item.ty === 'fl' || item.ty === 'gf') {
-        if (item.ty === 'gf') { unsupported.add('gradient fill'); continue; }
-        const color = colorOf(item.c, frame, [0, 0, 0, 1]);
         ctx.save();
+        if (item.ty === 'gf') {
+          const paint = gradientOf(item, frame, ctx);
+          if (!paint) { ctx.restore(); unsupported.add('gradient fill'); continue; }
+          ctx.fillStyle = paint;
+          for (const entry of pending) { ctx.fill(entry.path); tally.paints++; }
+          ctx.restore();
+          continue;
+        }
+        const color = colorOf(item.c, frame, [0, 0, 0, 1]);
         ctx.globalAlpha *= color.alpha * (atScalar(item.o, frame, 100) / 100);
         ctx.fillStyle = color.css;
-        for (const path of pending) { ctx.fill(path); tally.paints++; }
+        for (const entry of pending) { ctx.fill(entry.path); tally.paints++; }
         ctx.restore();
         continue;
       }
       if (item.ty === 'st' || item.ty === 'gs') {
-        if (item.ty === 'gs') { unsupported.add('gradient stroke'); continue; }
-        const color = colorOf(item.c, frame, [0, 0, 0, 1]);
         ctx.save();
+        if (item.ty === 'gs') {
+          const paint = gradientOf(item, frame, ctx);
+          if (!paint) { ctx.restore(); unsupported.add('gradient stroke'); continue; }
+          ctx.strokeStyle = paint;
+          ctx.lineWidth = Math.max(0.01, atScalar(item.w, frame, 1));
+          ctx.lineCap = item.lc === 2 ? 'round' : item.lc === 1 ? 'square' : 'butt';
+          ctx.lineJoin = item.lj === 2 ? 'round' : item.lj === 1 ? 'miter' : 'miter';
+          for (const entry of pending) { ctx.stroke(entry.path); tally.paints++; }
+          ctx.restore();
+          continue;
+        }
+        const color = colorOf(item.c, frame, [0, 0, 0, 1]);
         ctx.globalAlpha *= color.alpha * (atScalar(item.o, frame, 100) / 100);
         ctx.strokeStyle = color.css;
         ctx.lineWidth = Math.max(0.01, atScalar(item.w, frame, 1));
         ctx.lineCap = item.lc === 2 ? 'round' : item.lc === 1 ? 'square' : 'butt';
         ctx.lineJoin = item.lj === 2 ? 'round' : item.lj === 1 ? 'miter' : 'miter';
-        for (const path of pending) { ctx.stroke(path); tally.paints++; }
+        for (const entry of pending) { ctx.stroke(entry.path); tally.paints++; }
         ctx.restore();
         continue;
       }
@@ -200,16 +371,74 @@
     ctx.restore();
   }
 
-  function drawLayer(ctx, layer, frame, unsupported, depth, tally) {
-    if (layer.ty !== 4) {
-      // Text, images, precomps and solids are not in the subset. Naming them
-      // matters: a sticker that is half text would otherwise look finished.
-      unsupported.add('layer type ' + String(layer.ty));
+  // chainOf returns a layer's ancestors, outermost first. Lottie parenting
+  // inherits the transform of every parent and nothing else: a parent's
+  // opacity is its own, so it is applied by the layer that owns it.
+  function chainOf(layer, byIndex) {
+    const chain = [layer];
+    let cur = layer;
+    for (let guard = 0; guard < 32; guard++) {
+      const p = cur.parent;
+      if (typeof p !== 'number') break;
+      let parent = byIndex[p];
+      if (!parent || parent === cur || chain.includes(parent)) {
+        // Some exports name the parent by its ind rather than its position.
+        parent = byIndex.find((l) => l && l !== cur && l.ind === p) || null;
+        if (!parent || chain.includes(parent)) break;
+      }
+      chain.push(parent);
+      cur = parent;
+    }
+    return chain.reverse();
+  }
+
+  // drawLayers paints every layer of one composition (the root document, or a
+  // precomp's own layer list) that is on screen at this frame.
+  function drawLayers(ctx, layers, frame, unsupported, depth, tally, assets) {
+    for (const layer of layers) {
+      if (!layer || layer.hd === true) continue;
+      const from = num(layer.ip, 0);
+      const to = num(layer.op, 1e9);
+      if (frame < from || frame > to) continue;
+      drawLayer(ctx, layer, frame, unsupported, depth, tally, layers, assets);
+    }
+  }
+
+  function drawLayer(ctx, layer, frame, unsupported, depth, tally, layers, assets) {
+    if (layer.ty === 3) return; // a null layer is a handle: transform only
+    const chain = chainOf(layer, layers || [layer]);
+    ctx.save();
+    for (const node of chain) {
+      const t = transform(node.ks || {}, frame, unsupported);
+      if (node === layer) ctx.globalAlpha *= t.o;
+      ctx.translate(t.p[0], t.p[1]);
+      ctx.rotate(t.r);
+      ctx.scale(t.sx, t.sy);
+      ctx.translate(-t.a[0], -t.a[1]);
+    }
+    if (layer.ty === 0) {
+      // A precomp draws the layers of the asset it names, inside this layer's
+      // transform, on its own timeline: start time shifts it and time stretch
+      // scales it.
+      const asset = assets && assets[layer.refId];
+      if (!asset || !Array.isArray(asset.layers)) {
+        unsupported.add('precomp without asset');
+      } else if (depth >= 8) {
+        unsupported.add('precomp too deep');
+      } else {
+        const inner = (frame - num(layer.st, 0)) / (num(layer.sr, 1) || 1);
+        drawLayers(ctx, asset.layers, inner, unsupported, depth + 1, tally, assets);
+      }
+      ctx.restore();
       return;
     }
-    const ks = layer.ks || {};
-    ctx.save();
-    applyTransform(ctx, transform(ks, frame, unsupported));
+    if (layer.ty !== 4) {
+      // Text, images and solids are not in the subset. Naming them matters: a
+      // sticker that is half text would otherwise look finished.
+      unsupported.add('layer type ' + String(layer.ty));
+      ctx.restore();
+      return;
+    }
     const shapes = Array.isArray(layer.shapes) ? layer.shapes : [];
     for (const shape of shapes) {
       if (!shape || typeof shape !== 'object') continue;
@@ -231,7 +460,13 @@
     const layers = Array.isArray(json.layers) ? json.layers : [];
     if (!layers.length) throw fail('no layers');
     if (layers.length > MAX_LAYERS) throw fail('too many layers');
-    return { w, h, fr, ip, op, layers };
+    const assets = {};
+    for (const asset of Array.isArray(json.assets) ? json.assets : []) {
+      if (asset && typeof asset.id === 'string' && Array.isArray(asset.layers)) {
+        assets[asset.id] = asset;
+      }
+    }
+    return { w, h, fr, ip, op, layers, assets };
   }
 
   async function load(bytes) {
@@ -275,12 +510,7 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.scale(ratio, ratio);
-    for (const layer of doc.layers) {
-      const from = num(layer.ip, doc.ip);
-      const to = num(layer.op, doc.op);
-      if (frame < from || frame > to) continue;
-      drawLayer(ctx, layer, frame, unsupported, 0, tally);
-    }
+    drawLayers(ctx, doc.layers, frame, unsupported, 0, tally, doc.assets);
     return { unsupported: [...unsupported], painted: tally.paints > 0 };
   }
 

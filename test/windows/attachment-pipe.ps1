@@ -24,6 +24,13 @@ public static class AttachmentProbeWin32 {
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visitor, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visitor, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder title, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern IntPtr SendPickerText(IntPtr hwnd, uint message, UIntPtr size, string text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern IntPtr ReadPickerText(IntPtr hwnd, uint message, UIntPtr size, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
@@ -57,6 +64,80 @@ public static class AttachmentProbeWin32 {
             return true;
         }, IntPtr.Zero);
         return matches.ToArray();
+    }
+
+    static string WindowClass(IntPtr hwnd) {
+        var name = new StringBuilder(64);
+        GetClassName(hwnd, name, name.Capacity);
+        return name.ToString();
+    }
+
+    public static IntPtr FindPicker(IntPtr shell, uint pid) {
+        if (FindShell(pid) != shell) return IntPtr.Zero;
+        var matches = new List<IntPtr>();
+        EnumWindows((hwnd, data) => {
+            if (hwnd != shell && ProcessOf(hwnd) == pid && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) &&
+                GetAncestor(hwnd, 2) == hwnd && GetAncestor(hwnd, 3) == shell && WindowClass(hwnd) == "#32770") {
+                var title = new StringBuilder(32);
+                GetWindowText(hwnd, title, title.Capacity);
+                if (title.ToString() == "Open") matches.Add(hwnd);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return matches.Count == 1 && GetForegroundWindow() == matches[0] ? matches[0] : IntPtr.Zero;
+    }
+
+    static IntPtr PickerControl(IntPtr picker, uint pid, string nativeClass, int id) {
+        var matches = new List<IntPtr>();
+        foreach (IntPtr hwnd in VisibleChildren(picker)) {
+            if (ProcessOf(hwnd) != pid || !IsWindowEnabled(hwnd) || WindowClass(hwnd) != nativeClass) continue;
+            // The common dialog may put 1148 on the edit or its combo
+            // host. IDOK, however, belongs to the actual Open button.
+            IntPtr current = hwnd;
+            for (int depth = 0; current != picker && current != IntPtr.Zero && depth < 6; depth++) {
+                if (GetDlgCtrlID(current) == id) { matches.Add(hwnd); break; }
+                if (id == 1) break;
+                current = GetAncestor(current, 1);
+            }
+        }
+        return matches.Count == 1 ? matches[0] : IntPtr.Zero;
+    }
+
+    // Return null only after doing one real click on the verified IDOK.
+    public static string SelectFixtureFile(IntPtr shell, uint pid, IntPtr picker, string dir, string label) {
+        if (label != "small" && label != "large" && label != "cancel" && label != "quit")
+            return "Unknown synthetic attachment label";
+        string expected = System.IO.Path.Combine(dir, "fixture-" + label + ".bin");
+        if (!System.IO.Path.IsPathRooted(expected) || !System.IO.File.Exists(expected))
+            return "The expected synthetic attachment is absent";
+        if (picker == IntPtr.Zero || FindPicker(shell, pid) != picker)
+            return "The unique owned native Open picker is no longer foreground";
+        IntPtr edit = PickerControl(picker, pid, "Edit", 1148);
+        IntPtr open = PickerControl(picker, pid, "Button", 1);
+        if (edit == IntPtr.Zero || open == IntPtr.Zero)
+            return "The owned Open picker did not expose one native filename Edit and IDOK button";
+
+        // WM_SETTEXT/WM_GETTEXT are bounded standard messages. Use neither
+        // desktop keys nor clipboard, and compare the exact verified path.
+        const uint bounded = 0x23; // block, abort if hung, error if destroyed
+        UIntPtr result;
+        if (FindPicker(shell, pid) != picker || PickerControl(picker, pid, "Edit", 1148) != edit ||
+            SendPickerText(edit, 0x000C, UIntPtr.Zero, expected, bounded, 2000, out result) == IntPtr.Zero ||
+            result == UIntPtr.Zero)
+            return "The owned picker refused the synthetic filename";
+        var actual = new StringBuilder(expected.Length + 2);
+        if (FindPicker(shell, pid) != picker || PickerControl(picker, pid, "Edit", 1148) != edit ||
+            ReadPickerText(edit, 0x000D, new UIntPtr((uint)actual.Capacity), actual, bounded, 2000, out result) == IntPtr.Zero ||
+            result.ToUInt64() != (ulong)expected.Length || !string.Equals(actual.ToString(), expected, StringComparison.Ordinal))
+            return "The owned picker did not return the exact synthetic filename";
+
+        Rect rect;
+        if (FindPicker(shell, pid) != picker || PickerControl(picker, pid, "Button", 1) != open ||
+            !GetWindowRect(open, out rect)) return "The expected native IDOK button moved or disappeared";
+        var point = new Point { X = (rect.Left + rect.Right) / 2, Y = (rect.Top + rect.Bottom) / 2 };
+        if (WindowFromPoint(point) != open || !ClickScreenPoint(picker, point.X, point.Y))
+            return "The foreground point did not hit the actual owned native Open button";
+        return null;
     }
 
     static int Pixels(int css, uint dpi) { return (int)Math.Round(css * (double)dpi / 96); }
@@ -111,7 +192,6 @@ public static class AttachmentProbeWin32 {
 '@
 $AE = [System.Windows.Automation.AutomationElement]
 $Button = [System.Windows.Automation.ControlType]::Button
-$Edit = [System.Windows.Automation.ControlType]::Edit
 $Descendants = [System.Windows.Automation.TreeScope]::Descendants
 $FixtureDir = (Resolve-Path $FixtureDir).Path
 $Shell = (Resolve-Path $Shell).Path
@@ -274,30 +354,21 @@ function Open-FixtureChat([string] $Tag, [string] $Scope) {
     $opened = Read-Marker "chat-opened-$Tag"
     if ($opened.scope -ne $Scope -or $opened.peer -ne 'user:7') { throw 'Opened the wrong fixture chat' }
 }
-function Select-Fixture([string] $Label) {
+function Select-Fixture([ValidateSet('small','large','cancel','quit')][string] $Label) {
     Focus-FixtureShell
     # Read one pixel inside the eventual Send button, with the fixture chat
     # still unobstructed. Never capture a screenshot or sample another window.
     $script:BeforeReview = [AttachmentProbeWin32]::ReadStockPixel($Window, 746, 520)
     Invoke-ShellAction '^Attach a file$' 'btn-attach' -X 500 -Y 640
-    $picker = Wait-Proof 'the Uno-owned Windows file picker' {
-        $handle = [AttachmentProbeWin32]::GetForegroundWindow()
-        if ($handle -eq [IntPtr]::Zero -or $handle -eq $Window) { return }
-        # GA_ROOTOWNER: don't type into Explorer or into an unrelated modal.
-        if ([AttachmentProbeWin32]::GetAncestor($handle, 3) -ne $Window) { return }
-        $root = $AE::FromHandle($handle)
-        $entry = Find-Control $root $Edit '^File name:?$' '1148'
-        if ($null -ne $entry) { [pscustomobject]@{ Hwnd=$handle; Root=$root; Entry=$entry } }
+    $picker = Wait-Proof 'the unique foreground native Open dialog owned by the fixture shell' {
+        $handle = [AttachmentProbeWin32]::FindPicker($Window, $proc.Id)
+        if ($handle -ne [IntPtr]::Zero) { $handle }
     }
-    $value = $null
-    if (-not $picker.Entry.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $value)) {
-        throw 'The Windows picker filename field does not expose ValuePattern'
-    }
-    $value.SetValue((Join-Path $FixtureDir "fixture-$Label.bin"))
-    $open = Wait-Proof 'Open in the owned picker' { Find-Control $picker.Root $Button '^Open$' '1' }
-    Invoke-Control $open $picker.Hwnd
+    $failure = [AttachmentProbeWin32]::SelectFixtureFile($Window, $proc.Id, $picker, $FixtureDir, $Label)
+    if ($failure) { throw $failure }
+    Write-Host "Selected the exact synthetic $Label file through the owned native Open dialog"
     [void](Wait-Proof 'native picker closed and returned to the synthetic shell' {
-        -not [AttachmentProbeWin32]::IsWindowVisible($picker.Hwnd) -and
+        -not [AttachmentProbeWin32]::IsWindowVisible($picker) -and
             [AttachmentProbeWin32]::GetForegroundWindow() -eq $Window
     })
 }

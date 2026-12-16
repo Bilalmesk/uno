@@ -17,6 +17,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/updates"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -195,6 +196,14 @@ type Manager struct {
 	sessionPath        string
 	legacySessionPath  string
 	verifyAccount      func(int64) error
+	// downloadMedia is the downloader MediaFile uses. It is a field so a test
+	// can drive the thumbnail path, including its recovery from an expired
+	// file reference, without a Telegram client. nil means the connected
+	// client's own downloader.
+	downloadMedia func(tg.InputFileLocationClass) (*downloader.Builder, error)
+	// refreshVideoPreview renews an expired video still from its source. A test
+	// sets it for the same reason as downloadMedia.
+	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
 	profileVerified    atomic.Bool
 	signOutUnconfirmed atomic.Bool
 	background         sync.WaitGroup

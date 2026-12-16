@@ -2,10 +2,12 @@ name: build
 
 # A pull request to main builds the whole matrix, because main is protected by
 # required checks and a merge must be proved, not dispatched by hand. A tag
-# still builds for a release. Pushes to other branches and to main stay quiet:
-# a batch of changes is one deliberate dispatch.
+# still builds for a release. A push to main builds too, so a merge that passed
+# its checks cannot leave main red: the merge commit is the one thing nobody
+# builds until it has landed. Pushes to other branches stay quiet.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -15,8 +17,14 @@ on:
 # instead of queueing a second full matrix behind it. Only a pull request may be
 # cancelled: two tag pushes close together must both build, because a release
 # build that cancels itself is a release that never happened.
+#
+# Everything else is keyed on the commit, not on the ref, so two merges landing
+# close together cannot cancel each other: a pending run for one merge sha is a
+# different group from the next merge sha. Keyed on the ref they would share a
+# group and GitHub would drop the earlier pending one, leaving that merge with
+# no build of its own and nothing saying so.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -1344,8 +1352,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
-      - name: Test the core
-        run: go test ./...
+      # The race detector runs here and only here: the core keeps an account
+      # router with two mutexes, a goroutine per profile and a shared event hub,
+      # and none of that has ever been run under -race. It costs wall clock, not
+      # correctness: this job goes from about two minutes to about four.
+      - name: Test the core under the race detector
+        run: go test -race ./...
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
       # Kept as a workflow artifact, not a release asset: the download users

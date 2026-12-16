@@ -112,6 +112,7 @@ run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/download-preferences.js http://127.0.0.1:8909/
 kill $p9 2>/dev/null
 
 p10=$(start_stub 8910); sleep 1

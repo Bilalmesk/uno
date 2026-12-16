@@ -1733,3 +1733,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .peer-profile .peer-profile-photo { inline-size: 48px; block-size: 48px; flex-basis: 48px; font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .peer-profile { animation: none; } }
+
+/* Device download settings keep controls in reading order at compact widths. */
+.download-folder-row { flex-wrap: wrap; }
+.download-folder-row > div:first-child { min-inline-size: 0; }
+.download-folder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#download-folder-name { overflow-wrap: anywhere; }

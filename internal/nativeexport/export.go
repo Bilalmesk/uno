@@ -15,6 +15,8 @@ const Path = "/api/video/save"
 
 type pickerKey struct{}
 
+// WithPicker is the exact native video-export grant; the shell provides a
+// target from its Save picker or its own previously chosen folder policy.
 func WithPicker(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pickerKey{}, true)
 }
@@ -35,6 +37,10 @@ func Destination(path string) bool {
 			return false
 		}
 	}
+	return videoExtension(path)
+}
+
+func videoExtension(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".mpeg", ".mpg", ".m4v", ".3gp", ".ts":
 		return true

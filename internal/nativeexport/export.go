@@ -5,6 +5,7 @@ package nativeexport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,7 +92,11 @@ func WriteVideo(ctx context.Context, path string, size int64, fetch func(context
 		if errors.Is(err, os.ErrExist) {
 			return ErrExists
 		}
-		return errors.New("Uno could not publish the video in the chosen folder.")
+		// The reason MoveFile gave is the only thing that says why a publish
+		// failed, and this used to throw it away, which is why a Windows run
+		// could only report the sentence. %w keeps it in the chain and puts the
+		// system's own words in front of whoever reads the failure.
+		return fmt.Errorf("Uno could not publish the video in the chosen folder: %w", err)
 	}
 	return nil
 }

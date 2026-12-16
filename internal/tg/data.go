@@ -17,6 +17,7 @@ import (
 	"time"
 
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -1217,6 +1218,21 @@ func (m *Manager) clearLocalUnread(peerKey string) error {
 	return nil
 }
 
+// mediaDownloader is the downloader MediaFile uses: the manager's own when a
+// test supplied one, otherwise the connected client's.
+func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloader.Builder, error), error) {
+	if m.downloadMedia != nil {
+		return m.downloadMedia, nil
+	}
+	client := m.connectedClient()
+	if client == nil {
+		return nil, errors.New("Telegram is not connected yet")
+	}
+	return func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return client.Download(loc), nil
+	}, nil
+}
+
 // MediaFile makes sure one attachment is on disk and returns its path and mime.
 func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thumb bool) (string, string, error) {
 	msg, err := m.st.GetMessage(peerKey, msgID)
@@ -1245,8 +1261,9 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 		return "", "", err
 	}
 	client := m.connectedClient()
-	if client == nil {
-		return "", "", errors.New("Telegram is not connected yet")
+	build, err := m.mediaDownloader()
+	if err != nil {
+		return "", "", err
 	}
 	dir := filepath.Join(m.dir, "media")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1254,7 +1271,14 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
 	started, generation := time.Now(), m.SupportGeneration()
-	_, err = client.Download(loc).ToPath(ctx, path)
+	if thumb && recoverableVideoPreview(msg, info) {
+		err = m.downloadVideoPreview(ctx, client, build, msg, info, path)
+	} else {
+		var builder *downloader.Builder
+		if builder, err = build(loc); err == nil {
+			_, err = builder.ToPath(ctx, path)
+		}
+	}
 	if thumb {
 		m.RecordSupport(generation, diag.SupportThumbnail, peerKey, info.Size, time.Since(started), err)
 	}

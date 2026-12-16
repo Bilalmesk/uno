@@ -146,6 +146,22 @@ func TestFolderLinkRefusalsKeepTheirOwnMeaning(t *testing.T) {
 	}
 }
 
+// seededManager is a Manager with a real store holding channel:81. The twins in
+// the tests below join a real selection, and resolving one needs a peer the
+// store knows about, so a bare &Manager{} cannot run them.
+func seededManager(t *testing.T) *Manager {
+	t.Helper()
+	st, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.UpsertPeer(store.Peer{Key: "channel:81", Kind: store.KindChannel, ID: 81, AccessHash: 810081}); err != nil {
+		t.Fatalf("seed channel:81: %v", err)
+	}
+	return &Manager{st: st}
+}
+
 // TestFolderLinkJoinSendsOnlyTheSelectedChats is the button's contract: the
 // selection is deduplicated, the junk key is dropped, and what reaches Telegram
 // is the peer type its schema uses for each chat. A channel goes as
@@ -231,7 +247,7 @@ func TestFolderLinkCarriesABasicGroup(t *testing.T) {
 // still see a join when one is asked for.
 func TestFolderLinkJoinWithNothingSelectedIsANoOp(t *testing.T) {
 	join := &folderJoinFixture{t: t}
-	manager := &Manager{}
+	manager := seededManager(t)
 	for _, selected := range [][]string{nil, {}, {"not-a-peer"}} {
 		joined, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", selected, func() bool { return true })
 		if err != nil || joined != 0 {
@@ -254,7 +270,7 @@ func TestFolderLinkJoinWithNothingSelectedIsANoOp(t *testing.T) {
 // the join error, and the same fixture then joins successfully.
 func TestFolderLinkJoinRefusalIsNotSuccess(t *testing.T) {
 	join := &folderJoinFixture{t: t, err: tgerr.New(400, "CHANNEL_INVALID")}
-	manager := &Manager{}
+	manager := seededManager(t)
 	joined, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, func() bool { return true })
 	if !errors.Is(err, errFolderLinkJoin) || joined != 0 {
 		t.Fatalf("joined %d, err %v", joined, err)
@@ -270,12 +286,12 @@ func TestFolderLinkJoinRefusalIsNotSuccess(t *testing.T) {
 func TestFolderLinkRetiredRequestWritesNothing(t *testing.T) {
 	join := &folderJoinFixture{t: t}
 	current := false
-	if joined, err := (&Manager{}).joinFolderLink(t.Context(), join, "FixtureFolder",
+	if joined, err := seededManager(t).joinFolderLink(t.Context(), join, "FixtureFolder",
 		[]string{"channel:81"}, func() bool { return current }); err == nil || joined != 0 || join.joins != 0 {
 		t.Fatalf("retired request joined %d with %d rpcs, err %v", joined, join.joins, err)
 	}
 	current = true
-	if _, err := (&Manager{}).joinFolderLink(t.Context(), join, "FixtureFolder",
+	if _, err := seededManager(t).joinFolderLink(t.Context(), join, "FixtureFolder",
 		[]string{"channel:81"}, func() bool { return current }); err != nil || join.joins != 1 {
 		t.Fatalf("twin after retirement: %d rpcs, err %v", join.joins, err)
 	}

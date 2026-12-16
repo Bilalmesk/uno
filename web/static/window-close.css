@@ -44,7 +44,14 @@
   background: var(--accent-soft, var(--fill-2));
   border-color: var(--control-focus, var(--accent));
 }
-#window-close-confirm #window-close-quit { background: var(--panel-2); }
+/* The secondary action has to read as a button in the dark theme too: with the
+   panel fill it matched the dialog and the border was four levels lighter, so
+   it looked like plain text next to Keep in tray. A surface below the dialog
+   plus a visible outline gives it an edge in both themes. */
+#window-close-confirm #window-close-quit {
+  background: var(--bg-2);
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+}
 #window-close-confirm button:hover { text-decoration: underline; }
 #window-close-confirm button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (max-width: 355px) {

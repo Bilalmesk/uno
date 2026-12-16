@@ -293,24 +293,28 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, e
 		if result.Peer == "" {
 			return "", 0, false, fmt.Errorf("Telegram does not know a chat called %s", username)
 		}
-		// channel.Left alone is not proof of anything: a stranger reads as Left
-		// too. So the bar shows unless something proves membership, and the
-		// account's own chat list is that proof: a channel we take part in has a
-		// dialog row. A peer row does not, it only means we can address it.
-		joined := result.Joined
-		if !joined {
-			if dialogs, err := m.st.Dialogs(); err == nil {
-				for _, d := range dialogs {
-					if d.PeerKey == result.Peer {
-						joined = true
-						break
-					}
-				}
-			}
-		}
-		return result.Peer, link.Post, !joined, nil
+		// A peer row is not membership, it only means the channel can be
+		// addressed. Telegram's own answer is the one the join will act on, so
+		// canJoinChannel decides from that alone.
+		return result.Peer, link.Post, canJoinChannel(result.Joined, nil, result.Peer), nil
 	}
 	return "", 0, false, errors.New("that link does not point at a chat")
+}
+
+// canJoinChannel decides whether a public channel preview offers Join. Left is
+// the only membership signal a read can see, and it is set for a stranger as
+// well as for someone who left, so the bar shows whenever the server does not
+// say the account is in; a member who sees it pays one click that comes back
+// already a participant and hides the bar again.
+//
+// The account's own chat list is deliberately not consulted. A dialog row can be
+// missing for a real member, never synced or joined on another device, and
+// reading that absence as "not a member" hides the only way in, while a row that
+// outlives a departure hides it from someone who needs it. The dialogs argument
+// stays in the signature so that a decision to consult the list again has to
+// change this function and answer to the tests below it.
+func canJoinChannel(serverJoined bool, _ []store.Dialog, _ string) bool {
+	return !serverJoined
 }
 
 // joinChatlist follows a t.me/addlist link: ask Telegram what the folder holds,

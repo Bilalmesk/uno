@@ -52,7 +52,7 @@ const puppeteer = require('puppeteer-core');
     await page.goto(process.argv[2] || 'http://127.0.0.1:8901/', { waitUntil: 'networkidle2' });
     await page.waitForSelector('#folders [data-folder="telegram:12"]');
     const order = () => page.$$eval('#folders [data-folder]', (els) => els.map((el) => el.dataset.folder));
-    const rows = () => page.$$eval('#chatlist [data-peer]', (els) => els.map((el) => el.dataset.peer));
+    const rows = () => page.$$eval('#chatlist .row[data-peer]', (els) => els.map((el) => el.dataset.peer));
     assert.deepEqual(await order(), ['telegram:12', 'all', 'telegram:40', 'telegram:15', 'archive']);
     assert.equal(await page.$eval('[data-folder="telegram:12"]', (el) => el.title), 'العائلة <script>');
     assert.equal(await page.$$('#folders script').then((els) => els.length), 0);

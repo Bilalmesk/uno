@@ -12,10 +12,10 @@ const puppeteer = require('puppeteer-core');
     const page = await browser.newPage();
     await page.goto(process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1', { waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
-    const rows = await page.$$eval('#chatlist [data-peer]', (els) => els.map((el) => el.dataset.peer));
+    const rows = await page.$$eval('#chatlist .row[data-peer]', (els) => els.map((el) => el.dataset.peer));
     assert.ok(rows.length > 2);
-    assert.equal((await page.$$('#chatlist [data-peer][tabindex="0"]')).length, 1);
-    await page.focus('#chatlist [data-peer][tabindex="0"]');
+    assert.equal((await page.$$('#chatlist .row[data-peer][tabindex="0"]')).length, 1);
+    await page.focus('#chatlist .row[data-peer][tabindex="0"]');
     const readRequests = [];
     page.on('request', (req) => {
       if (new URL(req.url()).pathname === '/api/read') readRequests.push(JSON.parse(req.postData()));

@@ -140,7 +140,7 @@ const puppeteer = require('puppeteer-core');
       page.click('#account-switch-add'),
     ]);
     await page.waitForFunction(() => !document.querySelector('#login-accounts').hidden && !document.querySelector('#login').hidden);
-    assert.equal(await page.$$('#chatlist [data-peer]').then((els) => els.length), 0);
+    assert.equal(await page.$$('#chatlist .row[data-peer]').then((els) => els.length), 0);
     await page.click('#login-accounts');
     assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), pending);
     assert.match(await page.$eval('[data-profile="' + pending + '"]', (el) => el.textContent), /Finish signing in/);

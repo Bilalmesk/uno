@@ -358,6 +358,14 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Folder preview: the rules behind a Telegram folder, read back in words. */
+  'Preview folder': 'معاينة المجلد', 'Close folder preview': 'إغلاق معاينة المجلد',
+  'Contacts': 'جهات الاتصال', 'Non-contacts': 'غير جهات الاتصال', 'Bots': 'بوتات',
+  'Only the chats Telegram puts in this folder': 'فقط المحادثات التي يضعها تيليجرام في هذا المجلد',
+  'excluding': 'باستثناء', 'muted': 'المكتومة', 'read': 'المقروءة', 'archived': 'المؤرشفة',
+  '{count} chats Telegram adds by name': 'يضيف تيليجرام {count} محادثة بالاسم',
+  '{count} chats now': '{count} محادثة الآن',
+  'Nothing matches these rules yet.': 'لا شيء يطابق هذه القواعد بعد.',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -1481,6 +1489,7 @@ let folderMenuTarget = null;
 let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
+  preview: ['Preview folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="m10 13 2 2 4-4"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
 };
 
@@ -1500,6 +1509,82 @@ function closeFolderMenu(restore = false) {
   }
 }
 
+/* A Telegram folder is a set of rules applied on Telegram's side. Until now the
+   only way to learn what those rules matched was to apply the filter and count
+   the rows that arrived. This reads the rules back in words and lists the chats
+   they currently match, without changing which tab the person is on. */
+function folderRuleSummary(folder) {
+  const kinds = [];
+  if (folder.contacts) kinds.push(t('Contacts'));
+  if (folder.non_contacts) kinds.push(t('Non-contacts'));
+  if (folder.groups) kinds.push(t('Groups'));
+  if (folder.broadcasts) kinds.push(t('Channels'));
+  if (folder.bots) kinds.push(t('Bots'));
+  const parts = [kinds.length ? kinds.join(', ') : t('Only the chats Telegram puts in this folder')];
+  const excludes = [];
+  if (folder.exclude_muted) excludes.push(t('muted'));
+  if (folder.exclude_read) excludes.push(t('read'));
+  if (folder.exclude_archived) excludes.push(t('archived'));
+  if (excludes.length) parts.push(`${t('excluding')} ${excludes.join(', ')}`);
+  const added = folder.include?.length || 0;
+  if (added) {
+    parts.push(t('{count} chats Telegram adds by name')
+      .replace('{count}', new Intl.NumberFormat(dateLocale()).format(added)));
+  }
+  return parts.join(' · ');
+}
+
+function folderPreviewChats(id) {
+  const folder = state.chatFolders.filters.find((f) => 'telegram:' + f.id === id);
+  if (!folder) return null;
+  // The same membership test the chat list uses, so the preview cannot disagree
+  // with the tab it describes.
+  const now = Date.now() / 1000;
+  return { folder, chats: state.dialogs.filter((d) => matchesFolder(d, folder, now, id)) };
+}
+
+let folderPreviewReturn = null;
+
+function openFolderPreview(folderId, chip) {
+  const found = folderPreviewChats(folderId);
+  if (!found) return false;
+  const { folder, chats } = found;
+  folderPreviewReturn = { id: folderId, chip };
+  $('#folder-preview-title').textContent = folder.title || t('Telegram folder');
+  $('#folder-preview-rules').textContent = folderRuleSummary(folder);
+  const empty = t('Nothing matches these rules yet.');
+  $('#folder-preview-count').textContent = chats.length
+    ? t('{count} chats now').replace('{count}', new Intl.NumberFormat(dateLocale()).format(chats.length))
+    : empty;
+  const list = $('#folder-preview-list');
+  list.innerHTML = chats.length
+    ? chats.map((d) => `<button type="button" class="folder-preview-row" data-peer="${esc(d.peer.key)}">
+        ${avatarHTML(d.peer.key, peerTitle(d.peer))}
+        <span class="folder-preview-name" dir="auto">${esc(peerTitle(d.peer, t('Unnamed')))}</span>
+        ${d.dialog.unread > 0 ? `<bdi class="folder-preview-badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</bdi>` : ''}
+      </button>`).join('')
+    : `<div class="hit-empty">${esc(empty)}</div>`;
+  hydrateAvatars(list);
+  $('#folder-preview').hidden = false;
+  $('#folder-preview-close').focus({ preventScroll: true });
+  return true;
+}
+
+function closeFolderPreview(restore = false) {
+  const panel = $('#folder-preview');
+  if (panel.hidden) return;
+  panel.hidden = true;
+  $('#folder-preview-list').replaceChildren();
+  const back = folderPreviewReturn;
+  folderPreviewReturn = null;
+  if (!restore || !back) return;
+  // A folder refresh can rebuild every chip while the preview is open. Return
+  // to the replacement of the chip this started from, not to a stale node.
+  const chip = back.chip?.isConnected && back.chip.getClientRects().length
+    ? back.chip : $(`#folders [data-folder="${back.id}"]`);
+  chip?.focus({ preventScroll: true });
+}
+
 function showFolderMenu(chip, point) {
   const target = { chip, scope: chatMenuScope() };
   if (!validFolderMenuTarget(target) || !target.scope) return false;
@@ -1509,7 +1594,13 @@ function showFolderMenu(chip, point) {
   const menu = $('#folder-menu');
   menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
   $('#folder-menu-title').textContent = chip.title;
-  const actions = chip.dataset.folder === state.folder ? ['settings'] : ['open', 'settings'];
+  // Preview is only offered for a Telegram folder. Previewing "All" or
+  // "Unread" would describe a tab the person is already looking at. "settings"
+  // stays last so the End/ArrowDown path through this menu does not move.
+  const telegram = /^telegram:\d+$/.test(chip.dataset.folder);
+  const actions = chip.dataset.folder === state.folder
+    ? (telegram ? ['preview', 'settings'] : ['settings'])
+    : (telegram ? ['open', 'preview', 'settings'] : ['open', 'settings']);
   $('#folder-menu-actions').innerHTML = actions.map(action => {
     const [label, icon] = folderMenuActions[action];
     return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
@@ -1556,6 +1647,8 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
+    } else if (button.dataset.folderAction === 'preview') {
+      openFolderPreview(target.chip.dataset.folder, target.chip);
     } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
       // Folder sync can replace the invoking button while Settings is open.
       // Use its identity, not its DOM node, to return to the same folder.
@@ -1597,6 +1690,29 @@ function bindFolderMenu() {
   });
   bar.addEventListener('scroll', () => closeFolderMenu(true), { passive: true });
   window.addEventListener('resize', () => closeFolderMenu(true));
+
+  // The preview panel. Escape and the close button both return the keyboard to
+  // the chip the preview started from, which may have been rebuilt while it was
+  // open.
+  const panel = $('#folder-preview');
+  $('#folder-preview-close').addEventListener('click', () => closeFolderPreview(true));
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeFolderPreview(true);
+  });
+  $('#folder-preview-list').addEventListener('click', event => {
+    const row = event.target.closest('.folder-preview-row[data-peer]');
+    if (!row) return;
+    closeFolderPreview(true);
+    openPeer(row.dataset.peer);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (panel.hidden || panel.contains(event.target)) return;
+    if (event.target.closest('#folder-menu') || event.target.closest('#folders')) return;
+    closeFolderPreview(false);
+  });
 }
 
 function applyChatFolders(snapshot) {
@@ -5899,6 +6015,7 @@ function restoreFolderSettingsFocus(target) {
 function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
+  closeFolderPreview();
   state.searchRequest++;
   state.searchSnapshot = null;
   searchReturn = null;

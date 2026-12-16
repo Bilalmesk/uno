@@ -204,5 +204,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: it serves web/static itself, with a folder whose rules exclude
+# muted and read chats, so the preview and the applied filter can be compared.
+run node test/ui/folder-preview.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

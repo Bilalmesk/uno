@@ -333,6 +333,15 @@ const AR = {
   'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
   'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
   'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
+  'Mute notifications': 'كتم الإشعارات', 'Unmute notifications': 'إلغاء كتم الإشعارات',
+  'Copy username': 'نسخ اسم المستخدم', 'View chat profile': 'عرض ملف المحادثة',
+  'Clear history': 'مسح السجل', 'Delete chat': 'حذف المحادثة',
+  'Leave group': 'مغادرة المجموعة', 'Leave channel': 'مغادرة القناة',
+  'Muted': 'مكتومة', 'Unmuted': 'أُلغي الكتم',
+  'History cleared.': 'تم مسح السجل.', 'Chat deleted.': 'تم حذف المحادثة.', 'Left the chat.': 'تمت مغادرة المحادثة.',
+  'Clear the history of {name}?': 'هل تريد مسح سجل المحادثة {name}؟',
+  'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
+  'Leave {name}?': 'هل تريد مغادرة {name}؟',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -1849,11 +1858,12 @@ function renderDialogs() {
     const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
+    const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
@@ -1905,6 +1915,8 @@ function bindChatList() {
 const chatMenuLabels = {
   open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
   archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
+  mute: 'Mute notifications', unmute: 'Unmute notifications', copy_username: 'Copy username',
+  view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
@@ -1914,9 +1926,17 @@ const chatMenuIcons = {
   unarchive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9m-10 5 3-3 3 3m-3-3v6"/>',
   pin: '<path d="M7 4h10l-2 5 2 4v2H7v-2l2-4-2-5zm5 11v5"/>',
   unpin: '<path d="m4 4 16 16M9 4h8l-2 5 2 4m-5 2v5M7 15v-2l2-4"/>',
+  mute: '<path d="M18 8a6 6 0 0 0-9.3-5M6 9v3l-2 3h11m3-2 2 2M10 19a2 2 0 0 0 4 0"/><path d="m3 3 18 18"/>',
+  unmute: '<path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M18 4l3 3m0-3-3 3"/>',
+  copy_username: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  view_profile: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+  clear_history: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="m10 11 4 4m0-4-4 4"/>',
+  delete: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  leave: '<path d="M10 5H5v14h5M14 8l4 4-4 4m4-4H9"/>',
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
+const pendingChatMenuConfirm = new Map();
 
 function chatMenuScope() {
   return accountView.snapshot?.scope || signedInAccount() || '';
@@ -1936,6 +1956,16 @@ function closeChatRowMenu(restore = false) {
   if (restore && chatMenuScope() === target.scope) row?.focus({ preventScroll: true });
 }
 
+function chatMenuMuted(dialog, now = Date.now() / 1000) {
+  const until = dialog.dialog.mute_until;
+  return typeof until === 'number' && until > now;
+}
+
+function chatMenuLeaveLabel(peer) {
+  if (peer.kind === 'channel' && !peer.group) return 'Leave channel';
+  return 'Leave group';
+}
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1944,6 +1974,15 @@ function chatMenuActions(dialog) {
   actions.push(unread ? 'mark_read' : 'mark_unread');
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
+  actions.push(chatMenuMuted(dialog) ? 'unmute' : 'mute');
+  const saved = !isDeletedPeer(peerOf(peer)) && (peer === savedMessagesKey() ||
+    state.status?.self?.id && peer === 'user:' + state.status.self.id);
+  if (saved) return actions;
+  if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
+  if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
+  actions.push('clear_history');
+  if (peer.startsWith('channel:')) actions.push('leave');
+  else actions.push('delete');
   return actions;
 }
 
@@ -1957,10 +1996,13 @@ function showChatRowMenu(row, point) {
   row.setAttribute('aria-expanded', 'true');
   const menu = $('#chat-row-menu');
   $('#chat-row-menu-title').textContent = peerTitle(dialog.peer, t('Unnamed'));
-  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
-    `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
-      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
-    </button>`).join('');
+  $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action => {
+    const label = action === 'leave' ? chatMenuLeaveLabel(dialog.peer) : chatMenuLabels[action];
+    const danger = action === 'delete' || action === 'leave' ? ' class="danger"' : '';
+    return `<button type="button" role="menuitem" tabindex="-1"${danger} data-chat-action="${action}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(label))}</span>
+    </button>`;
+  }).join('');
   menu.style.left = '0px';
   menu.style.top = '0px';
   menu.hidden = false;
@@ -1987,6 +2029,32 @@ async function runChatMenuAction(action) {
     openPeer(target.peer);
     return;
   }
+  if (action === 'copy_username') {
+    if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
+    navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
+      if (current()) toast(t('Copied'));
+    }, () => toast(t('Could not copy'), true));
+    return;
+  }
+  if (action === 'view_profile') {
+    if (state.active === target.peer) { void openPeerProfile(); return; }
+    void openPeer(target.peer).then(() => {
+      if (current() && state.active === target.peer) void openPeerProfile();
+    });
+    return;
+  }
+  if (action === 'clear_history' || action === 'delete' || action === 'leave') {
+    const title = peerTitle(dialog.peer, t('Unnamed'));
+    const question = action === 'clear_history' ? `Clear the history of ${title}?`
+      : action === 'delete' ? `Delete the chat with ${title}? This removes its history from your account.`
+        : `Leave ${title}?`;
+    const confirmKey = target.scope + '|' + target.peer;
+    if (pendingChatMenuConfirm.has(confirmKey)) return;
+    pendingChatMenuConfirm.set(confirmKey, true);
+    let ok = false;
+    try { ok = confirm(t(question)); } finally { pendingChatMenuConfirm.delete(confirmKey); }
+    if (!ok || !current()) return;
+  }
   const actionKey = target.scope + '|' + target.peer;
   pendingChatMenuActions.add(actionKey);
   let confirmed = false;
@@ -1998,6 +2066,25 @@ async function runChatMenuAction(action) {
     if (!current()) return;
     if (result?.ok !== true) throw new Error('action not confirmed');
     confirmed = true;
+    if (['clear_history', 'delete', 'leave'].includes(action)) {
+      if (action === 'clear_history') {
+        toast(t('History cleared.'));
+        if (state.active === target.peer) void openPeer(target.peer);
+      } else {
+        toast(t(action === 'delete' ? 'Chat deleted.' : 'Left the chat.'));
+        if (state.active === target.peer) {
+          resetConversation();
+          $('#chat-pane').hidden = true;
+          $('#empty-chat').hidden = false;
+          $('#app').classList.remove('reading');
+        }
+      }
+      await fetchDialogSnapshot(current);
+      return;
+    }
+    if (['mute', 'unmute'].includes(action)) {
+      toast(t(action === 'mute' ? 'Muted' : 'Unmuted'));
+    }
     await fetchDialogSnapshot(current);
   } catch (err) {
     if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
@@ -3417,6 +3504,12 @@ function bubbleContent(m) {
       const repeatsText = title !== '' && title === (m.text || '').trim();
       if (site || (title && !repeatsText)) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+      } else {
+        // A preview with no site name, no title and no text of its own used to
+        // draw an empty bubble: a message that arrived and showed nothing. The
+        // domain is enough to say what it is, and the address is already here.
+        const host = linkHost(info.url);
+        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
@@ -3459,6 +3552,17 @@ function bubbleContent(m) {
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
+}
+
+// linkHost is the readable part of a link preview's address, or empty when the
+// address is missing or cannot be parsed.
+function linkHost(url) {
+  if (typeof url !== 'string' || !url) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
 }
 
 // Entity tags, keyed by the type the core sends.
@@ -4540,6 +4644,7 @@ function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
   closeViewer(false);
+  closeChannelJoin();
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -4613,6 +4718,13 @@ async function openPeer(key, around = 0, linked = null) {
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  const retainPreview = linked === null && channelJoinCurrent(channelJoin) && channelJoin.peer === key && !channelJoin.joined;
+  const mayJoin = key.startsWith('channel:') && (linked?.canJoin === true || retainPreview);
+  const pendingJoin = mayJoin && (linked?.joinPending === true || (retainPreview && channelJoin.pending));
+  const fromLink = linked !== null || mayJoin;
+  const linkAccount = fromLink ? signedInAccount() : '';
+  const scope = fromLink ? chatMenuScope() : '';
+  if (fromLink && (!linkAccount || accountView.changing)) return false;
   closeChannelJoin();
   closeChatInvite();
   closeFolderAdd();
@@ -4623,11 +4735,13 @@ async function openPeer(key, around = 0, linked = null) {
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
-    peer: key, post: around, load, account, scope: chatMenuScope(), verifyAccess: linked.verifyAccess === true,
+    peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
   setSearchContext(around, linkView);
   closePeerProfile();
-  const current = () => load === state.chatLoad && (!linkView || linkedPostCurrent(linkView));
+  const current = () => load === state.chatLoad &&
+    (!fromLink || (!accountView.changing && signedInAccount() === linkAccount && chatMenuScope() === scope)) &&
+    (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.pendingOlderHistory = null;
@@ -4654,6 +4768,11 @@ async function openPeer(key, around = 0, linked = null) {
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
+  const channelPreview = mayJoin ? { peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false, pending: pendingJoin } : null;
+  if (channelPreview) {
+    channelJoin = channelPreview;
+    setChannelJoinLock(true); // Block sending before the history response arrives.
+  }
   renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
@@ -4672,7 +4791,8 @@ async function openPeer(key, around = 0, linked = null) {
     params.set('linked', '1');
     if (linkView.verifyAccess) params.set('verify_access', '1');
   }
-  const preview = around ? Promise.resolve() :
+  if (channelPreview && !around) params.set('verify_access', '1');
+  const preview = around || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
@@ -4683,11 +4803,13 @@ async function openPeer(key, around = 0, linked = null) {
     const data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
+    if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
     }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
+    if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
     state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
@@ -4726,9 +4848,11 @@ async function openPeer(key, around = 0, linked = null) {
     // Keep the loaded history, but do not mark an unseen chat as read.
     if (!$('#app').classList.contains('reading')) return true;
     const maxID = state.messages.reduce((top, m) => Math.max(top, m.msg_id), 0);
-    if (maxID) api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
     const row = state.dialogs.find((d) => d.peer.key === key);
-    if (maxID && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
+    if (maxID && !channelPreview && (row || !key.startsWith('channel:'))) {
+      api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
+    }
+    if (maxID && !channelPreview && row && row.dialog.unread) { row.dialog.unread = 0; renderDialogs(); }
     return true;
   } catch (err) {
     await preview;
@@ -6372,6 +6496,7 @@ function handleEvent(name, payload) {
         closeViewer(false);
         invalidateSupportView();
       }
+      if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
@@ -6429,6 +6554,11 @@ function handleEvent(name, payload) {
       if (applyDialogMessage(change)) {
         sortDialogActivity();
         renderDialogs();
+      } else if (!state.dialogs.some((d) => d.peer.key === msg.peer_key)) {
+        // A message for a chat the list has never loaded: there is no row to
+        // patch, and patching cannot create one, so the chat would stay
+        // invisible until something else refreshed the list. Ask for it now.
+        requestUnknownChatRefresh();
       }
       break;
     }
@@ -6443,6 +6573,7 @@ function handleEvent(name, payload) {
     }
     case 'core_exit': {
       ++linkNavigation;
+      closeChannelJoin();
       closeChatInvite();
       closeFolderAdd();
       closePeerProfile();
@@ -6474,6 +6605,36 @@ function handleEvent(name, payload) {
     case 'peer_deleted':
       showDeletedPeer(payload?.peer_key || '');
       break;
+    case 'dialog_cleared':
+      if (payload?.peer_key) {
+        if (state.active === payload.peer_key) void openPeer(payload.peer_key);
+        const row = state.dialogs.find((entry) => entry.peer.key === payload.peer_key);
+        if (row) {
+          row.dialog.unread = 0;
+          row.dialog.unread_mark = false;
+          row.dialog.top_message = 0;
+          row.dialog.read_inbox = 0;
+          row.dialog.read_outbox = 0;
+          row.last = null;
+          renderDialogs();
+        }
+      }
+      break;
+    case 'dialog_removed': {
+      const key = payload?.peer_key;
+      if (!key) break;
+      const before = state.dialogs.length;
+      state.dialogs = state.dialogs.filter((entry) => entry.peer.key !== key);
+      delete state.peers[key];
+      if (state.active === key) {
+        resetConversation();
+        $('#chat-pane').hidden = true;
+        $('#empty-chat').hidden = false;
+        $('#app').classList.remove('reading');
+      }
+      if (state.dialogs.length !== before) renderDialogs();
+      break;
+    }
     case 'reset':
       pendingDialogSnapshot = null;
       state.dialogs = [];
@@ -6545,7 +6706,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -6572,6 +6733,20 @@ function hideListBanner() {
 function sortDialogActivity() {
   state.dialogs.sort((a, b) => (Number(!!b.dialog.pinned) - Number(!!a.dialog.pinned)) ||
     ((b.dialog.order_ts || 0) - (a.dialog.order_ts || 0)));
+}
+
+// requestUnknownChatRefresh asks for the chat list when a message arrives for a
+// chat that has no row yet. One request at a time, and not more often than a
+// burst of messages needs.
+let unknownChatRefreshAt = 0;
+let unknownChatRefreshBusy = false;
+function requestUnknownChatRefresh() {
+  if (unknownChatRefreshBusy) return;
+  const now = Date.now();
+  if (unknownChatRefreshAt && now - unknownChatRefreshAt < 5000) return;
+  unknownChatRefreshAt = now;
+  unknownChatRefreshBusy = true;
+  void fetchDialogSnapshot(() => true).finally(() => { unknownChatRefreshBusy = false; });
 }
 
 function applyDialogMessage({ msg, edited, unread }) {
@@ -6812,6 +6987,11 @@ async function confirmChatInvite() {
 // Join. The open itself never joins: it reads history and offers the button.
 let channelJoin = null;
 
+function channelJoinCurrent(view) {
+  return view && view === channelJoin && !accountView.changing && view.account === signedInAccount() &&
+    view.scope === chatMenuScope() && view.load === state.chatLoad && view.peer === state.active;
+}
+
 // The bar says "Join to post", so the composer must not take a message that
 // Telegram would refuse. Locking it is part of showing the bar, not a separate
 // state that could drift.
@@ -6834,38 +7014,55 @@ function closeChannelJoin() {
   if (view && view.status) view.status.textContent = '';
 }
 
-function showChannelJoin(peer, title) {
+function showChannelJoin(view, title) {
   const bar = $('#channel-join');
-  if (!bar || !peer) return;
-  channelJoin = { peer, status: null };
+  if (!bar || !channelJoinCurrent(view)) return;
   $('#channel-join-label').textContent = title || t('Public channel');
   const status = $('#channel-join-status');
-  status.textContent = t('You are previewing this channel. Join to post and to keep it in your chats.');
-  channelJoin.status = status;
+  status.textContent = t(view.pending ? 'Request sent. A Telegram admin needs to approve it.' :
+    'You are previewing this channel. Join to post and to keep it in your chats.');
+  view.status = status;
   const button = $('#channel-join-btn');
   button.textContent = t('Join');
-  button.disabled = false;
-  button.hidden = false;
+  button.disabled = view.pending;
+  button.hidden = view.pending;
   bar.hidden = false;
   setChannelJoinLock(true);
 }
 
-async function joinPublicChannel() {
+async function joinPublicChannel(event) {
   const view = channelJoin;
-  if (!view) return;
+  if (!event.isTrusted || !channelJoinCurrent(view) || !view.status || view.busy || view.joined || view.pending) return;
+  view.busy = true;
   const button = $('#channel-join-btn');
+  const hadFocus = document.activeElement === button;
   button.disabled = true;
   button.textContent = t('Joining…');
   view.status.textContent = t('Asking Telegram to join this channel…');
   try {
-    await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
-    if (channelJoin !== view) return;
+    const result = await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
+    if (!channelJoinCurrent(view)) return;
+    if (result?.ok !== true || result.peer !== view.peer || !['joined', 'pending'].includes(result.status)) {
+      throw new Error('Could not join this channel. Try again.');
+    }
+    if (result.status === 'pending') {
+      view.pending = true;
+      view.status.textContent = t('Request sent. A Telegram admin needs to approve it.');
+      if (hadFocus && [document.body, button].includes(document.activeElement)) {
+        view.status.tabIndex = -1;
+        view.status.focus({ preventScroll: true });
+      }
+      button.hidden = true;
+      return; // Remain read-only: no unlock, dialog refresh, or further join.
+    }
+    view.joined = true;
     view.status.textContent = t('Joined on Telegram.');
     button.hidden = true;
     setChannelJoinLock(false);
     void refreshDialogs();
   } catch (err) {
-    if (channelJoin !== view) return;
+    if (!channelJoinCurrent(view)) return;
+    view.busy = false;
     view.status.textContent = t(err?.message || 'Could not join this channel. Try again.');
     button.disabled = false;
     button.textContent = t('Join');
@@ -7048,8 +7245,10 @@ async function openTelegramLinkPeer(result) {
     rememberPeer(result.peer_details);
   }
   const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-  await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
-    : { botAttempt: result.bot_attempt });
+  return openPeer(result.peer, post, {
+    verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
+    joinPending: result.join_pending === true,
+  });
 }
 
 async function openLink(raw, origin = document.activeElement) {
@@ -7097,13 +7296,8 @@ async function openLink(raw, origin = document.activeElement) {
     return;
   }
   if (result?.kind === 'telegram') {
-    if (result.peer) {
-      await openTelegramLinkPeer(result);
-      // openPeer clears the banner; a preview the account is not in offers Join.
-      // openPeer has already replaced the view, so the load guard no longer
-      // matches; the attempt counter still says this is the link the person asked for.
-      if (result.can_join === true && attempt === linkNavigation) showChannelJoin(result.peer, result.peer_details?.title);
-    } else if (result.action) await refreshDialogs();
+    if (result.peer) await openTelegramLinkPeer(result);
+    else if (result.action) await refreshDialogs();
     return;
   }
   if (result?.kind === 'external') openExternal(url);
@@ -8550,6 +8744,7 @@ function setAccountSwitchBusy(busy) {
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;
+    closeChannelJoin();
     closeChatInvite();
     closeFolderAdd();
     closePeerProfile();

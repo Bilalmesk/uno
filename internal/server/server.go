@@ -464,7 +464,13 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": link.ChannelID != 0, "can_join": canJoin}
+	// Username channel posts also need the exact live post before showing
+	// cached history. The resolver never fetches a separate latest page.
+	verifyPost := link.Post > 0 && strings.HasPrefix(peer, "channel:")
+	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": verifyPost, "can_join": canJoin}
+	if canJoin && s.mgr.ChannelJoinPending(peer) {
+		out["join_pending"] = true
+	}
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details
@@ -525,6 +531,11 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	rawAround := r.URL.Query().Get("around")
+	verifyLatest := rawAround == "" && r.URL.Query().Get("verify_access") == "1"
+	if verifyLatest && (r.URL.Query().Get("cached") == "1" || history == nil || history.Status().State != tg.StateReady) {
+		fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before previewing that channel."))
+		return
+	}
 	if rawAround != "" {
 		id, parseErr := strconv.Atoi(rawAround)
 		if parseErr != nil || id <= 0 {
@@ -579,6 +590,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
 			msgs = fetched
+		} else if verifyLatest {
+			fail(w, http.StatusBadGateway, ferr)
+			return
 		} else {
 			// The initial cache read can predate a deletion, even when
 			// the network failed instead of delivering a rejected reply.

@@ -3,43 +3,127 @@ package tg
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
 
-// JoinChannel subscribes this account to a public channel it is previewing.
-//
-// It is deliberately the only path that turns a preview into membership: the
-// read that opens a public channel cannot join it (its RPC interface has no
-// join method), so the window's Join button is what joins, and only when a
-// person presses it.
-func (m *Manager) JoinChannel(ctx context.Context, peerKey string) error {
-	kind, _, ok := strings.Cut(peerKey, ":")
-	if !ok || kind != "channel" {
-		return errors.New("That link does not point at a channel.")
-	}
+type ChannelJoinStatus string
+
+const (
+	channelJoined      ChannelJoinStatus = "joined"
+	channelJoinPending ChannelJoinStatus = "pending"
+)
+
+var errChannelJoin = errors.New("Could not join this channel. Try again.")
+
+// channelJoinSession is guarded by Manager.mu. Only the current Telegram
+// connection and identity can reserve or read its exact peer attempts.
+// Entries are false in flight and true when Telegram confirmed a request.
+type channelJoinSession struct {
+	client *telegram.Client
+	selfID int64
+	peers  map[string]bool
+}
+
+func (m *Manager) channelJoinCurrent(s *channelJoinSession) bool {
+	return s != nil && m.client == s.client && m.self != nil && m.self.ID == s.selfID &&
+		m.state == StateReady && m.logoutCleanup == 0
+}
+
+// ChannelJoinPending remembers an acknowledged request within this running
+// session without doing another RPC. It is not a membership or access signal.
+func (m *Manager) ChannelJoinPending(peer string) bool {
 	m.mu.Lock()
-	client := m.client
-	m.mu.Unlock()
-	if client == nil {
-		return errors.New("Telegram is not connected yet. Try again in a moment.")
+	defer m.mu.Unlock()
+	return m.channelJoinCurrent(m.channelJoin) && m.channelJoin.peers[peer]
+}
+
+// JoinChannel is called only by the explicit Join button. Read-only channel
+// previews cannot send this RPC or become members through this result.
+func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinStatus, error) {
+	kind, rawID, ok := strings.Cut(peerKey, ":")
+	id, idErr := strconv.ParseInt(rawID, 10, 64)
+	if !ok || kind != "channel" || idErr != nil || id <= 0 || strconv.FormatInt(id, 10) != rawID {
+		return "", errors.New("That link does not point at a channel.")
 	}
 	peer, err := m.st.GetPeer(peerKey)
-	if err != nil || peer.Kind != store.KindChannel || peer.ID == 0 || peer.AccessHash == 0 {
-		return errors.New("That channel is not available in this account.")
+	if err != nil || peer.Kind != store.KindChannel || peer.ID != id || peer.AccessHash == 0 {
+		return "", errors.New("That channel is not available in this account.")
 	}
-	if _, err := client.API().ChannelsJoinChannel(ctx, &tg.ChannelsJoinChannelRequest{
+	m.mu.Lock()
+	if ctx.Err() != nil || m.client == nil || m.self == nil || m.self.ID <= 0 ||
+		m.state != StateReady || m.logoutCleanup != 0 {
+		m.mu.Unlock()
+		return "", errors.New("Telegram is not connected yet. Try again in a moment.")
+	}
+	if !m.channelJoinCurrent(m.channelJoin) {
+		m.channelJoin = &channelJoinSession{client: m.client, selfID: m.self.ID, peers: make(map[string]bool)}
+	}
+	session := m.channelJoin
+	if pending, known := session.peers[peerKey]; known || len(session.peers) >= 128 {
+		m.mu.Unlock()
+		if pending {
+			return channelJoinPending, nil
+		}
+		return "", errChannelJoin
+	}
+	session.peers[peerKey] = false
+	m.mu.Unlock()
+
+	result, err := session.client.API().ChannelsJoinChannel(ctx, &tg.ChannelsJoinChannelRequest{
 		Channel: &tg.InputChannel{ChannelID: peer.ID, AccessHash: peer.AccessHash},
-	}); err != nil {
-		return channelError(err)
+	})
+	rpcErr, typed := tgerr.As(err)
+	pending := typed && rpcErr != nil && rpcErr.Code == 400 && rpcErr.Message == "INVITE_REQUEST_SENT"
+	joined, supported := result.(*tg.MessagesChatInviteJoinResultOk)
+	confirmed := err == nil && supported && joined != nil && joined.Updates != nil
+	m.mu.Lock()
+	current := m.channelJoin == session && m.channelJoinCurrent(session)
+	switch {
+	case current && pending:
+		session.peers[peerKey] = true
+	case current && confirmed:
+		// Keep the reservation through the dialog refresh; a second click
+		// from another view must not send the same request while this returns.
+	default:
+		delete(session.peers, peerKey)
 	}
-	// Membership is the server's now. A failed list refresh must not turn a
-	// successful join into an error the window would offer to retry.
+	m.mu.Unlock()
+	if current && confirmed {
+		defer func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			delete(session.peers, peerKey)
+		}()
+	}
+	if !current || ctx.Err() != nil {
+		return "", errChannelJoin
+	}
+	if pending {
+		return channelJoinPending, nil
+	}
+	if err != nil {
+		return "", channelError(err)
+	}
+	if !confirmed {
+		// A guard-bot WebView is not a join. It does not gain access in Uno.
+		return "", errChannelJoin
+	}
+	// A failed dialog refresh must not turn membership into a join retry.
 	if err := m.SyncDialogs(ctx); err == nil && m.hub != nil {
 		m.hub.Publish(Event{Type: "dialogs"})
 	}
-	return nil
+	m.mu.Lock()
+	current = m.channelJoin == session && m.channelJoinCurrent(session)
+	m.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		return "", errChannelJoin
+	}
+	return channelJoined, nil
 }

@@ -60,7 +60,9 @@ const puppeteer = require('puppeteer-core');
     }));
     assert.deepEqual(preview, { fallbackHidden: true, visible: true });
     assert.equal(await page.evaluate(() => window.previewAttempts), 3);
-    assert.match(await page.$eval('.msg[data-id="902"]', el => el.textContent), /This message could not be shown/);
+    // A message Telegram sent without its content names that, rather than a
+    // line that tells nobody which side lost it.
+    assert.match(await page.$eval('.msg[data-id="902"]', el => el.textContent), /without its content/);
     const apk = await page.$eval('.msg[data-id="903"]', el => el.textContent);
     assert.match(apk, /example\.apk/);
     assert.match(apk, /APK/);

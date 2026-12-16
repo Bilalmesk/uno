@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/gotd/td/telegram"
@@ -60,35 +59,39 @@ func (m *Manager) currentInlineSession() (inlineSession, bool) {
 
 const inlineLimit = 24
 
-var inlineLinkPath = regexp.MustCompile(`^/[A-Za-z][A-Za-z0-9_]{0,31}(/[1-9][0-9]{0,9})?/?$`)
-
-// Allow only plain, in-app Telegram destinations. In particular, Telegram
-// invite/install/payment/actions and arbitrary web URLs are not bot navigation.
-func safeInlineURL(raw string) string {
+// inlineWebURL is the URL a bot button opens, in the system browser, through
+// the same handoff an ordinary link in the message text already takes. The
+// scheme is the only rule here: a bot can put the same URL in its message text,
+// which Uno already opens externally, so holding the button to a narrower rule
+// only breaks the app. javascript:, file:, data: and every other scheme are
+// refused, and the shell checks the scheme again before the OS sees anything.
+func inlineWebURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !inlineLinkPath.MatchString(u.EscapedPath()) {
+	if err != nil || u.Host == "" {
 		return ""
 	}
-	switch strings.ToLower(u.Hostname()) {
-	case "t.me", "telegram.me", "telegram.dog":
-	default:
-		return ""
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.String()
 	}
-	link := ParseLinkEx(u.String())
-	if link.Kind != LinkTelegram || link.Username == "" || link.Invite != "" || link.Chatlist != "" ||
-		link.StickerSet != "" || !strings.EqualFold(strings.Split(strings.Trim(u.Path, "/"), "/")[0], link.Username) {
-		return ""
+	return ""
+}
+
+// inlineButtonCount counts the buttons a stored keyboard carries, so a log line
+// can say what arrived without printing the labels.
+func inlineButtonCount(raw string) int {
+	if raw == "" {
+		return 0
 	}
-	// These are service routes, not peers. Older parsers may treat some as usernames.
-	switch strings.ToLower(link.Username) {
-	case "a", "addemoji", "addlist", "addstickers", "addstyle", "addtheme", "auction",
-		"auth", "boost", "c", "call", "confirmphone", "contact", "giftcode", "invoice",
-		"joinchat", "k", "login", "m", "nft", "proxy", "s", "setlanguage", "share",
-		"socks", "web", "www", "z":
-		return ""
+	var rows [][]inlineButton
+	if json.Unmarshal([]byte(raw), &rows) != nil {
+		return 0
 	}
-	return u.String()
+	n := 0
+	for _, row := range rows {
+		n += len(row)
+	}
+	return n
 }
 
 func callbackProof(session inlineSession, peer string, msg *tg.Message, row, col int, text string, data []byte) string {
@@ -99,6 +102,15 @@ func callbackProof(session inlineSession, peer string, msg *tg.Message, row, col
 }
 
 func inlineMarkupJSON(session inlineSession, peer string, msg *tg.Message) string {
+	return inlineMarkupJSONFor(session, true, peer, msg)
+}
+
+// inlineMarkupJSONFor is the same render with the session's usability stated.
+// A callback button needs a signed session, because the proof is what the core
+// checks when the press comes back. A URL button needs nothing: it opens in the
+// browser. Tying both to the session is what made a whole keyboard disappear
+// while the account was still settling.
+func inlineMarkupJSONFor(session inlineSession, signed bool, peer string, msg *tg.Message) string {
 	if msg == nil {
 		return ""
 	}
@@ -123,12 +135,12 @@ func inlineMarkupJSON(session inlineSession, peer string, msg *tg.Message) strin
 			switch v := b.Type.(type) {
 			case *tg.InlineButtonTypeURL:
 				if v != nil {
-					if href := safeInlineURL(v.URL); href != "" {
+					if href := inlineWebURL(v.URL); href != "" {
 						buttons = append(buttons, inlineButton{Text: text, URL: href})
 					}
 				}
 			case *tg.InlineButtonTypeCallback:
-				if v != nil && !v.RequiresPassword && len(v.Data) > 0 && len(v.Data) <= 64 {
+				if signed && v != nil && !v.RequiresPassword && len(v.Data) > 0 && len(v.Data) <= 64 {
 					buttons = append(buttons, inlineButton{Text: text, Row: ri, Col: ci, Proof: callbackProof(session, peer, msg, ri, ci, text, v.Data)})
 				}
 			}
@@ -145,11 +157,8 @@ func inlineMarkupJSON(session inlineSession, peer string, msg *tg.Message) strin
 }
 
 func (m *Manager) messageInlineMarkup(peer string, msg *tg.Message) string {
-	session, ok := m.currentInlineSession()
-	if !ok {
-		return ""
-	}
-	return inlineMarkupJSON(session, peer, msg)
+	session, signed := m.currentInlineSession()
+	return inlineMarkupJSONFor(session, signed, peer, msg)
 }
 
 func matchCallback(session inlineSession, p InlineButtonPress, msg *tg.Message) ([]byte, bool) {

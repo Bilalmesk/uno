@@ -604,6 +604,26 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 /* A photo in the list is a thumbnail, whatever size the file is: the viewer is
    where it opens at full size. */
 .bubble img { max-width: 320px; max-height: 320px; width: auto; height: auto; object-fit: cover; }
+/* A service message Uno cannot draw: a card that says what happened. */
+.bubble .service-card { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }
+.bubble .service-card svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.bubble .service-label { font-size: 13px; }
+/* A card that only carries one line should not leave a half-empty bubble. */
+.msg:has(> .bubble > .service-card) > .bubble,
+.msg:has(> .bubble > .missing-media) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
+.msg.out .bubble .service-card { color: rgba(255, 255, 255, .8); }
+/* A media Telegram named but did not send: it still says what it was, so a
+   blank line is never the only thing the person sees. */
+.bubble .missing-media { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }
+.bubble .missing-media svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.bubble .missing-label { font-size: 12.5px; }
+.msg.out .bubble .missing-media { color: rgba(255, 255, 255, .8); }
+/* A link preview inside a text message: a quiet block under the text, not a
+   media card, so the bubble and the message's own buttons stay. */
+.bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }
+.bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.bubble .page-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.msg.out .bubble .page-site { color: rgba(255, 255, 255, .7); }
 .bubble .file { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 190px; }
 .bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, .1); display: grid; place-items: center; flex: none; }
 .bubble .file-name { font-size: 13px; font-weight: 600; }

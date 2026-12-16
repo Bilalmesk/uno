@@ -77,8 +77,20 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
     }
 }
 function Read-ShellTrace([string]$Path) {
-    if (Test-Path -LiteralPath $Path) { return [IO.File]::ReadAllText($Path) }
-    return ''
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    # The running shell holds its log open, and a plain ReadAllText asks for a
+    # share mode the writer may not have granted. This asks for read access
+    # while allowing the writer to keep writing, and says what it could not do
+    # rather than surfacing a bare .NET exception.
+    try {
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $reader = New-Object IO.StreamReader($stream)
+            try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+    } catch {
+        throw "Could not read the shell trace at $Path : $($_.Exception.Message)"
+    }
 }
 
 # This script writes only fixtures on a separate disposable Windows runner in
@@ -128,6 +140,10 @@ if ($Mode -eq 'legacy') {
 
 $before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
 $oldShell = Join-Path $program 'uno-shell.exe'
+# The trace is read before the shell starts: a fresh runner has no log, and a
+# running shell holds the file open, so the prefix is taken while it is ours.
+$shellLogPath = Join-Path (Join-Path $env:APPDATA 'uno') 'uno.log'
+$traceBefore = Read-ShellTrace $shellLogPath
 $running = Start-Process -FilePath $oldShell -PassThru
 $ownedCore = $null
 $shellLog = Join-Path $state 'uno.log'
@@ -148,7 +164,6 @@ try {
     $fixture = Join-Path $PSScriptRoot 'setup-upgrade-fixture.py'
     python $fixture seed $state
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed synthetic upgrade data' }
-    $traceBefore = Read-ShellTrace $shellLog
     $running.Refresh()
     $ownedCore.Refresh()
     if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }

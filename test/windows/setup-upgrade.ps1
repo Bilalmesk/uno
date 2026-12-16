@@ -1,133 +1,200 @@
-param([Parameter(Mandatory)][string]$Candidate)
+param(
+    [Parameter(Mandatory)][string]$Candidate,
+    [Parameter(Mandatory)][ValidateSet('legacy', 'graceful')][string]$Mode,
+    [string]$Predecessor,
+    [switch]$DisposableRunner
+)
 
 $ErrorActionPreference = 'Stop'
-# This integration fixture must not upgrade or clean up an existing runner
-# session. In particular, don't mistake one for a process launched by Setup.
-if (Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue) {
-    throw 'An Uno process was already running before the upgrade fixture started'
-}
-$logs = (New-Item -ItemType Directory -Force 'upgrade-logs').FullName
-$old = Join-Path $env:RUNNER_TEMP 'Uno-Setup-0.1.49.exe'
-$uri = 'https://github.com/Bilalmesk/uno/releases/download/v0.1.49/Uno-Setup-0.1.49.exe'
-$sha256 = '5C219F463CB77E20B8CC09BA153D1EB4A33DF05594BD41D58E0EE8E2E4B0B5F0'
-Invoke-WebRequest -Uri $uri -OutFile $old
-if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
-    throw 'Previous Setup does not match the pinned release checksum'
-}
+$gracefulRevision = 'e8258b17e95c24bc056bc93218605bad1832371f'
+$gracefulVersion = [version]'0.1.58'
 
-function Install-Quietly([string]$Setup, [string]$Log) {
-    $p = Start-Process -FilePath (Resolve-Path $Setup) -ArgumentList '/quiet','/norestart','/log',("`"$Log`"") -Wait -PassThru
+function Get-UnoProcesses {
+    Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue
+}
+function Get-UnoEntries {
+    Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Uno' }
+}
+function Invoke-Setup([string]$Setup, [string[]]$Options) {
+    $p = Start-Process -FilePath $Setup -ArgumentList $Options -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode); see installer logs" }
 }
-
-Install-Quietly $old (Join-Path $logs 'previous.log')
-
-$program = Join-Path $env:LOCALAPPDATA 'Uno'
-$state = (New-Item -ItemType Directory -Force (Join-Path $env:APPDATA 'uno')).FullName
-$files = @{
-    'session.bin' = 'synthetic encrypted-session marker'
-    'session.json' = '{}'
-    'config.json' = '{"theme":"graphite"}'
+function Quote-Argument([string]$Value) { '"{0}"' -f $Value }
+function Invoke-Bundle([string]$Setup, [string]$Log) {
+    Invoke-Setup $Setup @('/quiet', '/norestart', '/log', (Quote-Argument $Log))
 }
-foreach ($name in $files.Keys) { Set-Content -LiteralPath (Join-Path $state $name) -Value $files[$name] -NoNewline }
-$downloads = (New-Item -ItemType Directory -Force (Join-Path $state 'downloads')).FullName
-Set-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Value 'synthetic download' -NoNewline
-$acct = 'ab1234567890abcdef1234567890abcd'
-$sessions = (New-Item -ItemType Directory -Force (Join-Path $state 'account-sessions')).FullName
-$account = (New-Item -ItemType Directory -Force (Join-Path $state "accounts/$acct")).FullName
-$profileFiles = @(
-    (Join-Path $sessions "$acct.bin"),
-    (Join-Path $sessions "$acct.bin.tmp"),
-    (Join-Path $sessions "$acct.json"),
-    (Join-Path $sessions "$acct.json.tmp"),
-    (Join-Path $state 'session.bin.tmp'),
-    (Join-Path $account 'uno.db'),
-    (Join-Path $account 'config.json')
-)
-foreach ($file in $profileFiles) { Set-Content -LiteralPath $file -Value 'synthetic' -NoNewline }
-$before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
+function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace, [string]$Mode) {
+    if (-not $Previous.HasExited) { throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))" }
+    if ($Remaining.Count -ne 0) {
+        $details = ($Remaining | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
+        throw "Quiet setup left or launched an Uno process: $details"
+    }
+    $handled = [regex]::Match($Trace, '(?m)^shell: close: quitting, asked from outside\r?$')
+    $waited = [regex]::Match($Trace, '(?m)^shell: close: quit asked from outside, app gone: true\r?$')
+    if ($Mode -eq 'graceful') {
+        if ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {
+            throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
+        }
+    } elseif ($Previous.ExitCode -ne 1 -or $handled.Success -or $waited.Success) {
+        # WiX CloseApplication sets TerminateProcess=1. A normal exit, or a
+        # helper trace, would not exercise the fallback on this old version.
+        throw "The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))"
+    }
+}
+function Wait-UnoBundleEntry([version]$CandidateVersion) {
+    # Bundle registration can appear after Setup exits. Keep the bounded
+    # retry, but require two consecutive reads of the same single entry at
+    # the candidate version; an isolated final observation cannot pass.
+    $polls = 0
+    $previous = $null
+    $entry = @()
+    $waited = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        while ($polls -lt 30 -and $waited.Elapsed.TotalSeconds -lt 30) {
+            $polls++
+            $entry = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent })
+            $registration = $null
+            [version]$observed = $null
+            if ($entry.Count -eq 1 -and $entry[0].PSPath -and
+                [version]::TryParse([string]$entry[0].DisplayVersion, [ref]$observed) -and
+                $observed.Major -eq $CandidateVersion.Major -and
+                $observed.Minor -eq $CandidateVersion.Minor -and
+                $observed.Build -eq $CandidateVersion.Build) {
+                $registration = $entry[0]
+            }
+            if ($registration -and $previous -and $registration.PSPath -eq $previous.PSPath -and
+                $registration.BundleCachePath -eq $previous.BundleCachePath) {
+                return
+            }
+            $previous = $registration
+            Start-Sleep -Seconds 1
+        }
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count)"
+    } finally {
+        $waited.Stop()
+        Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
+    }
+}
+function Read-ShellTrace([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { return [IO.File]::ReadAllText($Path) }
+    return ''
+}
 
-# An upgrade has to cope with a running app that cannot be asked to leave.
-# 0.1.49 predates the quit request, so this is the fallback path: the installer
-# terminates it. What has to hold is that the setup still finishes and nothing
-# of ours is left running afterwards.
+# This script writes only fixtures on a separate disposable Windows runner in
+# each matrix arm. Refuse existing Uno data or installations, not just apps.
+if (-not $IsWindows -or -not $DisposableRunner) { throw 'Use a disposable Windows runner explicitly' }
+$program = Join-Path $env:LOCALAPPDATA 'Uno'
+$state = Join-Path $env:APPDATA 'uno'
+if ((Get-UnoProcesses) -or (Get-UnoEntries) -or (Test-Path -LiteralPath $state) -or (Test-Path -LiteralPath $program)) {
+    throw 'The disposable runner already contains an Uno process, installation or data directory'
+}
+$Candidate = (Resolve-Path -LiteralPath $Candidate).Path
+$match = [regex]::Match((Split-Path -Leaf $Candidate), '^Uno-Setup-(\d+\.\d+\.\d+)\.exe$')
+if (-not $match.Success) { throw 'Unexpected candidate Setup EXE name' }
+$candidateVersion = [version]$match.Groups[1].Value
+$logs = (New-Item -ItemType Directory -Force -Path 'upgrade-logs').FullName
+$oldEntries = @()
+if ($Mode -eq 'legacy') {
+    if ($Predecessor) { throw 'The legacy fixture must use the pinned public release' }
+    $old = Join-Path $env:RUNNER_TEMP 'Uno-Setup-0.1.49.exe'
+    $uri = 'https://github.com/Bilalmesk/uno/releases/download/v0.1.49/Uno-Setup-0.1.49.exe'
+    $sha256 = '5C219F463CB77E20B8CC09BA153D1EB4A33DF05594BD41D58E0EE8E2E4B0B5F0'
+    Invoke-WebRequest -Uri $uri -OutFile $old
+    if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
+        throw 'Legacy Setup does not match the pinned release checksum'
+    }
+    Invoke-Bundle $old (Join-Path $logs 'previous.log')
+} else {
+    if (-not $Predecessor) { throw 'A verified helper-capable predecessor MSI is required' }
+    $old = (Resolve-Path -LiteralPath $Predecessor).Path
+    $manifest = Get-Content -LiteralPath "$old.json" -Raw | ConvertFrom-Json
+    if ($manifest.source -ne $gracefulRevision -or $manifest.version -ne $gracefulVersion.ToString() -or
+        (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $manifest.sha256) {
+        throw 'The predecessor MSI does not match the pinned helper source and build manifest'
+    }
+    if ($candidateVersion -le $gracefulVersion) {
+        throw 'The candidate must be newer than the test-only predecessor MSI'
+    }
+    Invoke-Setup 'msiexec.exe' @('/i', (Quote-Argument $old), '/qn', '/norestart', '/l*v', (Quote-Argument (Join-Path $logs 'previous-msi.log')))
+    $oldEntries = @(Get-UnoEntries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.DisplayVersion -eq $manifest.version })
+    if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior MSI installation was not registered' }
+    foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
+        if ((Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash -ne $manifest.payloads.$exe) {
+            throw "Installed predecessor $exe did not match the fixture payload"
+        }
+    }
+}
+
+$before = (Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash
 $oldShell = Join-Path $program 'uno-shell.exe'
 $running = Start-Process -FilePath $oldShell -PassThru
+$ownedCore = $null
+$shellLog = Join-Path $state 'uno.log'
 try {
+    $oldCore = Join-Path $program 'uno.exe'
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 1
         $running.Refresh()
-        if ($running.MainWindowHandle -ne [IntPtr]::Zero) { break }
+        if ($running.HasExited) { throw 'The previous Uno shell exited before the test' }
+        $cores = @(Get-Process -Name 'uno' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $oldCore })
+        if ($cores.Count -eq 1) { $ownedCore = $cores[0] }
+        if ($running.MainWindowHandle -ne [IntPtr]::Zero -and $ownedCore -and -not $ownedCore.HasExited) { break }
     }
-    if ($running.MainWindowHandle -eq [IntPtr]::Zero) { throw 'The previous version never showed a window' }
-    Write-Host 'the previous version is running while the upgrade starts'
+    if ($running.MainWindowHandle -eq [IntPtr]::Zero -or -not $ownedCore -or $ownedCore.HasExited) {
+        throw 'The previous version never showed a window with its installed core running'
+    }
 
-    Install-Quietly $Candidate (Join-Path $logs 'upgrade.log')
-    # Assert before test cleanup can hide a failed shutdown or an unexpected launch.
+    $fixture = Join-Path $PSScriptRoot 'setup-upgrade-fixture.py'
+    python $fixture seed $state
+    if ($LASTEXITCODE -ne 0) { throw 'Could not seed synthetic upgrade data' }
+    $traceBefore = Read-ShellTrace $shellLog
     $running.Refresh()
-    if (-not $running.HasExited) {
-        throw "Quiet setup left the previous Uno shell running (PID $($running.Id))"
-    }
-    $unexpected = @(Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue)
-    if ($unexpected.Count -ne 0) {
-        $details = ($unexpected | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
-        throw "Quiet setup left or launched an Uno process: $details"
-    }
-} finally {
-    # Only clean up the exact old shell this fixture launched.
-    try {
-        $running.Refresh()
-        if (-not $running.HasExited) { $running.Kill() }
-    } catch {
-        Write-Warning "Could not clean up the upgrade fixture's old shell (PID $($running.Id)): $_"
-    }
-}
-foreach ($name in $files.Keys) {
-    if ((Get-Content -LiteralPath (Join-Path $state $name) -Raw) -ne $files[$name]) {
-        throw "Upgrade changed or removed $name"
-    }
-}
-if ((Get-Content -LiteralPath (Join-Path $downloads 'keep.txt') -Raw) -ne 'synthetic download') {
-    throw 'Upgrade changed or removed a downloaded file'
-}
+    $ownedCore.Refresh()
+    if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }
+    Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
-foreach ($file in $profileFiles) {
-    if ((Get-Content -LiteralPath $file -Raw) -ne 'synthetic') {
-        throw 'Upgrade changed or removed a synthetic account file'
+    Invoke-Bundle $Candidate (Join-Path $logs 'upgrade.log')
+    # Assert immediately, before the test can terminate a fixture process.
+    $running.Refresh()
+    $ownedCore.Refresh()
+    $remaining = @(Get-UnoProcesses)
+    if (-not $ownedCore.HasExited) { throw "Quiet setup left the previous Uno core running (PID $($ownedCore.Id))" }
+    $traceAfter = Read-ShellTrace $shellLog
+    if (-not $traceAfter.StartsWith($traceBefore, [StringComparison]::Ordinal)) {
+        throw 'Setup rewrote the previous shell trace instead of appending to it'
+    }
+    $newTrace = $traceAfter.Substring($traceBefore.Length)
+    Assert-UpgradeShutdown $running $remaining $newTrace $Mode
+
+    python $fixture verify $state
+    if ($LASTEXITCODE -ne 0) { throw 'Upgrade changed synthetic session, database, settings or downloads' }
+    foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
+        $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
+        $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash
+        if ($expected -ne $actual) { throw "Upgrade did not install the new $exe" }
+    }
+    if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
+        throw 'Previous and upgraded core unexpectedly have the same hash'
+    }
+    foreach ($entry in $oldEntries) {
+        if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }
+    }
+    Wait-UnoBundleEntry $candidateVersion
+    Write-Host "$Mode upgrade proved shell shutdown and preserved synthetic session, databases, settings and download bytes"
+} finally {
+    # Keep diagnostics and clean up by retained process handle only. Nothing
+    # that could make a failing shutdown assertion pass runs before that check.
+    foreach ($process in @($running, $ownedCore)) {
+        if (-not $process) { continue }
+        try {
+            $process.Refresh()
+            if (-not $process.HasExited) { $process.Kill() }
+        } catch {
+            Write-Warning "Could not clean up the fixture's process (PID $($process.Id)): $_"
+        }
+    }
+    if (Test-Path -LiteralPath $shellLog) {
+        Copy-Item -LiteralPath $shellLog -Destination (Join-Path $logs 'uno-shell.log') -ErrorAction Continue
     }
 }
-foreach ($exe in @('uno.exe','uno-shell.exe')) {
-    $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
-    $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash
-    if ($expected -ne $actual) { throw "Upgrade did not install the new $exe" }
-}
-if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
-    throw 'Previous and upgraded core unexpectedly have the same hash'
-}
-# The bundle writes its own entry in the Uninstall list, and that write can land
-# a moment after the setup process exits. Reading once raced it three times in
-# half an hour. This waits for the entry, and still fails hard when it never
-# arrives: an empty list is a broken upgrade, not a slow one.
-$entry = @()
-$polls = 0
-$agreed = 0
-$waited = [System.Diagnostics.Stopwatch]::StartNew()
-while ($waited.Elapsed.TotalSeconds -lt 30) {
-    $polls++
-    $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-        ForEach-Object { Get-ItemProperty $_.PSPath } |
-        Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
-    # One poll seeing exactly one entry is not enough: a second entry can land a
-    # second later, and the old single read, arriving later, would have seen it.
-    if ($entry.Count -eq 1) {
-        $agreed++
-        if ($agreed -ge 2) { break }
-    } else {
-        $agreed = 0
-    }
-    Start-Sleep -Seconds 1
-}
-$waited.Stop()
-Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
-if ($entry.Count -ne 1) { throw "Expected one Uno entry after upgrade, found $($entry.Count)" }
-Write-Host 'Upgrade preserved the synthetic session, settings and download and installed both candidate binaries.'

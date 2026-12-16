@@ -29,6 +29,21 @@ class HarnessSafety(unittest.TestCase):
         ]:
             self.assertFalse(m.is_fixture_page(address), address)
 
+    def test_verdict_wants_every_expected_case_and_nothing_else(self):
+        passing = {label: "PASS" for label in m.EXPECTED_CASES}
+        self.assertEqual(m.verdict(passing), 0)
+        # A failing case is named, not counted.
+        one_failed = dict(passing, **{"03-themed-title-quit": "FAIL: something"})
+        self.assertEqual(m.verdict(one_failed), 1)
+        # An extra case is a set change, not a silent pass.
+        self.assertEqual(m.verdict(dict(passing, **{"11-new": "PASS"})), 1)
+        # So is a missing one.
+        missing = dict(passing)
+        missing.pop("10-title-close-quit-no-escape")
+        self.assertEqual(m.verdict(missing), 1)
+        # And the baseline case is required, not exempt.
+        self.assertIn("09-baseline-external-with-native-open", m.EXPECTED_CASES)
+
     def test_baseline_patch_adds_only_the_probe_flag(self):
         """The baseline carries the debugger and nothing else.
 

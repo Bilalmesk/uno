@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 const base = process.argv[2];
 const shot = process.env.UNO_CLOSE_SCREENSHOTS;
-const token = 'de'.repeat(16), a = 'aa'.repeat(16), b = 'bb'.repeat(16), p = 'f1'.repeat(16);
+const token = 'de'.repeat(16), a = 'aa'.repeat(16), b = 'bb'.repeat(16), c = 'cc'.repeat(16), p = 'f1'.repeat(16);
 
 async function run() {
   if (!base) throw Error('Pass the loopback Uno UI stub URL');
@@ -110,7 +110,7 @@ async function run() {
       document.documentElement.dir = 'rtl';
       document.documentElement.dataset.theme = 'daylight';
     });
-    await show(b);
+    await show(c);
     assert.equal(await focus(), 'window-close-keep');
     const layout = await page.$eval('#window-close-confirm', d => {
       const rc = d.getBoundingClientRect();
@@ -124,9 +124,15 @@ async function run() {
     await dismiss(a);
     assert.equal(await isOpen(), true, 'an old dismissal cannot close the new prompt');
     await page.click('#window-close-keep');
-    assert.deepEqual(await read(), [{kind:'answer', id:b, choice:'tray'}]);
-    await dismiss(b);
+    assert.deepEqual(await read(), [{kind:'answer', id:c, choice:'tray'}]);
+    await dismiss(c);
     assert.equal(await isOpen(), false);
+    // The host falls back to the native dialog when the renderer misses its
+    // deadline, and a show for that same session can still be in flight. It must
+    // not draw this panel over the dialog the person is looking at.
+    await page.evaluate(b => window.__unoNativeClose.show(b), b);
+    assert.equal(await isOpen(), false, 'a dismissed session cannot be drawn again');
+    assert.deepEqual(await read(), []);
     assert.deepEqual(issues, []);
     console.log('Uno close modal: dark EN, 320px Arabic forced colors, name/description, Tab, Escape, both answers, stale/synthetic response and focus restoration');
   } finally { await browser.close(); }

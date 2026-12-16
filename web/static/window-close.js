@@ -23,6 +23,16 @@
   };
 
   let active = null;
+  // A session the host has dismissed is finished. A show for that id arriving
+  // afterwards would draw this panel over the native dialog the host fell back
+  // to, so the id is remembered rather than trusted to arrive only once. The
+  // list is bounded: it only has to cover the sessions still in flight.
+  const dismissed = new Set();
+  const DISMISSED_LIMIT = 32;
+  function remember(id) {
+    dismissed.add(id);
+    if (dismissed.size > DISMISSED_LIMIT) dismissed.delete(dismissed.values().next().value);
+  }
   function post(detail) {
     try {
       window.ipc.postMessage(JSON.stringify({token, path: '/__shell/close-dialog', method: 'POST', body: detail}));
@@ -31,7 +41,7 @@
   }
 
   function show(id) {
-    if (!isTag(id) || active || panel.open) return;
+    if (!isTag(id) || active || panel.open || dismissed.has(id)) return;
     const ar = document.documentElement.lang === 'ar';
     const names = ar ? labels.ar : labels.en;
     panel.lang = ar ? 'ar' : 'en';
@@ -48,6 +58,8 @@
   }
 
   function dismiss(id) {
+    if (!isTag(id)) return;
+    remember(id);
     if (!active || active.id !== id) return;
     const previous = active.focused;
     active = null;

@@ -21,6 +21,13 @@ impl Reply {
             Self::Presented(id) | Self::Alive(id, _) | Self::Answer(id, _) => id,
         }
     }
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Presented(_) => "presented",
+            Self::Alive(_, _) => "alive",
+            Self::Answer(_, _) => "answer",
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,7 +106,18 @@ impl Prompt {
     /// nothing, which is what a slow first paint used to do here.
     pub(crate) fn receive(&mut self, now: Instant, document: u64, reply: Reply) -> Received {
         let Some(p) = self.0.as_mut() else {
-            return Received::default();
+            // The session was dismissed, answered, or never started, so there is
+            // nothing this reply can act on. Say which reply it was: a renderer
+            // still posting after the shell has fallen back is the shape of a
+            // dialog that draws over the native one.
+            return Received {
+                answer: None,
+                log: Some(format!(
+                    "close: dropped a {} reply for {}: there is no session",
+                    reply.kind(),
+                    reply.id()
+                )),
+            };
         };
         if p.id != reply.id() || p.document != document {
             return Received::default();
@@ -157,15 +175,24 @@ impl Prompt {
         Received::default()
     }
 
-    /// Whether the renderer has told us the dialog is on screen.
-    pub(crate) fn presented(&self) -> bool {
-        self.0.as_ref().is_some_and(|p| p.shown)
-    }
-
-    /// Whether a liveness probe is outstanding, which is the only case where a
-    /// deadline with a presented dialog means the renderer stopped answering.
-    pub(crate) fn awaiting_probe(&self) -> bool {
-        self.0.as_ref().is_some_and(|p| p.probe.is_some())
+    /// What a fallback is happening over, in the words a log line needs: whether
+    /// there is a session at all, and if there is, whether it ever presented and
+    /// whether a liveness probe is outstanding. A fallback over a dialog the
+    /// person can see is a second bug behind the first, and the silent case is
+    /// the one where the page drew the dialog but the shell never heard it
+    /// presented, so this names the state rather than only the two loud ones.
+    pub(crate) fn describe(&self) -> String {
+        let Some(p) = self.0.as_ref() else {
+            return "no session".to_owned();
+        };
+        let state = if p.shown && p.probe.is_some() {
+            "presented, liveness probe outstanding"
+        } else if p.shown {
+            "presented"
+        } else {
+            "asked but never presented"
+        };
+        format!("session {} {state}", p.id)
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
@@ -313,15 +340,47 @@ mod tests {
     }
 
     #[test]
+    fn every_fallback_describes_the_session_it_falls_back_over() {
+        let t = Instant::now();
+        let mut p = Prompt::default();
+        assert_eq!(p.describe(), "no session");
+        p.request(t, 9, || Some("id".into()));
+        assert_eq!(p.describe(), "session id asked but never presented");
+        p.receive(t, 9, Reply::Presented("id".into()));
+        assert_eq!(p.describe(), "session id presented");
+        p.request(t, 9, || Some("probe".into()));
+        assert_eq!(p.describe(), "session id presented, liveness probe outstanding");
+        p.cancel();
+        assert_eq!(p.describe(), "no session");
+    }
+
+    #[test]
+    fn a_reply_with_no_session_is_named_rather_than_dropped_in_silence() {
+        let t = Instant::now();
+        let mut p = Prompt::default();
+        for (reply, kind, id) in [
+            (Reply::Presented("gone".into()), "presented", "gone"),
+            (Reply::Alive("gone".into(), "nonce".into()), "alive", "gone"),
+            (Reply::Answer("gone".into(), Choice::Quit), "answer", "gone"),
+        ] {
+            let got = p.receive(t, 1, reply);
+            assert_eq!(got.answer, None);
+            let log = got.log.unwrap_or_default();
+            assert!(log.contains(kind) && log.contains(id), "{log}");
+            assert!(log.contains("no session"), "{log}");
+        }
+    }
+
+    #[test]
     fn a_presented_dialog_is_reported_so_a_fallback_over_it_is_named() {
         let t = Instant::now();
         let mut p = Prompt::default();
-        assert!(!p.presented() && !p.awaiting_probe());
+        assert_eq!(p.describe(), "no session");
         p.request(t, 7, || Some("id".into()));
-        assert!(!p.presented() && !p.awaiting_probe());
+        assert_eq!(p.describe(), "session id asked but never presented");
         p.receive(t, 7, Reply::Presented("id".into()));
-        assert!(p.presented() && !p.awaiting_probe());
+        assert_eq!(p.describe(), "session id presented");
         p.request(t, 7, || Some("probe".into()));
-        assert!(p.presented() && p.awaiting_probe());
+        assert_eq!(p.describe(), "session id presented, liveness probe outstanding");
     }
 }

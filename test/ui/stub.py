@@ -162,9 +162,10 @@ BLANK_MESSAGES = [
   # A poll: known, and deliberately drawn as a card rather than a poll.
   {**msg(463, now - 30, "", sender="user:1"), "media_kind": "poll",
    "media_json": json.dumps({"kind": "poll"})},
-  # An entity type the page does not know, next to one it does.
+  # An entity type the page does not know ("paidmedia" is not in its table; a
+  # real future type rather than a garbage string), next to one it does.
   {**msg(464, now - 20, "bold and future", sender="user:1"),
-   "entities": json.dumps([{"t": "bold", "o": 0, "l": 4}, {"t": "spoiler", "o": 9, "l": 6}])},
+   "entities": json.dumps([{"t": "bold", "o": 0, "l": 4}, {"t": "paidmedia", "o": 9, "l": 6}])},
   # A service message whose action the core did not map.
   {**msg(465, now - 10, "", sender="user:1"), "media_kind": "service",
    "media_json": json.dumps({"kind": "service", "name": "other"})},

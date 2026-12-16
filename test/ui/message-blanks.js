@@ -56,6 +56,8 @@ const puppeteer = require('puppeteer-core');
     assert.ok(byId.get(461).preview, 'a link preview with nothing at all drew no preview card');
     assert.match(byId.get(461).preview, /Link preview/i, 'a preview with no address still says what it is');
     assert.match(byId.get(464).text, /bold and future/, 'the text around an unknown entity still renders');
+    assert.equal(await page.$eval('#messages .msg[data-id="464"] .body b', el => el.textContent), 'bold',
+      'the known entity beside an unknown one still lands on its own letters');
     assert.deepEqual(errors, [], 'no page errors');
     console.log('Message blanks: every class draws something, a bare preview names its domain.');
   } finally {

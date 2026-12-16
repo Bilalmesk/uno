@@ -1350,7 +1350,7 @@ body { padding-top: 34px; }
 
 /* Account tools share the theme and a native focus boundary. */
 .login-accounts { margin-block-start: 14px; }
-.rail-avatar { inline-size: 44px; block-size: 44px; padding: 3px; color: var(--text); background: var(--panel-2); }
+.rail-avatar { inline-size: 44px; block-size: 44px; color: var(--text); background: var(--panel-2); }
 .rail-avatar:hover, .rail-avatar[aria-expanded="true"] { border-color: var(--control-focus, var(--accent)); }
 .rail-avatar-caret {
   position: absolute; inset-inline-end: -4px; inset-block-start: -3px; display: grid; place-items: center;

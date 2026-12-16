@@ -274,6 +274,20 @@ const puppeteer = require('puppeteer-core');
         tapTarget:click.height>=44, localized:/[\u0600-\u06ff]/.test(el.querySelector('#account-switch-title').textContent)};
     });
     assert.deepEqual(compact, {dir:'rtl',theme:'telegram-light',fits:true,tapTarget:true,localized:true});
+    const launcher = await page.$eval('#btn-me', el => {
+      const rect = el.getBoundingClientRect();
+      const face = el.querySelector('.rail-avatar-face').getBoundingClientRect();
+      const caret = el.querySelector('.rail-avatar-caret').getBoundingClientRect();
+      return {
+        bounds: [rect.width, rect.height], padding: getComputedStyle(el).padding,
+        squareFace: face.width === face.height && face.width >= rect.width - 2,
+        visibleCaret: caret.width > 0 && caret.left >= 0 && caret.right <= innerWidth &&
+          caret.top >= 0 && caret.bottom <= innerHeight,
+        title: el.title,
+      };
+    });
+    assert.deepEqual(launcher, {bounds:[44,44],padding:'0px',squareFace:true,visibleCaret:true,
+      title:'First Account · تبديل حساب تيليجرام'});
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-me');
     assert.deepEqual(errors, []);

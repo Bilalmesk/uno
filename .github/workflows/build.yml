@@ -55,6 +55,10 @@ jobs:
         env:
           UNO_CLOSE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           UNO_CLOSE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          # The audit asks "did this diff touch anything outside the close
+          # probe", so it compares against the commit this diff sits on. The
+          # shell pair below asks a different question and keeps its own base.
+          UNO_CLOSE_AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
           $base = $env:UNO_CLOSE_BASE_SHA
@@ -83,7 +87,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Applying the baseline probe patch failed' }
           python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
-          python test/windows/close-prompt/audit.py . $base $head
+          $auditBase = $env:UNO_CLOSE_AUDIT_BASE_SHA
+          if ($auditBase -notmatch '^[0-9a-f]{40}$') { $auditBase = (git rev-parse "$head^").Trim() }
+          python test/windows/close-prompt/audit.py . $auditBase $head
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
           cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }
@@ -154,6 +160,7 @@ jobs:
           $files = git diff --name-only $before $head
           $match = $files | Where-Object {
             $_ -like 'shell/*' -or $_ -like 'web/static/window-close.*' -or
+            $_ -eq 'web/static/index.html' -or
             $_ -like 'test/windows/close-prompt/*' -or $_ -eq '.github/workflows/build.yml'
           }
           if ($match) {
@@ -178,6 +185,13 @@ jobs:
           # this silently changes what that case means.
           UNO_CLOSE_BASE_SHA: 7661b405d2ee280b80d69fd850408fdc5377cc45
           UNO_CLOSE_CANDIDATE_SHA: ${{ github.sha }}
+          # The audit compares against the commit this push sits on, which is
+          # the merge's first parent, so the only difference it sees is the
+          # close work itself. Pinned 7661b405 is the right reference for "the
+          # old shell still behaves the same" and the wrong one for "nothing
+          # else changed": its build.yml predates everything main has gained
+          # since, so the workflow comparison would be red from the first push.
+          UNO_CLOSE_AUDIT_BASE_SHA: ${{ github.event.before }}
         run: |
           $ErrorActionPreference = 'Stop'
           $base = $env:UNO_CLOSE_BASE_SHA
@@ -206,7 +220,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Applying the baseline probe patch failed' }
           python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
-          python test/windows/close-prompt/audit.py . $base $head
+          $auditBase = $env:UNO_CLOSE_AUDIT_BASE_SHA
+          if ($auditBase -notmatch '^[0-9a-f]{40}$') { $auditBase = (git rev-parse "$head^").Trim() }
+          python test/windows/close-prompt/audit.py . $auditBase $head
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
           cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }

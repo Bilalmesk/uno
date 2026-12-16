@@ -17,6 +17,9 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
       const writes = [];
       let reads = 0;
+      let giftRead;
+      let giftRequested;
+      const giftPaths = [];
       let held;
       let loadMode = 'normal';
       let nextRead;
@@ -27,7 +30,15 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       page.on('pageerror', err => errors.push(err.message));
       await page.setRequestInterception(true);
       page.on('request', req => {
-        if (new URL(req.url()).pathname !== '/api/profile/self') return req.continue();
+        const url = new URL(req.url());
+        if (url.pathname === '/api/peer-profile/gifts') {
+          assert.equal(req.method(), 'GET');
+          giftPaths.push([...url.searchParams.entries()]);
+          giftRead = req;
+          giftRequested?.();
+          return;
+        }
+        if (url.pathname !== '/api/profile/self') return req.continue();
         if (req.method() === 'GET') {
           reads++;
           if (loadMode === 'fail') return respond(req, 503, { error: 'Fixture temporarily unavailable' });
@@ -107,6 +118,7 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       loadMode = 'normal';
       await open();
       assert.equal(reads, 6);
+      assert.deepEqual(giftPaths, [], 'the self inventory is never requested by opening settings or a profile');
       assert.equal(await page.$eval('#my-profile-bio', el => el.value), payload.bio);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'my-profile-first');
       assert.equal(await page.$eval('#my-profile-save', el => el.disabled), true);
@@ -116,6 +128,19 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
           getComputedStyle(el).direction === (lang === 'ar' ? 'rtl' : 'ltr') &&
           (lang !== 'ar' || /[\u0600-\u06ff]/.test(el.querySelector('h2').textContent));
       }, lang), true, 'native editor fits a compact RTL or wide English window');
+      const visible = new Promise(resolve => { giftRequested = resolve; });
+      await page.focus('#my-profile-gifts summary');
+      await page.keyboard.press('Space');
+      await visible;
+      await respond(giftRead, 200, {peer:'user:'+payload.account_id,gifts:[
+        {kind:'collectible',title:'My visible fixture gift',owner_address:'PRIVATE-ACCOUNT-WALLET'}]});
+      await page.waitForSelector('#my-profile-gifts li');
+      assert.match(await page.$eval('#my-profile-gifts', el => el.textContent), /My visible fixture gift/);
+      assert.doesNotMatch(await page.$eval('#my-profile-gifts', el => el.textContent), /PRIVATE-ACCOUNT-WALLET/);
+      assert.equal(await page.$eval('#my-profile-gifts', el => {
+        const r=el.getBoundingClientRect();
+        return r.left>=0&&r.right<=innerWidth;
+      }),true,'the gift disclosure retains compact horizontal fit');
       await set('#my-profile-first', 'Discarded');
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => !document.querySelector('#my-profile').open);
@@ -156,6 +181,15 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
 
       mode = 'hold';
       await open();
+      await page.waitForSelector('#my-profile-gifts summary', {visible:true,timeout:2000});
+      await page.focus('#my-profile-gifts summary');
+      const requested = new Promise(resolve => { giftRequested = resolve; });
+      await page.keyboard.press('Enter');
+      await requested;
+      await page.waitForSelector('#my-profile-gifts[open]');
+      assert.deepEqual(giftPaths, [[['peer','user:'+payload.account_id]],[['peer','user:'+payload.account_id]]]);
+      assert.equal(writes.length, 2, 'opening self gifts never submits the profile form');
+
       await set('#my-profile-first', 'Stale');
       await page.click('#my-profile-save');
       await page.waitForFunction(() => document.querySelector('#my-profile-fields').getAttribute('aria-busy') === 'true');
@@ -164,14 +198,17 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       await page.waitForFunction(() => !document.querySelector('#my-profile').open);
       assert.ok(held, 'the old Save is in flight');
       await respond(held, 200, { ...remote, first_name: 'Stale' });
+      assert.ok(giftRead, 'the old self gifts preview was in flight');
+      await respond(giftRead, 200, {peer:'user:'+payload.account_id,gifts:[{kind:'gift',title:'RETIRED-ACCOUNT-GIFT'}]});
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.evaluate(() => state.status.self.first_name), 'Different account');
       assert.equal(await page.$eval('#my-profile-first', el => el.value), '');
+      assert.doesNotMatch(await page.$eval('#my-profile-gifts', el => el.textContent), /RETIRED-ACCOUNT-GIFT/);
       assert.equal(writes.length, 3, 'an ambiguous or stale Save is never retried');
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Self profile: explicit names/bio save, validation, discarded drafts, stale-account guard and compact Arabic passed.');
+    console.log('Self profile: explicit names/bio save, validation, displayed gifts, discarded drafts, stale-account guard and compact Arabic passed.');
   } finally {
     await browser.close();
   }

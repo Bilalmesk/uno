@@ -70,6 +70,16 @@ pinline=$(start_stub 8940 app-inline); sleep 1
 run node test/ui/inline-keyboard.js http://127.0.0.1:8940/#peer=user:1
 kill $pinline 2>/dev/null
 
+# Two guards that were written and then never scheduled: links inside a
+# conversation, and the login screens including the two-step password step.
+plinks=$(start_stub 8916); sleep 1
+run node test/ui/links.js http://127.0.0.1:8916/
+kill $plinks 2>/dev/null
+
+plogin=$(start_stub 8917 2fa); sleep 1
+run node test/ui/login.js http://127.0.0.1:8917/
+kill $plogin 2>/dev/null
+
 p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/audio-playback.js http://127.0.0.1:8907/

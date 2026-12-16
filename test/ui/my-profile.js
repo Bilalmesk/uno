@@ -18,6 +18,8 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       const writes = [];
       let reads = 0;
       let held;
+      let loadMode = 'normal';
+      let nextRead;
       let mode = 'normal';
       let remote = { ...payload };
       const errors = [];
@@ -26,7 +28,12 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
       await page.setRequestInterception(true);
       page.on('request', req => {
         if (new URL(req.url()).pathname !== '/api/profile/self') return req.continue();
-        if (req.method() === 'GET') { reads++; return respond(req, 200, remote); }
+        if (req.method() === 'GET') {
+          reads++;
+          if (loadMode === 'fail') return respond(req, 503, { error: 'Fixture temporarily unavailable' });
+          if (loadMode === 'hold') { nextRead(req); return; }
+          return respond(req, 200, remote);
+        }
         assert.equal(req.method(), 'PUT');
         const patch = JSON.parse(req.postData());
         writes.push(patch);
@@ -49,8 +56,57 @@ const payload = { account_id: '5012345678', first_name: 'Example', last_name: 'L
         el.value = value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       }, value);
+      const focused = () => page.evaluate(() => document.activeElement.id);
+      const holdRead = () => {
+        loadMode = 'hold';
+        return new Promise(resolve => { nextRead = resolve; });
+      };
+      loadMode = 'fail';
+      await page.focus('#my-profile-open');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#my-profile-retry', { visible: true });
+      await page.keyboard.press('Tab');
+      assert.equal(await focused(), 'my-profile-cancel');
+      await page.keyboard.press('Tab');
+      assert.equal(await focused(), 'my-profile-retry');
+      const anotherFailure = holdRead();
+      await page.keyboard.press('Enter');
+      assert.equal(await focused(), 'my-profile-status', 'Retry must leave focus inside the dialog while the button is hidden');
+      assert.equal(await page.$eval('#my-profile-fields', el => el.disabled), true);
+      await respond(await anotherFailure, 503, { error: 'Fixture temporarily unavailable' });
+      await page.waitForSelector('#my-profile-retry', { visible: true });
+      assert.equal(await focused(), 'my-profile-retry', 'a repeated failure returns to Retry');
+
+      const success = holdRead();
+      await page.keyboard.press('Space');
+      await respond(await success, 200, remote);
+      await page.waitForFunction(() => !document.querySelector('#my-profile-fields').disabled);
+      assert.equal(await focused(), 'my-profile-first', 'a successful retry moves to the first field');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#my-profile').open);
+      assert.equal(await focused(), 'my-profile-open', 'Escape returns to Account settings');
+      assert.equal(await page.$eval('#settings-panel-account', el => el.hidden), false);
+      assert.deepEqual(writes, []);
+
+      loadMode = 'fail';
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#my-profile-retry', { visible: true });
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      const keepCancel = holdRead();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      assert.equal(await focused(), 'my-profile-cancel');
+      await respond(await keepCancel, 200, remote);
+      await page.waitForFunction(() => !document.querySelector('#my-profile-fields').disabled);
+      assert.equal(await focused(), 'my-profile-cancel', 'the reply does not steal focus after the user moves it');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#my-profile').open);
+      assert.equal(await focused(), 'my-profile-open');
+
+      loadMode = 'normal';
       await open();
-      assert.equal(reads, 1);
+      assert.equal(reads, 6);
       assert.equal(await page.$eval('#my-profile-bio', el => el.value), payload.bio);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'my-profile-first');
       assert.equal(await page.$eval('#my-profile-save', el => el.disabled), true);

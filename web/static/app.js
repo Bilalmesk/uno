@@ -4532,7 +4532,10 @@ async function loadMyProfile(target) {
   if (!myProfileCurrent(target) || target.loading || target.before) return;
   target.loading = true;
   const status = $('#my-profile-status');
+  const retry = $('#my-profile-retry');
   status.textContent = t('Loading your Telegram profile…');
+  // Retry disappears during loading. Keep keyboard focus inside the dialog.
+  if (document.activeElement === retry) status.focus();
   myProfilePaint(target);
   try {
     const data = await withTimeout(api('/api/profile/self'), 14000);
@@ -4544,14 +4547,20 @@ async function loadMyProfile(target) {
       control.value = data[field];
       if (field !== 'bio') control.maxLength = data.name_limit;
     }
-    status.textContent = '';
   } catch (_) {
     if (myProfileCurrent(target)) status.textContent = t('Could not load your Telegram profile.');
   } finally {
     if (myProfileCurrent(target)) {
       target.loading = false;
       myProfilePaint(target);
-      if (target.before && document.activeElement === $('#my-profile-title')) $('#my-profile-first').focus();
+      const focus = document.activeElement;
+      if (target.before) {
+        // Hand off focus before clearing the status, which hides it.
+        if (focus === status || focus === $('#my-profile-title')) $('#my-profile-first').focus();
+        status.textContent = '';
+      } else if (focus === status) {
+        retry.focus();
+      }
     }
   }
 }

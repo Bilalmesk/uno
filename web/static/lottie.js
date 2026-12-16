@@ -76,6 +76,44 @@
     return last.s ?? fallback;
   }
 
+  // shapeAt resolves a path to its vertices at a frame. A static path keeps
+  // {v,i,o,c} in ks.k; an animated one keeps a list of keyframes whose s holds
+  // that object, and the vertices are mixed pairwise when both keyframes carry
+  // the same count. Reading a keyframed path as a static one draws nothing at
+  // all, which is how a document ends up blank while naming no feature.
+  function shapeAt(shape, frame) {
+    const k = shape?.ks?.k;
+    if (!k) return null;
+    if (!Array.isArray(k)) return Array.isArray(k.v) && k.v.length ? k : null;
+    const keys = k.filter((key) => key && Array.isArray(key.s) && key.s[0]);
+    if (!keys.length) return null;
+    const pick = (key) => key.s[0];
+    if (frame <= num(keys[0].t)) return pick(keys[0]);
+    for (let n = 0; n < keys.length - 1; n++) {
+      const a = keys[n];
+      const b = keys[n + 1];
+      const t0 = num(a.t);
+      const t1 = num(b.t, t0);
+      if (frame > t1) continue;
+      const from = pick(a);
+      const to = pick(b);
+      const p = t1 > t0 ? (frame - t0) / (t1 - t0) : 0;
+      if (p <= 0 || !Array.isArray(from?.v) || !Array.isArray(to?.v) || from.v.length !== to.v.length) {
+        return from || null;
+      }
+      const mix = (x, y) => (Array.isArray(x) && Array.isArray(y)
+        ? x.map((value, index) => num(value) + (num(y[index], num(value)) - num(value)) * p)
+        : x);
+      return {
+        v: from.v.map((point, index) => mix(point, to.v[index])),
+        i: (from.i || []).map((point, index) => mix(point, (to.i || [])[index])),
+        o: (from.o || []).map((point, index) => mix(point, (to.o || [])[index])),
+        c: from.c,
+      };
+    }
+    return pick(keys[keys.length - 1]);
+  }
+
   function atScalar(prop, frame, fallback) {
     const value = at(prop, frame, fallback);
     if (Array.isArray(value)) return num(value[0], fallback);
@@ -124,7 +162,7 @@
       else p.rect(x, y, Math.abs(size[0]), Math.abs(size[1]));
       return p;
     }
-    const k = shape.ks?.k;
+    const k = shapeAt(shape, frame);
     if (!k || !Array.isArray(k.v) || !Array.isArray(k.i) || !Array.isArray(k.o)) return null;
     const v = k.v;
     const i = k.i;
@@ -177,7 +215,7 @@
       }
       return { points, closed };
     }
-    const k = shape.ks?.k;
+    const k = shapeAt(shape, frame);
     if (!k || !Array.isArray(k.v) || !k.v.length) return null;
     closed = !!k.c;
     const v = k.v;
@@ -308,6 +346,7 @@
       if (item.ty === 'sh' || item.ty === 'el' || item.ty === 'rc') {
         const path = pathFromShape(item, frame);
         if (path) pending.push({ path, shape: item });
+        else unsupported.add('path without vertices');
         continue;
       }
       if (item.ty === 'tm') {
@@ -511,7 +550,12 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.scale(ratio, ratio);
     drawLayers(ctx, doc.layers, frame, unsupported, 0, tally, doc.assets);
-    return { unsupported: [...unsupported], painted: tally.paints > 0 };
+    // Painting nothing while naming nothing is not an unknown document, it is
+    // a hole in this renderer: say so here so it can never read as a blank
+    // sticker that simply happened.
+    const contradiction = tally.paints === 0 && unsupported.size === 0;
+    if (contradiction) unsupported.add('nothing painted and nothing named');
+    return { unsupported: [...unsupported], painted: tally.paints > 0, contradiction };
   }
 
   window.UnoLottie = Object.freeze({ load, draw, frameFor, duration: (doc) => ((doc.op - doc.ip) / doc.fr) * 1000 });

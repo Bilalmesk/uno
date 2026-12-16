@@ -58,16 +58,18 @@ async function run(dir, page) {
         const seen = new Set();
         let painted = false;
         let opaque = 0;
+        let contradiction = false;
         for (const frame of [doc.ip, (doc.ip + doc.op) / 2, doc.op - 1]) {
           const drawn = window.UnoLottie.draw(canvas, doc, frame);
           drawn.unsupported.forEach((u) => seen.add(u));
           painted = painted || drawn.painted;
+          contradiction = contradiction || drawn.contradiction === true;
           const px = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
           let n = 0;
           for (let i = 3; i < px.length; i += 4) if (px[i] > 8) n++;
           opaque = Math.max(opaque, n);
         }
-        return { ok: true, layers: doc.layers.length, frames: doc.op - doc.ip, unsupported: [...seen], painted, opaque };
+        return { ok: true, layers: doc.layers.length, frames: doc.op - doc.ip, unsupported: [...seen], painted, opaque, contradiction };
       } catch (err) {
         return { ok: false, error: String(err.sticker || err.message) };
       }
@@ -122,6 +124,12 @@ function histogram(rows) {
     const rows = await run(dir, page);
     histogram(rows);
     console.log(`\nexternal requests attempted: ${external.length}`);
+    // A document that paints nothing while naming nothing is this renderer's
+    // own hole, not an unknown feature. It must never pass as a quiet blank.
+    const contradictions = rows.filter((r) => r.contradiction);
+    if (contradictions.length) {
+      throw new Error('blank without a reason: ' + contradictions.map((r) => r.name).join(', '));
+    }
   } finally {
     await browser.close();
   }

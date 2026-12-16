@@ -3,6 +3,7 @@
 package nativeexport
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 )
@@ -25,4 +26,8 @@ func lockDownloadDir(path string) (func(), error) {
 		return nil, ErrDownloadFolder
 	}
 	return func() {}, nil
+}
+
+func writePinnedAutomaticVideo(ctx context.Context, directory, filename string, size int64, fetch func(context.Context, *os.File) error) error {
+	return WriteVideo(ctx, filepath.Join(directory, filename), size, fetch)
 }

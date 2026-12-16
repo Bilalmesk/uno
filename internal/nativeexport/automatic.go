@@ -33,7 +33,7 @@ func writeAutomaticVideo(ctx context.Context, directory, filename string, size i
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if filename == "" || filename != filepath.Base(filename) || strings.ContainsAny(filename, "\\/:\x00") || !videoExtension(filename) || size <= 0 {
+	if !validVideoFilename(filename) || size <= 0 {
 		return ErrVideoType
 	}
 	if directory == "" {
@@ -61,7 +61,11 @@ func writeAutomaticVideo(ctx context.Context, directory, filename string, size i
 		return ErrDownloadFolder
 	}
 	defer release()
-	return WriteVideo(ctx, filepath.Join(directory, filename), size, fetch)
+	return writePinnedAutomaticVideo(ctx, directory, filename, size, fetch)
+}
+
+func validVideoFilename(filename string) bool {
+	return !(filename == "" || filename != filepath.Base(filename) || strings.ContainsAny(filename, "\\/:\x00") || !videoExtension(filename))
 }
 
 func validLocalDir(path string) bool {

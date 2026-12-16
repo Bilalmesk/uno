@@ -1,0 +1,618 @@
+#!/usr/bin/env python3
+"""Private Windows conformance harness. No executable runs on import."""
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes as C
+from ctypes import wintypes as W
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+TIMEOUT = 35.0
+BUILD = re.compile(r"^[0-9a-f]{40}$")
+CDP_PATH = re.compile(r"^/devtools/page/[A-Za-z0-9_-]+$")
+SELECTORS = {"#tb-close", "#window-close-keep", "#window-close-quit"}
+OPENER = build_opener(ProxyHandler({}))
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def await_(read, label, seconds=TIMEOUT):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        value = read()
+        if value:
+            return value
+        time.sleep(0.09)
+    raise TimeoutError(label)
+
+
+def is_fixture_page(raw):
+    try:
+        u = urlsplit(raw)
+        return (u.scheme, u.netloc, u.path) == ("http", "uno.localhost", "/index.html") and bool(
+            re.fullmatch(r"t=[0-9a-f]{32}", u.query)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def is_fixture_socket(raw, port):
+    try:
+        u = urlsplit(raw)
+        return (u.scheme, u.netloc) == ("ws", f"127.0.0.1:{port}") and bool(
+            CDP_PATH.fullmatch(u.path)
+        ) and not u.query and not u.fragment
+    except (TypeError, ValueError):
+        return False
+
+
+def system_powershell():
+    return str(Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
+def isolated(host_env, explicit_vm):
+    return explicit_vm or (
+        host_env.get("GITHUB_ACTIONS") == "true"
+        and host_env.get("RUNNER_OS") == "Windows"
+        and host_env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    )
+
+
+class Win:
+    def __init__(self):
+        self.u = C.WinDLL("user32", use_last_error=True)
+        self.k = C.WinDLL("kernel32", use_last_error=True)
+        self.callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        self._bind(self.u, "EnumWindows", W.BOOL, self.callback, W.LPARAM)
+        self._bind(self.u, "GetWindowThreadProcessId", W.DWORD, W.HWND, C.POINTER(W.DWORD))
+        self._bind(self.u, "IsWindowVisible", W.BOOL, W.HWND)
+        self._bind(self.u, "GetWindowTextW", C.c_int, W.HWND, W.LPWSTR, C.c_int)
+        self._bind(self.u, "GetClassNameW", C.c_int, W.HWND, W.LPWSTR, C.c_int)
+        self._bind(self.u, "GetDlgItem", W.HWND, W.HWND, C.c_int)
+        self._bind(self.u, "SetForegroundWindow", W.BOOL, W.HWND)
+        self._bind(self.u, "PostMessageW", W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+        self._bind(self.u, "SendMessageTimeoutW", W.LPARAM, W.HWND, W.UINT,
+                   W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t))
+        self._bind(self.k, "OpenProcess", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
+        self._bind(self.k, "OpenMutexW", W.HANDLE, W.DWORD, W.BOOL, W.LPCWSTR)
+        self._bind(self.k, "OpenEventW", W.HANDLE, W.DWORD, W.BOOL, W.LPCWSTR)
+        self._bind(self.k, "QueryFullProcessImageNameW", W.BOOL, W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD))
+        self._bind(self.k, "WaitForSingleObject", W.DWORD, W.HANDLE, W.DWORD)
+        self._bind(self.k, "TerminateProcess", W.BOOL, W.HANDLE, W.UINT)
+        self._bind(self.k, "CloseHandle", W.BOOL, W.HANDLE)
+
+    @staticmethod
+    def _bind(dll, name, result, *args):
+        api = getattr(dll, name)
+        api.restype, api.argtypes = result, args
+
+    def require_clean_namespace(self):
+        for api, name in ((self.k.OpenMutexW, r"Local\uno-single-instance"),
+                          (self.k.OpenEventW, r"Local\uno-quit-request")):
+            C.set_last_error(0)
+            handle = api(0x00100000, False, name)
+            if handle:
+                self.k.CloseHandle(handle)
+                raise AssertionError("an existing Uno owns the test desktop singleton")
+            require(C.get_last_error() == 2, "the test desktop singleton cannot safely be inspected")
+
+    def pid(self, hwnd):
+        p = W.DWORD()
+        self.u.GetWindowThreadProcessId(hwnd, C.byref(p))
+        return p.value
+
+    def text(self, hwnd, klass=False):
+        buf = C.create_unicode_buffer(260)
+        call = self.u.GetClassNameW if klass else self.u.GetWindowTextW
+        call(hwnd, buf, len(buf))
+        return buf.value
+
+    def windows(self, pid, title, dialog=False):
+        found = []
+
+        @self.callback
+        def record(hwnd, _):
+            if self.pid(hwnd) == pid and self.u.IsWindowVisible(hwnd) and self.text(hwnd) == title:
+                native = self.text(hwnd, True) == "#32770"
+                if native == dialog:
+                    found.append(hwnd)
+            return True
+
+        self.u.EnumWindows(record, 0)
+        require(len(found) < 2, "multiple matching close windows")
+        return found[0] if found else None
+
+    def close_main(self, hwnd, pid):
+        require(self.pid(hwnd) == pid and self.u.IsWindowVisible(hwnd), "main-window identity changed")
+        require(self.u.PostMessageW(hwnd, 0x0010, 0, 0), "WM_CLOSE not posted")
+
+    def answer(self, hwnd, pid, action):
+        require(self.pid(hwnd) == pid and self.text(hwnd, True) == "#32770" and self.text(hwnd) == "Close Uno",
+                "native dialog identity changed")
+        ctl = self.u.GetDlgItem(hwnd, {"yes": 6, "no": 7}[action])
+        require(ctl and self.pid(ctl) == pid, "explicit native Yes/No control not available")
+        self.u.SetForegroundWindow(hwnd)
+        out = C.c_size_t()
+        require(self.u.SendMessageTimeoutW(ctl, 0x00F5, 0, 0, 2, 2500, C.byref(out)),
+                "native button invocation timed out")
+
+    def open_core(self, pid, exact_path):
+        h = self.k.OpenProcess(0x00101001, False, pid)  # synchronize, query limited, terminate (cleanup only)
+        require(bool(h), "synthetic core did not start")
+        try:
+            buf = C.create_unicode_buffer(32768)
+            size = W.DWORD(len(buf))
+            require(self.k.QueryFullProcessImageNameW(h, 0, buf, C.byref(size)), "core image identity could not be verified")
+            require(Path(buf.value).resolve() == exact_path.resolve(), "would operate on a non-fixture core")
+            return h
+        except BaseException:
+            self.k.CloseHandle(h)
+            raise
+
+    def live(self, handle):
+        result = self.k.WaitForSingleObject(handle, 0)
+        require(result in (0, 258), "process state could not be verified")
+        return result == 258
+
+
+class LoopbackWebSocket:
+    """Small stdlib-only CDP client for a verified local WebView2 endpoint."""
+    def __init__(self, url, port):
+        require(is_fixture_socket(url, port), "CDP socket is not the exact loopback fixture")
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.stream = self.sock.makefile("rb")
+        try:
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            path = urlsplit(url).path
+            self.sock.sendall((
+                f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii"))
+            status = self.stream.readline(512).split()
+            require(len(status) >= 2 and status[1] == b"101", "CDP upgrade refused")
+            headers = {}
+            for _ in range(32):
+                line = self.stream.readline(1024)
+                if line == b"\r\n":
+                    break
+                name, sep, value = line.partition(b":")
+                require(bool(sep), "invalid CDP upgrade header")
+                headers[name.lower()] = value.strip()
+            else:
+                raise AssertionError("oversized CDP upgrade headers")
+            expected = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest())
+            require(headers.get(b"sec-websocket-accept") == expected, "CDP upgrade signature was wrong")
+        except BaseException:
+            self.close()
+            raise
+
+    def _write(self, opcode, payload):
+        require(len(payload) <= 1 << 20, "oversized CDP frame")
+        n = len(payload)
+        size = bytes([128 | n]) if n < 126 else b"\xfe" + n.to_bytes(2, "big") if n < 65536 else b"\xff" + n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        self.sock.sendall(bytes([0x80 | opcode]) + size + mask + bytes(x ^ mask[i % 4] for i, x in enumerate(payload)))
+
+    def send(self, text):
+        self._write(1, text.encode("utf-8"))
+
+    def _read(self, n):
+        b = self.stream.read(n)
+        require(len(b) == n, "CDP socket closed early")
+        return b
+
+    def recv(self):
+        content = b""
+        opcode = None
+        for _ in range(256):
+            first, second = self._read(2)
+            require(not (first & 0x70 or second & 0x80), "unexpected CDP frame format")
+            kind, n = first & 15, second & 127
+            if n == 126:
+                n = int.from_bytes(self._read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._read(8), "big")
+            require(n <= 1 << 20 and n + len(content) <= 1 << 20, "oversized CDP response")
+            frame = self._read(n)
+            if kind == 8:
+                raise EOFError("CDP socket closed")
+            if kind == 9:
+                require(n <= 125, "invalid CDP ping")
+                self._write(10, frame)
+                continue
+            if kind == 10:
+                continue
+            require((opcode is None and kind == 1) or (opcode == 1 and kind == 0), "unexpected CDP response")
+            opcode = 1
+            content += frame
+            if first & 128:
+                return content.decode("utf-8")
+        raise AssertionError("CDP response had too many frames")
+
+    def close(self):
+        self.stream.close()
+        self.sock.close()
+
+
+class Cdp:
+    def __init__(self, port, shell_pid):
+        def find():
+            try:
+                with OPENER.open(f"http://127.0.0.1:{port}/json/list", timeout=0.35) as f:
+                    data = json.load(f)
+                pages = [p for p in data if p.get("type") == "page" and is_fixture_page(p.get("url"))]
+                require(len(pages) < 2, "ambiguous WebView targets")
+                return pages[0] if pages else None
+            except (OSError, ValueError):
+                return None
+
+        p = await_(find, "real WebView2 CDP fixture target did not start")
+        # Fail closed before opening a socket if another desktop owns the listener
+        # or the platform does not honor the requested loopback binding.
+        check = (
+            f"$r=Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction Stop;"
+            "if($r | Where-Object {$_.LocalAddress -notin @('127.0.0.1','::1')}){exit 6};"
+            "foreach($o in $r){$p=[int]$o.OwningProcess;$seen=@();"
+            f"while($p -and $p -ne {shell_pid} -and $p -notin $seen)"
+            "{$seen+=$p;$p=(Get-CimInstance Win32_Process -Filter \"ProcessId=$p\").ParentProcessId};"
+            f"if($p -ne {shell_pid}){{exit 7}}"
+            "};exit 0"
+        )
+        subprocess.run([system_powershell(), "-NoProfile", "-NonInteractive", "-Command", check],
+                       check=True, timeout=12, capture_output=True)
+        uri = p.get("webSocketDebuggerUrl")
+        require(is_fixture_socket(uri, port), "non-loopback or unrecognized CDP endpoint")
+        self.ws = LoopbackWebSocket(uri, port)
+        self.counter = 0
+
+    def call(self, method, **params):
+        self.counter += 1
+        i = self.counter
+        self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
+        until = time.monotonic() + 8
+        while time.monotonic() < until:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") != i:
+                continue
+            # Do not print CDP URLs or payloads: the document query has an IPC token.
+            require("error" not in msg, f"CDP {method} refused")
+            return msg.get("result", {})
+        raise TimeoutError(f"CDP reply timeout: {method}")
+
+    def js(self, expression):
+        r = self.call("Runtime.evaluate", expression=expression, returnByValue=True)
+        require("exceptionDetails" not in r, "DOM query could not execute")
+        return r.get("result", {}).get("value")
+
+    def click(self, selector):
+        require(selector in SELECTORS, "unrecognized fixture selector")
+        rect = self.js(f"""(() => {{
+            const e=document.querySelector({json.dumps(selector)});
+            const r=e?.getBoundingClientRect();
+            if(!r || !r.width || !r.height)return null;
+            const x=r.x+r.width/2,y=r.y+r.height/2;
+            return e===document.elementFromPoint(x,y)?{{x,y}}:null;
+        }})()""")
+        require(bool(rect), "expected renderer choice is not hit-testable")
+        for kind in ("mousePressed", "mouseReleased"):
+            self.call("Input.dispatchMouseEvent", type=kind, x=rect["x"], y=rect["y"], button="left", clickCount=1)
+
+    def escape(self):
+        for kind in ("keyDown", "keyUp"):
+            self.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
+
+    def close(self):
+        self.ws.close()
+
+
+class App:
+    def __init__(self, win, fixture, shell_source, stub, *, preference=None):
+        self.win, self.fixture = win, fixture
+        self.exe, self.stub = fixture / "uno-shell.exe", fixture / "uno.exe"
+        self.proc = self.cdp = self.core = None
+        fixture.mkdir()
+        shutil.copyfile(shell_source, self.exe)
+        shutil.copyfile(stub, self.stub)
+        self.appstate = fixture / "roaming" / "uno"
+        self.appstate.mkdir(parents=True)
+        self.log = self.appstate / "uno.log"
+        self.pref = self.appstate / "shell.txt"
+        if preference is not None:
+            self.pref.write_bytes(preference)
+        self.env = os.environ.copy()
+        for key in ("UNO_CLOSE_ANSWER", "UNO_DEV_PROBE", "UNO_MEDIA_PROBE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"):
+            self.env.pop(key, None)
+        self.env.update(APPDATA=str(self.appstate.parent), LOCALAPPDATA=str(fixture / "local"),
+                        UNO_STUB_DIR=str(fixture), WEBVIEW2_USER_DATA_FOLDER=str(fixture / "webview"))
+        (fixture / "local").mkdir()
+        self.port = self.hwnd = None
+
+    def start(self, web=True):
+        self.win.require_clean_namespace()
+        require(self.proc is None, "an earlier fixture process is still registered")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+            f"--remote-debugging-port={self.port} --remote-debugging-address=127.0.0.1"
+        )
+        self.log.unlink(missing_ok=True)
+        self.proc = subprocess.Popen([str(self.exe)], cwd=self.fixture, env=self.env)
+        # The shell starts its pipe child before creating a window; capture
+        # the original process identity even if the native window later fails.
+        self.core = self.win.open_core(await_(self.core_pid, "synthetic core PID not recorded"), self.stub)
+        self.hwnd = await_(lambda: self.win.windows(self.proc.pid, "Uno"), "main Uno window absent")
+        if web:
+            self.cdp = Cdp(self.port, self.proc.pid)
+            await_(lambda: self.cdp.js("document.readyState === 'complete' && !!document.querySelector('#tb-close')"),
+                   "fixture document is not interactive")
+        return self
+
+    def core_pid(self):
+        try:
+            text = self.log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        ids = re.findall(r"shell: core spawned pid=(\d+)", text)
+        return int(ids[-1]) if ids else None
+
+    def native(self):
+        return self.win.windows(self.proc.pid, "Close Uno", dialog=True)
+
+    def themed(self):
+        return bool(self.cdp.js("!!document.querySelector('#window-close-confirm[open]')"))
+
+    def exact_themed(self):
+        await_(self.themed, "Uno themed confirmation did not appear")
+        require(not self.native(), "native and themed dialogs appeared together")
+        require(self.cdp.js("""(() => {
+            const d=document.querySelector('#window-close-confirm');
+            return d.matches(':modal') && d.getAttribute('role')==='alertdialog'
+                && document.activeElement?.id==='window-close-keep'
+                && document.querySelector('#window-close-keep').textContent==='Keep in tray'
+                && document.querySelector('#window-close-quit').textContent==='Quit Uno';
+        })()"""), "themed default focus, role or button labels were not present")
+
+    def wm_close(self):
+        self.win.close_main(self.hwnd, self.proc.pid)
+
+    def before_pref(self):
+        return self.pref.read_bytes() if self.pref.exists() else None
+
+    def alive(self):
+        return self.proc.poll() is None and self.win.live(self.core)
+
+    def exited(self):
+        require(self.proc.wait(timeout=12) == 0, "shell did not exit successfully")
+        require(not self.win.live(self.core), "synthetic core survived its shell")
+
+    def hidden(self):
+        await_(lambda: self.alive() and not self.win.u.IsWindowVisible(self.hwnd),
+               "tray hold didn't keep both processes alive with window hidden")
+        require(self.before_pref() == b"tray", "tray preference did not persist")
+
+    def external_quit(self):
+        # Same command the real installer calls, aimed only at this fixture
+        # in an isolated runner, no install/uninstall performed.
+        helper = subprocess.Popen([str(self.exe), "--quit"], cwd=self.fixture, env=self.env)
+        try:
+            code = helper.wait(timeout=26)
+            require(code == 0, "external --quit failed to retire an open close dialog")
+            require(self.proc.poll() == 0 and not self.win.live(self.core),
+                    "external quit reported success before shell and synthetic core were gone")
+        finally:
+            if helper.poll() is None:
+                helper.kill()
+                helper.wait(timeout=5)
+
+    def restart(self):
+        self.cleanup()
+        return self.start()
+
+    def cleanup(self):
+        if self.cdp:
+            try:
+                self.cdp.close()
+            except Exception:
+                pass
+            self.cdp = None
+        if self.core is None and self.proc:
+            pid = self.core_pid()
+            if pid is not None:
+                try:
+                    self.core = self.win.open_core(pid, self.stub)
+                except AssertionError:
+                    pass  # no verified fixture child to touch
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(timeout=8)
+        self.proc = None
+        if self.core:
+            if self.win.live(self.core):
+                self.win.k.TerminateProcess(self.core, 201)
+                self.win.k.WaitForSingleObject(self.core, 3000)
+            self.win.k.CloseHandle(self.core)
+            self.core = None
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root", required=True, type=Path, help="Uno source root with test/pipe/stub")
+    p.add_argument("--baseline", required=True, type=Path, help="built official uno-shell.exe")
+    p.add_argument("--candidate", required=True, type=Path, help="built private uno-shell.exe")
+    p.add_argument("--baseline-sha", required=True, help="expected source commit (recorded)")
+    p.add_argument("--candidate-sha", required=True, help="expected source commit (recorded)")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--confirm-disposable-windows-vm", action="store_true")
+    p.add_argument("--execute", action="store_true")
+    a = p.parse_args()
+    require(os.name == "nt" and a.execute and isolated(os.environ, a.confirm_disposable_windows_vm),
+            "refused: requires explicit execution on an isolated hosted Windows runner or disposable VM")
+    require(bool(BUILD.fullmatch(a.baseline_sha) and BUILD.fullmatch(a.candidate_sha)) and a.baseline_sha != a.candidate_sha,
+            "full distinct source revisions are required")
+    base, candidate = a.baseline.resolve(strict=True), a.candidate.resolve(strict=True)
+    require(base != candidate and sha(base) != sha(candidate), "baseline/candidate executables must be distinct")
+    # Fixed Local\uno singleton/event names make a different APPDATA alone unsafe.
+    other = subprocess.run(
+        [system_powershell(), "-NoProfile", "-NonInteractive", "-Command",
+         "if(Get-Process -Name uno,uno-shell -ErrorAction SilentlyContinue){exit 19};exit 0"],
+        timeout=8, capture_output=True
+    )
+    require(other.returncode == 0, "a pre-existing Uno or inaccessible process check makes the session unsafe")
+    a.out.mkdir(parents=True, exist_ok=True)
+    results = {"baseline_source": a.baseline_sha, "candidate_source": a.candidate_sha,
+               "baseline_exe_sha256": sha(base), "candidate_exe_sha256": sha(candidate), "cases": {}}
+    win = Win()
+    with tempfile.TemporaryDirectory(prefix="uno-close-proof-", ignore_cleanup_errors=True) as folder:
+        work = Path(folder)
+        stub = work / "synthetic-core.exe"
+        build_env = os.environ.copy()
+        build_env.update(GOPROXY="off", GOSUMDB="off", GOTOOLCHAIN="local")
+        subprocess.run(["go", "build", "-trimpath", "-o", str(stub), "./test/pipe/stub"],
+                       cwd=a.root, env=build_env, timeout=180, check=True)
+        results["synthetic_core_sha256"] = sha(stub)
+
+        def case(label, binary, callback, pref=None):
+            app = App(win, work / label, binary, stub, preference=pref)
+            try:
+                app.start()
+                callback(app)
+                results["cases"][label] = "PASS"
+            except Exception as exc:
+                # Avoid dumping CDP endpoint URLs, account-like query strings or core logs.
+                message = str(exc)
+                if "://" in message or "t=" in message:
+                    message = type(exc).__name__
+                results["cases"][label] = f"FAIL: {message}"
+            finally:
+                app.cleanup()
+                (a.out / "close-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+                print(f"{label}: {results['cases'][label]}", flush=True)
+
+        def baseline_no(app):
+            before = app.before_pref()
+            app.cdp.click("#tb-close")
+            dialog = await_(app.native, "baseline custom-title X did not present native Yes/No")
+            win.answer(dialog, app.proc.pid, "no")
+            app.exited()
+            require(app.before_pref() == before, "baseline No modified the preference")
+
+        def baseline_yes(app):
+            app.wm_close()
+            win.answer(await_(app.native, "baseline WM_CLOSE did not present native Yes/No"), app.proc.pid, "yes")
+            app.hidden()
+            app.external_quit()
+
+        def baseline_native_external(app):
+            app.wm_close()
+            await_(app.native, "baseline WM_CLOSE did not present native Yes/No")
+            app.external_quit()
+
+        def themed_no(app):
+            before = app.before_pref()
+            app.cdp.click("#tb-close")
+            app.exact_themed()
+            app.cdp.escape()
+            require(app.themed() and app.alive(), "Escape selected a close action")
+            app.cdp.click("#window-close-quit")
+            app.exited()
+            require(app.before_pref() == before, "Quit Uno changed Ask")
+
+        def themed_yes(app):
+            app.wm_close()
+            app.exact_themed()
+            app.cdp.click("#window-close-keep")
+            app.hidden()
+            app.external_quit()
+            app.restart()
+            require(app.before_pref() == b"tray", "tray preference did not survive restart")
+            app.wm_close()
+            app.hidden()
+            require(not app.themed() and not app.native(), "saved Tray prompted again")
+            app.external_quit()
+
+        def saved_quit(app):
+            require(app.before_pref() == b"quit", "fixture Quit pref missing")
+            app.wm_close()
+            app.exited()
+            require(app.before_pref() == b"quit", "saved Quit altered preference")
+
+        def suppress_asset(app):
+            app.cdp.call("Network.enable")
+            app.cdp.call("Network.setBlockedURLs", urls=["*window-close.js"])
+            app.cdp.call("Page.reload", ignoreCache=True)
+            await_(lambda: app.cdp.js("document.readyState==='complete' && typeof window.__unoNativeClose==='undefined'"),
+                   "CDP did not suppress the dedicated renderer asset")
+
+        def fallback_no(app):
+            before = app.before_pref()
+            suppress_asset(app)
+            app.wm_close()
+            dialog = await_(app.native, "missing renderer did not show a native popup")
+            time.sleep(2.4)
+            require(app.alive() and app.native() == dialog, "watchdog acted before a native choice")
+            win.answer(dialog, app.proc.pid, "no")
+            app.exited()
+            require(app.before_pref() == before, "fallback No modified Ask")
+
+        def healthy_external(app):
+            app.wm_close()
+            app.exact_themed()
+            app.external_quit()
+
+        def lost_renderer_external(app):
+            app.wm_close()
+            app.exact_themed()
+            # Retire the observed Uno document, then repeat native close.
+            # The other fallback case separately measures a missed initial
+            # watchdog acknowledgement. This is not a real crash test.
+            app.cdp.call("Page.navigate", url="about:blank")
+            await_(lambda: app.cdp.js("location.href==='about:blank' && typeof window.__unoNativeClose==='undefined'"),
+                   "previous dialog document did not retire")
+            app.wm_close()
+            await_(app.native, "a retired dialog document did not switch to a native fallback")
+            require(app.alive(), "renderer loss auto-selected a close option")
+            app.external_quit()
+
+        case("01-baseline-title-no", base, baseline_no)
+        case("02-baseline-os-yes", base, baseline_yes)
+        case("03-themed-title-quit", candidate, themed_no)
+        case("04-themed-os-keep-and-restart", candidate, themed_yes)
+        case("05-saved-quit", candidate, saved_quit, b"quit")
+        case("06-missing-renderer-native-no", candidate, fallback_no)
+        case("07-external-with-themed-open", candidate, healthy_external)
+        case("08-external-with-native-fallback-open", candidate, lost_renderer_external)
+        # Run this last: the earlier stock CI never drove --quit from native
+        # MessageBoxW. If both fail, the blocking behavior predates design.
+        case("09-baseline-external-with-native-open", base, baseline_native_external)
+
+    required = {k:v for k,v in results["cases"].items() if not k.startswith("09-")}
+    return 0 if len(required) == 8 and all(x == "PASS" for x in required.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

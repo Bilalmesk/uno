@@ -7,8 +7,6 @@ import (
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
-
-	"uno/internal/store"
 )
 
 // folderReadFixture implements only chatlistReadRPC. That is the read-only
@@ -104,13 +102,14 @@ func TestFolderLinkReadListsChatsAndJoinsNothing(t *testing.T) {
 // says so, and joins nothing.
 func TestFolderLinkAlreadyAddedIsANoOpNotAFailure(t *testing.T) {
 	read := &folderReadFixture{t: t, invite: &tg.ChatlistsChatlistInviteAlready{
-		Chats: []tg.ChatClass{&tg.Channel{ID: 81, Title: "Courses hub"}},
+		FilterID: 7,
+		Chats:    []tg.ChatClass{&tg.Channel{ID: 81, Title: "Courses hub"}},
 	}}
 	preview, err := (&Manager{}).readFolderLink(t.Context(), read, "FixtureFolder", func() bool { return true })
 	if err != nil {
 		t.Fatalf("an already-added folder is not an error: %v", err)
 	}
-	if !preview.Already || preview.Title != "Courses hub" || len(preview.Chats) != 0 {
+	if !preview.Already || preview.Title != "Chat folder" || len(preview.Chats) != 0 {
 		t.Fatalf("preview %+v", preview)
 	}
 }
@@ -146,48 +145,25 @@ func TestFolderLinkRefusalsKeepTheirOwnMeaning(t *testing.T) {
 	}
 }
 
-// seededManager is a Manager with a real store holding channel:81. The twins in
-// the tests below join a real selection, and resolving one needs a peer the
-// store knows about, so a bare &Manager{} cannot run them.
-func seededManager(t *testing.T) *Manager {
-	t.Helper()
-	st, err := store.Open(t.TempDir() + "/test.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { st.Close() })
-	if err := st.UpsertPeer(store.Peer{Key: "channel:81", Kind: store.KindChannel, ID: 81, AccessHash: 810081}); err != nil {
-		t.Fatalf("seed channel:81: %v", err)
-	}
-	return &Manager{st: st}
+func fixtureFolderInputs() map[string]tg.InputPeerClass {
+	return map[string]tg.InputPeerClass{"channel:81": &tg.InputPeerChannel{ChannelID: 81, AccessHash: 810081}}
 }
 
 // TestFolderLinkJoinSendsOnlyTheSelectedChats is the button's contract: the
 // selection is deduplicated, the junk key is dropped, and what reaches Telegram
 // is the peer type its schema uses for each chat. A channel goes as
-// InputPeerChannel with the access hash the store holds; a basic group goes as
+// InputPeerChannel with the access hash of the verified invite peer; a basic group goes as
 // InputPeerChat, which carries only the chat ID because that is all the schema
 // asks for. gotd's InputPeerClass is implemented by the InputPeer* types alone -
 // InputChannel is the chat object, not a peer - so asserting one peer type
 // across a mixed selection could never pass.
 func TestFolderLinkJoinSendsOnlyTheSelectedChats(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	for _, peer := range []store.Peer{
-		{Key: "channel:81", Kind: store.KindChannel, ID: 81, AccessHash: 810081},
-		{Key: "channel:83", Kind: store.KindChannel, ID: 83, AccessHash: 830083},
-		{Key: "chat:9", Kind: store.KindChat, ID: 9},
-	} {
-		if err := st.UpsertPeer(peer); err != nil {
-			t.Fatalf("seed %s: %v", peer.Key, err)
-		}
-	}
 	join := &folderJoinFixture{t: t}
-	joined, err := (&Manager{st: st}).joinFolderLink(t.Context(), join, "FixtureFolder",
-		[]string{"channel:81", "channel:83", "channel:81", "not-a-peer", "chat:9"}, func() bool { return true })
+	inputs := fixtureFolderInputs()
+	inputs["channel:83"] = &tg.InputPeerChannel{ChannelID: 83, AccessHash: 830083}
+	inputs["chat:9"] = &tg.InputPeerChat{ChatID: 9}
+	joined, err := joinFolderLink(t.Context(), join, "FixtureFolder",
+		[]string{"channel:81", "channel:83", "channel:81", "not-a-peer", "chat:9"}, inputs, func() bool { return true })
 	if err != nil {
 		t.Fatalf("join failed: %v", err)
 	}
@@ -247,9 +223,9 @@ func TestFolderLinkCarriesABasicGroup(t *testing.T) {
 // still see a join when one is asked for.
 func TestFolderLinkJoinWithNothingSelectedIsANoOp(t *testing.T) {
 	join := &folderJoinFixture{t: t}
-	manager := seededManager(t)
+	inputs := fixtureFolderInputs()
 	for _, selected := range [][]string{nil, {}, {"not-a-peer"}} {
-		joined, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", selected, func() bool { return true })
+		joined, err := joinFolderLink(t.Context(), join, "FixtureFolder", selected, inputs, func() bool { return true })
 		if err != nil || joined != 0 {
 			t.Fatalf("empty selection: joined %d, err %v", joined, err)
 		}
@@ -258,7 +234,7 @@ func TestFolderLinkJoinWithNothingSelectedIsANoOp(t *testing.T) {
 		t.Fatalf("an empty selection sent %d joins", join.joins)
 	}
 	// Positive twin: one real chat and the fixture sees exactly one request.
-	if _, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, func() bool { return true }); err != nil {
+	if _, err := joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, inputs, func() bool { return true }); err != nil {
 		t.Fatalf("twin failed: %v", err)
 	}
 	if join.joins != 1 {
@@ -270,13 +246,13 @@ func TestFolderLinkJoinWithNothingSelectedIsANoOp(t *testing.T) {
 // the join error, and the same fixture then joins successfully.
 func TestFolderLinkJoinRefusalIsNotSuccess(t *testing.T) {
 	join := &folderJoinFixture{t: t, err: tgerr.New(400, "CHANNEL_INVALID")}
-	manager := seededManager(t)
-	joined, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, func() bool { return true })
+	inputs := fixtureFolderInputs()
+	joined, err := joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, inputs, func() bool { return true })
 	if !errors.Is(err, errFolderLinkJoin) || joined != 0 {
 		t.Fatalf("joined %d, err %v", joined, err)
 	}
 	join.err = nil
-	if joined, err := manager.joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, func() bool { return true }); err != nil || joined != 1 {
+	if joined, err := joinFolderLink(t.Context(), join, "FixtureFolder", []string{"channel:81"}, inputs, func() bool { return true }); err != nil || joined != 1 {
 		t.Fatalf("twin: joined %d, err %v", joined, err)
 	}
 }
@@ -286,13 +262,13 @@ func TestFolderLinkJoinRefusalIsNotSuccess(t *testing.T) {
 func TestFolderLinkRetiredRequestWritesNothing(t *testing.T) {
 	join := &folderJoinFixture{t: t}
 	current := false
-	if joined, err := seededManager(t).joinFolderLink(t.Context(), join, "FixtureFolder",
-		[]string{"channel:81"}, func() bool { return current }); err == nil || joined != 0 || join.joins != 0 {
+	if joined, err := joinFolderLink(t.Context(), join, "FixtureFolder",
+		[]string{"channel:81"}, fixtureFolderInputs(), func() bool { return current }); err == nil || joined != 0 || join.joins != 0 {
 		t.Fatalf("retired request joined %d with %d rpcs, err %v", joined, join.joins, err)
 	}
 	current = true
-	if _, err := seededManager(t).joinFolderLink(t.Context(), join, "FixtureFolder",
-		[]string{"channel:81"}, func() bool { return current }); err != nil || join.joins != 1 {
+	if _, err := joinFolderLink(t.Context(), join, "FixtureFolder",
+		[]string{"channel:81"}, fixtureFolderInputs(), func() bool { return current }); err != nil || join.joins != 1 {
 		t.Fatalf("twin after retirement: %d rpcs, err %v", join.joins, err)
 	}
 }

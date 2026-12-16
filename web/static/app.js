@@ -86,6 +86,18 @@ const AR = {
   'Add {name}': 'إضافة {name}', 'Add {name} {n}': 'إضافة {name} {n}',
   'Asking Telegram to add this folder…': 'جارٍ الطلب من تيليجرام إضافة هذا المجلد…',
   'Folder added on Telegram.': 'تمت إضافة المجلد في تيليجرام.',
+  'New chats are available in {name}. Choose which ones to add.': 'توجد محادثات جديدة في {name}. اختر ما تريد إضافته.',
+  'Already in your chat folders: {name}.': 'موجود بالفعل في مجلدات محادثاتك: {name}.',
+  'Closing this dialog won’t cancel an already sent request.': 'لن يؤدي إغلاق هذه النافذة إلى إلغاء طلب تم إرساله.',
+
+  'Add chats': 'إضافة محادثات',
+  'Already added': 'مضافة بالفعل',
+  'Not available': 'غير متاحة',
+  'No selected chats are still available. Reopen the link to check again.': 'لم تعد المحادثات المحددة متاحة. افتح الرابط مجددًا للتحقق.',
+  'No chats are available to add from this folder link.': 'لا توجد محادثات متاحة للإضافة من رابط هذا المجلد.',
+  'Chats added on Telegram.': 'تمت إضافة المحادثات في تيليجرام.',
+  'Some selected chats were no longer available.': 'لم تعد بعض المحادثات المحددة متاحة.',
+
   'Telegram could not read this folder link.': 'تعذّر على تيليجرام قراءة رابط هذا المجلد.',
   '{n} members': '{n} عضوًا', '{n} subscribers': '{n} مشتركًا',
   'contact': 'جهة اتصال',
@@ -4591,6 +4603,7 @@ async function openPeer(key, around = 0, linked = null) {
   closeChannelJoin();
   closeChatInvite();
   closeFolderAdd();
+  closeFolderAdd();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;
@@ -6275,6 +6288,7 @@ function handleEvent(name, payload) {
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
       if (chatInvite && !chatInvite.current()) closeChatInvite();
+      if (folderAdd && !folderAdd.current()) closeFolderAdd();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -6341,6 +6355,7 @@ function handleEvent(name, payload) {
     case 'core_exit': {
       ++linkNavigation;
       closeChatInvite();
+      closeFolderAdd();
       closePeerProfile();
       if (myProfileEdit) clearMyProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
@@ -6787,12 +6802,17 @@ function closeFolderAdd() {
 }
 
 function folderAddRows() {
-  return [...$('#folder-add-list').querySelectorAll('.folder-add-row')];
+  return [...$('#folder-add-list').querySelectorAll('.folder-add-row[data-eligible="true"]')];
 }
 
 function folderAddSelected() {
   return folderAddRows().filter((row) => row.querySelector('input').checked)
     .map((row) => row.dataset.peer);
+}
+
+function folderAddCanOpen(view) {
+  return view.folder.already && Number.isSafeInteger(view.folder.filter_id) && view.folder.filter_id > 0 &&
+    state.chatFolders.filters.some(({ id }) => id === view.folder.filter_id);
 }
 
 function folderAddSync() {
@@ -6801,36 +6821,55 @@ function folderAddSync() {
   const rows = folderAddRows();
   const chosen = folderAddSelected();
   const total = rows.length;
-  $('#folder-add-count').textContent = total === 1
-    ? t('1 chat to join')
-    : t('{n} chats to join').replace('{n}', String(total));
-  $('#folder-add-toggle').textContent = chosen.length === total ? t('Deselect All') : t('Select All');
+  const count = $('#folder-add-count');
+  count.textContent = total === 1 ? t('1 chat to join') : t('{n} chats to join').replace('{n}', String(total));
+  count.hidden = total === 0;
+  const toggle = $('#folder-add-toggle');
+  toggle.hidden = total === 0;
+  toggle.disabled = view.sent;
+  toggle.textContent = chosen.length === total ? t('Deselect All') : t('Select All');
+  for (const row of rows) row.querySelector('input').disabled = view.sent;
+
   const submit = $('#folder-add-submit');
-  submit.textContent = chosen.length === 0
+  if (total === 0 && view.folder.already) {
+    submit.textContent = t('Open folder');
+    submit.hidden = !folderAddCanOpen(view);
+    submit.disabled = view.sent;
+    return;
+  }
+  submit.hidden = false;
+  submit.textContent = view.folder.already ? t('Add chats') : chosen.length === 0
     ? t('Add {name}').replace('{name}', view.folder.title)
     : t('Add {name} {n}').replace('{name}', view.folder.title).replace('{n}', String(chosen.length));
   submit.disabled = view.sent || chosen.length === 0;
 }
 
 function showFolderAdd(folder, route, current, origin) {
-  if (!folder || typeof folder.title !== 'string' || !Array.isArray(folder.chats) || !folder.chats.length) {
+  if (!folder || typeof folder.title !== 'string' || !Array.isArray(folder.chats) ||
+      (!folder.already && !folder.chats.length)) {
     toast(t('Telegram could not read this folder link.'), true);
     return;
   }
   const dialog = $('#folder-add');
+  // The route only returns keys the live invite can supply as typed inputs.
+  const eligible = new Set(Array.isArray(folder.eligible) ? folder.eligible : []);
   folderAdd = { folder, route, current, origin, sent: false };
   $('#folder-add-title').textContent = t('Add Folder');
   $('#folder-add-description').textContent = folder.already
-    ? t('This folder is already in your chat folders.')
+    ? eligible.size ? t('New chats are available in {name}. Choose which ones to add.').replace('{name}', folder.title)
+      : t('Already in your chat folders: {name}.').replace('{name}', folder.title)
     : t('Do you want to add the chat folder {name} and join its groups and channels?').replace('{name}', folder.title);
   const list = $('#folder-add-list');
   list.replaceChildren(...folder.chats.map((chat) => {
     const row = document.createElement('li');
     row.className = 'folder-add-row';
     row.dataset.peer = chat.peer;
+    const canAdd = eligible.has(chat.peer) && !chat.joined;
+    row.dataset.eligible = String(canAdd);
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.checked = true;
+    input.checked = canAdd || !!chat.joined;
+    input.disabled = !canAdd;
     input.id = 'folder-add-' + chat.peer.replace(':', '-');
     const label = document.createElement('label');
     label.htmlFor = input.id;
@@ -6840,18 +6879,17 @@ function showFolderAdd(folder, route, current, origin) {
     name.textContent = chat.title;
     const meta = document.createElement('span');
     meta.className = 'folder-add-meta';
-    meta.textContent = folderChatMeta(chat);
+    meta.textContent = chat.joined ? t('Already added') : canAdd ? folderChatMeta(chat) : t('Not available');
     label.append(name, meta);
     row.append(input, label);
     return row;
   }));
-  $('#folder-add-status').textContent = folder.already ? '' : '';
-  $('#folder-add-status').removeAttribute('data-error');
-  const submit = $('#folder-add-submit');
-  submit.hidden = !!folder.already;
+  const status = $('#folder-add-status');
+  status.textContent = !folder.already && eligible.size === 0 ? t('No chats are available to add from this folder link.') : '';
+  status.removeAttribute('data-error');
   dialog.showModal();
   folderAddSync();
-  const first = list.querySelector('input');
+  const first = list.querySelector('input:not(:disabled)');
   (first || $('#folder-add-cancel')).focus({ preventScroll: true });
 }
 
@@ -6863,30 +6901,51 @@ function folderChatMeta(chat) {
 }
 
 function toggleFolderAddAll() {
+  if (!folderAdd?.current() || folderAdd.sent) return;
   const rows = folderAddRows();
   const allOn = rows.every((row) => row.querySelector('input').checked);
   rows.forEach((row) => { row.querySelector('input').checked = !allOn; });
   folderAddSync();
 }
 
-async function submitFolderAdd() {
+async function submitFolderAdd(event) {
   const view = folderAdd;
-  if (!view || view.sent) return;
+  if (!event.isTrusted || !view || view.sent || !view.current()) return;
+  if (!folderAddRows().length && folderAddCanOpen(view)) {
+    const tab = 'telegram:' + view.folder.filter_id;
+    closeFolderAdd();
+    state.folder = tab;
+    renderDialogs();
+    const chip = $$('.chip', $('#folders')).find(element => element.dataset.folder === tab);
+    if (chip) {
+      revealFolderChip($('#folders'), chip);
+      chip.focus({ preventScroll: true });
+    }
+    return;
+  }
   const peers = folderAddSelected();
   if (!peers.length) return;
   view.sent = true;
-  const submit = $('#folder-add-submit');
   const status = $('#folder-add-status');
-  submit.disabled = true;
-  status.textContent = t('Asking Telegram to add this folder…');
+  status.textContent = t('Asking Telegram to add this folder…') + ' ' + t('Closing this dialog won’t cancel an already sent request.');
+  status.removeAttribute('data-error');
+  folderAddSync();
   try {
-    await view.route(view.folder.slug, peers);
-    if (folderAdd !== view) return;
-    status.textContent = t('Folder added on Telegram.');
+    const result = await view.route(view.folder.slug, peers);
+    if (folderAdd !== view || !view.current()) return;
+    if (result?.ok !== true || !Number.isSafeInteger(result.joined) || result.joined > peers.length || result.joined < 0) {
+      throw new Error('Could not add this folder. Try again.');
+    }
+    if (result.joined === 0) {
+      status.textContent = t('No selected chats are still available. Reopen the link to check again.');
+      return; // Without a new preview there is no selection to send again.
+    }
     closeFolderAdd();
+    toast(t(view.folder.already ? 'Chats added on Telegram.' : 'Folder added on Telegram.') +
+      (result.joined < peers.length ? ' ' + t('Some selected chats were no longer available.') : ''));
     void refreshDialogs();
   } catch (err) {
-    if (folderAdd !== view) return;
+    if (folderAdd !== view || !view.current()) return;
     view.sent = false;
     status.textContent = t(err?.message || 'Could not add this folder. Try again.');
     status.setAttribute('data-error', '');
@@ -6908,6 +6967,7 @@ async function openLink(raw, origin = document.activeElement) {
   const url = String(raw || '').trim();
   if (!url) return;
   closeChatInvite();
+  closeFolderAdd();
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
   const sourceAccount = signedInAccount();
@@ -8399,6 +8459,7 @@ function setAccountSwitchBusy(busy) {
   if (busy) {
     ++linkNavigation;
     closeChatInvite();
+    closeFolderAdd();
     closePeerProfile();
     invalidateSupportView();
   }

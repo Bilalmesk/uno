@@ -104,7 +104,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
               case linkTargets[5][1]: return reply({kind:'external'});
               case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true});
-              case linkTargets[8][1]: return reply({kind:'confirm',action:'add_folder',folder:stat.folder});
+              case linkTargets[8][1]: return reply({kind:'confirm',action:'add_folder',folder:{ ...stat.folder,
+                eligible:stat.folder.already ? [] : stat.folder.chats.map(chat => chat.peer) }});
             }
           }
           if (u.pathname === '/api/channel/join') {

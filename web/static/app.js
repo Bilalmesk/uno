@@ -57,6 +57,12 @@ const state = {
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
+  'Public channel': 'قناة عامة',
+  'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
+  'Asking Telegram to join this channel…': 'جارٍ الطلب من تيليجرام الانضمام إلى هذه القناة…',
+  'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  'Could not join this channel. Try again.': 'تعذّر الانضمام إلى هذه القناة. حاول مجددًا.',
+  'Joining…': 'جارٍ الانضمام…',
   'Join': 'انضمام', 'Request to join': 'طلب الانضمام',
   'Join this chat with your current Telegram account.': 'انضم إلى هذه المحادثة بحساب تيليجرام الحالي.',
   'An admin must approve your request before you can open this chat.': 'يجب أن يوافق مشرف على طلبك قبل أن تتمكن من فتح هذه المحادثة.',
@@ -3707,6 +3713,7 @@ async function openPeer(key, around = 0, linked = null) {
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  closeChannelJoin();
   closeChatInvite();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
@@ -5702,6 +5709,70 @@ async function confirmChatInvite() {
   if (current()) $('#chat-invite-join').hidden = true; // Never retry a submitted invite automatically.
 }
 
+// A public channel opened from a link is a preview until the person presses
+// Join. The open itself never joins: it reads history and offers the button.
+let channelJoin = null;
+
+// The bar says "Join to post", so the composer must not take a message that
+// Telegram would refuse. Locking it is part of showing the bar, not a separate
+// state that could drift.
+function setChannelJoinLock(locked) {
+  const composer = $('#composer');
+  const send = $('#btn-send');
+  if (composer) composer.disabled = locked;
+  if (send) send.disabled = locked;
+}
+
+function closeChannelJoin() {
+  const view = channelJoin;
+  channelJoin = null;
+  setChannelJoinLock(false);
+  const bar = $('#channel-join');
+  if (!bar) return;
+  bar.hidden = true;
+  $('#channel-join-btn').disabled = false;
+  $('#channel-join-btn').textContent = t('Join');
+  if (view && view.status) view.status.textContent = '';
+}
+
+function showChannelJoin(peer, title) {
+  const bar = $('#channel-join');
+  if (!bar || !peer) return;
+  channelJoin = { peer, status: null };
+  $('#channel-join-label').textContent = title || t('Public channel');
+  const status = $('#channel-join-status');
+  status.textContent = t('You are previewing this channel. Join to post and to keep it in your chats.');
+  channelJoin.status = status;
+  const button = $('#channel-join-btn');
+  button.textContent = t('Join');
+  button.disabled = false;
+  button.hidden = false;
+  bar.hidden = false;
+  setChannelJoinLock(true);
+}
+
+async function joinPublicChannel() {
+  const view = channelJoin;
+  if (!view) return;
+  const button = $('#channel-join-btn');
+  button.disabled = true;
+  button.textContent = t('Joining…');
+  view.status.textContent = t('Asking Telegram to join this channel…');
+  try {
+    await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
+    if (channelJoin !== view) return;
+    view.status.textContent = t('Joined on Telegram.');
+    button.hidden = true;
+    setChannelJoinLock(false);
+    void refreshDialogs();
+  } catch (err) {
+    if (channelJoin !== view) return;
+    view.status.textContent = t(err?.message || 'Could not join this channel. Try again.');
+    button.disabled = false;
+    button.textContent = t('Join');
+  }
+}
+
 async function openTelegramLinkPeer(result) {
   if (result.peer_details?.key === result.peer) {
     if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
@@ -5750,8 +5821,13 @@ async function openLink(raw, origin = document.activeElement) {
     return;
   }
   if (result?.kind === 'telegram') {
-    if (result.peer) await openTelegramLinkPeer(result);
-    else if (result.action) await refreshDialogs();
+    if (result.peer) {
+      await openTelegramLinkPeer(result);
+      // openPeer clears the banner; a preview the account is not in offers Join.
+      // openPeer has already replaced the view, so the load guard no longer
+      // matches; the attempt counter still says this is the link the person asked for.
+      if (result.can_join === true && attempt === linkNavigation) showChannelJoin(result.peer, result.peer_details?.title);
+    } else if (result.action) await refreshDialogs();
     return;
   }
   if (result?.kind === 'external') openExternal(url);
@@ -6334,6 +6410,7 @@ function bindApp() {
   });
 
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
+  $('#channel-join-btn').addEventListener('click', joinPublicChannel);
   $('#bot-link-dismiss').addEventListener('click', () => {
     clearBotLink();
     loadBotIntro();

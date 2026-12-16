@@ -580,6 +580,14 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bot-link-start > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .bot-link-start p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
 
+.channel-join { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
+.channel-join[hidden] { display: none; }
+.channel-join > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.channel-join p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
+.channel-join button { margin: 0; inline-size: auto; min-inline-size: 84px; min-block-size: 34px; }
+/* A locked composer has to look locked: the bar promises "Join to post". */
+#composer:disabled { opacity: .55; cursor: not-allowed; }
+#btn-send:disabled { opacity: .45; cursor: not-allowed; }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }

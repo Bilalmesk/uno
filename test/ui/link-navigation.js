@@ -13,6 +13,9 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(path.join(__dirname, '../../web/static', file)).pipe(res);
 });
 
+const shots = process.env.INVITE_DIRECT_SHOTS || '';
+const shoot = async (page, name) => { if (shots) await page.screenshot({ path: require('node:path').join(shots, name + '.png') }); };
+
 (async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const browser = await puppeteer.launch({
@@ -38,6 +41,7 @@ const server = http.createServer((req, res) => {
         ['Unsupported action', 'tg://proxy?server=example.net'],
         ['External example', 'https://example.com/docs'],
         ['Slow link', 'https://t.me/slow_fixture'],
+        ['Open public channel', 'https://t.me/fixture_news'],
       ];
       function message(peer, id, text, entities = []) {
         return { peer_key:peer.key, sender_key:peer.key, msg_id:id,
@@ -89,7 +93,12 @@ const server = http.createServer((req, res) => {
               }
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
               case linkTargets[5][1]: return reply({kind:'external'});
+              case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true});
             }
+          }
+          if (u.pathname === '/api/channel/join') {
+            stat.joins = (stat.joins || 0) + 1;
+            return reply({ ok: true, peer: body.peer });
           }
           if (u.pathname === '/api/messages') {
             const key = u.searchParams.get('peer');
@@ -97,6 +106,7 @@ const server = http.createServer((req, res) => {
             if (key === source.key) return reply({peers:{[key]:source},messages:linkTargets.map(([text,url],i) =>
               message(source, 901 + i, text, [{t:'texturl',o:0,l:text.length,u:url}]))});
             if (key === channel.key && around === '73') return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
+            if (key === channel.key) return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
             if (key === privateChat.key && around === '316' && u.searchParams.get('linked') === '1' &&
                 u.searchParams.get('verify_access') === '1') {
               if (!stat.privateAvailable) return reply({error:'Fixture account needs to reconnect'}, 503);
@@ -209,6 +219,8 @@ const server = http.createServer((req, res) => {
     await source();
     await page.click(link(904));
     await page.waitForSelector('#chat-invite[open]', {timeout:2000});
+    await new Promise((r) => setTimeout(r, 250));
+    await shoot(page, 'invite-confirm');
     assert.deepEqual(await page.evaluate(() => window.linkNav.prompts), [], 'invite never uses a system confirmation');
     assert.equal(await page.$eval('#chat-invite-name', e => e.textContent), 'Fixture news <b>channel</b>');
     assert.equal(await page.$eval('#chat-invite-name b', () => true).catch(() => false), false, 'the name is literal text');
@@ -284,6 +296,32 @@ const server = http.createServer((req, res) => {
     await page.click('#chat-invite-cancel');
     await page.evaluate(() => { LANG = 'en'; applyLocale(); });
     await page.setViewport({width:1280,height:800});
+
+    await source();
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    await new Promise((r) => setTimeout(r, 250));
+    await shoot(page, 'public-channel-join');
+    assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Resolved channel');
+    assert.equal(await page.$('#chat-invite[open]'), null, 'a public channel link never opens the invite card');
+    assert.deepEqual(await page.evaluate(() => window.linkNav.prompts), [], 'a public channel link never uses a system confirmation');
+    assert.equal(await page.$eval('#channel-join-label', (e) => e.textContent), 'Resolved channel');
+    assert.equal(await page.$eval('#channel-join-btn', (e) => e.textContent), 'Join');
+    const joins = () => page.evaluate(() => window.linkNav.requests
+      .filter(({ path }) => path === '/api/channel/join').map(({ body }) => body));
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), true, 'a preview does not accept a message it cannot send');
+    assert.equal(await page.$eval('#btn-send', (el) => el.disabled), true);
+    assert.deepEqual(await joins(), [], 'opening a public channel joins nothing');
+    await page.click('#channel-join-btn');
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('Joined on Telegram.'));
+    await new Promise((r) => setTimeout(r, 250));
+    await shoot(page, 'public-channel-joined');
+    assert.deepEqual(await joins(), [{ peer: 'channel:51' }], 'the Join button is the thing that joins');
+    assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'joining unlocks the composer');
+    assert.equal(await page.$eval('#btn-send', (el) => el.disabled), false);
+    await source();
+    assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'opening another chat clears the join banner');
 
     await page.click(link(905));
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Fixture proxy links are unsupported'));

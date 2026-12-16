@@ -248,32 +248,32 @@ func ParseLink(raw string) (kind, username, invite string) {
 
 // OpenLink resolves ordinary Telegram destinations. Chat invites are routed
 // through ResolveChatInvite so joining always requires an exact preview.
-func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) {
+func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, error) {
 	if link.Kind == LinkExternal {
-		return "", 0, nil
+		return "", 0, false, nil
 	}
 	if link.Kind == LinkUnsupported {
-		return "", 0, errors.New(link.What)
+		return "", 0, false, errors.New(link.What)
 	}
 	if link.ChannelID != 0 {
 		key := fmt.Sprintf("channel:%d", link.ChannelID)
 		peer, err := m.st.GetPeer(key)
 		if err != nil || peer.Kind != store.KindChannel || peer.AccessHash == 0 {
-			return "", 0, errors.New("That private chat is not available in this account.")
+			return "", 0, false, errors.New("That private chat is not available in this account.")
 		}
-		return key, link.Post, nil
+		return key, link.Post, false, nil
 	}
 	m.mu.Lock()
 	client := m.client
 	m.mu.Unlock()
 	if client == nil {
-		return "", 0, errors.New("Telegram is not connected yet. Try again in a moment.")
+		return "", 0, false, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
 	if link.Chatlist != "" {
-		return "", 0, m.joinChatlist(ctx, link.Chatlist)
+		return "", 0, false, m.joinChatlist(ctx, link.Chatlist)
 	}
 	if link.StickerSet != "" {
-		return "", 0, m.installStickerSet(ctx, link.StickerSet)
+		return "", 0, false, m.installStickerSet(ctx, link.StickerSet)
 	}
 	username := link.Username
 	if username != "" {
@@ -285,17 +285,32 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) 
 			return m.connectedClient() == client
 		})
 		if err != nil {
-			return "", 0, humanError(err)
+			return "", 0, false, humanError(err)
 		}
 		if result.channel != nil {
 			m.absorbEntities(nil, []tg.ChatClass{result.channel})
 		}
 		if result.Peer == "" {
-			return "", 0, fmt.Errorf("Telegram does not know a chat called %s", username)
+			return "", 0, false, fmt.Errorf("Telegram does not know a chat called %s", username)
 		}
-		return result.Peer, link.Post, nil
+		// channel.Left alone is not proof of anything: a stranger reads as Left
+		// too. So the bar shows unless something proves membership, and the
+		// account's own chat list is that proof: a channel we take part in has a
+		// dialog row. A peer row does not, it only means we can address it.
+		joined := result.Joined
+		if !joined {
+			if dialogs, err := m.st.Dialogs(); err == nil {
+				for _, d := range dialogs {
+					if d.PeerKey == result.Peer {
+						joined = true
+						break
+					}
+				}
+			}
+		}
+		return result.Peer, link.Post, !joined, nil
 	}
-	return "", 0, errors.New("that link does not point at a chat")
+	return "", 0, false, errors.New("that link does not point at a chat")
 }
 
 // joinChatlist follows a t.me/addlist link: ask Telegram what the folder holds,

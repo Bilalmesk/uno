@@ -40,6 +40,33 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
     }]);
     assert.equal((await browser.pages()).length, openPages);
 
+    // A normal read update can repaint history while the keyboard reader
+    // is paused on a bot control. Replacement must not send it or lose focus.
+    await page.focus(first);
+    await page.evaluate(() => {
+      window.beforeReadButton = document.activeElement;
+      __unoEvent('read', {peer_key:'user:1',max_id:450});
+    });
+    assert.equal(await page.$eval(first, b => b !== window.beforeReadButton), true);
+    assert.equal(await page.$eval(first, b => document.activeElement === b), true,
+      'an unrelated read receipt lost focus on the same callback button');
+    assert.equal((await stats()).bot_buttons.length, 1);
+
+    // An updated message row also replaces the link node. Re-find only the
+    // same displayed link, without invoking navigation.
+    await page.focus(link);
+    await page.evaluate(() => {
+      const original = state.messages.find(m => m.msg_id === 408);
+      window.beforeRowUpdate = document.activeElement;
+      __unoEvent('message', {peer_key:'user:1',message:{...original,text:'Updated synthetic message caption'}});
+    });
+    assert.equal(await page.$eval(link, b => b !== window.beforeRowUpdate && document.activeElement === b), true,
+      'a row update lost focus on the same link button');
+    assert.deepEqual((await stats()).links || [], []);
+    await page.focus('#composer');
+    await page.evaluate(() => __unoEvent('read', {peer_key:'user:1',max_id:452}));
+    assert.equal(await page.$eval('#composer', control => document.activeElement === control), true,
+      'repainting an inline keyboard must not steal unrelated composer focus');
     await page.click(link);
     await page.waitForFunction(async () => (await (await fetch('/api/stats')).json()).links?.length === 1);
     assert.deepEqual((await stats()).links, ['https://t.me/reference/12']);
@@ -84,7 +111,9 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
     await page.waitForFunction(() => window.heldBotCalls.length === 1);
     assert.ok(await page.$eval(first, b => document.activeElement === b && b.matches(':focus-visible')),
       'starting a callback stole keyboard focus');
-    await page.evaluate(() => renderMessages());
+    await page.evaluate(() => __unoEvent('read', {peer_key:'user:1',max_id:451}));
+    assert.equal(await page.$eval(first, b => document.activeElement === b && b.matches(':focus-visible')), true,
+      'the pending button lost visible keyboard focus after repaint');
     await page.click(first);
     const callbackCount = await page.evaluate(() => window.heldBotCalls.length);
     assert.equal(callbackCount, 1, 'a repaint re-enabled an in-flight bot action');
@@ -98,15 +127,21 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
 
     // A new bot keyboard can reuse the message and coordinates. Its old
     // answer no longer belongs to the new action, even in the same chat.
+    await page.focus(first);
     await page.evaluate(() => {
       const message = state.messages.find(m => m.msg_id === 408);
       const rows = JSON.parse(message.inline_buttons);
       rows[0][0].proof = 'c'.repeat(64);
       rows[0][0].text = 'Different exact action';
-      message.inline_buttons = JSON.stringify(rows);
-      renderMessages();
+      __unoEvent('message', {peer_key:'user:1',edited:true,
+        message:{...message,inline_buttons:JSON.stringify(rows),edit_ts:(message.edit_ts||0)+1}});
       window.heldBotCalls[0].finish('Old keyboard result');
     });
+    assert.equal(await page.$eval('.msg[data-id="408"]', row => document.activeElement === row), true,
+      'a changed action falls back to the message, never the new button');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.heldBotCalls.length), 1,
+      'Enter on the fallback must not trigger the replacement action');
     await page.click(first);
     await page.waitForFunction(() => window.heldBotCalls.length === 2);
     await page.evaluate(() => window.heldBotCalls[1].finish('Current keyboard result'));
@@ -137,6 +172,8 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
       renderMessages();
       window.heldBotCalls[3].finish('Previous account result');
     });
+    assert.equal(await page.$eval(first, b => document.activeElement === b), false,
+      'focus must not transfer into a different account that reuses a message ID');
     await page.waitForFunction(() => !document.querySelector('.msg[data-id="408"] .inline-key[data-inline-proof]').hasAttribute('aria-busy'));
     assert.doesNotMatch(await page.$eval('#toasts', e => e.textContent), /Previous account result/);
 
@@ -172,7 +209,7 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
       coordinates: [['4','0'],['4','1'],['4','2'],['4','3']], contained: true,
     });
 
-    console.log('PASS inline menu rows, deliberate clicks, bounded RTL layout, visible pending state and stale reply guards');
+    console.log('PASS inline menu rows, deliberate clicks, bounded RTL layout, retained keyboard focus, pending state and stale reply guards');
   } finally {
     await browser.close();
   }

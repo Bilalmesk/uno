@@ -431,6 +431,7 @@ a { color: var(--accent); }
 .list-head { padding: 18px 16px 10px; }
 .list-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .list-title h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+.list-title-tools { display: flex; align-items: center; gap: 8px; }
 .sync { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(62, 207, 142, .16); }
 .sync.off { background: var(--muted); box-shadow: none; }
 

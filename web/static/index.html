@@ -141,7 +141,15 @@
       <header class="list-head">
         <div class="list-title">
           <h2>Chats</h2>
-          <span class="sync" id="sync-dot" title="Connected"></span>
+          <div class="list-title-tools">
+            <!-- Clears the unread count for the tab you are looking at, which is
+                 what a tab means: a filter you are reading, not the whole account.
+                 Archived chats are only cleared when you are in Archive. -->
+            <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+            </button>
+            <span class="sync" id="sync-dot" title="Connected"></span>
+          </div>
         </div>
         <div class="search-field">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>

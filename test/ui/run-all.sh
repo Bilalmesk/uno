@@ -208,5 +208,8 @@ run node test/ui/contract.js
 run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained: clearing the tab you are reading, and proving an archived
+# chat is out of reach until you stand in Archive.
+run node test/ui/mark-all-read.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

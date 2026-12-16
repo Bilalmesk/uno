@@ -358,6 +358,10 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Clearing the tab you are reading. */
+  'Mark all as read': 'تعليم الكل كمقروء',
+  'No unread chats in this tab.': 'لا محادثات غير مقروءة في هذا التبويب.',
+  'Could not mark all chats as read.': 'تعذّر تعليم كل المحادثات كمقروءة.',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -1832,6 +1836,32 @@ function previewOf(d) {
 
 // Skeleton rows stand in for the chat list while it loads, so the window never
 // shows an empty page that looks broken.
+/* Marks every chat the tab you are looking at currently shows as read. A tab is
+   a filter you are reading, so the action follows it: All clears All, a Telegram
+   folder clears that folder, and Archive only clears archived chats when you are
+   standing in Archive. The core already has no batch route, so each chat is
+   marked through the same call one chat has always used, and the whole action
+   stops at the first failure rather than half-marking the list. */
+async function markAllReadInTab() {
+  const folder = activeTelegramFolder();
+  const now = Date.now() / 1000;
+  const targets = state.dialogs.filter((d) => matchesFolder(d, folder, now) &&
+    (d.dialog.unread > 0 || d.dialog.unread_mark || d.dialog.unread_mentions > 0));
+  if (!targets.length) { toast(t('No unread chats in this tab.')); return; }
+  const scope = chatMenuScope();
+  const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+  for (const d of targets) {
+    try {
+      await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: d.peer.key, max_id: d.dialog.top_message }) });
+    } catch (err) {
+      // Half-marked and quietly continuing is worse than saying it failed.
+      toast(t('Could not mark all chats as read.'), true);
+      return;
+    }
+  }
+  await fetchDialogSnapshot(current);
+}
+
 function renderSkeletons(count = 9) {
   const list = $('#chatlist');
   list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
@@ -9059,6 +9089,7 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        $('#btn-mark-all-read').addEventListener('click', () => void markAllReadInTab());
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();

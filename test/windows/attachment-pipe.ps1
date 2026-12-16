@@ -11,6 +11,9 @@ public static class AttachmentProbeWin32 {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint mode);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    public static uint ProcessOf(IntPtr hwnd) { uint pid; GetWindowThreadProcessId(hwnd, out pid); return pid; }
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extra);
 }
@@ -38,25 +41,27 @@ foreach ($label in 'large', 'cancel', 'quit') {
 }
 $expectedHash = (Get-FileHash (Join-Path $FixtureDir 'fixture-large.bin') -Algorithm SHA256).Hash.ToLowerInvariant()
 
-function Dump-ControlTree {
+function Dump-ControlTree([switch] $Raw) {
     # A timeout here has two possible owners: the app never drew the thing, or
     # the selector does not match what it drew. Guessing between them wasted a
     # run, so on a timeout the tree is printed and the next run says which.
+    $view = if ($Raw) { 'Raw' } else { 'Control' }
     try {
         $root = $AE::FromHandle($Window)
         if ($null -eq $root) { Write-Host 'UIA: no automation root for the shell window'; return }
-        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $walker = if ($Raw) { [System.Windows.Automation.TreeWalker]::RawViewWalker }
+            else { [System.Windows.Automation.TreeWalker]::ControlViewWalker }
         $queue = [System.Collections.Generic.Queue[object]]::new()
         $queue.Enqueue(@($root, 0))
         $seen = 0
-        while ($queue.Count -gt 0 -and $seen -lt 400) {
+        while ($queue.Count -gt 0 -and $seen -lt 120) {
             $item = $queue.Dequeue()
             $node = $item[0]
             $depth = [int]$item[1]
             try {
                 $current = $node.Current
                 $name = ($current.Name -replace "`r|`n", ' ')
-                Write-Host ("UIA {0}{1} name='{2}' id='{3}' offscreen={4} enabled={5}" -f ('  ' * $depth), $current.ControlType.ProgrammaticName, $name, $current.AutomationId, $current.IsOffscreen, $current.IsEnabled)
+                Write-Host ("UIA {0}{1} name='{2}' id='{3}' offscreen={4} enabled={5} hwnd={6} pid={7}" -f ('  ' * $depth), $current.ControlType.ProgrammaticName, $name, $current.AutomationId, $current.IsOffscreen, $current.IsEnabled, $current.NativeWindowHandle, $current.ProcessId)
                 $seen++
                 $child = $walker.GetFirstChild($node)
                 while ($null -ne $child) {
@@ -65,9 +70,9 @@ function Dump-ControlTree {
                 }
             } catch [System.Windows.Automation.ElementNotAvailableException] {}
         }
-        Write-Host "UIA: $seen controls printed"
+        Write-Host "UIA ${view}: $seen controls printed"
     } catch {
-        Write-Host "UIA: dumping the tree failed: $($_.Exception.Message)"
+        Write-Host "UIA ${view}: dumping the tree failed: $($_.Exception.Message)"
     }
 }
 function Wait-Proof([string] $What, [scriptblock] $Probe, [int] $Seconds = 35) {
@@ -80,6 +85,7 @@ function Wait-Proof([string] $What, [scriptblock] $Probe, [int] $Seconds = 35) {
         Start-Sleep -Milliseconds 150
     }
     Dump-ControlTree
+    Dump-ControlTree -Raw
     throw "Timed out waiting for $What"
 }
 function Read-Marker([string] $Name) {
@@ -89,6 +95,15 @@ function Read-Marker([string] $Name) {
             # The fixture may still be writing its single marker.
             try { Get-Content $path -Raw | ConvertFrom-Json } catch {}
         }
+    }
+}
+function Wait-RenderedChat([string] $Tag, [string] $Scope) {
+    foreach ($phase in 'bootstrap', 'state', 'dialogs', 'chat-rendered') {
+        $proof = Read-Marker "$phase-$Tag"
+        if ($proof.scope -ne $Scope -or ($phase -eq 'chat-rendered' -and $proof.peer -ne 'user:7')) {
+            throw "The renderer did not boot the expected synthetic account/chat at $phase"
+        }
+        Write-Host "Attachment fixture: renderer reached $phase for profile $Tag"
     }
 }
 function Find-Control($Root, $Type, [string] $Name, [string] $Id = '') {
@@ -161,11 +176,15 @@ try {
     $Window = Wait-Proof 'native Uno window' {
         $proc.Refresh()
         if ($proc.HasExited) { throw "Native shell exited early: $($proc.ExitCode)" }
-        if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { $proc.MainWindowHandle }
+        $candidate = $proc.MainWindowHandle
+        if ($candidate -ne [IntPtr]::Zero -and [AttachmentProbeWin32]::ProcessOf($candidate) -eq $proc.Id -and
+            [AttachmentProbeWin32]::IsWindowVisible($candidate) -and [AttachmentProbeWin32]::GetAncestor($candidate, 2) -eq $candidate) {
+            $candidate
+        }
     }
     $core = Get-Process -Id (Read-Marker 'started').pid
     if ($core.Path -ne $fixtureCore) { $core = $null; throw 'The synthetic core did not start from its own directory' }
-    [void](Read-Marker 'bootstrap-11')
+    Wait-RenderedChat '11' '11001100110011001100110011001100'
     Open-FixtureChat
     $small = Select-Fixture 'small'
     Require-NoEarlyTransfer
@@ -185,7 +204,7 @@ try {
     Invoke-Control (Shell-Control $Button '^(Account|Switch Telegram account)$' 'btn-me') $Window
     Invoke-Control (Shell-Control $Button '^Second fixture profile' '') $Window
     [void](Read-Marker 'switched')
-    [void](Read-Marker 'bootstrap-22')
+    Wait-RenderedChat '22' '22002200220022002200220022002200'
     Open-FixtureChat
     Invoke-Control (Select-Fixture 'quit') $Window
     if ((Read-Marker 'quit-chunk').scope -ne '22002200220022002200220022002200') { throw 'New stage retained the old account scope' }

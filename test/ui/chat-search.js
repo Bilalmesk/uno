@@ -186,12 +186,28 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await pending.evaluate(() => window.pendingCachedSearches.map(({ peer, query }) => [peer, query])), [
       [null, 'old'], ['user:1', 'old'], ['user:1', 'middle'], ['user:1', 'new'],
     ]);
+    // A row belongs to the request that drew it. If a newer search starts while
+    // this row is still on screen, clicking it must not navigate: the row is
+    // answering a question nobody is asking any more.
+    await pending.evaluate(() => { state.searchRequest++; });
+    await pending.click('#palette-results .hit[data-message="888"]');
+    await pending.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await pending.evaluate(() => window.cachedSearchJumps), [],
+      'a superseded row must not navigate');
+    assert.equal(await pending.evaluate(() => document.querySelector('#overlay').hidden), false,
+      'the palette stays open after a superseded click');
+
+    // And the row that belongs to the current request still works.
+    await replaceQuery('final');
+    await pending.waitForFunction(() => window.pendingCachedSearches.length === 5);
+    await release(4, 'user:1', 999);
+    await pending.waitForSelector('.hit[data-message="999"]');
     await pending.focus('#palette-input');
     await pending.keyboard.press('Tab');
-    assert.equal(await pending.evaluate(() => document.activeElement.dataset.message), '888');
+    assert.equal(await pending.evaluate(() => document.activeElement.dataset.message), '999');
     await pending.keyboard.press('Enter');
     await pending.waitForFunction(() => window.cachedSearchJumps.length === 1);
-    assert.deepEqual(await pending.evaluate(() => window.cachedSearchJumps), [{ peer: 'user:1', around: '888' }]);
+    assert.deepEqual(await pending.evaluate(() => window.cachedSearchJumps), [{ peer: 'user:1', around: '999' }]);
     await pending.close();
     console.log('Scoped search jumps to the exact current hit, rejects stale hits and preserves edits and history focus.');
   } finally {

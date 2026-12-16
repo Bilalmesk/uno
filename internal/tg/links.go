@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -270,7 +269,10 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, e
 		return "", 0, false, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
 	if link.Chatlist != "" {
-		return "", 0, false, m.joinChatlist(ctx, link.Chatlist)
+		// A folder link is added from its own dialog, where the chats to join
+		// are chosen. Nothing on this path may join: JoinFolderLink is the only
+		// function that can, and it is not reachable from here.
+		return "", 0, false, errors.New("that folder link has to be added from its dialog")
 	}
 	if link.StickerSet != "" {
 		return "", 0, false, m.installStickerSet(ctx, link.StickerSet)
@@ -315,51 +317,6 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, e
 // change this function and answer to the tests below it.
 func canJoinChannel(serverJoined bool, _ []store.Dialog, _ string) bool {
 	return !serverJoined
-}
-
-// joinChatlist follows a t.me/addlist link: ask Telegram what the folder holds,
-// then join it with the chats the link suggests. Folder membership is the
-// server's, so the list is refreshed from Telegram afterwards rather than
-// guessed at.
-func (m *Manager) joinChatlist(ctx context.Context, slug string) error {
-	inv, err := m.client.API().ChatlistsCheckChatlistInvite(ctx, slug)
-	if err != nil {
-		return humanError(err)
-	}
-	switch v := inv.(type) {
-	case *tg.ChatlistsChatlistInviteAlready:
-		if err := m.SyncDialogs(ctx); err != nil {
-			log.Printf("uno: folder link already joined, list refresh failed: %v", err)
-		}
-		m.hub.Publish(Event{Type: "dialogs", Data: nil})
-		return nil
-	case *tg.ChatlistsChatlistInvite:
-		peers := make([]tg.InputPeerClass, 0, len(v.Peers))
-		for _, p := range v.Peers {
-			key, ok := PeerKey(p)
-			if !ok {
-				continue
-			}
-			ip, ierr := m.inputPeer(key)
-			if ierr != nil {
-				log.Printf("uno: folder link skipped a chat: %v", ierr)
-				continue
-			}
-			peers = append(peers, ip)
-		}
-		if _, err := m.client.API().ChatlistsJoinChatlistInvite(ctx, &tg.ChatlistsJoinChatlistInviteRequest{
-			Slug:  slug,
-			Peers: peers,
-		}); err != nil {
-			return humanError(err)
-		}
-		if err := m.SyncDialogs(ctx); err != nil {
-			log.Printf("uno: joined a folder but could not refresh the list: %v", err)
-		}
-		m.hub.Publish(Event{Type: "dialogs", Data: nil})
-		return nil
-	}
-	return errors.New("that folder link could not be read")
 }
 
 // installStickerSet follows a t.me/addstickers or t.me/addemoji link.

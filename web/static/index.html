@@ -466,6 +466,23 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <dialog id="folder-add" class="modal folder-add" aria-labelledby="folder-add-title"
+          aria-describedby="folder-add-description">
+    <div class="modal-body folder-add-body">
+      <h3 id="folder-add-title">Add Folder</h3>
+      <p class="folder-add-description" id="folder-add-description"></p>
+      <div class="folder-add-head">
+        <span id="folder-add-count">0 chats to join</span>
+        <button type="button" class="link-btn" id="folder-add-toggle">Deselect All</button>
+      </div>
+      <ul class="folder-add-list" id="folder-add-list"></ul>
+      <p class="folder-add-status" id="folder-add-status" role="status" aria-atomic="true"></p>
+      <div class="folder-add-actions">
+        <button type="button" class="ghost" id="folder-add-cancel">Cancel</button>
+        <button type="button" class="primary" id="folder-add-submit">Add</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="chat-invite" class="modal chat-invite" aria-labelledby="chat-invite-title"
           aria-describedby="chat-invite-name chat-invite-description">
     <div class="modal-body chat-invite-body">

@@ -28,6 +28,7 @@ type dialogActionFake struct {
 	staleMute  bool
 	failClear  bool
 	failLeave  bool
+	history    []*tg.MessagesDeleteHistoryRequest
 }
 
 func (f *dialogActionFake) match(p tg.InputPeerClass) {
@@ -168,6 +169,7 @@ func (f *dialogActionFake) MessagesDeleteHistory(_ context.Context, req *tg.Mess
 	if req.Revoke == req.JustClear {
 		f.t.Fatalf("revoke=%v just_clear=%v; want one of the two", req.Revoke, req.JustClear)
 	}
+	f.history = append(f.history, req)
 	if f.failClear {
 		return nil, errors.New("synthetic clear failure")
 	}
@@ -444,13 +446,21 @@ func TestDialogClearHistoryCallsMatchingApiAndClearsCache(t *testing.T) {
 }
 
 func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testing.T) {
-	// Private users: messages.deleteHistory with revoke.
+	// Private users: messages.deleteHistory with just_clear, never revoke.
+	// Deleting a chat from the list is a change to this account; revoking would
+	// delete the other person's copy, which the row does not say.
 	m, f := actionFixture(t, false)
 	if err := m.actOnDialog(t.Context(), f, f.key, DialogDelete); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"delete history"}; !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("user delete calls = %v, want %v", f.calls, want)
+	}
+	if len(f.history) != 1 {
+		t.Fatalf("delete history requests = %d, want 1", len(f.history))
+	}
+	if last := f.history[0]; last.Revoke || !last.JustClear {
+		t.Fatalf("delete chat sent revoke=%v just_clear=%v; want just_clear only", last.Revoke, last.JustClear)
 	}
 	if rows, err := m.st.Dialogs(); err != nil || len(rows) != 0 {
 		t.Fatalf("user dialog survived delete: %+v %v", rows, err)

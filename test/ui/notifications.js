@@ -214,7 +214,24 @@ async function open(browser, port, lang) {
     const focusBack = await page.evaluate(() => document.activeElement?.id);
     check('Escape returns the keyboard to the notifications control', focusBack === 'btn-notifications', focusBack);
 
-    // 9. Arabic.
+    // 9. The panel is capped, so it cannot grow without bound. Push more
+    // arrivals than the cap allows and count what survived.
+    for (let i = 0; i < 31; i += 1) {
+      await pushArrival(page, app, { peer: 'user:2', id: 1500 + i });
+    }
+    await sleep(900);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const capped = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#notifications-list .notification-row')];
+      return { rows: rows.length, newest: rows[0]?.dataset.msgId, oldest: rows[rows.length - 1]?.dataset.msgId };
+    });
+    check('the panel keeps the newest thirty and drops the rest',
+      capped.rows === 30 && capped.newest === '1530' && capped.oldest === '1501', JSON.stringify(capped));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
+    // 10. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
     await pushArrival(ar.page, app, { peer: 'user:2', id: 1401 });

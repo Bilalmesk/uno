@@ -2021,7 +2021,7 @@ function renderNotificationBadge() {
 function openNotifications() {
   const list = $('#notifications-list');
   list.innerHTML = state.notifications.length
-    ? state.notifications.map((n, i) => `<button type="button" class="notification-row" data-index="${i}" data-peer="${esc(n.peer_key)}">
+    ? state.notifications.map((n, i) => `<button type="button" class="notification-row" data-index="${i}" data-peer="${esc(n.peer_key)}" data-msg-id="${esc(String(n.msg_id))}">
         <span class="notification-title">${esc(n.title)}</span>
         <span class="notification-preview">${esc(n.preview)}</span>
         <bdi class="notification-time">${esc(timeOf(n.ts))}</bdi>

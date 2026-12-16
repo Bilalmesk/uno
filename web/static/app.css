@@ -1821,3 +1821,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 @media (prefers-reduced-motion: reduce) {
   .peer-profile, .peer-profile-status::before, .account-switch-status::before { animation: none !important; }
 }
+
+/* Device download settings keep controls in reading order at compact widths. */
+.download-folder-row { flex-wrap: wrap; }
+.download-folder-row > div:first-child { min-inline-size: 0; }
+.download-folder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#download-folder-name { overflow-wrap: anywhere; }

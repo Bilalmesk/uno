@@ -5,6 +5,7 @@ package nativeexport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,8 @@ const Path = "/api/video/save"
 
 type pickerKey struct{}
 
+// WithPicker is the exact native video-export grant; the shell provides a
+// target from its Save picker or its own previously chosen folder policy.
 func WithPicker(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pickerKey{}, true)
 }
@@ -35,6 +38,10 @@ func Destination(path string) bool {
 			return false
 		}
 	}
+	return videoExtension(path)
+}
+
+func videoExtension(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".mpeg", ".mpg", ".m4v", ".3gp", ".ts":
 		return true
@@ -85,7 +92,11 @@ func WriteVideo(ctx context.Context, path string, size int64, fetch func(context
 		if errors.Is(err, os.ErrExist) {
 			return ErrExists
 		}
-		return errors.New("Uno could not publish the video in the chosen folder.")
+		// The reason MoveFile gave is the only thing that says why a publish
+		// failed, and this used to throw it away, which is why a Windows run
+		// could only report the sentence. %w keeps it in the chain and puts the
+		// system's own words in front of whoever reads the failure.
+		return fmt.Errorf("Uno could not publish the video in the chosen folder: %w", err)
 	}
 	return nil
 }

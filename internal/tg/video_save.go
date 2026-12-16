@@ -2,9 +2,13 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/gotd/td/tg"
 
@@ -26,7 +30,7 @@ type videoSaveRPC interface {
 	ChannelsGetChannels(context.Context, []tg.InputChannelClass) (tg.MessagesChatsClass, error)
 }
 
-func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path string) error {
+func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, target nativeexport.VideoTarget) error {
 	cached, err := m.st.GetMessage(peerKey, id)
 	var prior MediaInfo
 	if err != nil || cached.Deleted || cached.TTL > 0 || cached.MediaKind != "video" ||
@@ -59,7 +63,7 @@ func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path st
 	if !stillCurrent() {
 		return ErrVideoSaveOffline
 	}
-	return nativeexport.WriteVideo(ctx, path, info.Size, func(ctx context.Context, out *os.File) error {
+	fetch := func(ctx context.Context, out *os.File) error {
 		_, err := client.Download(location).WithSize(info.Size).
 			WithThreads(download.Parallel(info.Size, download.MaxParallel)).Parallel(ctx, out)
 		if err != nil {
@@ -69,7 +73,44 @@ func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, path st
 			return ErrVideoSaveOffline
 		}
 		return nil
-	})
+	}
+	if !target.Automatic {
+		return nativeexport.WriteVideo(ctx, target.Path, info.Size, fetch)
+	}
+	return nativeexport.WriteAutomaticVideo(ctx, target.Path, automaticVideoName(info, peerKey, id, self.ID), info.Size, fetch)
+}
+
+// Automatic export does not use the renderer's suggested extension or the
+// sender's basename. A stable suffix separates equal message IDs in different
+// chats/accounts without including their IDs in the saved filename.
+func automaticVideoName(info MediaInfo, key string, id int, account int64) string {
+	ext := strings.ToLower(filepath.Ext(info.Name))
+	switch ext {
+	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".mpeg", ".mpg", ".m4v", ".3gp", ".ts":
+	default:
+		switch strings.ToLower(info.Mime) {
+		case "video/mp4":
+			ext = ".mp4"
+		case "video/webm":
+			ext = ".webm"
+		case "video/x-matroska":
+			ext = ".mkv"
+		case "video/quicktime":
+			ext = ".mov"
+		case "video/x-msvideo", "video/avi":
+			ext = ".avi"
+		case "video/mpeg":
+			ext = ".mpeg"
+		case "video/mp2t":
+			ext = ".ts"
+		case "video/3gpp":
+			ext = ".3gp"
+		default:
+			return ""
+		}
+	}
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%d:%d", account, key, id, info.DocID)))
+	return fmt.Sprintf("Uno video %d (%x)%s", id, hash[:6], ext)
 }
 
 func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, key string, id int, documentID, selfID int64) (MediaInfo, error) {

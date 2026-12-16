@@ -294,6 +294,19 @@ const AR = {
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
+  'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
+  'Always ask where to save': 'اسألني دائمًا عن مكان الحفظ',
+  'Off saves videos to the folder below. On opens the Windows file picker each time.': 'عند الإيقاف تُحفظ المقاطع في المجلد أدناه. وعند التفعيل تظهر نافذة اختيار الملف في ويندوز كل مرة.',
+  'Download folder': 'مجلد التنزيلات', 'Choose folder': 'اختر مجلدًا', 'Use default': 'استخدم المجلد الافتراضي',
+  'Downloads / Telegram Desktop': 'التنزيلات / Telegram Desktop', 'Custom folder': 'مجلد مخصص',
+  'This video already has a file in the download folder. Uno did not replace it.': 'يوجد ملف لهذا الفيديو في مجلد التنزيل. لم يستبدله Uno.',
+  'Could not load the desktop download settings. Try reopening this section.': 'تعذّر تحميل إعدادات التنزيل. حاول إعادة فتح هذا القسم.',
+  'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
+  'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
+  'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
+  'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
+  'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
@@ -332,6 +345,7 @@ const AR = {
   'Clear the history of {name}?': 'هل تريد مسح سجل المحادثة {name}؟',
   'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
   'Leave {name}?': 'هل تريد مغادرة {name}؟',
+  "Leave {name}? This also clears the chat's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل المحادثة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -1956,6 +1970,7 @@ function chatMenuLeaveLabel(peer) {
   return 'Leave group';
 }
 
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1971,7 +1986,9 @@ function chatMenuActions(dialog) {
   if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
   if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
   actions.push('clear_history');
-  if (peer.startsWith('channel:')) actions.push('leave');
+  // A basic group is left, not deleted: the call behind it removes this
+  // account and the other members keep the group, so the label says so.
+  if (peer.startsWith('channel:') || peer.startsWith('chat:')) actions.push('leave');
   else actions.push('delete');
   return actions;
 }
@@ -2035,14 +2052,21 @@ async function runChatMenuAction(action) {
   }
   if (action === 'clear_history' || action === 'delete' || action === 'leave') {
     const title = peerTitle(dialog.peer, t('Unnamed'));
-    const question = action === 'clear_history' ? `Clear the history of ${title}?`
-      : action === 'delete' ? `Delete the chat with ${title}? This removes its history from your account.`
-        : `Leave ${title}?`;
+    // Leaving a basic group is one action, not two: the call removes this
+    // account with messages.deleteChatUser and then clears the history with
+    // just_clear, so the confirmation says both. A channel is only left, and a
+    // private chat is only deleted, so each says its own thing.
+    const basicGroup = dialog.peer.kind === 'chat';
+    const key = action === 'clear_history' ? 'Clear the history of {name}?'
+      : action === 'delete' ? 'Delete the chat with {name}? This removes its history from your account.'
+        : basicGroup ? "Leave {name}? This also clears the chat's history and downloaded media from your account."
+          : 'Leave {name}?';
+    const question = t(key).split('{name}').join(title);
     const confirmKey = target.scope + '|' + target.peer;
     if (pendingChatMenuConfirm.has(confirmKey)) return;
     pendingChatMenuConfirm.set(confirmKey, true);
     let ok = false;
-    try { ok = confirm(t(question)); } finally { pendingChatMenuConfirm.delete(confirmKey); }
+    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
     if (!ok || !current()) return;
   }
   const actionKey = target.scope + '|' + target.peer;
@@ -3606,7 +3630,16 @@ const ENTITY_TAGS = {
   spoiler: ['<span class="spoiler">', '</span>'],
   mention: ['<span class="mention">', '</span>'],
   hashtag: ['<span class="mention">', '</span>'],
+  cashtag: ['<span class="mention">', '</span>'],
   command: ['<span class="mention">', '</span>'],
+  // A card number and a TON address are things to read, not things to open.
+  bankcard: ['<code class="inline">', '</code>'],
+  tonaddress: ['<code class="inline">', '</code>'],
+  // Telegram's edit diff: what was added, what was removed, and a replacement,
+  // which is the removed text followed by the added one.
+  diffadd: ['<ins class="diff-add">', '</ins>'],
+  diffdel: ['<del class="diff-del">', '</del>'],
+  diffreplace: ['<span class="diff-replace">', '</span>'],
 };
 
 // safeHref decides what a message is allowed to link to. Anything else - and
@@ -3622,7 +3655,9 @@ function safeHref(raw) {
   if (!m) return '';
   const scheme = m[1].toLowerCase();
   if (scheme === 'http' || scheme === 'https') return value;
-  if (scheme === 'mailto' || scheme === 'tg') return value;
+  // A phone number Telegram marked as an entity is a number to dial, and the
+  // operating system shows the dialer before anything happens.
+  if (scheme === 'mailto' || scheme === 'tg' || scheme === 'tel') return value;
   return '';
 }
 
@@ -3640,6 +3675,11 @@ function tagFor(e) {
     // drawn, so a failed or slow load leaves a real character, never a hole.
     if (!e.doc) return null;
     return [`<span class="cemoji" data-doc="${esc(e.doc)}">`, '</span>'];
+  }
+  if (e.t === 'quote' && e.collapsed) return ['<span class="qblock collapsed">', '</span>'];
+  if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
+    const iso = new Date(e.date * 1000).toISOString();
+    return [`<time datetime="${esc(iso)}">`, '</time>'];
   }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
@@ -3664,9 +3704,9 @@ function renderText(m) {
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
-    if (e.t === 'url' || e.t === 'email') {
+    if (e.t === 'url' || e.t === 'email' || e.t === 'phone') {
       const raw = text.slice(e.o, e.o + e.l);
-      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : raw);
+      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : e.t === 'phone' ? 'tel:' + raw : raw);
       if (!href) continue;
       at(e.o).open.push(messageLinkTag(href));
       at(e.o + e.l).close.push('</a>');
@@ -6020,7 +6060,7 @@ function revealSettingsTab(list, tab) {
 function selectSettingsTab(id, focus = false) {
   const tabs = $$('.settings-tab', $('#settings'));
   const selected = tabs.find(tab => tab.id === id);
-  if (!selected) return;
+  if (!selected || selected.hidden) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
@@ -6030,11 +6070,13 @@ function selectSettingsTab(id, focus = false) {
   $('#settings .settings-body').scrollTop = 0;
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
+  if (id === 'settings-tab-downloads') void loadDownloadPreferences();
 }
 
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  const tabs = $$('.settings-tab', list);
+  $('#settings-tab-downloads').hidden = !useBridge();
+  const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
@@ -6077,6 +6119,81 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
+}
+
+const downloadPreferences = { value: null, busy: false };
+
+function paintDownloadPreferences() {
+  const { value, busy } = downloadPreferences;
+  const block = $('#download-preferences');
+  block.hidden = !value;
+  block.setAttribute('aria-busy', String(busy));
+  const ask = $('#download-always-ask');
+  const choose = $('#download-choose-folder');
+  const reset = $('#download-reset-folder');
+  ask.disabled = choose.disabled = !value;
+  reset.disabled = !value?.custom && !(busy && document.activeElement === reset);
+  for (const control of [ask, choose, reset]) {
+    if (busy) control.setAttribute('aria-disabled', 'true');
+    else control.removeAttribute('aria-disabled');
+  }
+  if (!value) return;
+  ask.checked = value.always_ask;
+  $('#download-folder-name').textContent = value.custom
+    ? value.folder_name || t('Custom folder') : t('Downloads / Telegram Desktop');
+}
+
+function acceptDownloadPreferences(data) {
+  if (data?.supported !== true || typeof data.always_ask !== 'boolean' || typeof data.custom !== 'boolean') return false;
+  downloadPreferences.value = data;
+  return true;
+}
+
+async function loadDownloadPreferences() {
+  if (!useBridge() || downloadPreferences.busy) return;
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = t('Loading…');
+  try {
+    // Its native route is read only after the user selects Downloads, not
+    // while opening unrelated settings or preparing a support report.
+    const data = await bridge.request('/__shell/download-preferences', 'GET', null, undefined, 5000);
+    if (acceptDownloadPreferences(data)) status.textContent = '';
+    else if (data?.supported === false) status.textContent = t('Download folder settings are available in the Windows app.');
+    else throw new Error('missing download settings');
+  } catch (_) {
+    status.textContent = t('Could not load the desktop download settings. Try reopening this section.');
+  } finally {
+    downloadPreferences.busy = false;
+    paintDownloadPreferences();
+  }
+}
+
+async function setDownloadPreference(action, alwaysAsk) {
+  if (!downloadPreferences.value || downloadPreferences.busy) {
+    paintDownloadPreferences();
+    return;
+  }
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = '';
+  const focus = document.activeElement;
+  try {
+    const body = action === 'ask' ? {action, always_ask: alwaysAsk} : {action};
+    const data = await bridge.request('/__shell/download-preferences', 'POST', body);
+    if (!acceptDownloadPreferences(data)) throw new Error('Uno could not save the download settings.');
+  } catch (err) {
+    status.textContent = t(err.message || 'Uno could not save the download settings.');
+  } finally {
+    downloadPreferences.busy = false;
+    const reset = $('#download-reset-folder');
+    if ($('#settings').open && focus === reset && document.activeElement === reset && !downloadPreferences.value?.custom) {
+      $('#download-choose-folder').focus({ preventScroll: true });
+    }
+    paintDownloadPreferences();
+  }
 }
 
 async function loadReadTimePrivacy() {
@@ -8493,6 +8610,9 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  $('#download-always-ask').addEventListener('change', event => setDownloadPreference('ask', event.target.checked));
+  $('#download-choose-folder').addEventListener('click', () => setDownloadPreference('choose'));
+  $('#download-reset-folder').addEventListener('click', () => setDownloadPreference('reset'));
   bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));

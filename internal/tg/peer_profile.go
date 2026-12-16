@@ -70,6 +70,9 @@ func profileUsername(name string) string {
 }
 
 func cachedPeerProfile(peer store.Peer) PeerProfile {
+	if peer.Deleted {
+		return PeerProfile{Peer: peer.Key, Kind: "deleted"}
+	}
 	kind := peer.Kind
 	switch {
 	case peer.Self:
@@ -107,9 +110,21 @@ func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile,
 	}
 	cached := cachedPeerProfile(peer)
 	result := cached
-	if client != nil {
+	if client != nil && !peer.Deleted {
 		if live, ok := fetchPeerProfile(ctx, client.API(), peer, self.ID); ok {
 			result = live
+		}
+		if peer.Kind == store.KindUser {
+			// Updates can confirm deletion while a full-profile lookup is in
+			// flight. The account's confirmed deletion wins over either the
+			// previous cached identity or an older response from Telegram.
+			current, err := m.st.GetPeer(key)
+			if err != nil {
+				return PeerProfile{}, ErrPeerProfileUnavailable
+			}
+			if current.Deleted {
+				result = cachedPeerProfile(current)
+			}
 		}
 	}
 	m.mu.Lock()

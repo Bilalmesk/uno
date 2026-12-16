@@ -25,8 +25,16 @@ const puppeteer = require('puppeteer-core');
           {key:'user:8',kind:'user',title:'Confirmed deletion legacy identity',username:'should_not_reappear',deleted:true},
           {key:'user:987654321012345678',kind:'user',title:'User 987654321012345678'},
           {key:'user:10',kind:'user',title:'User 24'},
+          {key:'user:11',kind:'user',title:'Snapshot Fixture'},
+          {key:'user:12',kind:'user',title:'Live Fixture'},
         ];
         const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rY0cAAAAASUVORK5CYII=';
+        window.deleteProfileInSnapshot = (key) => {
+          const index = peers.findIndex(peer => peer.key === key);
+          if (index < 0) throw Error('Unknown fixture peer');
+          peers[index] = {key,kind:'user',deleted:true};
+          return refreshDialogs();
+        };
         window.profileRequests = [];
         window.profilePosts = [];
         window.profileAnswers = [];
@@ -193,6 +201,27 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await count(),deletedBefore,'known deletion makes no new profile lookup');
       assert.doesNotMatch(await text(modal),/legacy identity|should_not_reappear/);
       await close();
+
+      // The normal dialogs refresh can learn about deletion before any
+      // corresponding live notification arrives. An existing profile must
+      // not keep old information or let its pending response repaint it.
+      for (const [key, viaLiveEvent] of [['user:11',false],['user:12',true]]) {
+        await openChat(key);
+        await open(key);
+        if (viaLiveEvent) await page.evaluate(peer => handleEvent('peer_deleted',{peer_key:peer}),key);
+        else await page.evaluate(peer => window.deleteProfileInSnapshot(peer),key);
+        assert.equal(await page.$eval(modal, el => el.open),false,'confirmed deletion closes the old profile');
+        assert.equal(await text(name),'');
+        assert.equal(await text(rows),'');
+        assert.equal(await page.$eval(trigger, el => el === document.activeElement),true);
+        await reply({peer:key,kind:'user',name:'Retired synthetic identity',about:'Previous fixture biography',live:true});
+        const requests = await count();
+        await page.click(trigger);
+        await expectName(lang==='ar'?'حساب محذوف':'Deleted account');
+        assert.equal(await count(),requests,'reopening a known deletion does not fetch a profile');
+        assert.doesNotMatch(await text(modal),/Retired synthetic identity|Previous fixture biography/);
+        await close();
+      }
 
       await openChat('user:2');
       await open('user:2');

@@ -29,13 +29,31 @@ const results = [];
 const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function rgba(css) {
-  const n = String(css).match(/[0-9.]+/g);
-  if (!n) return null;
-  const numbers = n.map(Number);
-  // #rrggbb comes back from getComputedStyle as rgb(r, g, b).
-  return [numbers[0], numbers[1], numbers[2], numbers[3] ?? 1];
+// A colour, whichever way it arrived. `getComputedStyle` hands back rgb()/rgba(),
+// but a CSS custom property hands back whatever was written: `#212121`,
+// `rgba(0, 0, 0, .35)`, or Parchment's eight-digit `#5336280e`.
+function parseColor(input) {
+  const s = String(input ?? '').trim();
+  if (!s) return null;
+  if (s[0] === '#') {
+    const hex = s.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const v = [...hex].map((c) => parseInt(c + c, 16));
+      return [v[0], v[1], v[2], hex.length === 4 ? v[3] / 255 : 1];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16),
+        hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1];
+    }
+    return null;
+  }
+  const m = s.match(/rgba?\(([^)]*)\)/);
+  if (!m) return null;
+  const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  if (parts.length < 3 || parts.some(Number.isNaN)) return null;
+  return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
 }
+const rgba = parseColor;
 function composite(foreground, background) {
   const alpha = foreground[3];
   return foreground.slice(0, 3).map((v, i) => v * alpha + background[i] * (1 - alpha));
@@ -159,23 +177,49 @@ function serve() {
     await page.waitForSelector('.msg', { timeout: 8000 });
     await sleep(400);
 
-    check('the fixture draws a reaction, a kept deletion and code',
-      await page.$('.reaction.mine') !== null && await page.$('.deleted-mark') !== null && await page.$('.bubble code.inline') !== null,
-      `reaction=${await page.$$('.reaction.mine').length} deleted=${await page.$$('.deleted-mark').length} code=${await page.$$('.bubble code.inline').length}`);
-
     // ---- Every state, in every theme. ----
+    let fixture = null;
     for (const theme of THEMES) {
       const measured = await page.evaluate((choice) => {
+        // These helpers live in Node as well. A page evaluation gets its own
+        // copy: it cannot reach out to the harness.
+        const pRGBA = (input) => {
+          const s = String(input ?? '').trim();
+          if (!s) return null;
+          if (s[0] === '#') {
+            const hex = s.slice(1);
+            if (hex.length === 3 || hex.length === 4) {
+              const v = [...hex].map((c) => parseInt(c + c, 16));
+              return [v[0], v[1], v[2], hex.length === 4 ? v[3] / 255 : 1];
+            }
+            if (hex.length === 6 || hex.length === 8) {
+              return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16),
+                hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1];
+            }
+            return null;
+          }
+          const m = s.match(/rgba?\(([^)]*)\)/);
+          if (!m) return null;
+          const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+          if (parts.length < 3 || parts.some(Number.isNaN)) return null;
+          return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+        };
+        const pComposite = (fg, bg) => fg.slice(0, 3).map((v, i) => v * fg[3] + bg[i] * (1 - fg[3]));
+        const pLum = (rgb) => {
+          const lin = rgb.slice(0, 3).map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+          return lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+        };
+        const contrast = (a, b) => { const v = [pLum(a), pLum(b)].sort((x, y) => y - x); return (v[0] + 0.05) / (v[1] + 0.05); };
         document.documentElement.dataset.theme = choice;
         const root = getComputedStyle(document.documentElement);
         const token = (name) => root.getPropertyValue(name).trim();
         const solid = (css) => {
-          const p = getComputedStyle(document.documentElement);
-          const read = rgba(css);
-          if (read && read[3] === 1) return read.slice(0, 3);
+          const read = pRGBA(css);
+          if (!read) return [0, 0, 0];
+          if (read[3] === 1) return read.slice(0, 3);
           // A translucent token has to be laid over the theme's own base.
-          const base = rgba(p.getPropertyValue('--bg').trim()) || [0, 0, 0, 1];
-          return composite(read, base.slice(0, 3));
+          const base = pRGBA(token('--bg')) || [0, 0, 0, 1];
+          return pComposite(read, base.slice(0, 3));
         };
         const out = [];
         const probe = (name, selector, surfaceSelectors) => {
@@ -184,13 +228,15 @@ function serve() {
           const css = getComputedStyle(el);
           // Composite the element's own translucent background over the real
           // surface it sits on, then the text over that.
-          let surface = surfaceSelectors.map((s) => document.querySelector(s)).filter(Boolean)
-            .map((s) => rgba(getComputedStyle(s).backgroundColor).slice(0, 3));
-          const self = rgba(css.backgroundColor);
+          const surfaces = surfaceSelectors.map((s) => document.querySelector(s)).filter(Boolean)
+            .map((s) => pRGBA(getComputedStyle(s).backgroundColor))
+            .filter(Boolean).map((c) => c.slice(0, 3));
+          const self = pRGBA(css.backgroundColor);
+          const foreground = pRGBA(css.color);
+          if (!foreground || !surfaces.length) { out.push({ name, ratio: 0, foreground: css.color, background: css.backgroundColor }); return; }
           const composited = self && self[3] < 1
-            ? surface.map((s) => composite(self, s))
-            : (self && self[3] > 0 ? [self.slice(0, 3)] : surface);
-          const foreground = rgba(css.color);
+            ? surfaces.map((s) => pComposite(self, s))
+            : (self && self[3] > 0 ? [self.slice(0, 3)] : surfaces);
           const ratio = Math.min(...composited.map((bg) => contrast(foreground.slice(0, 3), bg)));
           out.push({ name, ratio, foreground: css.color, background: css.backgroundColor });
         };
@@ -202,21 +248,29 @@ function serve() {
         // are measured where they actually land: the card, the banner, the
         // boot panel, all of which take --panel or --popup-bg.
         for (const surface of ['--panel', '--popup-bg']) {
+          const fg = pRGBA(token('--error-fg'));
+          const wash = pRGBA(token('--error-bg'));
+          if (!fg) continue;
           const bg = solid(token(surface));
-          const fg = rgba(token('--error-fg'));
-          const wash = rgba(token('--error-bg'));
-          const laid = wash && wash[3] < 1 ? composite(wash, bg) : bg;
+          const laid = wash && wash[3] < 1 ? pComposite(wash, bg) : bg;
           out.push({ name: `error text on ${surface}`, ratio: contrast(fg.slice(0, 3), laid), foreground: token('--error-fg'), background: token('--error-bg') });
         }
         const mono = getComputedStyle(document.querySelector('.bubble code.inline')).fontFamily;
         const preBg = getComputedStyle(document.querySelector('.bubble pre.block')).backgroundColor;
-        return { states: out, mono, codeSurface: token('--code-surface'), preBg };
+        const fixture = {
+          reaction: document.querySelectorAll('.reaction.mine').length,
+          deleted: document.querySelectorAll('.deleted-mark').length,
+          code: document.querySelectorAll('.bubble code.inline').length,
+          pre: document.querySelectorAll('.bubble pre.block').length,
+        };
+        return { states: out, mono, codeSurface: token('--code-surface'), preBg, fixture };
       }, theme);
 
       for (const state of measured.states) {
         check(`${theme}: ${state.name} reaches 4.5:1`, state.ratio >= 4.5,
           `${state.ratio.toFixed(2)}:1  ${state.foreground} on ${state.background}`);
       }
+      fixture = fixture || measured.fixture;
       check(`${theme}: code inside a message is drawn in a monospace stack`,
         /mono|consolas|cascadia|sf mono|menlo/i.test(measured.mono), measured.mono);
       check(`${theme}: a code block uses the theme's own --code-surface`,
@@ -224,6 +278,9 @@ function serve() {
     }
 
     // ---- The two things a rendered page cannot show you. ----
+    check('the fixture draws a reaction, a kept deletion and code inside a bubble',
+      fixture && fixture.reaction === 1 && fixture.deleted === 1 && fixture.code >= 1 && fixture.pre >= 1,
+      fixture ? JSON.stringify(fixture) : 'no measurement came back');
     const css = fs.readFileSync(CSS_FILE, 'utf8');
     const rule = (selector) => {
       const at = css.indexOf(selector);
@@ -284,6 +341,9 @@ function serve() {
 
     check('no uncaught page errors while measuring themes', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
+  } catch (err) {
+    // A harness that dies should still report what it managed to measure.
+    check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
   } finally {
     await browser.close();
     app.server.close();

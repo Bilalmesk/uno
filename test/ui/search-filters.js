@@ -29,6 +29,12 @@ const PEER = {
   verified: false, updated_at: 0, status: 'online', status_at: 0,
 };
 
+const PEER2 = {
+  key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Hamza Amrani',
+  username: 'hamza', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: 0, status: 'online', status_at: 0,
+};
+
 // Five cached matches, one per shape the filters claim to separate.
 const HITS = [
   { peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701, title: 'Karim El Yaagoubi', text: 'match: the plain text one', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
@@ -66,6 +72,13 @@ function serve() {
           peer: PEER,
           dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 701, read_outbox: 701, read_inbox: 701, folder: 0, order_ts: 1700000701 },
           last: MESSAGES[0],
+        }, {
+          // The forward picker offers every chat except the open one, so a
+          // second chat is needed to prove the filter row leaves rather than
+          // sitting over a list it cannot apply.
+          peer: PEER2,
+          dialog: { peer_key: 'user:2', pinned: false, unread: 1, top_message: 711, read_outbox: 0, read_inbox: 0, folder: 0, order_ts: 1700000711 },
+          last: { peer_key: 'user:2', msg_id: 711, sender_key: 'user:2', ts: 1700000711, text: 'the other chat', media_kind: '', media_json: '', out: false, reply_to: 0, edit_ts: 0 },
         }],
       });
     }
@@ -106,9 +119,10 @@ const snapshot = (page) => page.evaluate(() => ({
   chips: [...document.querySelectorAll('#palette-filters .palette-chip')].map((c) => c.dataset.filter),
   chipsHidden: document.querySelector('#palette-filters').hidden,
   pressed: [...document.querySelectorAll('#palette-filters .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.filter),
-  hits: [...document.querySelectorAll('#palette-results .hit')].map((h) => Number(h.dataset.message)),
+  hits: [...document.querySelectorAll('#palette-results .hit')].map((h) => h.dataset.message),
   count: document.querySelector('#palette-count').textContent,
   activeId: document.activeElement.getAttribute('data-message') || document.activeElement.id,
+  activeFilter: document.activeElement.dataset.filter || null,
 }));
 
 (async () => {
@@ -145,11 +159,25 @@ const snapshot = (page) => page.evaluate(() => ({
     check('the results are counted', /5/.test(all.count) && /All/.test(all.count), all.count);
     check('All is the pressed filter', all.pressed.join(',') === 'all', all.pressed.join(','));
 
+    // 1b. The chip row is painted above the rows it narrows, even though the
+    //     markup writes it after them so Tab from the field reaches a result.
+    //     Paint and tab order are separate promises; both are kept on purpose.
+    const paint = await page.evaluate(() => {
+      const top = (sel) => document.querySelector(sel).getBoundingClientRect().top;
+      return {
+        field: top('.palette-field'), chips: top('#palette-filters'),
+        count: top('#palette-count'), results: top('#palette-results'),
+      };
+    });
+    check('the filters are painted above the results they narrow',
+      paint.field < paint.chips && paint.chips < paint.count && paint.count < paint.results,
+      `field=${paint.field} chips=${paint.chips} count=${paint.count} results=${paint.results}`);
+
     // 2. A filter narrows the rows the palette already has.
     await page.click('#palette-filters [data-filter="photo"]');
     await sleep(250);
     const photos = await snapshot(page);
-    check('Photos leaves only the photo matches', photos.hits.join(',') === '703,702', photos.hits.join(','));
+    check('Photos leaves only the photo matches', photos.hits.join(',') === '702,703', photos.hits.join(','));
     check('the pressed filter is announced to assistive technology',
       photos.pressed.join(',') === 'photo', photos.pressed.join(','));
     check('the count follows the filter', /2/.test(photos.count) && /Photos/.test(photos.count), photos.count);
@@ -169,8 +197,26 @@ const snapshot = (page) => page.evaluate(() => ({
     await page.click('#palette-filters [data-filter="all"]');
     await sleep(250);
 
-    // 3. Arrow keys walk the results. Before this the only way in was Tab,
-    //    with nothing on screen saying where the keyboard stood.
+    // 3. Keyboard entry. Tab from the field has to reach the first result, not
+    //    the filter row painted above it, and the chips must stay reachable.
+    await page.focus('#palette-input');
+    await page.keyboard.press('Tab');
+    await sleep(150);
+    const tabbed = await snapshot(page);
+    check('Tab from the field enters the first result, not the filter row',
+      tabbed.activeId === tabbed.hits[0], `active=${tabbed.activeId}, first hit=${tabbed.hits[0]}`);
+    await page.evaluate(() => {
+      const rows = document.querySelectorAll('#palette-results .hit');
+      rows[rows.length - 1].focus();
+    });
+    await page.keyboard.press('Tab');
+    await sleep(150);
+    const pastRows = await snapshot(page);
+    check('the filter chips are still a tab stop after the results',
+      pastRows.activeFilter !== null, `active=${pastRows.activeFilter || pastRows.activeId}`);
+
+    // Arrow keys walk the results. Before this the only way in was Tab,
+    // with nothing on screen saying where the keyboard stood.
     await page.focus('#palette-input');
     await page.keyboard.press('ArrowDown');
     await sleep(150);

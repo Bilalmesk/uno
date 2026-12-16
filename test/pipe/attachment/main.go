@@ -122,6 +122,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		write(w, 200, map[string]bool{"ok": true}) // keep the fixture's initials
 	case "/api/messages":
+		if r.URL.Query().Get("peer") == proofPeer {
+			f.mark("chat-opened-"+scope[:2], map[string]string{"scope": scope, "peer": proofPeer})
+		}
 		write(w, 200, map[string]any{"messages": []any{
 			map[string]any{"peer_key": proofPeer, "sender_key": proofPeer, "msg_id": 1, "text": "Synthetic only", "ts": 1700000000},
 		}})

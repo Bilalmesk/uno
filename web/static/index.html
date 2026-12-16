@@ -662,15 +662,29 @@
   </dialog>
 
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
-    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
+    <header class="viewer-head">
+      <div class="viewer-info"><strong id="viewer-kind"></strong><span id="viewer-when"></span></div>
+      <bdi id="viewer-count" dir="ltr" role="status" hidden></bdi>
+      <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </header>
     <div id="viewer-stage" class="viewer-stage">
       <img id="viewer-img" alt="" hidden />
+      <div id="viewer-video" hidden></div>
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
         <button type="button" id="viewer-retry" hidden>Retry full image</button>
       </div>
     </div>
+    <button type="button" id="viewer-prev" class="viewer-step" aria-label="Previous media" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <button type="button" id="viewer-next" class="viewer-step" aria-label="Next media" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
     <p id="viewer-name" dir="auto"></p>
+    <div id="viewer-strip" hidden></div>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">

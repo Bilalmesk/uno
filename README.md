@@ -71,7 +71,9 @@ Nothing changes in the local catalog until you confirm a match.
 
 ## Playback
 
-Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.
+Click a photo or the expand icon on a video to browse photos and videos in the loaded part of this chat. Use the side arrows, the thumbnail strip, or the Left and Right keys. Escape returns to the original message. An album count appears only when Telegram supplied a grouping ID and more than one of its items is loaded.
+
+Press the central **Play** button to watch inline, or choose **Play video** in the gallery. Browsing past a video does not start it. Uno prepares the complete file before playback; after a long wait, press Play again when ready. The player has volume, seeking and fullscreen controls. In the gallery, use the speed selector or jump 10 seconds in either direction. When native player controls have focus, the arrow keys operate the player instead of changing the item.
 
 The player needs a real HTTP origin, because the window refuses to load media over Uno's own `uno://` scheme at all. So the core runs a small media server on loopback, and it is built to be a boring door: it binds `127.0.0.1` on a port the system picks, every request needs a random token minted for exactly one item in this session, a wrong token or a foreign host name is refused, signing out invalidates every token minted before it, and the server never logs a path, a URL or a media id.
 

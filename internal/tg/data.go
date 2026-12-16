@@ -28,6 +28,11 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
+	// Keep Telegram's 64-bit album key exact when crossing into JavaScript.
+	GroupedID   string `json:"grouped_id,omitempty"`
+	Ephemeral   bool   `json:"ephemeral,omitempty"`
+	Noforwards  bool   `json:"noforwards,omitempty"`
+	Spoiler     bool   `json:"spoiler,omitempty"`
 	Kind        string `json:"kind"`
 	PhotoID     int64  `json:"photo_id,omitempty"`
 	DocID       int64  `json:"doc_id,omitempty"`
@@ -579,6 +584,19 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
 	sm.MediaKind = kind
+	if kind == "photo" || kind == "video" {
+		info.Noforwards = msg.Noforwards
+		info.Ephemeral = msg.TTLPeriod > 0
+		if msg.GroupedID != 0 {
+			info.GroupedID = strconv.FormatInt(msg.GroupedID, 10)
+		}
+		switch media := msg.Media.(type) {
+		case *tg.MessageMediaPhoto:
+			info.Spoiler = media != nil && media.Spoiler
+		case *tg.MessageMediaDocument:
+			info.Spoiler = media != nil && media.Spoiler
+		}
+	}
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {
 			sm.MediaJSON = string(b)

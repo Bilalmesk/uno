@@ -67,7 +67,11 @@ const puppeteer = require('puppeteer-core');
     assert.match(apk, /example\.apk/);
     assert.match(apk, /APK/);
     assert.doesNotMatch(apk, /application\//);
-    assert.match(await page.$eval('.msg[data-id="904"]', el => el.textContent), /Unsupported attachment/);
+    // Telegram did send this one and Uno cannot draw it: the card has to say
+    // that, not that Telegram withheld it.
+    const unsupported = await page.$eval('.msg[data-id="904"]', el => el.textContent);
+    assert.match(unsupported, /cannot show this kind of message yet/);
+    assert.doesNotMatch(unsupported, /without its|without the/i);
     console.log('Transient fetch and decode failures are retryable; blank and unsupported bubbles stay readable.');
   } finally {
     await browser.close();

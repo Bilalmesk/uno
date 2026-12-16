@@ -157,6 +157,7 @@ const AR = {
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
+  'Uno cannot show this kind of message yet.': 'لا يستطيع أونو عرض هذا النوع من الرسائل بعد.',
   'Telegram sent this message without its photo.': 'أرسل تيليجرام هذه الرسالة بدون صورتها.',
   'Telegram sent this message without its file.': 'أرسل تيليجرام هذه الرسالة بدون ملفها.',
   'Telegram sent this message without its content.': 'أرسل تيليجرام هذه الرسالة بدون محتواها.',
@@ -3206,6 +3207,15 @@ function bubbleTime(m) {
   return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
 }
 
+// A media Telegram did send and Uno cannot draw is a different fact from one
+// Telegram withheld. Saying the first is the second tells a person something
+// untrue about their own message.
+function unsupportedMediaHTML(kind) {
+  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll', dice: 'Dice' };
+  const name = names[kind] ? `${t(names[kind])}: ` : '';
+  return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
+}
+
 // A media Telegram named but did not send still says what it was, so a blank
 // line never has to be the diagnosis.
 function missingMediaLabel(kind) {
@@ -3331,6 +3341,11 @@ function bubbleContent(m) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
       }
     }
+  } else if (m.media_kind === 'gif' || m.media_kind === 'geo' || m.media_kind === 'contact' ||
+    m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
+    // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
+    // sender withholding anything.
+    html += unsupportedMediaHTML(m.media_kind);
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',

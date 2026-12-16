@@ -1783,7 +1783,9 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		m.absorbEntities(users, chats)
 		sm := serviceForCache(key, svc)
 		if err := m.st.InsertServiceMessage(sm); err != nil {
-			return nil
+			// Every other write in this function reports its failure; a silent
+			// one here loses a service message with nothing said anywhere.
+			return fmt.Errorf("service message %d in %s: %w", svc.ID, key, err)
 		}
 		_ = m.st.TouchDialog(key, svc.ID, int64(svc.Date), 0)
 		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})

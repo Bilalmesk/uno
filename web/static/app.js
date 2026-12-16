@@ -1953,6 +1953,7 @@ function chatMenuLeaveLabel(peer) {
   return 'Leave group';
 }
 
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1968,7 +1969,9 @@ function chatMenuActions(dialog) {
   if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
   if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
   actions.push('clear_history');
-  if (peer.startsWith('channel:')) actions.push('leave');
+  // A basic group is left, not deleted: the call behind it removes this
+  // account and the other members keep the group, so the label says so.
+  if (peer.startsWith('channel:') || peer.startsWith('chat:')) actions.push('leave');
   else actions.push('delete');
   return actions;
 }

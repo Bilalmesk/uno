@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -533,5 +534,63 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	}
 	if rows, _ := ms.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("Saved Messages was dropped: %+v", rows)
+	}
+}
+
+// The owner of a group or channel cannot leave it: Telegram would appoint an
+// admin or leave it without an owner. The flag is read, not inferred from the
+// peer type, so both a basic group and a megagroup are refused by name.
+func TestDialogLeaveRefusesAGroupTheAccountOwns(t *testing.T) {
+	cases := []struct {
+		name string
+		peer store.Peer
+		want string
+	}{
+		{"basic group", store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat, Creator: true}, "You own this group"},
+		{"megagroup", store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99, Group: true, Creator: true}, "You own this group"},
+		{"broadcast channel", store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99, Creator: true}, "You own this channel"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := dialogPageManager(t)
+			if err := m.st.UpsertPeer(tc.peer); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.st.UpsertDialog(store.Dialog{PeerKey: tc.peer.Key}); err != nil {
+				t.Fatal(err)
+			}
+			f := &dialogActionFake{t: t, key: tc.peer.Key}
+			for _, action := range []DialogAction{DialogLeave, DialogDelete} {
+				err := m.actOnDialog(t.Context(), f, tc.peer.Key, action)
+				if err == nil {
+					t.Fatalf("%s was allowed on an owned %s", action, tc.name)
+				}
+				if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Appoint another admin first") {
+					t.Fatalf("%s refusal = %q; want it to name the ownership and the fix", action, err)
+				}
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("refused leave still called Telegram: %v", f.calls)
+			}
+			if rows, err := m.st.Dialogs(); err != nil || len(rows) != 1 {
+				t.Fatalf("refused leave changed the cache: %+v %v", rows, err)
+			}
+		})
+	}
+
+	// A member who does not own the group still leaves it.
+	m := dialogPageManager(t)
+	if err := m.st.UpsertPeer(store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.UpsertDialog(store.Dialog{PeerKey: "chat:4"}); err != nil {
+		t.Fatal(err)
+	}
+	f := &dialogActionFake{t: t, key: "chat:4"}
+	if err := m.actOnDialog(t.Context(), f, "chat:4", DialogLeave); err != nil {
+		t.Fatalf("a plain member could not leave: %v", err)
+	}
+	if want := []string{"delete chat user", "delete history"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("leave calls = %v, want %v", f.calls, want)
 	}
 }

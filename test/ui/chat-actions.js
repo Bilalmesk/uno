@@ -261,12 +261,16 @@ async function runLanguage(context, width, height, lang) {
   assert.equal(await page.$(row('user:1') + ' .muted-icon'), null);
   assert.ok(await page.$(row('user:1')), 'the chat stays in the list after a refused mute');
 
-  // Delete a non-active chat: row disappears, active chat stays open.
+  // A basic group is left rather than deleted, because the call behind it
+  // removes this account and the group carries on without you. Leaving a
+  // non-active one: row disappears, active chat stays open.
   await open('chat:3');
-  await acceptedConfirm(/Weekend group/, () => activate('delete'));
+  assert.equal(await label('leave'), L.leaveGroup);
+  assert.equal(await page.$(item('delete')), null, 'a basic group is not deleted');
+  await acceptedConfirm(/Weekend group/, () => activate('leave'));
   await hidden();
-  await toast(L.deleted);
-  assert.deepEqual(actions.at(-1), { peer: 'chat:3', action: 'delete' });
+  await toast(L.left);
+  assert.deepEqual(actions.at(-1), { peer: 'chat:3', action: 'leave' });
   await page.waitForSelector(row('chat:3'), { hidden: true });
   assert.equal(await page.$eval('#chat-pane', el => el.hidden), false, 'deleting another chat keeps the open conversation');
   assert.equal(await page.evaluate(() => state.active), 'user:1');

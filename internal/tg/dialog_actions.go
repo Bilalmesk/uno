@@ -251,6 +251,17 @@ func (m *Manager) clearHistoryOnServer(ctx context.Context, api dialogActionRPC,
 // messages.deleteChatUser and then clears the history as Telegram's own clients
 // do. Nothing is removed from the cache unless the server confirmed the call.
 func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, action DialogAction) error {
+	// The owner cannot leave without naming a successor. Telegram's own clients
+	// read the creator flag for this; routing by peer type alone would leave a
+	// group with no owner and no way back for the person who made it.
+	if stored, err := m.st.GetPeer(key); err == nil && stored.Creator &&
+		(stored.Kind == store.KindChat || stored.Kind == store.KindChannel) {
+		noun := "channel"
+		if stored.Kind == store.KindChat || stored.Group {
+			noun = "group"
+		}
+		return fmt.Errorf("You own this %s, so leaving it would leave it without an owner. Appoint another admin first.", noun)
+	}
 	switch p := peer.(type) {
 	case *tg.InputPeerSelf:
 		return errors.New("Saved Messages cannot be deleted")

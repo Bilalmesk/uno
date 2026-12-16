@@ -1,6 +1,7 @@
 package download
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -105,9 +106,9 @@ func TestGateNoticesACancelDuringAPause(t *testing.T) {
 	var g Gate
 	g.Note(5*time.Second, "flood wait 5s")
 	start := time.Now()
-	cancelled := false
-	go func() { time.Sleep(120 * time.Millisecond); cancelled = true }()
-	if g.Wait(func() bool { return cancelled }) {
+	var cancelled atomic.Bool
+	go func() { time.Sleep(120 * time.Millisecond); cancelled.Store(true) }()
+	if g.Wait(func() bool { return cancelled.Load() }) {
 		t.Fatal("the wait finished even though it was cancelled")
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {

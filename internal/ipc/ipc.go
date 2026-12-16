@@ -59,8 +59,8 @@ type Event struct {
 const MaxFileSize = 64 << 20
 
 // maxLine is the most one request line may occupy. Base64 adds a third, plus
-// the JSON around it. A variable only so a test can shrink it.
-var maxLine = 96 << 20
+// the JSON around it.
+const maxLine = 96 << 20
 
 // errLineTooLong says a request line passed the ceiling and was dropped.
 var errLineTooLong = errors.New("ipc: request line too long")
@@ -158,6 +158,13 @@ func methodOf(req Request) string {
 
 // Serve runs the loop until in is closed.
 func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error {
+	return serveWithLineLimit(handler, hub, in, out, maxLine)
+}
+
+// serveWithLineLimit is Serve with the request line ceiling named, so a test
+// can run a small one on its own server. A package-level variable would be
+// written by that test while another test's server was reading it.
+func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer, lineLimit int) error {
 	var writeMu sync.Mutex
 	writeLive := func(ctx context.Context, v any) error {
 		raw, err := json.Marshal(v)
@@ -308,7 +315,7 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 
 	reader := bufio.NewReaderSize(in, 1<<20)
 	for {
-		line, err := readLine(reader, maxLine)
+		line, err := readLine(reader, lineLimit)
 		if err == errLineTooLong {
 			// One oversized request is answered and dropped. It used to stop the
 			// reader, which ended Serve and with it the core process: sending a

@@ -57,9 +57,16 @@ func (c *collector) wait(t *testing.T, want int) []Response {
 
 func start(t *testing.T, handler http.Handler) (io.WriteCloser, *collector) {
 	t.Helper()
+	return startWithLineLimit(t, handler, maxLine)
+}
+
+// startWithLineLimit runs a server whose request line ceiling is this test's
+// own, so shrinking it cannot affect a server another test is running.
+func startWithLineLimit(t *testing.T, handler http.Handler, lineLimit int) (io.WriteCloser, *collector) {
+	t.Helper()
 	inR, inW := io.Pipe()
 	out := &collector{}
-	go func() { _ = Serve(handler, tg.NewHub(), inR, out) }()
+	go func() { _ = serveWithLineLimit(handler, tg.NewHub(), inR, out, lineLimit) }()
 	t.Cleanup(func() { _ = inW.Close() })
 	return inW, out
 }
@@ -110,10 +117,6 @@ func TestServeAnswersTenMegabyteRequestAndKeepsGoing(t *testing.T) {
 // Past the ceiling the request is refused with a sentence a person can act on,
 // under the id the page is waiting on, and the reader carries on.
 func TestServeRefusesOversizedLineAndKeepsGoing(t *testing.T) {
-	old := maxLine
-	maxLine = 1 << 20
-	t.Cleanup(func() { maxLine = old })
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/upload-b64", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"message":"sent"}`))
@@ -121,7 +124,7 @@ func TestServeRefusesOversizedLineAndKeepsGoing(t *testing.T) {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"state":"ready"}`))
 	})
-	in, out := start(t, mux)
+	in, out := startWithLineLimit(t, mux, 1<<20)
 
 	payload := strings.Repeat("B", 2<<20)
 	line := fmt.Sprintf(`{"id":1,"path":"/api/upload-b64","method":"POST","body":{"data_b64":%q}}`, payload)

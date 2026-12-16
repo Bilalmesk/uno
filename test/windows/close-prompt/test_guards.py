@@ -36,6 +36,7 @@ class HarnessSafety(unittest.TestCase):
         # Real lines, as log_line writes them: every line carries the "shell: "
         # prefix and most messages repeat it inside.
         log = "\n".join([
+            "shell: probe: asked WebView2 for a loopback debugger: --remote-debugging-port=19011",
             "shell: shell: started pid=12 core=C:\\temp\\uno.exe",
             "shell: shell: core spawned pid=13",
             "shell: page: first request /index.html",
@@ -49,12 +50,15 @@ class HarnessSafety(unittest.TestCase):
             path = Path(folder) / "uno.log"
             path.write_text(log, encoding="utf-8")
             kept = m.filtered_log(path)
+        self.assertIn(
+            "shell: probe: asked WebView2 for a loopback debugger: --remote-debugging-port=19011", kept
+        )
         self.assertIn("shell: shell: started pid=12 core=C:\\temp\\uno.exe", kept)
         self.assertIn("shell: page: first request /index.html", kept)
         self.assertIn("shell: navigation: handed to the browser: https://example.test/a", kept)
         self.assertIn("shell: asset: nothing is served at /missing.js", kept)
         self.assertIn("shell: bridge: page token accepted", kept)
-        self.assertEqual(len(kept), 6)
+        self.assertEqual(len(kept), 7)
         joined = "\n".join(kept)
         self.assertNotIn(TOKEN, joined)
         self.assertNotIn("unrelated", joined)

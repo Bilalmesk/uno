@@ -208,6 +208,14 @@
           <button type="button" class="ghost" id="bot-link-dismiss">Dismiss</button>
         </section>
 
+        <section id="channel-join" class="channel-join" aria-labelledby="channel-join-label" hidden>
+          <div>
+            <strong id="channel-join-label">Public channel</strong>
+            <p id="channel-join-status" role="status">You are previewing this channel. Join to post and to keep it in your chats.</p>
+          </div>
+          <button type="button" class="primary" id="channel-join-btn">Join</button>
+        </section>
+
         <footer class="composer">
           <button type="button" class="icon-btn" id="btn-emoji" title="Emoji" aria-label="Emoji">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
@@ -458,6 +466,25 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <dialog id="chat-invite" class="modal chat-invite" aria-labelledby="chat-invite-title"
+          aria-describedby="chat-invite-name chat-invite-description">
+    <div class="modal-body chat-invite-body">
+      <div class="chat-invite-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1m2 4a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>
+        </svg>
+      </div>
+      <h3 id="chat-invite-title">Telegram invite</h3>
+      <p class="chat-invite-kind" id="chat-invite-kind"></p>
+      <p class="chat-invite-name" id="chat-invite-name" dir="auto"></p>
+      <p class="chat-invite-description" id="chat-invite-description"></p>
+      <p class="chat-invite-status" id="chat-invite-status" role="status" aria-atomic="true"></p>
+      <div class="chat-invite-actions">
+        <button type="button" class="ghost" id="chat-invite-cancel" autofocus>Cancel</button>
+        <button type="button" class="primary" id="chat-invite-join">Join</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="peer-profile" class="modal peer-profile" aria-labelledby="peer-profile-title">
     <header>
       <h3 id="peer-profile-title">Chat profile</h3>
@@ -473,6 +500,14 @@
       </div>
       <dl id="peer-profile-rows" class="peer-profile-rows" hidden></dl>
       <p id="peer-profile-status" class="peer-profile-status" role="status"></p>
+      <details id="peer-profile-gifts" class="profile-gifts" hidden>
+        <summary>Profile gifts</summary>
+        <div class="profile-gifts-body">
+          <p class="profile-gifts-note">Only gifts shown on the Telegram profile. Artwork is not displayed.</p>
+          <p class="profile-gifts-status" role="status" aria-atomic="true"></p>
+          <ul class="profile-gifts-list" hidden></ul>
+        </div>
+      </details>
     </div>
   </dialog>
 
@@ -533,6 +568,14 @@
         <p id="my-profile-limit"></p>
       </fieldset>
       <p id="my-profile-status" role="status" tabindex="-1"></p>
+      <details id="my-profile-gifts" class="profile-gifts" hidden>
+        <summary>Profile gifts</summary>
+        <div class="profile-gifts-body">
+          <p class="profile-gifts-note">Only gifts shown on the Telegram profile. Artwork is not displayed.</p>
+          <p class="profile-gifts-status" role="status" aria-atomic="true"></p>
+          <ul class="profile-gifts-list" hidden></ul>
+        </div>
+      </details>
       <footer class="my-profile-actions">
         <button type="button" class="ghost" id="my-profile-cancel">Cancel</button>
         <button type="button" class="ghost" id="my-profile-retry" hidden>Retry</button>

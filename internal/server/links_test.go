@@ -18,7 +18,6 @@ func TestTelegramLinkRoutingOnlyRunsActionsAfterConfirmation(t *testing.T) {
 		{"https://example.org/channel", "external", ""},
 		{"tg://proxy?server=example.org", "unsupported", ""},
 		{"https://t.me/example_bot?startgroup=foo", "unsupported", ""},
-		{"https://t.me/+ExampleInvite", "confirm", "join_chat"},
 		{"https://t.me/addlist/ExampleFolder", "confirm", "join_folder"},
 		{"https://t.me/addstickers/ExampleSet", "confirm", "install_pack"},
 	} {
@@ -34,6 +33,18 @@ func TestTelegramLinkRoutingOnlyRunsActionsAfterConfirmation(t *testing.T) {
 			result.Kind != tc.kind || result.Action != tc.action {
 			t.Errorf("%s: status %d / %s, want %s / %s", tc.url, w.Code, w.Body.String(), tc.kind, tc.action)
 		}
+	}
+}
+
+func TestTelegramLinkCannotConfirmAnInviteWithoutAPreview(t *testing.T) {
+	// A nil manager proves that no Telegram RPC starts at this boundary.
+	s := &Server{}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/open-link",
+		strings.NewReader(`{"url":"https://t.me/+ExampleInvite","confirmed":true}`))
+	s.handleOpenLink(w, r)
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "ExampleInvite") {
+		t.Fatalf("invite confirmation without preview: %d / %s", w.Code, w.Body.String())
 	}
 }
 

@@ -57,6 +57,26 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
+  'Public channel': 'قناة عامة',
+  'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
+  'Asking Telegram to join this channel…': 'جارٍ الطلب من تيليجرام الانضمام إلى هذه القناة…',
+  'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  'Could not join this channel. Try again.': 'تعذّر الانضمام إلى هذه القناة. حاول مجددًا.',
+  'Joining…': 'جارٍ الانضمام…',
+  'Join': 'انضمام', 'Request to join': 'طلب الانضمام',
+  'Join this chat with your current Telegram account.': 'انضم إلى هذه المحادثة بحساب تيليجرام الحالي.',
+  'An admin must approve your request before you can open this chat.': 'يجب أن يوافق مشرف على طلبك قبل أن تتمكن من فتح هذه المحادثة.',
+  'Sending to Telegram… Closing this card will not cancel the request.': 'جارٍ الإرسال إلى تيليجرام… لن يؤدي إغلاق البطاقة إلى إلغاء الطلب.',
+  'Request sent. A Telegram admin needs to approve it.': 'أُرسل الطلب. يحتاج إلى موافقة مشرف في تيليجرام.',
+  'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  'Telegram could not check this invite.': 'تعذّر على تيليجرام التحقق من هذه الدعوة.',
+  'This Telegram invite is invalid or has expired.': 'دعوة تيليجرام هذه غير صالحة أو انتهت صلاحيتها.',
+  'This invite needs a Telegram step Uno does not support.': 'تتطلب هذه الدعوة خطوة في تيليجرام لا يدعمها أونو.',
+  'Uno does not support joining with a Telegram Stars subscription.': 'لا يدعم أونو الانضمام باشتراك نجوم تيليجرام.',
+  'This invite changed. Close this card and open the link again.': 'تغيّرت الدعوة. أغلق هذه البطاقة وافتح الرابط مجددًا.',
+  'Could not confirm the join. Check your chats before trying again.': 'تعذّر تأكيد الانضمام. تحقّق من محادثاتك قبل المحاولة مجددًا.',
+
   'Support report': 'تقرير الدعم',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
@@ -232,6 +252,11 @@ const AR = {
   'Above chats': 'فوق المحادثات', 'Side rail': 'الشريط الجانبي',
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
+  'Remove this download from the list?': 'إزالة هذا التنزيل من القائمة؟',
+  'Nothing queued.': 'لا شيء في قائمة الانتظار.', 'Pause': 'إيقاف مؤقت', 'Resume': 'استئناف', 'Remove': 'إزالة',
+  'queued': 'في الانتظار', 'running': 'جارٍ التنزيل', 'paused': 'متوقف مؤقتًا', 'done': 'تم', 'failed': 'فشل', 'canceled': 'أُلغي',
+  'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
+  'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
@@ -303,6 +328,12 @@ Object.assign(AR, {
   'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
   'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
+  'Profile gifts': 'هدايا الملف الشخصي',
+  'Only gifts shown on the Telegram profile. Artwork is not displayed.': 'نعرض فقط الهدايا الظاهرة في ملف تيليجرام، من دون صورها.',
+  'Loading profile gifts…': 'جارٍ تحميل هدايا الملف الشخصي…',
+  'No gifts are shown on this profile.': 'لا تظهر هدايا في هذا الملف الشخصي.',
+  'Profile gifts could not be loaded. Reopen this profile to try again.': 'تعذّر تحميل هدايا الملف الشخصي. أعد فتح الملف للمحاولة مجددًا.',
+  'Telegram gift': 'هدية تيليجرام', 'Collectible gift': 'هدية قابلة للاقتناء',
 });
 
 function pickLang() {
@@ -2260,6 +2291,63 @@ function renderChatHead(peer) {
   $('#btn-peer-profile').dataset.peer = peer.key;
 }
 
+/* ---------- read-only profile gifts ---------- */
+
+function resetProfileGiftPreview(panel) {
+  panel.hidden = true;
+  panel.open = false;
+  $('.profile-gifts-status', panel).textContent = '';
+  const list = $('.profile-gifts-list', panel);
+  list.replaceChildren();
+  list.hidden = true;
+}
+
+function bindProfileGiftPreview(panel, owner) {
+  panel.addEventListener('toggle', async () => {
+    const target = owner();
+    if (panel.hidden || !panel.open || !target?.current() || target.view.giftsRequested) return;
+    target.view.giftsRequested = true;
+    const current = () => !panel.hidden && target.current();
+    const status = $('.profile-gifts-status', panel);
+    const list = $('.profile-gifts-list', panel);
+    const failed = 'Profile gifts could not be loaded. Reopen this profile to try again.';
+    status.textContent = t('Loading profile gifts…');
+    try {
+      const data = await withTimeout(api('/api/peer-profile/gifts?peer=' + encodeURIComponent(target.peer),
+        {cache: 'no-store'}), 8500);
+      if (!current()) return;
+      if (data?.peer !== target.peer || !Array.isArray(data.gifts) || data.gifts.length > 6 ||
+          data.gifts.some(gift => !['gift', 'collectible'].includes(gift?.kind) ||
+            typeof gift?.title !== 'string' || [...gift.title].length > 80 ||
+            (gift.kind === 'collectible' && !gift.title.trim()))) throw new Error(failed);
+      if (!data.gifts.length) {
+        status.textContent = t('No gifts are shown on this profile.');
+        return;
+      }
+      const items = data.gifts.map(gift => {
+        const card = document.createElement('li');
+        card.className = 'profile-gift-tile';
+        card.dataset.kind = gift.kind;
+        const kind = document.createElement('span');
+        kind.textContent = t(gift.kind === 'collectible' ? 'Collectible gift' : 'Telegram gift');
+        card.append(kind);
+        if (gift.title) {
+          const name = document.createElement('strong');
+          name.dir = 'auto';
+          name.textContent = gift.title;
+          card.append(name);
+        }
+        return card;
+      });
+      list.replaceChildren(...items);
+      list.hidden = false;
+      status.textContent = '';
+    } catch {
+      if (current()) status.textContent = t(failed);
+    }
+  });
+}
+
 /* ---------- chat profile ---------- */
 
 let peerProfileView = null;
@@ -2343,6 +2431,13 @@ function paintPeerProfile(profile, view, status = '') {
   }
   rows.hidden = !rows.childElementCount;
   $('#peer-profile-status').textContent = status ? t(status) : '';
+  const gifts = $('#peer-profile-gifts');
+  const eligible = profile.live === true && (
+    (kind === 'user' && view.peer.startsWith('user:')) ||
+    (kind === 'self' && view.peer === 'user:' + view.account) ||
+    (kind === 'channel' && view.peer.startsWith('channel:')));
+  if (eligible) gifts.hidden = false;
+  else resetProfileGiftPreview(gifts);
 }
 
 function closePeerProfile() {
@@ -2354,6 +2449,7 @@ function closePeerProfile() {
   $('#peer-profile-kind').replaceChildren();
   $('#peer-profile-rows').replaceChildren();
   $('#peer-profile-status').replaceChildren();
+  resetProfileGiftPreview($('#peer-profile-gifts'));
 }
 
 async function openPeerProfile() {
@@ -2388,13 +2484,19 @@ function bindPeerProfile() {
   $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
   $('#peer-profile-close').addEventListener('click', closePeerProfile);
   dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
-  // This read-only panel has one tab stop. Don't let a native WebView
-  // move window focus out of the dialog when Tab reaches the boundary.
+  const gifts = $('#peer-profile-gifts');
+  bindProfileGiftPreview(gifts, () => {
+    const view = peerProfileView;
+    return view && {view, peer:view.peer, current:() => dialog.open && peerProfileCurrent(view)};
+  });
+  // Keep keyboard users in the dialog even at either WebView tab boundary.
   dialog.addEventListener('keydown', event => {
     event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
     if (event.key !== 'Tab') return;
     event.preventDefault();
-    $('#peer-profile-close').focus({preventScroll: true});
+    const close = $('#peer-profile-close');
+    const entry = gifts.hidden ? close : $('summary', gifts);
+    (document.activeElement === close ? entry : close).focus({preventScroll: true});
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
@@ -3229,7 +3331,7 @@ async function activateInlineButton(btn) {
   const current = () => sameChat() && state.chatLoad === load && !state.selectMode &&
     $('#app').classList.contains('reading') && exactButton();
   if (!current()) return;
-  if (url) { await openLink(url); return; }
+  if (url) { await openLink(url, btn); return; }
   if (!action) return;
   // Keep the operation busy across message redraws and reopening this same
   // chat. Its eventual answer still belongs only to the original view.
@@ -3725,6 +3827,8 @@ async function openPeer(key, around = 0, linked = null) {
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  closeChannelJoin();
+  closeChatInvite();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;
@@ -4654,6 +4758,7 @@ function restoreFolderSettingsFocus(target) {
 }
 
 function closeOverlays() {
+  closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
   searchReturn = null;
@@ -4697,6 +4802,7 @@ function clearMyProfile() {
   for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
   $('#my-profile-limit').textContent = '';
   $('#my-profile-status').textContent = '';
+  resetProfileGiftPreview($('#my-profile-gifts'));
 }
 
 function myProfileChanges(target) {
@@ -4741,6 +4847,7 @@ async function loadMyProfile(target) {
     if (!myProfileCurrent(target)) return;
     if (!myProfilePayload(data, target)) throw new Error('invalid profile response');
     target.before = data;
+    $('#my-profile-gifts').hidden = false;
     for (const [field, id] of Object.entries(myProfileFields)) {
       const control = $('#' + id);
       control.value = data[field];
@@ -4819,6 +4926,10 @@ async function saveMyProfile(target) {
 function bindMyProfile() {
   const dialog = $('#my-profile');
   const settings = $('#settings');
+  bindProfileGiftPreview($('#my-profile-gifts'), () => {
+    const view = myProfileEdit;
+    return view?.before && {view, peer:'user:' + view.account, current:() => myProfileCurrent(view)};
+  });
   $('#my-profile-open').addEventListener('click', event => {
     const account = signedInAccount();
     const scope = chatMenuScope();
@@ -5327,6 +5438,7 @@ function handleEvent(name, payload) {
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
+      if (chatInvite && !chatInvite.current()) closeChatInvite();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -5339,6 +5451,9 @@ function handleEvent(name, payload) {
     }
     case 'dialogs':
       refreshDialogs();
+      break;
+    case 'download':
+      applyDownloadEvent(payload);
       break;
     case 'folders': {
       const session = state.status?.self?.id;
@@ -5388,7 +5503,10 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      ++linkNavigation;
+      closeChatInvite();
       closePeerProfile();
+      if (myProfileEdit) clearMyProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
       const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';
@@ -5487,7 +5605,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -5659,15 +5777,175 @@ async function enterApp() {
 // A link inside a conversation either names a Telegram chat or belongs to the
 // user's browser. Nothing is ever loaded into the app window.
 let linkNavigation = 0;
+let chatInvite = null;
 const linkConfirmations = {
-  join_chat: 'Join this Telegram chat?',
   join_folder: 'Add this Telegram chat folder?',
   install_pack: 'Install this Telegram sticker or emoji pack?',
 };
+const inviteJoinFailed = 'Could not confirm the join. Check your chats before trying again.';
+const inviteErrors = new Set([
+  'Telegram could not check this invite.',
+  'This Telegram invite is invalid or has expired.',
+  'This invite needs a Telegram step Uno does not support.',
+  'Uno does not support joining with a Telegram Stars subscription.',
+  'This invite changed. Close this card and open the link again.',
+  inviteJoinFailed,
+]);
 
-async function openLink(raw) {
+function closeChatInvite(restore = false) {
+  const view = chatInvite;
+  if (!view) return;
+  chatInvite = null;
+  $('#chat-invite').close();
+  for (const id of ['name', 'kind', 'description', 'status']) $('#chat-invite-' + id).textContent = '';
+  if (restore && view.current()) {
+    (view.origin?.isConnected ? view.origin : $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function showChatInvite(preview, route, current, origin) {
+  if (typeof preview?.title !== 'string' || !['channel', 'group'].includes(preview.type) ||
+      typeof preview.request_needed !== 'boolean') {
+    toast(t('Telegram could not check this invite.'), true);
+    return;
+  }
+  const dialog = $('#chat-invite');
+  chatInvite = { preview, route, current, origin, sent: false };
+  const kind = t(preview.type === 'channel' ? 'Telegram channel' : 'Telegram group');
+  $('#chat-invite-title').textContent = t('Telegram invite');
+  $('#chat-invite-name').textContent = preview.title || kind;
+  $('#chat-invite-kind').textContent = kind;
+  $('#chat-invite-kind').hidden = !preview.title;
+  $('#chat-invite-description').textContent = t(preview.request_needed
+    ? 'An admin must approve your request before you can open this chat.'
+    : 'Join this chat with your current Telegram account.');
+  const status = $('#chat-invite-status');
+  status.textContent = '';
+  status.removeAttribute('data-error');
+  $('#chat-invite-cancel').textContent = t('Cancel');
+  const join = $('#chat-invite-join');
+  join.textContent = t(preview.request_needed ? 'Request to join' : 'Join');
+  join.hidden = join.disabled = false;
+  dialog.showModal();
+  $('#chat-invite-cancel').focus({ preventScroll: true });
+}
+
+async function confirmChatInvite() {
+  const view = chatInvite;
+  if (!view || view.sent || !$('#chat-invite').open) return;
+  if (!view.current()) { closeChatInvite(); return; }
+  view.sent = true;
+  const status = $('#chat-invite-status');
+  const cancel = $('#chat-invite-cancel');
+  $('#chat-invite-join').disabled = true;
+  cancel.textContent = t('Close');
+  cancel.focus({ preventScroll: true });
+  status.textContent = t('Sending to Telegram… Closing this card will not cancel the request.');
+  const current = () => chatInvite === view && view.current();
+  try {
+    const result = await view.route(true, view.preview);
+    if (!current()) return;
+    if (result?.kind === 'telegram' && result.peer) {
+      // Telegram may say this account has already joined since the preview.
+      closeChatInvite();
+      await openTelegramLinkPeer(result);
+      return;
+    }
+    if (result?.kind !== 'telegram') throw new Error(inviteJoinFailed);
+    if (result.invite_status === 'pending') {
+      status.textContent = t('Request sent. A Telegram admin needs to approve it.');
+    } else if (result.invite_status === 'joined') {
+      status.textContent = t('Joined on Telegram.');
+      void refreshDialogs();
+    } else {
+      throw new Error(inviteJoinFailed);
+    }
+  } catch (err) {
+    if (!current()) return;
+    status.textContent = t(inviteErrors.has(err?.message) ? err.message : inviteJoinFailed);
+    status.setAttribute('data-error', '');
+  }
+  if (current()) $('#chat-invite-join').hidden = true; // Never retry a submitted invite automatically.
+}
+
+// A public channel opened from a link is a preview until the person presses
+// Join. The open itself never joins: it reads history and offers the button.
+let channelJoin = null;
+
+// The bar says "Join to post", so the composer must not take a message that
+// Telegram would refuse. Locking it is part of showing the bar, not a separate
+// state that could drift.
+function setChannelJoinLock(locked) {
+  const composer = $('#composer');
+  const send = $('#btn-send');
+  if (composer) composer.disabled = locked;
+  if (send) send.disabled = locked;
+}
+
+function closeChannelJoin() {
+  const view = channelJoin;
+  channelJoin = null;
+  setChannelJoinLock(false);
+  const bar = $('#channel-join');
+  if (!bar) return;
+  bar.hidden = true;
+  $('#channel-join-btn').disabled = false;
+  $('#channel-join-btn').textContent = t('Join');
+  if (view && view.status) view.status.textContent = '';
+}
+
+function showChannelJoin(peer, title) {
+  const bar = $('#channel-join');
+  if (!bar || !peer) return;
+  channelJoin = { peer, status: null };
+  $('#channel-join-label').textContent = title || t('Public channel');
+  const status = $('#channel-join-status');
+  status.textContent = t('You are previewing this channel. Join to post and to keep it in your chats.');
+  channelJoin.status = status;
+  const button = $('#channel-join-btn');
+  button.textContent = t('Join');
+  button.disabled = false;
+  button.hidden = false;
+  bar.hidden = false;
+  setChannelJoinLock(true);
+}
+
+async function joinPublicChannel() {
+  const view = channelJoin;
+  if (!view) return;
+  const button = $('#channel-join-btn');
+  button.disabled = true;
+  button.textContent = t('Joining…');
+  view.status.textContent = t('Asking Telegram to join this channel…');
+  try {
+    await api('/api/channel/join', { method: 'POST', body: JSON.stringify({ peer: view.peer }) });
+    if (channelJoin !== view) return;
+    view.status.textContent = t('Joined on Telegram.');
+    button.hidden = true;
+    setChannelJoinLock(false);
+    void refreshDialogs();
+  } catch (err) {
+    if (channelJoin !== view) return;
+    view.status.textContent = t(err?.message || 'Could not join this channel. Try again.');
+    button.disabled = false;
+    button.textContent = t('Join');
+  }
+}
+
+async function openTelegramLinkPeer(result) {
+  if (result.peer_details?.key === result.peer) {
+    if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
+    rememberPeer(result.peer_details);
+  }
+  const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
+  await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
+    : { botAttempt: result.bot_attempt });
+}
+
+async function openLink(raw, origin = document.activeElement) {
   const url = String(raw || '').trim();
   if (!url) return;
+  closeChatInvite();
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
   const sourceAccount = signedInAccount();
@@ -5675,8 +5953,8 @@ async function openLink(raw) {
   if (!sourceAccount || accountView.changing) return;
   const sameAccount = () => !accountView.changing && signedInAccount() === sourceAccount && chatMenuScope() === sourceScope;
   const current = () => attempt === linkNavigation && sourceLoad === state.chatLoad && sameAccount();
-  const route = (confirmed = false) => withTimeout(api('/api/open-link', {
-    method: 'POST', body: JSON.stringify({ url, confirmed }),
+  const route = (confirmed = false, invitePreview) => withTimeout(api('/api/open-link', {
+    method: 'POST', body: JSON.stringify({ url, confirmed, invite_preview: invitePreview }),
   }), 35000, 'Telegram did not answer about that link.');
 
   let result;
@@ -5684,13 +5962,17 @@ async function openLink(raw) {
     result = await route();
     if (!current()) return;
     if (result?.kind === 'confirm') {
+      if (result.action === 'join_chat') {
+        showChatInvite(result.invite_preview, route, current, origin);
+        return;
+      }
       const question = Object.hasOwn(linkConfirmations, result.action) && linkConfirmations[result.action];
       if (!question || !confirm(t(question))) return;
       result = await route(true);
       if (!current()) return;
     }
   } catch (err) {
-    if (current()) toast(err.message || 'That link could not be opened.', true);
+    if (current()) toast(t(err.message || 'That link could not be opened.'), true);
     return;
   }
   if (result?.kind === 'unsupported') {
@@ -5699,17 +5981,12 @@ async function openLink(raw) {
   }
   if (result?.kind === 'telegram') {
     if (result.peer) {
-      if (result.peer_details?.key === result.peer) {
-        if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
-        rememberPeer(result.peer_details);
-      }
-      const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-      await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
-        : { botAttempt: result.bot_attempt });
-    } else if (result.action) {
-      await refreshDialogs();
-      if (current() && result.action === 'join_chat') toast(t('Joined. The chat is in your list.'));
-    }
+      await openTelegramLinkPeer(result);
+      // openPeer clears the banner; a preview the account is not in offers Join.
+      // openPeer has already replaced the view, so the load guard no longer
+      // matches; the attempt counter still says this is the link the person asked for.
+      if (result.can_join === true && attempt === linkNavigation) showChannelJoin(result.peer, result.peer_details?.title);
+    } else if (result.action) await refreshDialogs();
     return;
   }
   if (result?.kind === 'external') openExternal(url);
@@ -5951,43 +6228,133 @@ async function queueVaultDownload(btn) {
   }
 }
 
-async function refreshDownloads() {
+// Downloads are a durable queue in the core. The panel draws a real progress
+// bar from the queue snapshot and updates it live from the core's "download"
+// events, so a 2 GB file does not look stuck at "queued" until it is done.
+let downloadsRequest = 0;
+
+function clampProgress(done, total) {
+  const t = Number(total || 0);
+  const d = Number(done || 0);
+  if (!Number.isFinite(t) || t <= 0) return { done: 0, total: 0, pct: 0 };
+  const safeDone = Number.isFinite(d) ? Math.max(0, Math.min(d, t)) : 0;
+  return { done: safeDone, total: t, pct: Math.floor((safeDone / t) * 100) };
+}
+
+function downloadRowHTML(d) {
+  const { done, total, pct } = clampProgress(d.offset, d.size);
+  const state = typeof d.state === 'string' ? d.state : '';
+  const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
+  const stateLabel = t(known.includes(state) ? state : 'queued');
+  const label = state === 'failed'
+    ? `${stateLabel}${d.last_error ? ' · ' + esc(d.last_error) : ''}`
+    : state === 'running' ? `${stateLabel} · ${pct}%`
+    : state === 'done' ? `${stateLabel}${total > 0 ? ' · ' + esc(bytes(total)) : ''}`
+    : stateLabel;
+  const active = state === 'queued' || state === 'running' || state === 'failed';
+  const name = esc(d.file_name || d.media_id || '');
+  const variant = d.variant ? ` · ${esc(d.variant)}` : '';
+  const title = esc(t('Downloads'));
+  return `<div class="download-row" data-id="${esc(d.id)}" data-state="${esc(state)}" role="group" aria-label="${title}: ${name}${variant}">
+    <div class="download-head">
+      <span class="download-name" dir="auto">${name}${variant}</span>
+      <span class="download-state" role="status">${label}</span>
+    </div>
+    <div class="download-bar" role="progressbar" aria-label="${name}${variant}" aria-valuemin="0" aria-valuemax="100"
+      aria-valuenow="${state === 'done' ? 100 : pct}"${total > 0 ? ` aria-valuetext="${esc(bytes(done))} / ${esc(bytes(total))}"` : ''}>
+      <span class="download-fill" style="--download-pct:${state === 'done' ? 100 : pct}%"></span>
+    </div>
+    <div class="download-facts"><bdi dir="ltr">${total > 0 ? esc(bytes(done)) + ' / ' + esc(bytes(total)) : ''}</bdi></div>
+    <div class="download-actions">
+      <button type="button" class="ghost-btn" data-act="pause" ${active ? '' : 'hidden'} aria-label="${esc(t('Pause'))}: ${name}">${esc(t('Pause'))}</button>
+      <button type="button" class="ghost-btn" data-act="resume" ${state === 'paused' ? '' : 'hidden'} aria-label="${esc(t('Resume'))}: ${name}">${esc(t('Resume'))}</button>
+      <button type="button" class="ghost-btn" data-act="remove" ${state === 'running' ? 'disabled' : ''} aria-label="${esc(t('Remove'))}: ${name}">${esc(t('Remove'))}</button>
+    </div>
+  </div>`;
+}
+
+function renderDownloads(rows) {
   const box = $('#vault-downloads');
   if (!box) return;
+  if (!rows.length) {
+    box.innerHTML = `<p class="vault-empty">${esc(t('Nothing queued.'))}</p>`;
+    return;
+  }
+  // Repainting must not throw focus away from a button someone is using.
+  const focused = document.activeElement?.closest('#vault-downloads [data-act]');
+  const focusID = focused?.closest('.download-row')?.dataset.id;
+  const focusAct = focused?.dataset.act;
+  box.innerHTML = rows.map(downloadRowHTML).join('');
+  if (focusID && focusAct) {
+    const again = $$('.download-row', box).find((row) => row.dataset.id === focusID)
+      ?.querySelector(`[data-act="${focusAct}"]:not([hidden]):not([disabled])`);
+    again?.focus({ preventScroll: true });
+  }
+}
+
+function applyDownloadEvent(p) {
+  if (!p || !p.id) return;
+  const box = $('#vault-downloads');
+  if (!box || $('#vault').hidden) return;
+  const row = $$('.download-row', box).find((el) => Number(el.dataset.id) === Number(p.id));
+  if (!row) { void refreshDownloads(); return; }
+  const current = { id: p.id, state: row.dataset.state, offset: 0, size: 0 };
+  const facts = $('.download-facts bdi', row);
+  const progress = $('[role="progressbar"]', row);
+  const state = p.state || current.state;
+  row.dataset.state = state;
+  if (typeof p.done === 'number' && typeof p.total === 'number') {
+    const clamped = clampProgress(p.done, p.total);
+    if (progress) {
+      progress.setAttribute('aria-valuenow', String(clamped.pct));
+      progress.setAttribute('aria-valuetext', `${bytes(clamped.done)} / ${bytes(clamped.total)}`);
+    }
+    $('.download-fill', row)?.style.setProperty('--download-pct', state === 'done' ? '100%' : clamped.pct + '%');
+    if (facts) facts.textContent = `${bytes(clamped.done)} / ${bytes(clamped.total)}`;
+  } else if (state === 'done') {
+    progress?.setAttribute('aria-valuenow', '100');
+    $('.download-fill', row)?.style.setProperty('--download-pct', '100%');
+  }
+  const stateEl = $('.download-state', row);
+  if (stateEl) {
+    const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
+    const stateLabel = t(known.includes(state) ? state : 'queued');
+    const pct = progress ? Number(progress.getAttribute('aria-valuenow') || 0) : 0;
+    const reason = state === 'failed' && typeof p.reason === 'string' ? ' · ' + p.reason : '';
+    stateEl.textContent = state === 'running' ? `${stateLabel} · ${pct}%`
+      : state === 'done' ? stateLabel : stateLabel + reason;
+  }
+  for (const act of ['pause', 'resume', 'remove']) {
+    const button = $(`[data-act="${act}"]`, row);
+    if (!button) continue;
+    if (act === 'pause') button.hidden = !(state === 'queued' || state === 'running' || state === 'failed');
+    if (act === 'resume') button.hidden = state !== 'paused';
+    if (act === 'remove') button.disabled = state === 'running';
+  }
+}
+
+async function refreshDownloads() {
+  const box = $('#vault-downloads');
+  if (!box || $('#vault').hidden) return;
+  const request = ++downloadsRequest;
   let data;
   try {
     data = await api('/api/downloads');
   } catch (err) {
-    box.innerHTML = `<p class="vault-empty">${esc(err.message || 'The download list could not be read.')}</p>`;
+    if (request !== downloadsRequest) return;
+    box.innerHTML = `<p class="vault-empty">${esc(t('The download list could not be read.'))}: ${esc(err.message || '')}</p>`;
     return;
   }
-  const rows = (data && data.downloads) || [];
-  if (!rows.length) {
-    box.innerHTML = '<p class="vault-empty">Nothing queued.</p>';
-    return;
-  }
-  box.innerHTML = rows.map((d) => {
-    const total = Number(d.size || 0);
-    const done = Number(d.offset || 0);
-    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-    const label = d.state === 'failed' ? `failed · ${esc(d.last_error || '')}`
-      : d.state === 'done' ? 'done'
-      : d.state === 'running' ? `${pct}%`
-      : d.state;
-    return `<div class="download-row" data-id="${d.id}" data-state="${esc(d.state)}">
-      <span class="download-name">${esc(d.file_name || d.media_id)}${d.variant ? ' · ' + esc(d.variant) : ''}</span>
-      <span class="download-state">${label}</span>
-      <button class="ghost-btn" data-act="pause" ${d.state === 'paused' || d.state === 'done' ? 'hidden' : ''}>Pause</button>
-      <button class="ghost-btn" data-act="resume" ${d.state === 'paused' ? '' : 'hidden'}>Resume</button>
-    </div>`;
-  }).join('');
+  if (request !== downloadsRequest) return;
+  renderDownloads((data && data.downloads) || []);
 }
 
 async function downloadAction(id, action) {
+  if (action === 'remove' && !confirm(t('Remove this download from the list?'))) return;
   try {
     await api('/api/downloads/action', { method: 'POST', body: JSON.stringify({ id: Number(id), action }) });
   } catch (err) {
-    console.warn('download action failed', err && err.message);
+    toast(err?.message || t('The download action could not be confirmed.'), true);
   }
   await refreshDownloads();
 }
@@ -6154,19 +6521,27 @@ function bindTitlebar() {
 }
 
 function bindLinks() {
+  const invite = $('#chat-invite');
+  $('#chat-invite-cancel').addEventListener('click', () => closeChatInvite(true));
+  $('#chat-invite-join').addEventListener('click', confirmChatInvite);
+  invite.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeChatInvite(true);
+  });
+  invite.addEventListener('close', () => { if (!invite.open) closeChatInvite(); });
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
-      openLink(internal);
+      openLink(internal, a);
       return;
     }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#') || href.startsWith('javascript:')) return;
     e.preventDefault();
-    openLink(a.href);
+    openLink(a.href, a);
   });
 }
 
@@ -6284,6 +6659,7 @@ function bindApp() {
   });
 
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
+  $('#channel-join-btn').addEventListener('click', joinPublicChannel);
   $('#bot-link-dismiss').addEventListener('click', () => {
     clearBotLink();
     loadBotIntro();
@@ -6593,7 +6969,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -6726,6 +7102,8 @@ function setAccountSwitchBusy(busy) {
   if (busy) closeViewer(false);
   accountView.changing = busy;
   if (busy) {
+    ++linkNavigation;
+    closeChatInvite();
     closePeerProfile();
     invalidateSupportView();
   }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -147,20 +148,40 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 			var mu sync.Mutex
 			parts := make(map[int][]byte)
 			var sent int
+			var updates []UploadProgress
+			firstAck := make(chan struct{})
+			ctx := WithUploadReporter(t.Context(), func(p UploadProgress) {
+				updates = append(updates, p)
+				if phase == "upload_part" && p.Acked > 0 && len(updates) == 2 {
+					close(firstAck)
+				}
+			})
 			middleware := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
-				return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
+					// Parts run in parallel. Don't let a later refusal cancel the
+					// first worker before this fixture has observed its acknowledgement.
+					if req, ok := in.(*tg.UploadSaveFilePartRequest); ok && phase == "upload_part" && req.FilePart > 0 {
+						select {
+						case <-firstAck:
+							return uploadErr
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(5 * time.Second):
+							return errors.New("missing first part acknowledgement")
+						}
+					}
 					mu.Lock()
 					defer mu.Unlock()
 					switch req := in.(type) {
 					case *tg.UploadSaveFilePartRequest:
-						if phase == "upload_part" && req.FilePart > 0 {
-							return uploadErr
-						}
 						parts[req.FilePart] = bytes.Clone(req.Bytes)
 						out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
 						return nil
 					case *tg.MessagesSendMediaRequest:
 						sent++
+						if len(updates) == 0 || updates[len(updates)-1].Stage != "confirming" {
+							return errors.New("chat send started without a confirming phase")
+						}
 						doc, ok := req.Media.(*tg.InputMediaUploadedDocument)
 						if !ok || doc.MimeType != mime || len(doc.Attributes) != 1 {
 							return fmt.Errorf("unexpected document type: %T", req.Media)
@@ -182,7 +203,19 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 			// The middleware answers every RPC without a connection.
 			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{middleware}})
 			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-			msg, err := m.SendFile(t.Context(), "user:30", path, name, mime, "caption")
+			msg, err := m.SendFile(ctx, "user:30", path, name, mime, "caption")
+			total := int64(len(raw))
+			if len(updates) < 2 || updates[0] != (UploadProgress{Stage: "uploading", Total: total}) {
+				t.Fatalf("expected upload start, got %+v", updates)
+			}
+			last := updates[len(updates)-1]
+			if phase == "upload_part" {
+				if last.Stage != "uploading" || last.Acked != int64(len(parts[0])) {
+					t.Fatalf("credited failed part: %+v", updates)
+				}
+			} else if last != (UploadProgress{Stage: "confirming", Acked: total, Total: total}) {
+				t.Fatalf("missing final confirmation stage: %+v", updates)
+			}
 
 			switch phase {
 			case "upload_part":

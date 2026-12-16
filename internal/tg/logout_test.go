@@ -225,6 +225,18 @@ func TestOfflineLogoutRemovesOnlyOwnedSessionAndLegacyFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			ownedStaging := []string{path + ".tmp"}
+			if fallback != "" {
+				ownedStaging = append(ownedStaging, fallback+".tmp")
+			}
+			for _, name := range ownedStaging {
+				if err := secret.NewSessionStorage(name, "").StoreSession(t.Context(), []byte("synthetic staged session")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range append([]string(nil), preserved...) {
+				preserved = append(preserved, name+".tmp")
+			}
 			preserved = append(preserved, filepath.Join(dir, "app-credentials.fixture"), filepath.Join(dir, "saved-export.fixture"))
 			for _, name := range preserved {
 				if err := os.WriteFile(name, []byte("keep"), 0o600); err != nil {
@@ -247,12 +259,92 @@ func TestOfflineLogoutRemovesOnlyOwnedSessionAndLegacyFallback(t *testing.T) {
 			if _, err := after.LoadSession(t.Context()); !errors.Is(err, session.ErrNotFound) {
 				t.Fatalf("a fresh manager could still load a local sign-in: %v", err)
 			}
+			for _, name := range ownedStaging {
+				if _, err := os.Lstat(name); !os.IsNotExist(err) {
+					t.Fatalf("owned session staging file survived successful sign-out: %s: %v", filepath.Base(name), err)
+				}
+			}
 			for _, name := range preserved {
 				if b, err := os.ReadFile(name); err != nil || string(b) != "keep" {
 					t.Fatalf("unrelated local data was changed: %s: %v", filepath.Base(name), err)
 				}
 			}
 		})
+	}
+}
+
+func TestSessionStagingCleanupIsRetriableWithoutRemovingDirectories(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "uno.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := New(dir, config.Config{}, st, NewHub())
+	m.state, m.self = StateReady, &Self{ID: 42}
+	stagingDir := m.sessionPath + ".tmp"
+	if err := os.Mkdir(stagingDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(stagingDir, "keep")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherStaging := m.legacySessionPath + ".tmp"
+	if err := os.WriteFile(otherStaging, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status := m.Status(); !status.LogoutSessionCleanupPending || !status.SignOutUnconfirmed {
+		t.Fatalf("blocked staging cleanup was reported as done: %+v", status)
+	}
+	if _, err := os.Lstat(otherStaging); !os.IsNotExist(err) {
+		t.Fatalf("another owned staging file was not attempted: %v", err)
+	}
+	if data, err := os.ReadFile(keep); err != nil || string(data) != "keep" {
+		t.Fatalf("cleanup touched unrelated contents: %v", err)
+	}
+	if err := m.RetryLogoutCleanup(t.Context()); err != nil || !m.Status().LogoutSessionCleanupPending {
+		t.Fatalf("directory was ignored or removed on retry: %v", err)
+	}
+	if err := os.Remove(keep); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stagingDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stagingDir, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RetryLogoutCleanup(t.Context()); err != nil || m.Status().LogoutSessionCleanupPending {
+		t.Fatalf("scoped retry could not clear staging file: %v", err)
+	}
+	if _, err := os.Lstat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging file survived retry: %v", err)
+	}
+}
+
+func TestRemoveSessionStagingLinkDoesNotTouchItsTarget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.bin")
+	target := filepath.Join(dir, "unrelated.fixture")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path+".tmp"); err != nil {
+		t.Skipf("symbolic link unavailable: %v", err)
+	}
+	if err := removeLogoutSession(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("staging link was not removed: %v", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep" {
+		t.Fatalf("cleanup followed the link: %v", err)
 	}
 }
 

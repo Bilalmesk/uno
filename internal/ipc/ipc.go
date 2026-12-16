@@ -10,6 +10,7 @@ package ipc
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,22 +159,44 @@ func methodOf(req Request) string {
 // Serve runs the loop until in is closed.
 func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error {
 	var writeMu sync.Mutex
-	write := func(v any) error {
+	writeLive := func(ctx context.Context, v any) error {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			return err
 		}
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		// A reply can overtake a queued sample. Recheck under the write
+		// lock, so its retired observer cannot append a late event.
+		if ctx.Err() != nil {
+			return nil
+		}
 		_, err = out.Write(append(raw, '\n'))
 		return err
 	}
 
+	write := func(v any) error { return writeLive(context.Background(), v) }
+	// One private mailbox per pipe, not the shared event hub. The single
+	// native upload slot serializes producers. Supersede stale samples when
+	// the shell is slow rather than blocking the uploader or queuing bytes.
+	type sample struct {
+		event Event
+		ctx   context.Context
+	}
+	progress := make(chan sample, 1)
 	ch, cancel := hub.Subscribe()
 	defer cancel()
 	go func() {
-		for ev := range ch {
-			_ = write(Event{Event: ev.Type, Data: ev.Data, Scope: ev.Scope})
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				_ = write(Event{Event: ev.Type, Data: ev.Data, Scope: ev.Scope})
+			case update := <-progress:
+				_ = writeLive(update.ctx, update.event)
+			}
 		}
 	}()
 
@@ -211,6 +234,33 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 		if req.PickedVideo && req.Path == nativeexport.Path && method == http.MethodPost && req.Scope != "" {
 			httpReq = httpReq.WithContext(nativeexport.WithPicker(httpReq.Context()))
 		}
+		var retireProgress context.CancelFunc
+		if req.Path == "/api/upload-b64" && method == http.MethodPost && req.Scope != "" && req.ID > 0 && req.ID < 1<<53 {
+			ctx, stop := context.WithCancel(httpReq.Context())
+			retireProgress = stop
+			id, scope := req.ID, req.Scope
+			httpReq = httpReq.WithContext(tg.WithUploadReporter(ctx, func(p tg.UploadProgress) {
+				if p.Stage != "uploading" && p.Stage != "confirming" {
+					return
+				}
+				if ctx.Err() != nil || p.Total <= 0 || p.Total > MaxFileSize || p.Acked < 0 || p.Acked > p.Total {
+					return
+				}
+				data := struct {
+					RequestID int64 `json:"request_id"`
+					tg.UploadProgress
+				}{id, p}
+				current := sample{Event{Event: "upload_progress", Data: data, Scope: scope}, ctx}
+				select {
+				case <-progress:
+				default:
+				}
+				select {
+				case progress <- current:
+				default:
+				}
+			}))
+		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("X-Uno-Account-Scope", req.Scope)
 		rec := httptest.NewRecorder()
@@ -229,6 +279,9 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 			handler.ServeHTTP(rec, httpReq)
 		}()
 
+		if retireProgress != nil {
+			retireProgress()
+		}
 		// A response body has to be valid JSON or the whole answer disappears:
 		// json.Marshal refuses a RawMessage holding plain text, write fails, and
 		// the page waits for an answer that never comes. A path nobody serves

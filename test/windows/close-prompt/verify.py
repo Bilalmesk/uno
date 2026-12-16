@@ -134,7 +134,10 @@ def filtered_log(path):
         return kept
     for line in text.splitlines():
         line = line.rstrip()
-        if not any(line.startswith(prefix) for prefix in LOG_KEEP):
+        # The shell prefixes every line with "shell: " and most messages then
+        # repeat it, so match on the message and write the line as it arrived.
+        body = line[len("shell: "):] if line.startswith("shell: ") else line
+        if not any(body.startswith(prefix) for prefix in LOG_KEEP):
             continue
         kept.append(URL_TAIL.sub(r"\1", line))
     return kept

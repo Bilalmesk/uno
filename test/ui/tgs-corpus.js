@@ -98,6 +98,86 @@ async function run(dir, page, outDir) {
   return rows;
 }
 
+// motion renders a document at the start, the middle and the end of its own
+// timeline and counts how many pixels differ between them. A sticker that
+// draws one frame and sits there is the same user-visible failure as a blank,
+// so this is the number that says the animation is actually moving.
+async function motion(dir, page, outDir) {
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.tgs')).sort();
+  const rows = [];
+  for (const name of files) {
+    const b64 = fs.readFileSync(path.join(dir, name)).toString('base64');
+    const row = await page.evaluate(async (data, wanted) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const canvas = document.createElement('canvas');
+      try {
+        const doc = await window.UnoLottie.load(bytes);
+        const frames = [doc.ip, (doc.ip + doc.op) / 2, doc.op - 1];
+        const shots = [];
+        const counts = [];
+        for (const frame of frames) {
+          window.UnoLottie.draw(canvas, doc, frame);
+          const ctx = canvas.getContext('2d');
+          const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let opaque = 0;
+          for (let i = 3; i < px.length; i += 4) if (px[i] > 8) opaque++;
+          counts.push(opaque);
+          const small = document.createElement('canvas');
+          small.width = 256;
+          small.height = 256;
+          const sctx = small.getContext('2d');
+          sctx.fillStyle = '#ffffff';
+          sctx.fillRect(0, 0, 256, 256);
+          sctx.drawImage(canvas, 0, 0, 256, 256);
+          const smallData = sctx.getImageData(0, 0, 256, 256).data;
+          shots.push({ png: wanted ? small.toDataURL('image/png') : null, data: Array.from(smallData) });
+        }
+        const diff = (a, b) => {
+          let n = 0;
+          for (let i = 0; i < a.length; i += 4) {
+            if (Math.abs(a[i] - b[i]) > 8 || Math.abs(a[i + 1] - b[i + 1]) > 8 || Math.abs(a[i + 2] - b[i + 2]) > 8) n++;
+          }
+          return n;
+        };
+        return {
+          ok: true,
+          frames: [doc.ip, (doc.ip + doc.op) / 2, doc.op - 1].map((f) => Math.round(f)),
+          counts,
+          startVsMid: diff(shots[0].data, shots[1].data),
+          midVsEnd: diff(shots[1].data, shots[2].data),
+          startVsEnd: diff(shots[0].data, shots[2].data),
+          pngs: shots.map((s) => s.png),
+        };
+      } catch (err) {
+        return { ok: false, error: String(err.sticker || err.message) };
+      }
+    }, b64, Boolean(outDir));
+    if (outDir && row.ok) {
+      const stem = name.replace(/\.tgs$/, '');
+      ['start', 'mid', 'end'].forEach((label, index) => {
+        if (!row.pngs[index]) return;
+        fs.writeFileSync(path.join(outDir, `${stem}-${label}.png`), Buffer.from(row.pngs[index].split(',')[1], 'base64'));
+      });
+    }
+    rows.push({ name, ...row });
+  }
+  let moved = 0;
+  console.log('\nmotion, three frames per document (pixels differing, 256x256)');
+  for (const r of rows) {
+    if (!r.ok) {
+      console.log(`  ${r.name.padEnd(44)} FAILED ${r.error}`);
+      continue;
+    }
+    const differs = Math.max(r.startVsMid, r.midVsEnd, r.startVsEnd);
+    if (differs > 0) moved++;
+    console.log(`  ${r.name.padEnd(44)} frames ${r.frames.join('/')}  opaque ${r.counts.join('/')}  differs ${r.startVsMid}/${r.midVsEnd}/${r.startVsEnd}`);
+  }
+  console.log(`  documents whose pixels change across their timeline: ${moved} of ${rows.length}`);
+  if (moved !== rows.filter((r) => r.ok).length) {
+    throw new Error('a document draws but never moves: ' + rows.filter((r) => r.ok && Math.max(r.startVsMid, r.midVsEnd, r.startVsEnd) === 0).map((r) => r.name).join(', '));
+  }
+}
+
 function histogram(rows) {
   const decoded = rows.filter((r) => r.ok);
   const drew = decoded.filter((r) => r.painted && r.opaque > 0);
@@ -143,6 +223,11 @@ function histogram(rows) {
     await page.goto(process.env.UNO_STUB || 'http://127.0.0.1:8901/');
     await page.addScriptTag({ url: '/lottie.js' });
     await page.setOfflineMode(true);
+    if (args.includes('--motion')) {
+      await motion(dir, page, outDir);
+      console.log(`\nexternal requests attempted: ${external.length}`);
+      return;
+    }
     const rows = await run(dir, page, outDir);
     histogram(rows);
     console.log(`\nexternal requests attempted: ${external.length}`);

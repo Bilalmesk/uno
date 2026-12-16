@@ -1,10 +1,6 @@
 package store
 
-import (
-	"database/sql"
-	"errors"
-	"strings"
-)
+import "strings"
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
 // and folder alone. An incoming item only increases unread if it advances
@@ -98,27 +94,43 @@ func maxInt(a, b int) int {
 // than removed, and reports whether it was kept. Text and media stay where they
 // are; the interface draws the row as deleted.
 //
-// A message with a self-destruct timer is never kept. Telegram's API terms,
-// section 1.4, names "preventing self-destructing content from disappearing" as
-// interfering with basic functionality, and the timer is the other person's
-// choice, not a recall. So a TTL row is deleted here and the caller is told it
-// was not kept.
+// Neither an expiring attachment nor a message with Telegram auto-delete may
+// enter Keep Deleted. Write first to serialize the decision with cache
+// updates, and remove the message and its search row in the same transaction.
 func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
-	var ttl int
-	err := s.db.QueryRow(`SELECT ttl FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&ttl)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
-	if ttl > 0 {
-		return false, s.DeleteMessage(peerKey, msgID)
-	}
-	if _, err := s.db.Exec(`UPDATE messages SET deleted = 1, deleted_at = ? WHERE peer_key = ? AND msg_id = ?`, at, peerKey, msgID); err != nil {
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE messages SET deleted = 1, deleted_at = ? WHERE peer_key = ? AND msg_id = ? AND ttl <= 0 AND auto_delete = 0`, at, peerKey, msgID)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	kept, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if kept != 0 {
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	result, err = tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? AND (ttl > 0 OR auto_delete != 0)`, peerKey, msgID)
+	if err != nil {
+		return false, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if removed != 0 {
+		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+			return false, err
+		}
+	}
+	return false, tx.Commit()
 }
 
 // SupersedeMessage records the text a message had before it was edited, so the

@@ -156,7 +156,24 @@ const AR = {
   'Some updates could not be replayed. Your chat list may be out of date.': 'تعذرت استعادة بعض التحديثات. قد تكون قائمة محادثاتك غير محدّثة.',
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
-  'Unsupported attachment': 'مرفق غير مدعوم', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
+  'Unsupported attachment': 'مرفق غير مدعوم',
+  'Telegram sent this message without its photo.': 'أرسل تيليجرام هذه الرسالة بدون صورتها.',
+  'Telegram sent this message without its file.': 'أرسل تيليجرام هذه الرسالة بدون ملفها.',
+  'Telegram sent this message without its content.': 'أرسل تيليجرام هذه الرسالة بدون محتواها.',
+  'A gift was sent here.': 'أُرسلت هدية في هذه المحادثة.',
+  'A gift code was sent here.': 'أُرسل رمز هدية في هذه المحادثة.',
+  'A giveaway was posted here.': 'نُشر سحب في هذه المحادثة.',
+  'A giveaway finished here.': 'انتهى سحب في هذه المحادثة.',
+  'A prize was awarded here.': 'مُنحت جائزة في هذه المحادثة.',
+  'A service message.': 'رسالة خدمة.',
+  'A message was pinned here.': 'تم تثبيت رسالة هنا.',
+  'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
+  'Someone left the chat.': 'غادر أحدهم المحادثة.',
+  'A call started here.': 'بدأت مكالمة هنا.',
+  'A call ended here.': 'انتهت مكالمة هنا.',
+  'A video chat happened here.': 'جرت مكالمة فيديو هنا.',
+  'The chat title changed.': 'تغيّر عنوان المحادثة.',
+  'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
   'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
@@ -3063,13 +3080,74 @@ function bubbleTime(m) {
   return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
 }
 
+// A media Telegram named but did not send still says what it was, so a blank
+// line never has to be the diagnosis.
+function missingMediaLabel(kind) {
+  if (kind === 'photo') return t('Telegram sent this message without its photo.');
+  if (kind === 'file') return t('Telegram sent this message without its file.');
+  return t('Telegram sent this message without its content.');
+}
+
+// A service message Telegram sends as a gift, a giveaway or a prize: Uno cannot
+// draw the gift, but the person can still see that one was sent.
+const SERVICE_LABELS = {
+  gift: 'A gift was sent here.',
+  giftcode: 'A gift code was sent here.',
+  giveaway: 'A giveaway was posted here.',
+  giveawayresults: 'A giveaway finished here.',
+  prize: 'A prize was awarded here.',
+  pinned: 'A message was pinned here.',
+  joined: 'Someone joined the chat.',
+  left: 'Someone left the chat.',
+  callstarted: 'A call started here.',
+  callended: 'A call ended here.',
+  videocall: 'A video chat happened here.',
+  titlechanged: 'The chat title changed.',
+  photochanged: 'The chat photo changed.',
+};
+
+// One glyph per kind of service message, drawn with the same stroke as the
+// withheld-media card so the three cards read as one family.
+const SERVICE_ICONS = {
+  gift: '<path d="M4 9h16v11H4z"/><path d="M2 9h20v4H2z"/><path d="M12 9v11"/><path d="M12 9C9 9 7 8 7 6a2 2 0 014 0c0 2 1 3 1 3z"/><path d="M12 9c3 0 5-1 5-3a2 2 0 00-4 0c0 2-1 3-1 3z"/>',
+  pin: '<path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/><path d="M12 15v6"/>',
+  arrow: '<path d="M4 12h16"/><path d="M14 6l6 6-6 6"/>',
+  phone: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/>',
+  pencil: '<path d="M4 20h4L20 8l-4-4L4 16z"/>',
+  dot: '<circle cx="12" cy="12" r="3"/>',
+};
+
+function serviceIconPath(name) {
+  if (['gift', 'giftcode', 'giveaway', 'giveawayresults', 'prize'].includes(name)) return SERVICE_ICONS.gift;
+  if (name === 'pinned') return SERVICE_ICONS.pin;
+  if (name === 'joined' || name === 'left') return SERVICE_ICONS.arrow;
+  if (name === 'callstarted' || name === 'callended' || name === 'videocall') return SERVICE_ICONS.phone;
+  if (name === 'titlechanged' || name === 'photochanged') return SERVICE_ICONS.pencil;
+  return SERVICE_ICONS.dot;
+}
+
+function serviceCardHTML(name) {
+  const label = t(Object.hasOwn(SERVICE_LABELS, name) ? SERVICE_LABELS[name] : 'A service message.');
+  return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
+}
+
+function missingMediaHTML(kind) {
+  return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(missingMediaLabel(kind))}</span></div>`;
+}
+
 function bubbleContent(m) {
   let html = '';
+  // A link preview is drawn after the text, the way Telegram shows it, and a
+  // preview that only repeats the message text is not drawn at all.
+  let after = '';
   if (m.deleted) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
-  if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
+  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true;
+  if (missing) {
+    html += missingMediaHTML(m.media_kind);
+  } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
     html += inlineImage(m, m.media_kind);
     timeOverlaid = m.media_kind === 'photo';
   } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
@@ -3110,9 +3188,26 @@ function bubbleContent(m) {
         ${save ? `<div class="video-actions">${save}</div>` : ''}
       </div>`;
     }
+  } else if (m.media_kind === 'service') {
+    const info = mediaInfoOf(m);
+    html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
+  } else if (m.media_kind === 'page') {
+    const info = mediaInfoOf(m);
+    if (info.pending === true) {
+      // A preview Telegram is still generating is a loading state, not a
+      // message that lost something: the real preview replaces it when it lands.
+      after = `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+    } else {
+      const site = typeof info.mime === 'string' ? info.mime.trim() : '';
+      const title = typeof info.name === 'string' ? info.name.trim() : '';
+      const repeatsText = title !== '' && title === (m.text || '').trim();
+      if (site || (title && !repeatsText)) {
+        after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+      }
+    }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
-    const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', page: 'Link preview', geo: 'Location',
+    const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
       contact: 'Contact', poll: 'Poll', dice: 'Dice', unsupported: 'Unsupported attachment', file: 'File' };
     const label = t(Object.hasOwn(labels, m.media_kind) ? labels[m.media_kind] : 'Unsupported attachment');
     const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
@@ -3138,10 +3233,11 @@ function bubbleContent(m) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
   } else if (!m.media_kind) {
-    // Nothing arrived for this message: an empty bubble reads as a glitch, so
-    // it says what it is instead.
-    html += `<span class="body missing-text">${esc(t('This message could not be shown.'))}</span>`;
+    // Nothing arrived for this message: name what Telegram withheld instead of
+    // leaving a line that tells nobody anything.
+    html += missingMediaHTML('');
   }
+  html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
 }
@@ -3418,8 +3514,11 @@ function inlineButtonRows(m) {
   return Array.isArray(rows) ? rows.slice(0, 24).filter(Array.isArray).map(row => row.slice(0, 24)) : [];
 }
 
+// A bot button opens in the system browser, the same handoff a link in the
+// message text already takes, so the scheme is the only rule. The core applies
+// it too, and the shell checks it again before the OS sees the URL.
 function supportedInlineURL(url) {
-  return typeof url === 'string' && /^https:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/[a-z][a-z0-9_]{0,31}(?:\/[1-9][0-9]{0,9})?\/?$/i.test(url);
+  return typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url.trim());
 }
 
 function inlineCallbackIdentity(b) {
@@ -3562,6 +3661,9 @@ function messageMarkup(m, ctx) {
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
+  // A link preview is part of a text message, not a media message: it keeps the
+  // bubble, the actions and the keyboard the message arrived with.
+  const media = Boolean(m.media_kind) && m.media_kind !== 'page';
   const keyboard = inlineKeyboardHTML(m);
   {
     const peer = peerOf(m.peer_key);
@@ -3572,7 +3674,7 @@ function messageMarkup(m, ctx) {
     html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
-      <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
+      <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
@@ -3580,7 +3682,7 @@ function messageMarkup(m, ctx) {
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
-        ${m.media_kind ? '' : `<div class="msg-actions">
+        ${media ? '' : `<div class="msg-actions">
           <button data-act="react" title="Add a reaction">☺</button>
           <button data-act="select" title="Select">☐</button>
           <button data-act="reply" title="Reply">↩</button>
@@ -3590,7 +3692,7 @@ function messageMarkup(m, ctx) {
           ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
         </div>`}
       </div>
-      ${m.media_kind ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false">⋯</button>` : ''}
+      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false">⋯</button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;

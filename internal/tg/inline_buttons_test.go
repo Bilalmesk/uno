@@ -23,7 +23,7 @@ func testInlineMessage() *tg.Message {
 				{Text: "Magic", Type: &tg.InlineButtonTypeWebView{URL: "https://t.me/reference"}},
 				{Text: "Checkout", Type: &tg.InlineButtonTypeBuy{}},
 				{Text: "Requires password", Type: &tg.InlineButtonTypeCallback{RequiresPassword: true, Data: []byte("secret")}},
-				{Text: "Invalid", Type: &tg.InlineButtonTypeURL{URL: "https://t.me/reference?start=secret"}},
+				{Text: "With a query string", Type: &tg.InlineButtonTypeURL{URL: "https://t.me/reference?start=secret"}},
 				{Text: "Unset", Type: (*tg.InlineButtonTypeURL)(nil)},
 			}},
 			{Buttons: []tg.KeyboardInlineButton{
@@ -38,11 +38,17 @@ func TestInlineKeyboardSafeSubsetAndProofScope(t *testing.T) {
 	session := inlineSession{key: [32]byte{1}, account: 77}
 	raw := inlineMarkupJSON(session, "channel:9", m)
 	var rows [][]inlineButton
-	if json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 2 || len(rows[0]) != 2 || len(rows[1]) != 1 {
+	// Three web buttons in the first row: a plain t.me link, one carrying a
+	// query string, and one carrying a fragment. All three are https, so all
+	// three open in the browser; the button kinds that do not open a page
+	// (auth, webview, buy, requires-password) are still dropped, and the raw
+	// callback data never reaches the page.
+	if json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 2 || len(rows[0]) != 3 || len(rows[1]) != 1 {
 		t.Fatalf("unexpected visible keyboard: %s", raw)
 	}
-	if strings.Contains(raw, "fixture-opaque") || strings.Contains(raw, "secret") || rows[0][0].URL != "https://t.me/reference/12" {
-		t.Fatalf("raw data or unsafe URL escaped: %s", raw)
+	if strings.Contains(raw, "fixture-opaque") || rows[0][0].URL != "https://t.me/reference/12" ||
+		rows[0][2].URL != "https://t.me/reference?start=secret" {
+		t.Fatalf("raw data or a lost URL escaped: %s", raw)
 	}
 	next := rows[0][1]
 	press := InlineButtonPress{Peer: "channel:9", MsgID: 18, Row: 0, Col: 1, Proof: next.Proof}
@@ -150,25 +156,45 @@ func TestCachedInlineButtonsNeverActivateDeletedMessages(t *testing.T) {
 	}
 }
 
-func TestInlineURLsOnlyPermitReadOnlyTelegramDestinations(t *testing.T) {
+// A button opens in the system browser, the same handoff a link in the message
+// text takes, so the only rule is the scheme. Anything the OS could be asked to
+// run is refused here and again in the shell.
+func TestInlineURLsPermitWebDestinationsAndNothingElse(t *testing.T) {
 	for _, u := range []string{
 		"https://t.me/telegram/3",
 		"https://telegram.me/reference",
-		"https://telegram.dog/reference",
+		"https://evil.invalid/reference",
+		"https://example.com/login?token=abc#step",
+		"http://example.com/plain",
 	} {
-		if got := safeInlineURL(u); got != u {
-			t.Errorf("rejected plain destination %q", got)
+		if got := inlineWebURL(u); got != u {
+			t.Errorf("rejected a web destination %q", u)
 		}
 	}
 	for _, u := range []string{
-		"https://t.me/+invite", "https://t.me/addstickers/reference", "https://t.me/web",
-		"https://t.me/login/12", "https://t.me/invoice", "https://t.me/joinchat/reference",
-		"https://t.me/reference?start=test", "https://t.me/reference?startapp=test",
-		"https://t.me/reference?connect", "https://t.me/reference#details", "https://evil.invalid/reference",
-		"https://t.me@evil.invalid/reference", "https://t.me:8443/reference", "javascript:alert(1)",
+		"javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "data:text/html,<b>x</b>",
+		"tg://resolve?domain=reference", "mailto:someone@example.com", "intent://scan/#Intent;end",
+		"", "   ", "example.com/no-scheme", "/relative", "//example.com/protocol-relative",
 	} {
-		if got := safeInlineURL(u); got != "" {
-			t.Errorf("accepted non-navigation destination %q", got)
+		if got := inlineWebURL(u); got != "" {
+			t.Errorf("accepted non-web destination %q", u)
 		}
+	}
+}
+
+// A keyboard must never disappear because the account has not finished
+// settling: the URL buttons need no session at all, and only the callback
+// buttons wait for one.
+func TestURLButtonsSurviveWithoutASignedSession(t *testing.T) {
+	raw := inlineMarkupJSONFor(inlineSession{}, false, "channel:9", testInlineMessage())
+	var rows [][]inlineButton
+	if json.Unmarshal([]byte(raw), &rows) != nil {
+		t.Fatalf("unsigned markup was not JSON: %q", raw)
+	}
+	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][0].URL != "https://t.me/reference/12" {
+		t.Fatalf("the URL buttons did not survive an unsigned session: %s", raw)
+	}
+	if strings.Contains(raw, "proof") {
+		t.Fatalf("an unsigned session produced a callback proof: %s", raw)
 	}
 }

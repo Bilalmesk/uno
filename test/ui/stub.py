@@ -190,7 +190,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 keyboard = json.dumps([
                     [{"text": "Choose <A>", "row": 0, "col": 1, "proof": "a" * 64},
                      {"text": "Open reference", "url": "https://t.me/reference/12"},
-                     {"text": "Unsafe URL", "url": "https://example.invalid/unsafe"}],
+                     {"text": "Unsafe URL", "url": "javascript:alert(1)"}],
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]

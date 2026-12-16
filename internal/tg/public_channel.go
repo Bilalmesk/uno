@@ -15,9 +15,17 @@ import (
 // read history. No join, import or invite method appears in it, so a path that
 // tried to subscribe the account would not compile rather than being caught in
 // review. That is the read-only property as a type-level fact.
-type publicChannelRPC interface {
+type usernameLinkRPC interface {
 	ContactsResolveUsername(context.Context, *tg.ContactsResolveUsernameRequest) (*tg.ContactsResolvedPeer, error)
+}
+
+type historyReadRPC interface {
 	MessagesGetHistory(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error)
+}
+
+type publicChannelRPC interface {
+	usernameLinkRPC
+	historyReadRPC
 }
 
 // The three outcomes are separate on purpose: "private" and "not available"
@@ -90,10 +98,10 @@ func (m *Manager) readPublicChannel(ctx context.Context, rpc publicChannelRPC, u
 	if err := check(); err != nil {
 		return PublicChannelResult{}, err
 	}
-	history, err := rpc.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	history, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer:  &tg.InputPeerChannel{ChannelID: channel.ID, AccessHash: channel.AccessHash},
 		Limit: limit,
-	})
+	}, func() bool { return check() == nil })
 	if err != nil {
 		return PublicChannelResult{}, channelError(err)
 	}
@@ -148,12 +156,56 @@ func channelError(err error) error {
 }
 
 func resolvedPeerChannel(resolved *tg.ContactsResolvedPeer) (*tg.Channel, bool) {
+	if resolved == nil {
+		return nil, false
+	}
+	peer, ok := resolved.Peer.(*tg.PeerChannel)
+	if !ok || peer == nil || peer.ChannelID <= 0 {
+		return nil, false
+	}
 	for _, chat := range resolved.Chats {
-		if channel, ok := chat.(*tg.Channel); ok && channel != nil {
+		if channel, ok := chat.(*tg.Channel); ok && channel != nil && channel.ID == peer.ChannelID &&
+			!channel.Min && channel.AccessHash != 0 {
 			return channel, true
 		}
 	}
 	return nil, false
+}
+
+// The active conversation uses a narrowly typed history RPC. It cannot join
+// a channel or send anything, and a scope retired during the read cannot
+// supply rows to either the latest page or the exact linked-post path.
+func readHistoryResponse(ctx context.Context, rpc historyReadRPC, req *tg.MessagesGetHistoryRequest,
+	current func() bool,
+) (tg.MessagesMessagesClass, error) {
+	if ctx.Err() != nil || !current() {
+		return nil, errStaleLinkRead
+	}
+	res, err := rpc.MessagesGetHistory(ctx, req)
+	if ctx.Err() != nil || !current() {
+		return nil, errStaleLinkRead
+	}
+	if err != nil {
+		if _, channel := req.Peer.(*tg.InputPeerChannel); channel {
+			return nil, channelError(err)
+		}
+		return nil, err
+	}
+	switch v := res.(type) {
+	case *tg.MessagesChannelMessages:
+		if v != nil {
+			return res, nil
+		}
+	case *tg.MessagesMessages:
+		if v != nil {
+			return res, nil
+		}
+	case *tg.MessagesMessagesSlice:
+		if v != nil {
+			return res, nil
+		}
+	}
+	return nil, errChannelRead
 }
 
 func channelKey(channel *tg.Channel) string {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
@@ -25,7 +26,8 @@ func recoverableVideoPreview(msg store.Message, info MediaInfo) bool {
 		info.Kind == "video" && info.DocID > 0 && info.PhotoID == 0 && info.ThumbType != ""
 }
 
-func (m *Manager) downloadVideoPreview(ctx context.Context, client *telegram.Client, cached store.Message, info MediaInfo, path string) error {
+func (m *Manager) downloadVideoPreview(ctx context.Context, client *telegram.Client,
+	build func(tg.InputFileLocationClass) (*downloader.Builder, error), cached store.Message, info MediaInfo, path string) error {
 	m.mu.Lock()
 	self := m.self
 	m.mu.Unlock()
@@ -40,6 +42,9 @@ func (m *Manager) downloadVideoPreview(ctx context.Context, client *telegram.Cli
 		return err == nil && recoverableVideoPreview(latest, info) && latest.MediaJSON == cached.MediaJSON
 	}
 	refresh := func() (MediaInfo, error) {
+		if m.refreshVideoPreview != nil {
+			return m.refreshVideoPreview(ctx, cached, info)
+		}
 		peer, err := m.inputPeer(cached.PeerKey)
 		if err != nil || folderPeerKey(peer, 0) != cached.PeerKey {
 			return MediaInfo{}, errVideoPreviewUnavailable
@@ -50,7 +55,11 @@ func (m *Manager) downloadVideoPreview(ctx context.Context, client *telegram.Cli
 		return exactSavableVideo(ctx, client.API(), peer, cached.PeerKey, cached.MsgID, info.DocID, self.ID)
 	}
 	return writeVideoPreview(ctx, info, path, current, refresh, func(loc tg.InputFileLocationClass, out string) error {
-		_, err := client.Download(loc).ToPath(ctx, out)
+		builder, err := build(loc)
+		if err != nil {
+			return err
+		}
+		_, err = builder.ToPath(ctx, out)
 		return err
 	})
 }

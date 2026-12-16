@@ -1,0 +1,246 @@
+// Ctrl+K searches the local cache. Two things were missing from it that every
+// other menu in the window already has: a way to narrow the results by what
+// they carry, and a way to walk them with the arrow keys. The rows only had
+// click handlers, so the keyboard could Tab through them one at a time with no
+// sense of where it was, or press the Menu key and get nothing.
+//
+// `SearchHit` already carries media_kind, so the filters here narrow rows the
+// palette already has: no new endpoint, no extra request. The core caps a
+// search at 40 rows, so a filter narrows the newest 40 matches, and the palette
+// says that instead of presenting a narrowed list as the whole answer.
+//
+//   node test/ui/search-filters.js
+//
+// Self-contained: it serves web/static itself, so no Python stub and no fixed
+// port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const PEER = {
+  key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi',
+  username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: 0, status: 'online', status_at: 0,
+};
+
+// Five cached matches, one per shape the filters claim to separate.
+const HITS = [
+  { peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701, title: 'Karim El Yaagoubi', text: 'match: the plain text one', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'user:1', msg_id: 702, sender_key: 'user:1', ts: 1700000702, title: 'Karim El Yaagoubi', text: 'match: a photo of the build', media_kind: 'photo', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'user:1', msg_id: 703, sender_key: 'user:1', ts: 1700000703, title: 'Karim El Yaagoubi', text: 'match: another photo', media_kind: 'photo', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'user:1', msg_id: 704, sender_key: 'user:1', ts: 1700000704, title: 'Karim El Yaagoubi', text: 'match: a video', media_kind: 'video', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'user:1', msg_id: 705, sender_key: 'user:1', ts: 1700000705, title: 'Karim El Yaagoubi', text: 'match: a document', media_kind: 'file', out: false, reply_to: 0, edit_ts: 0 },
+];
+
+const MESSAGES = [{
+  peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701,
+  text: 'the chat as it loads', media_kind: '', media_json: '', entities: '',
+  out: false, reply_to: 0, edit_ts: 0, reactions: '',
+}];
+
+function serve() {
+  const seen = { around: [], search: [] };
+  const json = (res, obj) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'Bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, {
+        dialogs: [{
+          peer: PEER,
+          dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 701, read_outbox: 701, read_inbox: 701, folder: 0, order_ts: 1700000701 },
+          last: MESSAGES[0],
+        }],
+      });
+    }
+    if (p === '/api/messages') {
+      const around = url.searchParams.get('around');
+      if (around) seen.around.push(around);
+      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 701, read_inbox: 701 });
+    }
+    if (p === '/api/search') {
+      seen.search.push(url.searchParams.get('q'));
+      return json(res, { hits: HITS });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      return;
+    }
+    if (req.method === 'POST') {
+      req.on('data', () => {});
+      req.on('end', () => json(res, { ok: true }));
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404);
+      return res.end();
+    }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return { server, seen };
+}
+
+const snapshot = (page) => page.evaluate(() => ({
+  chips: [...document.querySelectorAll('#palette-filters .palette-chip')].map((c) => c.dataset.filter),
+  chipsHidden: document.querySelector('#palette-filters').hidden,
+  pressed: [...document.querySelectorAll('#palette-filters .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.filter),
+  hits: [...document.querySelectorAll('#palette-results .hit')].map((h) => Number(h.dataset.message)),
+  count: document.querySelector('#palette-count').textContent,
+  activeId: document.activeElement.getAttribute('data-message') || document.activeElement.id,
+}));
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900'],
+    defaultViewport: { width: 1440, height: 900 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404/.test(m.text())) errors.push(m.text()); });
+    await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForSelector('.msg', { timeout: 8000 });
+    await sleep(300);
+
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    await page.type('#palette-input', 'match');
+    await page.waitForSelector('#palette-results .hit', { timeout: 6000 });
+    await sleep(250);
+
+    // 1. The filter row is there, and it starts on everything.
+    const all = await snapshot(page);
+    check('the palette offers attachment filters',
+      !all.chipsHidden && all.chips.join(',') === 'all,photo,video,audio,file,link', all.chips.join(','));
+    check('the results are counted', /5/.test(all.count) && /All/.test(all.count), all.count);
+    check('All is the pressed filter', all.pressed.join(',') === 'all', all.pressed.join(','));
+
+    // 2. A filter narrows the rows the palette already has.
+    await page.click('#palette-filters [data-filter="photo"]');
+    await sleep(250);
+    const photos = await snapshot(page);
+    check('Photos leaves only the photo matches', photos.hits.join(',') === '703,702', photos.hits.join(','));
+    check('the pressed filter is announced to assistive technology',
+      photos.pressed.join(',') === 'photo', photos.pressed.join(','));
+    check('the count follows the filter', /2/.test(photos.count) && /Photos/.test(photos.count), photos.count);
+
+    await page.click('#palette-filters [data-filter="file"]');
+    await sleep(250);
+    const files = await snapshot(page);
+    check('Files leaves only the document match', files.hits.join(',') === '705', files.hits.join(','));
+
+    await page.click('#palette-filters [data-filter="audio"]');
+    await sleep(250);
+    const none = await snapshot(page);
+    check('a filter with nothing to show says so without losing the query',
+      none.hits.length === 0 && await page.$eval('#palette-input', (el) => el.value) === 'match' &&
+      await page.$('#palette-results .hit-empty') !== null,
+      `hits=${none.hits.length} empty=${await page.$eval('#palette-results .hit-empty', (el) => el.textContent) || 'none'}`);
+    await page.click('#palette-filters [data-filter="all"]');
+    await sleep(250);
+
+    // 3. Arrow keys walk the results. Before this the only way in was Tab,
+    //    with nothing on screen saying where the keyboard stood.
+    await page.focus('#palette-input');
+    await page.keyboard.press('ArrowDown');
+    await sleep(150);
+    const first = await snapshot(page);
+    check('ArrowDown from the field enters the first result',
+      first.activeId === first.hits[0], `active=${first.activeId}, first hit=${first.hits[0]}`);
+    await page.keyboard.press('ArrowDown');
+    await sleep(150);
+    const second = await snapshot(page);
+    check('ArrowDown moves to the next result',
+      second.activeId === second.hits[1], `active=${second.activeId}`);
+    await page.keyboard.press('ArrowUp');
+    await sleep(150);
+    check('ArrowUp moves back', (await snapshot(page)).activeId === second.hits[0]);
+    await page.keyboard.press('ArrowUp');
+    await sleep(150);
+    check('ArrowUp from the first result returns to the field',
+      (await snapshot(page)).activeId === 'palette-input', (await snapshot(page)).activeId);
+    await page.keyboard.press('End');
+    await sleep(150);
+    const last = await snapshot(page);
+    check('End jumps to the last result', last.activeId === last.hits[last.hits.length - 1], `active=${last.activeId}`);
+    await page.keyboard.press('Home');
+    await sleep(150);
+    check('Home jumps to the first result', (await snapshot(page)).activeId === first.hits[0]);
+
+    // 4. The rows are still real buttons: Enter on the focused one navigates.
+    await page.keyboard.press('ArrowDown');
+    await sleep(150);
+    await page.keyboard.press('Enter');
+    await sleep(700);
+    check('Enter on the focused result opens that message',
+      app.seen.around.length > 0 && await page.$eval('#overlay', (el) => el.hidden) === true,
+      `around=${app.seen.around.join(',') || 'none'}`);
+
+    // 5. The forward picker shares this overlay. An attachment filter means
+    //    nothing over a list of chats, so it has to leave.
+    await page.evaluate(() => startForward(701));
+    await sleep(300);
+    const forward = await snapshot(page);
+    check('the forward picker hides the attachment filters',
+      forward.chipsHidden && forward.chips.length === 0 && forward.hits.length > 0,
+      `hidden=${forward.chipsHidden} chips=${forward.chips.length} hits=${forward.hits.length}`);
+    await page.evaluate(() => closeOverlays());
+
+    // 6. Reopening search starts clean: a filter left over from the last query
+    //    must not silently narrow the next one.
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await sleep(250);
+    await page.type('#palette-input', 'match');
+    await page.waitForSelector('#palette-results .hit', { timeout: 6000 });
+    await sleep(250);
+    const reopened = await snapshot(page);
+    check('reopening search resets the filter to All',
+      reopened.pressed.join(',') === 'all' && reopened.hits.length === 5,
+      `pressed=${reopened.pressed.join(',')} hits=${reopened.hits.join(',')}`);
+
+    check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    await page.close();
+  } finally {
+    await browser.close();
+    app.server.close();
+  }
+
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})().catch((err) => { console.error(err); process.exitCode = 1; });

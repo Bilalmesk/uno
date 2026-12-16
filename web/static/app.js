@@ -626,10 +626,13 @@ let mediaRequests = 0;
 // Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
 // download on a bad connection still finishes. This is the backstop for a reply
 // that never comes at all, not a download timeout.
-const MEDIA_DEADLINE_MS = 130000;
+// The harness sets these before the page loads so the two timeouts can be
+// exercised without a test that sits for two minutes. Nothing sets them in the
+// packaged app.
+const MEDIA_DEADLINE_MS = Number(globalThis.__unoMediaDeadlineMs) > 0 ? Number(globalThis.__unoMediaDeadlineMs) : 130000;
 // Decoding a data URL is local work and should take milliseconds; a decode that
 // never settles must not hold one of the two media slots for ever.
-const MEDIA_DECODE_MS = 15000;
+const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globalThis.__unoMediaDecodeMs) : 15000;
 
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {

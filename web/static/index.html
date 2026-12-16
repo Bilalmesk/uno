@@ -141,7 +141,22 @@
       <header class="list-head">
         <div class="list-title">
           <h2>Chats</h2>
-          <span class="sync" id="sync-dot" title="Connected"></span>
+          <div class="list-title-tools">
+            <!-- Messages arriving in a chat you are not reading. Muted chats are
+                 never listed here: muting a chat is a decision not to be told. -->
+            <button type="button" class="icon-btn notif-btn" id="btn-notifications" title="Notifications"
+              aria-label="Notifications" aria-haspopup="dialog" aria-controls="notifications">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+              <bdi class="notif-badge" id="notif-count" hidden></bdi>
+            </button>
+            <!-- Clears the unread count for the tab you are looking at, which is
+                 what a tab means: a filter you are reading, not the whole account.
+                 Archived chats are only cleared when you are in Archive. -->
+            <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+            </button>
+            <span class="sync" id="sync-dot" title="Connected"></span>
+          </div>
         </div>
         <div class="search-field">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -504,6 +519,19 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <!-- New messages from the chats you are not looking at. The list is the app's
+       own; a desktop notification would be the shell's job, and this is the part
+       the interface can own, show, and test. -->
+  <dialog id="notifications" class="modal notifications" aria-labelledby="notifications-title">
+    <header>
+      <h3 id="notifications-title">Notifications</h3>
+      <button type="button" class="icon-btn" id="notifications-close" aria-label="Close notifications" autofocus>×</button>
+    </header>
+    <div class="modal-body">
+      <div class="notifications-list" id="notifications-list"></div>
+      <button type="button" class="ghost" id="notifications-clear">Clear all</button>
+    </div>
+  </dialog>
   <!-- A message Telegram asked to be shown as a dialog. Centered over a dimmed
        backdrop with one button, and nothing closes it on a timer: it waits for
        a person, the way Telegram's own dialog does. -->
@@ -544,6 +572,12 @@
       <h3 id="chat-invite-title">Telegram invite</h3>
       <p class="chat-invite-kind" id="chat-invite-kind"></p>
       <p class="chat-invite-name" id="chat-invite-name" dir="auto"></p>
+      <p class="chat-invite-badges" id="chat-invite-badges">
+        <span class="invite-badge" id="chat-invite-verified" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-scam" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-fake" hidden></span>
+        <span class="invite-badge muted" id="chat-invite-participants" hidden></span>
+      </p>
       <p class="chat-invite-description" id="chat-invite-description"></p>
       <p class="chat-invite-status" id="chat-invite-status" role="status" aria-atomic="true"></p>
       <div class="chat-invite-actions">

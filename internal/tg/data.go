@@ -129,15 +129,16 @@ func peerFromChat(c *tg.Chat) store.Peer {
 
 func peerFromChannel(c *tg.Channel) store.Peer {
 	p := store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
-		Username:   c.Username,
-		Verified:   c.Verified,
-		Group:      c.Megagroup,
-		Creator:    c.Creator,
+		Key:         fmt.Sprintf("channel:%d", c.ID),
+		Kind:        store.KindChannel,
+		ID:          c.ID,
+		AccessHash:  c.AccessHash,
+		Title:       c.Title,
+		Username:    c.Username,
+		Verified:    c.Verified,
+		Group:       c.Megagroup,
+		Creator:     c.Creator,
+		JoinRequest: c.JoinRequest,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID

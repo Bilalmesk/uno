@@ -33,25 +33,28 @@ class HarnessSafety(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
+        # Real lines, as log_line writes them: every line carries the "shell: "
+        # prefix and most messages repeat it inside.
         log = "\n".join([
-            "shell: started pid=12 core=C:\\temp\\uno.exe",
-            "shell: core spawned pid=13",
-            f"page: first request /index.html",
-            "navigation: handed to the browser: https://example.test/a?t=" + TOKEN + "#x",
-            "asset: nothing is served at /missing.js",
-            "bridge: page token accepted",
-            "icon: 32px taken from the exe's own resource",
-            "some unrelated line that must not be published",
+            "shell: shell: started pid=12 core=C:\\temp\\uno.exe",
+            "shell: shell: core spawned pid=13",
+            "shell: page: first request /index.html",
+            "shell: navigation: handed to the browser: https://example.test/a?t=" + TOKEN + "#x",
+            "shell: asset: nothing is served at /missing.js",
+            "shell: bridge: page token accepted",
+            "shell: icon: 32px taken from the exe's own resource",
+            "shell: some unrelated line that must not be published",
         ]) + "\n"
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "uno.log"
             path.write_text(log, encoding="utf-8")
             kept = m.filtered_log(path)
-        self.assertIn("shell: started pid=12 core=C:\\temp\\uno.exe", kept)
-        self.assertIn("page: first request /index.html", kept)
-        self.assertIn("navigation: handed to the browser: https://example.test/a", kept)
-        self.assertIn("asset: nothing is served at /missing.js", kept)
-        self.assertIn("bridge: page token accepted", kept)
+        self.assertIn("shell: shell: started pid=12 core=C:\\temp\\uno.exe", kept)
+        self.assertIn("shell: page: first request /index.html", kept)
+        self.assertIn("shell: navigation: handed to the browser: https://example.test/a", kept)
+        self.assertIn("shell: asset: nothing is served at /missing.js", kept)
+        self.assertIn("shell: bridge: page token accepted", kept)
+        self.assertEqual(len(kept), 6)
         joined = "\n".join(kept)
         self.assertNotIn(TOKEN, joined)
         self.assertNotIn("unrelated", joined)

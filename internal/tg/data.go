@@ -56,6 +56,9 @@ type MediaInfo struct {
 	Alt       string `json:"alt,omitempty"`
 	Free      bool   `json:"free,omitempty"`
 	TextColor bool   `json:"text_color,omitempty"`
+	// URL is a link preview's own address, kept so a preview that carries no
+	// site name and no title can still name where it points.
+	URL string `json:"url,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -111,10 +114,11 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 
 func peerFromChat(c *tg.Chat) store.Peer {
 	p := store.Peer{
-		Key:   fmt.Sprintf("chat:%d", c.ID),
-		Kind:  store.KindChat,
-		ID:    c.ID,
-		Title: c.Title,
+		Key:     fmt.Sprintf("chat:%d", c.ID),
+		Kind:    store.KindChat,
+		ID:      c.ID,
+		Title:   c.Title,
+		Creator: c.Creator,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -133,6 +137,7 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Username:   c.Username,
 		Verified:   c.Verified,
 		Group:      c.Megagroup,
+		Creator:    c.Creator,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -842,7 +847,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		switch wp := v.Webpage.(type) {
 		case *tg.WebPage:
 			if wp != nil {
-				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+				// The URL is carried so a preview with no site name and no title
+				// still has something to say. Without it the page drew an empty
+				// bubble, which is the one thing a message must never do.
+				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL}
 			}
 		case *tg.WebPagePending:
 			// Still being generated. The preview arrives later; until then this

@@ -25,14 +25,19 @@ function contrast(a, b) {
   });
   const failures = [];
   try {
-    for (const [width, height, lang, theme] of [
-      [960, 600, 'en', 'telegram-light'],
-      [320, 420, 'ar', 'telegram-light'],
-      [360, 460, 'ar', 'telegram-dark'],
-      [960, 600, 'en', 'parchment'],
+    for (const [width, height, lang, theme, deviceScaleFactor] of [
+      [960, 600, 'en', 'telegram-light', 1],
+      [320, 420, 'ar', 'telegram-light', 1],
+      [360, 460, 'ar', 'telegram-dark', 2],
+      [320, 460, 'en', 'telegram-dark', 2],
+      [960, 600, 'en', 'parchment', 1],
     ]) {
       const page = await browser.newPage();
-      await page.setViewport({ width, height });
+      await page.setViewport({ width, height, deviceScaleFactor });
+      const uploads = [];
+      page.on('request', req => {
+        if (req.method() === 'POST' && /\/api\/(?:send|upload)/.test(new URL(req.url()).pathname)) uploads.push(req.url());
+      });
       await page.evaluateOnNewDocument((lang, theme) => {
         localStorage.setItem('uno-lang', lang);
         localStorage.setItem('uno-theme', theme);
@@ -40,13 +45,20 @@ function contrast(a, b) {
       await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
       await page.waitForSelector('#composer', { visible: true });
       assert.equal(await page.$eval('html', node => node.dir), lang === 'ar' ? 'rtl' : 'ltr');
+      assert.equal(await page.$eval('#btn-attach', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'إرفاق ملف' : 'Attach a file');
+      assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'الرموز التعبيرية' : 'Emoji');
       const observations = await page.evaluate(() => {
         const q = id => document.querySelector(id);
         const style = (id, pseudo) => getComputedStyle(q(id), pseudo);
-        const footer = style('.composer').backgroundColor;
+        const toolBackground = id => {
+          const bg = style(id).backgroundColor;
+          return bg === 'rgba(0, 0, 0, 0)' ? style('.composer').backgroundColor : bg;
+        };
         const pairs = [
-          ['attachment button', style('#btn-attach').color, footer, 3],
-          ['emoji button', style('#btn-emoji').color, footer, 3],
+          ['attachment button', style('#btn-attach').color, toolBackground('#btn-attach'), 3],
+          ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ['settings button', style('#btn-settings').color, style('.rail').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
           ['attachment recipient', style('.attachment-target').color, style('#attachment-review').backgroundColor, 4.5],
@@ -72,8 +84,25 @@ function contrast(a, b) {
         for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
+          if (id === '#composer') inline['editor has room'] = rect.width >= 100;
           if (['#btn-emoji', '#btn-attach'].includes(id)) {
-            inline[`${id} 44px target`] = rect.width >= 44 && rect.height >= 44;
+            const button = q(id);
+            const minimum = innerWidth > 460 ? 48 : 46;
+            inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
+            const svg = button.querySelector('svg');
+            const drawing = svg?.getBBox();
+            const glyph = svg?.getBoundingClientRect();
+            inline[`${id} visible vector glyph`] = !!drawing && glyph.width >= 26 &&
+              drawing.width * glyph.width / svg.viewBox.baseVal.width >= 16 &&
+              drawing.height * glyph.height / svg.viewBox.baseVal.height >= 16 &&
+              svg.getAttribute('aria-hidden') === 'true';
+            const middleX = rect.left + rect.width / 2, middleY = rect.top + rect.height / 2;
+            inline[`${id} full hit area`] = [
+              [rect.left + 2, middleY], [rect.right - 2, middleY],
+              [middleX, rect.top + 2], [middleX, rect.bottom - 2],
+            ].every(([x, y]) => button.contains(document.elementFromPoint(x, y)));
+            inline[`${id} native labeled button`] = button.type === 'button' &&
+              !!button.getAttribute('aria-label') && button.getAttribute('aria-label') !== '☺';
           }
         }
         return {pairs, inline};
@@ -95,7 +124,30 @@ function contrast(a, b) {
         [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.composer')).backgroundColor]);
       assert.ok(contrast(outline, backdrop) >= 3, 'keyboard outline must stand out from the composer');
 
-      await page.click('#btn-emoji');
+      // The existing attachment harness exercises the native chooser and
+      // review. Count its opening here without accessing any local files.
+      await page.$eval('#file', el => { el.click = () => { window.composerChooserOpens = (window.composerChooserOpens || 0) + 1; }; });
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => window.composerChooserOpens), 1);
+      const attachEdge = await page.$eval('#btn-attach', el => {
+        const r = el.getBoundingClientRect();
+        return { x: r.right - 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(attachEdge.x, attachEdge.y);
+      assert.equal(await page.evaluate(() => window.composerChooserOpens), 2);
+      assert.deepEqual(uploads, [], 'opening the chooser never sends or uploads');
+      assert.equal(await page.evaluate(() => devicePixelRatio), deviceScaleFactor);
+
+      await page.focus('#btn-emoji');
+      await page.keyboard.press('Space');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), false);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      const emojiEdge = await page.$eval('#btn-emoji', el => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(emojiEdge.x, emojiEdge.y);
       const pop = await page.$eval('#emoji-pop', el => {
         const r = el.getBoundingClientRect();
         return {visible: !el.hidden, fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && el.scrollWidth <= el.clientWidth};

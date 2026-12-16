@@ -827,9 +827,8 @@ function drawStickerFrame(live, now) {
     live.blank = true;
     live.held = true;
     liveStickers.delete(live);
-    if (live.card) live.card.dataset.state = 'blank';
-    if (live.status) live.status.textContent = t('This sticker cannot be drawn yet.');
     live.canvas.remove();
+    if (live.card) stickerStill(live.card, live.status);
     console.warn('uno: sticker drew nothing: ' + (drawn.unsupported.join(', ') || 'no shapes'));
     return;
   }
@@ -886,10 +885,36 @@ async function showSticker(card) {
     // Contained to this card: a malformed document must not take out the row,
     // the scroll, or anything else in the chat.
     stickerDocs.delete(src);
-    card.dataset.state = 'failed';
-    if (status) status.textContent = t('This sticker cannot be drawn.');
+    stickerStill(card, status);
     console.warn('uno: sticker failed: ' + (err?.sticker || err?.message || err));
   }
+}
+
+// stickerStill is the second rung: the still Telegram shipped with the
+// document, shown as a picture. Only when there is no still, or it will not
+// load, does the card say the sticker cannot be drawn.
+async function stickerStill(card, status) {
+  const thumb = card.dataset.stickerThumb;
+  if (thumb) {
+    try {
+      const reply = await api(thumb);
+      const mime = String(reply?.mime || '');
+      if (reply?.data && /^image\//i.test(mime)) {
+        const img = document.createElement('img');
+        img.className = 'sticker-still';
+        img.alt = '';
+        img.src = `data:${mime};base64,${reply.data}`;
+        const box = $('.inline-preview-fallback', card);
+        if (box) box.replaceWith(img);
+        card.dataset.state = 'still';
+        return;
+      }
+    } catch (err) {
+      // Fall through: a still that will not load is not a reason to stay quiet.
+    }
+  }
+  card.dataset.state = 'failed';
+  if (status) status.textContent = t('This sticker cannot be drawn yet.');
 }
 
 async function showInlineImage(card, retry = false) {
@@ -3321,7 +3346,15 @@ function isLottieSticker(m) {
 // offers a retry that can never succeed, which is worse than saying nothing.
 function stickerHTML(m) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
-  return `<div class="inline-preview inline-sticker-tgs" data-state="new" data-sticker="${esc(src)}">
+  // Telegram ships a still with a sticker document, which for a .tgs is the
+  // first frame. It is the second rung of the ladder: draw, then the still,
+  // then the honest notice, because a still is what a person expects from a
+  // sticker that is not moving.
+  const info = mediaInfoOf(m);
+  const thumb = info.thumb_type
+    ? ` data-sticker-thumb="${esc(src)}&amp;thumb=1"`
+    : '';
+  return `<div class="inline-preview inline-sticker-tgs" data-state="new" data-sticker="${esc(src)}"${thumb}>
     <canvas class="sticker-canvas" aria-label="${esc(t('Sticker'))}" role="img"></canvas>
     <div class="inline-preview-fallback">
       <strong>${esc(t('Sticker'))}</strong>

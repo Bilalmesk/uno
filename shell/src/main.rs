@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+mod close_prompt;
+use close_prompt::{Choice as CloseChoice, Prompt, RendererCall, Reply as CloseReply};
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -27,6 +31,8 @@ const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
+const WINDOW_CLOSE_CSS: &[u8] = include_bytes!("../../web/static/window-close.css");
+const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
 const TMDB_SVG: &[u8] = include_bytes!("../../web/static/tmdb-logo.svg");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
@@ -46,6 +52,7 @@ enum UserEvent {
     Eval(String),
     /// A window control pressed in the app's own title bar.
     Window(WindowCommand),
+    CloseDialogReply { document: u64, reply: CloseReply },
     SaveVideo { id: i64, scope: String, peer: String, msg_id: i64, format: String },
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
@@ -61,6 +68,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/app.css" => Some(("text/css", APP_CSS)),
         "/app.js" => Some(("text/javascript", APP_JS)),
         "/updates.js" => Some(("text/javascript", UPDATES_JS)),
+        "/window-close.css" => Some(("text/css", WINDOW_CLOSE_CSS)),
+        "/window-close.js" => Some(("text/javascript", WINDOW_CLOSE_JS)),
         "/tmdb-logo.svg" => Some(("image/svg+xml", TMDB_SVG)),
         "/mark.png" => Some(("image/png", MARK_PNG)),
         "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
@@ -108,9 +117,8 @@ enum ClosePlan {
 }
 
 /// The decision, separate from the window and the dialog so it can be tested.
-/// The prompt exists to ask, not to veto a close: anything but a clear yes ends
-/// the process. A dialog that was dismissed, an answer that never arrived and a
-/// preference of "quit" all land in the same place.
+/// When the user answers the prompt, No exits and Yes keeps Uno in the tray.
+/// No decision is passed for the explicit Tray and Quit preferences.
 fn close_plan(action: CloseAction, answer: Option<bool>) -> ClosePlan {
     match action {
         CloseAction::Quit => ClosePlan::Exit,
@@ -125,25 +133,73 @@ fn close_plan(action: CloseAction, answer: Option<bool>) -> ClosePlan {
 /// The answer to "keep Uno running in the tray?". A person answers it. A build
 /// that has to check the close path without a person sets UNO_CLOSE_ANSWER to
 /// "yes" or "no", which is how the process lifecycle is tested end to end.
-fn ask_keep_running() -> bool {
-    // The hook is inert unless the developer flag is also set: nothing that
-    // another process on the machine can set changes how the close button
-    // behaves in a build a person is using.
-    if std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1") {
-        match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
-            Some("yes") => return true,
-            Some("no") => return false,
-            _ => {}
-        }
+fn developer_close_answer() -> Option<bool> {
+    if std::env::var("UNO_DEV_PROBE").as_deref() != Ok("1") {
+        return None;
+    }
+    match std::env::var("UNO_CLOSE_ANSWER").ok().as_deref() {
+        Some("yes") => Some(true),
+        Some("no") => Some(false),
+        _ => None,
+    }
+}
+
+fn ask_keep_running(window: &tao::window::Window) -> Option<bool> {
+    if let Some(answer) = developer_close_answer() {
+        return Some(answer);
     }
     let answer = rfd::MessageDialog::new()
+        .set_parent(window)
         .set_title("Close Uno")
         .set_description(
             "Keep Uno running in the tray so messages still arrive? You can change this later from the tray menu.",
         )
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
-    matches!(answer, rfd::MessageDialogResult::Yes)
+    match answer {
+        rfd::MessageDialogResult::Yes => Some(true),
+        rfd::MessageDialogResult::No => Some(false),
+        _ => None,
+    }
+}
+
+fn close_nonce() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn close_document(uri: &wry::http::Uri, token: &str) -> bool {
+    matches!((uri.scheme_str(), uri.authority().map(|a| a.as_str())),
+        (Some("uno"), Some("localhost")) | (Some("http"), Some("uno.localhost")))
+        && uri.path() == "/index.html"
+        && uri.query().and_then(|q| q.split('#').next()).and_then(|q| q.strip_prefix("t=")) == Some(token)
+}
+
+fn parse_close_reply(message: &serde_json::Value) -> Option<CloseReply> {
+    if message.get("method")?.as_str()? != "POST" { return None; }
+    let body = message.get("body")?.as_object()?;
+    let nonce = |key: &str| {
+        let text = body.get(key)?.as_str()?;
+        (text.len() == 32 && text.bytes().all(|c| matches!(c,b'0'..=b'9' | b'a'..=b'f')))
+            .then(|| text.to_owned())
+    };
+    let id = nonce("id")?;
+    match (body.get("kind")?.as_str()?, body.len()) {
+        ("presented", 2) => Some(CloseReply::Presented(id)),
+        ("alive", 3) => Some(CloseReply::Alive(id, nonce("nonce")?)),
+        ("answer", 3) => match body.get("choice")?.as_str()? {
+            "tray" => Some(CloseReply::Answer(id, CloseChoice::Tray)),
+            "quit" => Some(CloseReply::Answer(id, CloseChoice::Quit)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn dismiss_close(webview: &wry::WebView, id: &str) {
+    let id = serde_json::json!(id);
+    let _ = webview.evaluate_script(&format!("window.__unoNativeClose?.dismiss({id});"));
 }
 
 // One Uno at a time. A second copy would start a second core against the same
@@ -762,6 +818,9 @@ fn main() {
     let save_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
+    let close_document_epoch = Arc::new(AtomicU64::new(0));
+    let navigation_epoch = close_document_epoch.clone();
+    let ipc_document_epoch = close_document_epoch.clone();
     let webview = WebViewBuilder::new()
         .with_custom_protocol("uno".into(), move |_id, request| {
             let path = request.uri().path().to_string();
@@ -791,8 +850,9 @@ fn main() {
                 }
             }
         })
-        .with_navigation_handler(|url: String| -> bool {
+        .with_navigation_handler(move |url: String| -> bool {
             if is_internal(&url) {
+                navigation_epoch.fetch_add(1, Ordering::SeqCst);
                 return true;
             }
             if is_external_web(&url) {
@@ -822,6 +882,15 @@ fn main() {
                     log_line("bridge: page token accepted");
                 }
                 let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if path == "/__shell/close-dialog" {
+                    if close_document(request.uri(), &expected) {
+                        if let Some(reply) = parse_close_reply(&value) {
+                            let document = ipc_document_epoch.load(Ordering::SeqCst);
+                            let _ = shell_proxy.send_event(UserEvent::CloseDialogReply { document, reply });
+                        }
+                    }
+                    return;
+                }
                 if path == "/api/video/save" {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
@@ -959,8 +1028,11 @@ fn main() {
             .ok();
     }
 
+    let mut close_prompt = Prompt::default();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let mut wants_close = false;
+        let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
@@ -981,6 +1053,9 @@ fn main() {
                         return;
                     } else {
                         continue;
+                    }
+                    if let Some(id) = close_prompt.cancel() {
+                        dismiss_close(&webview, &id);
                     }
                     save_close_action(action);
                     header.set_text(close_label(action));
@@ -1063,32 +1138,16 @@ fn main() {
                 // do it without asking and without ending the process: the
                 // window went away and a windowless Uno kept running. Same
                 // decision as the title bar's X, so there is one close path.
-                WindowCommand::Close => {
-                    let answer = if action == CloseAction::Ask {
-                        Some(ask_keep_running())
-                    } else {
-                        None
-                    };
-                    match close_plan(action, answer) {
-                        ClosePlan::Hide => {
-                            if action == CloseAction::Ask {
-                                action = CloseAction::Tray;
-                                save_close_action(action);
-                                header.set_text(close_label(action));
-                            }
-                            log_line("close: hiding to the tray");
-                            window.set_visible(false);
-                        }
-                        ClosePlan::Exit => {
-                            log_line("close: quitting");
-                            stop_core(&mut child);
-                            tray = None;
-                            *control_flow = ControlFlow::Exit;
-                            std::process::exit(0);
-                        }
+                WindowCommand::Close => wants_close = true,
+            },
+            Event::UserEvent(UserEvent::CloseDialogReply { document, reply }) => {
+                if action == CloseAction::Ask && document == close_document_epoch.load(Ordering::SeqCst) {
+                    if let Some((id, choice)) = close_prompt.receive(Instant::now(), document, reply) {
+                        dismiss_close(&webview, &id);
+                        answer = Some(Some(choice == CloseChoice::Tray));
                     }
                 }
-            },
+            }
             Event::UserEvent(UserEvent::Quit) => {
                 log_line("close: quitting, asked from outside");
                 stop_core(&mut child);
@@ -1118,37 +1177,76 @@ fn main() {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => {
-                let answer = if action == CloseAction::Ask {
-                    Some(ask_keep_running())
-                } else {
-                    None
+            } => wants_close = true,
+            _ => {}
+        }
+
+        let now = Instant::now();
+        let document = close_document_epoch.load(Ordering::SeqCst);
+        let mut fallback = action == CloseAction::Ask
+            && close_prompt.deadline().is_some_and(|d| now >= d);
+        if wants_close && !fallback {
+            if action != CloseAction::Ask {
+                answer = Some(None);
+            } else if let Some(scripted) = developer_close_answer() {
+                answer = Some(Some(scripted));
+            } else {
+                let script = match close_prompt.request(now, document, close_nonce) {
+                    RendererCall::Show(id) => {
+                        let id = serde_json::json!(id);
+                        Some(format!("window.__unoNativeClose?.show({id});"))
+                    }
+                    RendererCall::Probe(id, nonce) => {
+                        let id = serde_json::json!(id);
+                        let nonce = serde_json::json!(nonce);
+                        Some(format!("window.__unoNativeClose?.probe({id}, {nonce});"))
+                    }
+                    RendererCall::Noop => None,
+                    RendererCall::NativeFallback => {
+                        fallback = true;
+                        None
+                    }
                 };
-                match close_plan(action, answer) {
-                    ClosePlan::Hide => {
-                        if action == CloseAction::Ask {
-                            action = CloseAction::Tray;
-                            save_close_action(action);
-                            header.set_text(close_label(action));
-                        }
-                        log_line("close: hiding to the tray");
-                        window.set_visible(false);
-                    }
-                    ClosePlan::Exit => {
-                        log_line("close: quitting");
-                        stop_core(&mut child);
-                        tray = None;
-                        *control_flow = ControlFlow::Exit;
-                        // Setting ControlFlow::Exit ends the loop, and the
-                        // tray's thread and the webview can still hold the
-                        // process open after that. A close that leaves a
-                        // windowless process running is the bug this exists to
-                        // prevent, so the exit is not left to chance.
-                        std::process::exit(0);
-                    }
+                if let Some(script) = script {
+                    fallback = webview.evaluate_script(&script).is_err();
                 }
             }
-            _ => {}
+        }
+        if fallback && answer.is_none() {
+            if let Some(id) = close_prompt.cancel() {
+                dismiss_close(&webview, &id);
+            }
+            // Timeout or a renderer failure never closes or hides on its own.
+            // Leave the decision to the existing native prompt.
+            answer = ask_keep_running(&window).map(Some);
+        }
+
+        if let Some(answer) = answer {
+            if let Some(id) = close_prompt.cancel() {
+                dismiss_close(&webview, &id);
+            }
+            match close_plan(action, answer) {
+                ClosePlan::Hide => {
+                    if action == CloseAction::Ask {
+                        action = CloseAction::Tray;
+                        save_close_action(action);
+                        header.set_text(close_label(action));
+                    }
+                    log_line("close: hiding to the tray");
+                    window.set_visible(false);
+                }
+                ClosePlan::Exit => {
+                    log_line("close: quitting");
+                    stop_core(&mut child);
+                    tray = None;
+                    *control_flow = ControlFlow::Exit;
+                    // A hidden/windowless process is not a completed quit.
+                    std::process::exit(0);
+                }
+            }
+        }
+        if let Some(deadline) = close_prompt.deadline() {
+            *control_flow = ControlFlow::WaitUntil(deadline);
         }
     });
 }
@@ -1185,6 +1283,33 @@ mod tests {
         assert_eq!(close_plan(CloseAction::Quit, None), ClosePlan::Exit);
         assert_eq!(close_plan(CloseAction::Tray, Some(false)), ClosePlan::Hide);
         assert_eq!(close_plan(CloseAction::Tray, None), ClosePlan::Hide);
+    }
+
+    #[test]
+    fn close_reply_only_accepts_exact_document_and_typed_body() {
+        let id = "1234567890abcdef1234567890abcdef";
+        for prefix in ["uno://localhost", "http://uno.localhost"] {
+            let uri = format!("{prefix}/index.html?t={id}").parse().unwrap();
+            assert!(close_document(&uri, id));
+        }
+        for prefix in ["https://uno.localhost", "https://uno.localhost.evil", "http://uno.localhost:8888", "http://foreign", "http://user@uno.localhost"] {
+            if let Ok(uri) = format!("{prefix}/index.html?t={id}").parse() {
+                assert!(!close_document(&uri, id));
+            }
+        }
+        assert!(!close_document(&"http://uno.localhost/about.html?t=wrong".parse().unwrap(), id));
+
+        let reply = serde_json::json!({"method":"POST", "body":{"kind":"answer", "id":id, "choice":"quit"}});
+        assert_eq!(parse_close_reply(&reply), Some(CloseReply::Answer(id.into(), CloseChoice::Quit)));
+        for body in [
+            serde_json::json!({"kind":"answer", "id":id, "choice":"yes"}),
+            serde_json::json!({"kind":"answer", "id":id, "choice":"quit", "nonce":id}),
+            serde_json::json!({"kind":"answer", "id":"expired", "choice":"quit"}),
+            serde_json::json!({"kind":"presented", "id":id, "choice":"quit"}),
+        ] {
+            assert_eq!(parse_close_reply(&serde_json::json!({"method":"POST", "body":body})), None);
+        }
+        assert_eq!(parse_close_reply(&serde_json::json!({"method":"GET", "body":{"kind":"presented", "id":id}})), None);
     }
 
     #[test]

@@ -360,6 +360,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 		// between them. A throttle is a pause on that gate and the same page is
 		// asked for again, so a big account costs a wait, not a partial list.
 		var res tg.MessagesDialogsClass
+		var refill uint64
 		for {
 			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
 				return nil, ctx.Err()
@@ -372,6 +373,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 				}
 			}
 			var err error
+			refill = m.st.CollectRefillEpoch()
 			res, err = query.Query(ctx, req)
 			if err == nil {
 				break
@@ -388,8 +390,16 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := m.cacheDialogsPage(res); err != nil {
+		applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+			return m.cacheDialogsPageUsing(res, write)
+		})
+		if err != nil {
 			return nil, err
+		}
+		if !applied {
+			// Do not report an incomplete dialog refresh as a fully
+			// successful, empty final page.
+			return nil, ErrHistoryRefillStale
 		}
 		pages++
 		if pages == 1 {
@@ -406,6 +416,10 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 }
 
 func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {
+	return m.cacheDialogsPageUsing(res, m.st.UpsertMessage)
+}
+
+func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(store.Message) error) error {
 	var dialogs []tg.DialogClass
 	var messages []tg.MessageClass
 	var chats []tg.ChatClass
@@ -465,12 +479,20 @@ func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {
 		}
 	}
 	for key, msg := range latest {
-		m.cacheMessage(key, msg)
+		if err := write(m.messageForCache(key, msg)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
+	sm := m.messageForCache(peerKey, msg)
+	_ = m.st.UpsertMessage(sm)
+	return sm
+}
+
+func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message {
 	sm := store.Message{
 		PeerKey: peerKey,
 		MsgID:   msg.ID,
@@ -510,7 +532,6 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 			sm.MediaJSON = string(b)
 		}
 	}
-	_ = m.st.UpsertMessage(sm)
 	return sm
 }
 
@@ -789,9 +810,14 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 	return out, users, chats
 }
 
+// ErrHistoryRefillStale says an already-started history request crossed a
+// confirmed local auto-delete and its contents were not applied.
+var ErrHistoryRefillStale = errors.New("chat history changed while it was loading")
+
 // History loads a page of messages, caches it, and returns it from the cache.
 func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
-	if m.client == nil {
+	client := m.connectedClient()
+	if client == nil {
 		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.messagePeer(peerKey)
@@ -801,7 +827,8 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	res, err := m.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	refill := m.st.CollectRefillEpoch()
+	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 		Peer:     ip,
 		OffsetID: before,
 		Limit:    limit,
@@ -809,10 +836,24 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	msgs, users, chats := unpackMessages(res)
-	m.absorbEntities(users, chats)
-	for _, msg := range msgs {
-		m.cacheMessage(peerKey, msg)
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		m.absorbEntities(users, chats)
+		for _, msg := range msgs {
+			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, ErrHistoryRefillStale
 	}
 	return m.st.Messages(peerKey, before, limit)
 }
@@ -821,9 +862,7 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
 func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]store.Message, error) {
-	m.mu.Lock()
-	client := m.client
-	m.mu.Unlock()
+	client := m.connectedClient()
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
@@ -831,21 +870,36 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 	if err != nil {
 		return nil, err
 	}
+	refill := m.st.CollectRefillEpoch()
 	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
 	})
 	if err != nil {
 		return nil, humanError(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	msgs, users, chats := unpackMessages(res)
-	m.absorbEntities(users, chats)
 	found := false
-	for _, msg := range msgs {
-		if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
-			continue
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		m.absorbEntities(users, chats)
+		for _, msg := range msgs {
+			if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+			found = found || msg.ID == id
 		}
-		m.cacheMessage(peerKey, msg)
-		found = found || msg.ID == id
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, ErrHistoryRefillStale
 	}
 	if !found {
 		return nil, nil // do not open a stale cached result after a live miss
@@ -1503,11 +1557,20 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	// that is about to be replaced is recorded first, so the version the server
 	// overwrote can still be read.
 	if m.Keep().KeepEdits {
-		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message {
+		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
+			!(prev.Deleted && msg.TTLPeriod > 0) {
 			_ = m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix())
 		}
 	}
-	sm := m.cacheMessage(key, msg)
+	sm := m.messageForCache(key, msg)
+	removed, writeErr := m.st.UpsertMessageWithRemoval(sm)
+	if writeErr != nil {
+		return writeErr
+	}
+	if removed {
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
+		return nil
+	}
 	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
 	return nil
 }

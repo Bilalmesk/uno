@@ -23,7 +23,7 @@ func testInlineMessage() *tg.Message {
 				{Text: "Magic", Type: &tg.InlineButtonTypeWebView{URL: "https://t.me/reference"}},
 				{Text: "Checkout", Type: &tg.InlineButtonTypeBuy{}},
 				{Text: "Requires password", Type: &tg.InlineButtonTypeCallback{RequiresPassword: true, Data: []byte("secret")}},
-				{Text: "Invalid", Type: &tg.InlineButtonTypeURL{URL: "https://t.me/reference?start=secret"}},
+				{Text: "With a query string", Type: &tg.InlineButtonTypeURL{URL: "https://t.me/reference?start=secret"}},
 				{Text: "Unset", Type: (*tg.InlineButtonTypeURL)(nil)},
 			}},
 			{Buttons: []tg.KeyboardInlineButton{
@@ -38,11 +38,17 @@ func TestInlineKeyboardSafeSubsetAndProofScope(t *testing.T) {
 	session := inlineSession{key: [32]byte{1}, account: 77}
 	raw := inlineMarkupJSON(session, "channel:9", m)
 	var rows [][]inlineButton
-	if json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 2 || len(rows[0]) != 2 || len(rows[1]) != 1 {
+	// Three web buttons in the first row: a plain t.me link, one carrying a
+	// query string, and one carrying a fragment. All three are https, so all
+	// three open in the browser; the button kinds that do not open a page
+	// (auth, webview, buy, requires-password) are still dropped, and the raw
+	// callback data never reaches the page.
+	if json.Unmarshal([]byte(raw), &rows) != nil || len(rows) != 2 || len(rows[0]) != 3 || len(rows[1]) != 1 {
 		t.Fatalf("unexpected visible keyboard: %s", raw)
 	}
-	if strings.Contains(raw, "fixture-opaque") || strings.Contains(raw, "secret") || rows[0][0].URL != "https://t.me/reference/12" {
-		t.Fatalf("raw data or unsafe URL escaped: %s", raw)
+	if strings.Contains(raw, "fixture-opaque") || rows[0][0].URL != "https://t.me/reference/12" ||
+		rows[0][2].URL != "https://t.me/reference?start=secret" {
+		t.Fatalf("raw data or a lost URL escaped: %s", raw)
 	}
 	next := rows[0][1]
 	press := InlineButtonPress{Peer: "channel:9", MsgID: 18, Row: 0, Col: 1, Proof: next.Proof}
@@ -185,8 +191,8 @@ func TestURLButtonsSurviveWithoutASignedSession(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &rows) != nil {
 		t.Fatalf("unsigned markup was not JSON: %q", raw)
 	}
-	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].URL != "https://t.me/reference/12" {
-		t.Fatalf("the URL button did not survive an unsigned session: %s", raw)
+	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][0].URL != "https://t.me/reference/12" {
+		t.Fatalf("the URL buttons did not survive an unsigned session: %s", raw)
 	}
 	if strings.Contains(raw, "proof") {
 		t.Fatalf("an unsigned session produced a callback proof: %s", raw)

@@ -469,6 +469,7 @@ func (s *Store) UpsertMessage(m Message) error {
 	}
 	defer tx.Rollback()
 	var text string
+	var deleted, autoDelete int
 	err = tx.QueryRow(`
 INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -485,10 +486,23 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Missing timer data in a partial/offline snapshot cannot make a known
   -- auto-delete message eligible for Keep Deleted.
   auto_delete = MAX(messages.auto_delete, excluded.auto_delete)
-RETURNING text`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text)
+RETURNING text, deleted, auto_delete`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
 		return err
+	}
+	// Learning the timer after the keep decision landed is the other order of
+	// the same rule: a row that is already kept and now known to auto-delete
+	// must not survive as a kept, searchable timed message. Remove it and its
+	// search entry in the transaction that learned the timer.
+	if deleted != 0 && autoDelete != 0 {
+		if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 		return err

@@ -71,3 +71,40 @@ func TestAutoDeleteRetentionMigratesAndSurvivesReopen(t *testing.T) {
 		t.Fatalf("unchanged opt-in behavior for legacy message: kept=%v, %v", kept, err)
 	}
 }
+
+// The keep decision and the cache update that learns Telegram's timer can land
+// in either order. When the keep commits first, learning the timer afterwards
+// must still remove the row: a timed message that survives as a kept, findable
+// message is exactly what the retention rule forbids.
+func TestLearningTheTimerAfterTheKeepRemovesTheMessage(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const peer, id = "user:23", 5
+	if err := st.UpsertMessage(Message{PeerKey: peer, MsgID: id, Text: "timedkeep"}); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := st.MarkDeleted(peer, id, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !kept {
+		t.Fatal("a message with no known timer should have been kept")
+	}
+	// The timer arrives afterwards, the way the fetch and sync paths deliver it.
+	if err := st.UpsertMessage(Message{PeerKey: peer, MsgID: id, Text: "timedkeep", AutoDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.GetMessage(peer, id); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a kept message that turned out to auto-delete is still stored: %+v, %v", got, err)
+	}
+	var hits int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peer, id).Scan(&hits); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 0 {
+		t.Fatalf("the removed message left %d search row(s) behind", hits)
+	}
+}

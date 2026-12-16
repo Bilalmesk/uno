@@ -4519,13 +4519,16 @@ function openSearch(peer = null) {
 
 async function runSearch(q) {
   const request = ++state.searchRequest;
+  const current = () => request === state.searchRequest && !$('#overlay').hidden && !state.forwardID;
   const box = $('#palette-results');
-  if (!q.trim()) { box.innerHTML = ''; return; }
+  // A newly opened scope has no results until its own request answers.
+  box.replaceChildren();
+  if (!q.trim()) return;
   const params = new URLSearchParams({ q });
   if (state.searchPeer) params.set('peer', state.searchPeer);
   try {
     const data = await api('/api/search?' + params);
-    if (request !== state.searchRequest) return;
+    if (!current()) return;
     const hits = data.hits || [];
     if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
     box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
@@ -4533,13 +4536,14 @@ async function runSearch(q) {
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
     $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
+      if (!current()) return;
       const id = Number(b.dataset.message);
       if (!Number.isSafeInteger(id) || id <= 0) return;
       closeOverlays();
       openPeer(b.dataset.peer, id);
     }));
   } catch (err) {
-    if (request === state.searchRequest) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (current()) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
   }
 }
 
@@ -6449,6 +6453,8 @@ function bindApp() {
     clearTimeout(searchTimer);
     const q = e.target.value;
     const inputRequest = ++state.searchRequest;
+    // Clear old clickable results during the debounce, not after the reply.
+    $('#palette-results').replaceChildren();
     searchTimer = setTimeout(() => {
       if (inputRequest === state.searchRequest) runSearch(q);
     }, 180);

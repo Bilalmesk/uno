@@ -4885,7 +4885,7 @@ async function sendAttachment() {
     setAttachmentBusy(false);
     // Only an explicit pre-send failure proves non-delivery. A gateway
     // error can arrive after Telegram accepted a message. Never auto-retry.
-    const message = err?.status === 503 && err.code === 'upload_busy'
+    const named = err?.status === 503 && err.code === 'upload_busy'
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
       : err?.status === 503 && err.code === 'upload_offline'
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
@@ -4893,7 +4893,18 @@ async function sendAttachment() {
           ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
           : err?.code === 'file_read_failed'
             ? 'Uno couldn’t read this file. Select it again.'
-            : 'Could not confirm the upload. Check the chat before trying again.';
+            : '';
+    // Anything else used to become one sentence that named nothing, which threw
+    // away the only part that says what went wrong. Keep the sentence, and put
+    // the code in it so the next occurrence identifies itself.
+    const reason = err?.code || (err?.status ? `status ${err.status}` : '');
+    const message = named || (reason
+      ? `Could not confirm the upload (${reason}). Check the chat before trying again.`
+      : 'Could not confirm the upload. Check the chat before trying again.');
+    console.warn('uno: upload failed', {
+      peer: draft.target, status: err?.status, code: err?.code,
+      file: draft.file?.name, bytes: draft.file?.size,
+    });
     $('#attachment-error').textContent = t(message);
   }
 }

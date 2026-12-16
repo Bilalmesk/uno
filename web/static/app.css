@@ -1061,6 +1061,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   border: 1px solid var(--popup-border);
 }
 .reaction.mine { color: #cfe3ff; background: rgba(90, 160, 255, 0.20); border-color: rgba(90, 160, 255, 0.45); }
+/* A custom reaction the account cannot add: it keeps its count and its shape,
+   but it is not a control and it must not look like one. */
+.reaction.locked { cursor: default; opacity: .72; }
 .react-picker {
   position: absolute; right: 8px; top: -42px; z-index: 20;
   display: flex; gap: 2px; padding: 6px; border-radius: 12px;

@@ -269,23 +269,31 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 		return ""
 	}
 	type row struct {
-		Emoji  string `json:"emoji"`
+		Emoji  string `json:"emoji,omitempty"`
+		// A document id is 64-bit and a page number is not, so it travels as a
+		// string: rounded to a float, 5361600000000000000 comes back wrong and
+		// the pill would react with a different document.
+		DocID  string `json:"doc_id,omitempty"`
 		Count  int    `json:"count"`
 		Chosen bool   `json:"chosen"`
 	}
 	out := make([]row, 0, len(rs.Results))
 	for _, r := range rs.Results {
-		emoji := ""
+		var one row
 		switch v := r.Reaction.(type) {
 		case *tg.ReactionEmoji:
-			emoji = v.Emoticon
+			one.Emoji = v.Emoticon
 		case *tg.ReactionCustomEmoji:
-			emoji = "star"
+			// A custom reaction is a document, not an emoji. Flattening it to a
+			// word made the pill read "star" and sent an ordinary star back.
+			one.DocID = strconv.FormatInt(v.DocumentID, 10)
 		}
-		if emoji == "" || r.Count == 0 {
+		if (one.Emoji == "" && one.DocID == "") || r.Count == 0 {
 			continue
 		}
-		out = append(out, row{Emoji: emoji, Count: r.Count, Chosen: r.ChosenOrder != 0})
+		one.Count = r.Count
+		one.Chosen = r.ChosenOrder != 0
+		out = append(out, one)
 	}
 	if len(out) == 0 {
 		return ""
@@ -297,15 +305,29 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 	return string(raw)
 }
 
+// ErrPremiumOnly is returned when the account is not Telegram Premium and the
+// action needs it. The page says so in words; this is the server-side backstop.
+var ErrPremiumOnly = errors.New("Custom emoji reactions need Telegram Premium.")
+
 // SendReaction adds this account's reaction to a message, or removes it when
-// emoji is empty.
-func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string) error {
+// both emoji and docID are empty. A custom reaction is a document id, not an
+// emoji, and only a premium account may add one: the flag is read here at call
+// time, because a subscription lapses and a value cached at login would be
+// wrong in exactly the case that matters. Removal needs no premium, so a lapsed
+// account can always take its own custom reaction off.
+func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string, docID int64) error {
 	peer, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err
 	}
 	reaction := []tg.ReactionClass{}
-	if emoji != "" {
+	switch {
+	case docID != 0:
+		if !m.isPremium() {
+			return ErrPremiumOnly
+		}
+		reaction = append(reaction, &tg.ReactionCustomEmoji{DocumentID: docID})
+	case emoji != "":
 		reaction = append(reaction, &tg.ReactionEmoji{Emoticon: emoji})
 	}
 	if _, err := m.client.API().MessagesSendReaction(ctx, &tg.MessagesSendReactionRequest{
@@ -316,6 +338,13 @@ func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, e
 		return humanError(err)
 	}
 	return nil
+}
+
+// isPremium reports the account's own premium flag as of now.
+func (m *Manager) isPremium() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.self != nil && m.self.Premium
 }
 
 // SyncDialogs pulls the chat list and caches it. Failures are recorded, not

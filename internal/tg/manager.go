@@ -52,6 +52,11 @@ type Self struct {
 	Username  string `json:"username"`
 	Phone     string `json:"phone"`
 	PhotoID   int64  `json:"photo_id"`
+	// Premium is the account's own Telegram Premium flag, read from the same
+	// user record as the rest of this struct. It gates custom emoji reactions:
+	// the page needs it to know which pills it may offer, and SendReaction
+	// re-reads it at call time because a subscription lapses.
+	Premium bool `json:"premium"`
 }
 
 // Status is the whole login state, served at /api/state.
@@ -643,6 +648,7 @@ func (m *Manager) setSelf(u *tg.User) error {
 		LastName:  u.LastName,
 		Username:  u.Username,
 		Phone:     u.Phone,
+		Premium:   u.Premium,
 	}
 	if p, ok := u.Photo.AsNotEmpty(); ok {
 		self.PhotoID = p.PhotoID

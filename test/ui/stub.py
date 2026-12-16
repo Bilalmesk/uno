@@ -21,7 +21,9 @@ def core_version():
 VERSION = core_version()
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 
-SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0}
+# premium is the account's own Telegram Premium flag, not Uno's local look.
+# /test/self-premium flips it so a harness can watch the same page both ways.
+SELF = {"id": 5012345678, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk", "phone": "+212 6 37 92 27 33", "photo_id": 0, "premium": False}
 STATE_READY = {"state": "ready", "self": SELF, "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
 STATE_PHONE = {"state": "need_phone", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
 STATE_2FA = {"state": "need_password", "has_api_id": True, "configured": True, "device_name": "Uno Desktop"}
@@ -88,8 +90,12 @@ def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
 MESSAGES = [
   msg(401, now-7200, "did the login flow finally work with the two-step password?"),
-  msg(402, now-7180, "yes. code came through the app, then it asked for the password, then straight in", out=True),
-  msg(403, now-7100, "nice. and the history?"),
+  # A custom emoji reaction is a document, not an emoji, and its id is wider
+  # than a JS number can hold: these keep the digits that would round away.
+  {**msg(402, now-7180, "yes. code came through the app, then it asked for the password, then straight in", out=True),
+   "reactions": '[{"doc_id": "5361600000000000002", "count": 1, "chosen": true}]'},
+  {**msg(403, now-7100, "nice. and the history?"),
+   "reactions": '[{"doc_id": "5361600000000000001", "count": 3, "chosen": false}]'},
   msg(404, now-7080, "loads 50 at a time when I scroll up, cached after that", out=True),
   {**msg(405, now-7020, "what about media", out=False), "reactions": '[{"emoji": "\ud83d\udc4d", "count": 2, "chosen": false}]'},
   msg(406, now-7000, "photos come down as thumbnails first, full size when you open one", out=True),
@@ -268,6 +274,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/self-premium':
+            # Test-only: flip the account's own premium flag, which is what the
+            # page gates custom reactions on.
+            SELF["premium"] = bool(json.loads(raw or b'{}').get("premium"))
+            return self._json({"premium": SELF["premium"]})
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)

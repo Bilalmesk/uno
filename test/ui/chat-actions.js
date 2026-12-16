@@ -149,6 +149,7 @@ async function runLanguage(context, width, height, lang) {
       throw gateMissing(before, needle);
     }
     assert.match(text, needle);
+    return text;
   };
   const toast = expected => page.waitForFunction(value =>
     [...document.querySelectorAll('#toasts .toast')].some(el => el.textContent.trim() === value), {}, expected);
@@ -261,12 +262,27 @@ async function runLanguage(context, width, height, lang) {
   assert.equal(await page.$(row('user:1') + ' .muted-icon'), null);
   assert.ok(await page.$(row('user:1')), 'the chat stays in the list after a refused mute');
 
-  // Delete a non-active chat: row disappears, active chat stays open.
+  // A basic group is left rather than deleted, because the call behind it
+  // removes this account and the group carries on without you. Leaving a
+  // non-active one: row disappears, active chat stays open.
   await open('chat:3');
-  await acceptedConfirm(/Weekend group/, () => activate('delete'));
+  assert.equal(await label('leave'), L.leaveGroup);
+  assert.equal(await page.$(item('delete')), null, 'a basic group is not deleted');
+  // Leaving a basic group clears its history and its downloaded media, so the
+  // confirmation has to say both. Pinned exactly, because a warning that can be
+  // quietly edited away is not a warning.
+  const leaveText = await acceptedConfirm(/Weekend group/, () => activate('leave'));
+  if (ar) {
+    assert.doesNotMatch(leaveText, /This also clears/, 'the Arabic confirmation must not be English');
+    assert.match(leaveText, /مسح سجل المحادثة/, 'the Arabic confirmation says the history is cleared');
+  } else {
+    assert.equal(leaveText,
+      "Leave Weekend group? This also clears the chat's history and downloaded media from your account.",
+      'the group leave confirmation must say what it does');
+  }
   await hidden();
-  await toast(L.deleted);
-  assert.deepEqual(actions.at(-1), { peer: 'chat:3', action: 'delete' });
+  await toast(L.left);
+  assert.deepEqual(actions.at(-1), { peer: 'chat:3', action: 'leave' });
   await page.waitForSelector(row('chat:3'), { hidden: true });
   assert.equal(await page.$eval('#chat-pane', el => el.hidden), false, 'deleting another chat keeps the open conversation');
   assert.equal(await page.evaluate(() => state.active), 'user:1');

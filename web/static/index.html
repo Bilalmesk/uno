@@ -134,7 +134,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="rail-settings-label">Settings</span>
       </button>
-      <button class="rail-avatar" id="btn-me" title="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
+      <button class="rail-avatar" id="btn-me" title="Account" aria-label="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
     <aside class="list">
@@ -184,8 +184,8 @@
             <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
               <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/></svg>
             </button>
-            <button class="icon-btn" id="btn-refresh" title="Reload history">
-              <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+            <button class="icon-btn" id="btn-refresh" title="Reload history" aria-label="Reload history">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
             </button>
           </div>
         </header>
@@ -196,8 +196,8 @@
         <div class="messages" id="messages" tabindex="0" aria-label="Message history">
           <div class="load-more" id="load-more" hidden>Loading older messages…</div>
         </div>
-        <button class="jump" id="jump" hidden title="Jump to latest">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+        <button class="jump" id="jump" hidden title="Jump to latest" aria-label="Jump to latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
         </button>
 
         <section id="bot-link-start" class="bot-link-start" aria-labelledby="bot-link-label" hidden>
@@ -239,8 +239,8 @@
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
-          <button class="send" id="btn-send" title="Send (Enter)">
-            <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
+          <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
         </footer>
         <footer class="sel-bar" id="sel-bar" aria-label="Selected message actions" hidden>
@@ -293,7 +293,15 @@
         <input dir="auto" id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
         <kbd>Esc</kbd>
       </div>
-      <div class="palette-results" id="palette-results"></div>
+      <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
+      <div class="palette-results" id="palette-results" aria-label="Search results"></div>
+      <!-- Filters are for message search only. The forward picker shares this
+           overlay to choose a chat, where an attachment filter means nothing.
+           This row is painted above the results it narrows (see the `order`
+           rules in app.css) but written after them, so Tab from the field
+           enters the first result and the chips are still a tab stop after
+           them. Tab order follows the markup, not the paint. -->
+      <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
     </div>
   </div>
 
@@ -311,6 +319,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
       </div>
@@ -426,6 +435,25 @@
               <em>Uno does not send the typing action. Nothing else about sending changes.</em></span>
           </label>
         </section>
+        </section>
+        <section class="settings-card" id="settings-panel-downloads" role="tabpanel" aria-labelledby="settings-tab-downloads" tabindex="0" hidden>
+          <h4 class="settings-card-title">Downloads</h4>
+          <p>Applies when you click Download video in a chat. Nothing downloads in the background.</p>
+          <div id="download-preferences" hidden>
+            <div class="setting-row">
+              <div><label for="download-always-ask"><strong>Always ask where to save</strong></label>
+                <p id="download-always-ask-note">Off saves videos to the folder below. On opens the Windows file picker each time.</p></div>
+              <input type="checkbox" id="download-always-ask" aria-describedby="download-always-ask-note" checked disabled />
+            </div>
+            <div class="setting-row download-folder-row">
+              <div><strong>Download folder</strong><p><bdi id="download-folder-name" dir="auto"></bdi></p></div>
+              <div class="download-folder-actions">
+                <button type="button" class="ghost" id="download-choose-folder" disabled>Choose folder</button>
+                <button type="button" class="ghost" id="download-reset-folder" disabled>Use default</button>
+              </div>
+            </div>
+          </div>
+          <p id="download-preferences-status" role="status"></p>
         </section>
         <section class="settings-card" id="settings-panel-vault" role="tabpanel" aria-labelledby="settings-tab-vault" tabindex="0" hidden>
           <h4 class="settings-card-title" id="tmdb-heading">Media Vault metadata (optional)</h4>

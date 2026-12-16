@@ -44,10 +44,13 @@ type Peer struct {
 	Group bool `json:"group"`
 	// JoinRequest marks a channel that only admits people an admin approves, so
 	// the interface can say "Request to join" instead of promising a join.
-	JoinRequest bool   `json:"join_request,omitempty"`
-	Status      string `json:"status"`
-	StatusAt    int64  `json:"status_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	JoinRequest bool `json:"join_request,omitempty"`
+	// Creator marks a group or channel this account owns. Leaving one is not a
+	// plain leave: Telegram needs a successor appointed first.
+	Creator   bool   `json:"creator,omitempty"`
+	Status    string `json:"status"`
+	StatusAt  int64  `json:"status_at"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 // Dialog is one row in the chat list.
@@ -125,6 +128,7 @@ CREATE TABLE IF NOT EXISTS peers (
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
   is_deleted  INTEGER NOT NULL DEFAULT 0,
+  is_creator  INTEGER NOT NULL DEFAULT 0,
   join_request INTEGER NOT NULL DEFAULT 0,
   status      TEXT NOT NULL DEFAULT '',
   status_at   INTEGER NOT NULL DEFAULT 0,
@@ -265,6 +269,10 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := ensureColumn(db, "peers", "is_creator", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -368,8 +376,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -391,11 +399,12 @@ ON CONFLICT(key) DO UPDATE SET
   status      = CASE WHEN excluded.is_deleted = 1 THEN '' ELSE peers.status END,
   status_at   = CASE WHEN excluded.is_deleted = 1 THEN 0 ELSE peers.status_at END,
   is_deleted  = excluded.is_deleted,
+  is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
 	if err != nil {
 		return false, err
 	}
@@ -408,17 +417,17 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, join_request"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
-	var bot, self, verified, group, deleted, joinRequest int
+	var bot, self, verified, group, deleted, creator, joinRequest int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &joinRequest); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
-	p.JoinRequest = joinRequest == 1
+	p.Creator, p.JoinRequest = creator == 1, joinRequest == 1
 	return p, nil
 }
 

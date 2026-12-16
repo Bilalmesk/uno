@@ -25,6 +25,8 @@ const state = {
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
+  searchFilter: 'all',
+  searchSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -229,6 +231,15 @@ const AR = {
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Send message': 'إرسال الرسالة',
+  /* Cached search filters. 'All' and 'Audio' are already in this table. */
+  'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Filter results by attachment': 'تصفية النتائج حسب المرفق',
+  'Search results': 'نتائج البحث',
+  'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
+  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
+  'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Manage your Uno experience': 'خصّص تجربة Uno',
   'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
@@ -291,6 +302,19 @@ const AR = {
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
+  'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
+  'Always ask where to save': 'اسألني دائمًا عن مكان الحفظ',
+  'Off saves videos to the folder below. On opens the Windows file picker each time.': 'عند الإيقاف تُحفظ المقاطع في المجلد أدناه. وعند التفعيل تظهر نافذة اختيار الملف في ويندوز كل مرة.',
+  'Download folder': 'مجلد التنزيلات', 'Choose folder': 'اختر مجلدًا', 'Use default': 'استخدم المجلد الافتراضي',
+  'Downloads / Telegram Desktop': 'التنزيلات / Telegram Desktop', 'Custom folder': 'مجلد مخصص',
+  'This video already has a file in the download folder. Uno did not replace it.': 'يوجد ملف لهذا الفيديو في مجلد التنزيل. لم يستبدله Uno.',
+  'Could not load the desktop download settings. Try reopening this section.': 'تعذّر تحميل إعدادات التنزيل. حاول إعادة فتح هذا القسم.',
+  'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
+  'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
+  'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
+  'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
+  'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
@@ -329,6 +353,7 @@ const AR = {
   'Clear the history of {name}?': 'هل تريد مسح سجل المحادثة {name}؟',
   'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
   'Leave {name}?': 'هل تريد مغادرة {name}؟',
+  "Leave {name}? This also clears the chat's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل المحادثة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -1953,6 +1978,7 @@ function chatMenuLeaveLabel(peer) {
   return 'Leave group';
 }
 
+
 function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
@@ -1968,7 +1994,9 @@ function chatMenuActions(dialog) {
   if (dialog.peer.username && /^[a-z0-9_]{1,64}$/i.test(dialog.peer.username)) actions.push('copy_username');
   if (!isDeletedPeer(peerOf(peer))) actions.push('view_profile');
   actions.push('clear_history');
-  if (peer.startsWith('channel:')) actions.push('leave');
+  // A basic group is left, not deleted: the call behind it removes this
+  // account and the other members keep the group, so the label says so.
+  if (peer.startsWith('channel:') || peer.startsWith('chat:')) actions.push('leave');
   else actions.push('delete');
   return actions;
 }
@@ -2032,14 +2060,21 @@ async function runChatMenuAction(action) {
   }
   if (action === 'clear_history' || action === 'delete' || action === 'leave') {
     const title = peerTitle(dialog.peer, t('Unnamed'));
-    const question = action === 'clear_history' ? `Clear the history of ${title}?`
-      : action === 'delete' ? `Delete the chat with ${title}? This removes its history from your account.`
-        : `Leave ${title}?`;
+    // Leaving a basic group is one action, not two: the call removes this
+    // account with messages.deleteChatUser and then clears the history with
+    // just_clear, so the confirmation says both. A channel is only left, and a
+    // private chat is only deleted, so each says its own thing.
+    const basicGroup = dialog.peer.kind === 'chat';
+    const key = action === 'clear_history' ? 'Clear the history of {name}?'
+      : action === 'delete' ? 'Delete the chat with {name}? This removes its history from your account.'
+        : basicGroup ? "Leave {name}? This also clears the chat's history and downloaded media from your account."
+          : 'Leave {name}?';
+    const question = t(key).split('{name}').join(title);
     const confirmKey = target.scope + '|' + target.peer;
     if (pendingChatMenuConfirm.has(confirmKey)) return;
     pendingChatMenuConfirm.set(confirmKey, true);
     let ok = false;
-    try { ok = confirm(t(question)); } finally { pendingChatMenuConfirm.delete(confirmKey); }
+    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
     if (!ok || !current()) return;
   }
   const actionKey = target.scope + '|' + target.peer;
@@ -3491,6 +3526,12 @@ function bubbleContent(m) {
       const repeatsText = title !== '' && title === (m.text || '').trim();
       if (site || (title && !repeatsText)) {
         after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
+      } else {
+        // A preview with no site name, no title and no text of its own used to
+        // draw an empty bubble: a message that arrived and showed nothing. The
+        // domain is enough to say what it is, and the address is already here.
+        const host = linkHost(info.url);
+        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
@@ -3535,6 +3576,17 @@ function bubbleContent(m) {
   return html;
 }
 
+// linkHost is the readable part of a link preview's address, or empty when the
+// address is missing or cannot be parsed.
+function linkHost(url) {
+  if (typeof url !== 'string' || !url) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 // Entity tags, keyed by the type the core sends.
 const ENTITY_TAGS = {
   bold: ['<b>', '</b>'],
@@ -3547,7 +3599,16 @@ const ENTITY_TAGS = {
   spoiler: ['<span class="spoiler">', '</span>'],
   mention: ['<span class="mention">', '</span>'],
   hashtag: ['<span class="mention">', '</span>'],
+  cashtag: ['<span class="mention">', '</span>'],
   command: ['<span class="mention">', '</span>'],
+  // A card number and a TON address are things to read, not things to open.
+  bankcard: ['<code class="inline">', '</code>'],
+  tonaddress: ['<code class="inline">', '</code>'],
+  // Telegram's edit diff: what was added, what was removed, and a replacement,
+  // which is the removed text followed by the added one.
+  diffadd: ['<ins class="diff-add">', '</ins>'],
+  diffdel: ['<del class="diff-del">', '</del>'],
+  diffreplace: ['<span class="diff-replace">', '</span>'],
 };
 
 // safeHref decides what a message is allowed to link to. Anything else - and
@@ -3563,7 +3624,9 @@ function safeHref(raw) {
   if (!m) return '';
   const scheme = m[1].toLowerCase();
   if (scheme === 'http' || scheme === 'https') return value;
-  if (scheme === 'mailto' || scheme === 'tg') return value;
+  // A phone number Telegram marked as an entity is a number to dial, and the
+  // operating system shows the dialer before anything happens.
+  if (scheme === 'mailto' || scheme === 'tg' || scheme === 'tel') return value;
   return '';
 }
 
@@ -3581,6 +3644,11 @@ function tagFor(e) {
     // drawn, so a failed or slow load leaves a real character, never a hole.
     if (!e.doc) return null;
     return [`<span class="cemoji" data-doc="${esc(e.doc)}">`, '</span>'];
+  }
+  if (e.t === 'quote' && e.collapsed) return ['<span class="qblock collapsed">', '</span>'];
+  if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
+    const iso = new Date(e.date * 1000).toISOString();
+    return [`<time datetime="${esc(iso)}">`, '</time>'];
   }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
@@ -3605,9 +3673,9 @@ function renderText(m) {
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
-    if (e.t === 'url' || e.t === 'email') {
+    if (e.t === 'url' || e.t === 'email' || e.t === 'phone') {
       const raw = text.slice(e.o, e.o + e.l);
-      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : raw);
+      const href = safeHref(e.t === 'email' ? 'mailto:' + raw : e.t === 'phone' ? 'tel:' + raw : raw);
       if (!href) continue;
       at(e.o).open.push(messageLinkTag(href));
       at(e.o + e.l).close.push('</a>');
@@ -3927,6 +3995,10 @@ function startForward(msgID) {
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = 'Forward to which chat?';
+  // A chat picker has no attachment filters and no message count.
+  state.searchSnapshot = null;
+  renderSearchFilters();
+  $('#palette-count').textContent = '';
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
@@ -5620,6 +5692,120 @@ async function sendAttachment() {
 let searchReturn = null;
 let restoringSearchLauncher = false;
 
+/* Cached-search filters. `SearchHit` already carries media_kind, sender_key and
+   title, so every filter here narrows rows the palette already has: no new
+   endpoint, no extra request. The core caps a search at 40 rows, so a filter
+   can only narrow the newest 40 matches — and the palette says that out loud
+   instead of presenting a narrowed list as the whole answer. */
+const SEARCH_FILTERS = [['all', 'All'], ['photo', 'Photos'], ['video', 'Videos'],
+  ['audio', 'Audio'], ['file', 'Files'], ['link', 'Links']];
+const SEARCH_MEDIA = {
+  photo: ['photo'],
+  video: ['video', 'round', 'gif'],
+  audio: ['voice', 'audio'],
+  file: ['file'],
+  link: ['page'],
+};
+function searchFilterMatches(hit, filter) {
+  const kinds = SEARCH_MEDIA[filter];
+  return !kinds || kinds.includes(hit.media_kind);
+}
+function searchFilterLabel() {
+  const found = SEARCH_FILTERS.find(([id]) => id === state.searchFilter);
+  return found ? t(found[1]) : t('All');
+}
+function renderSearchFilters() {
+  const bar = $('#palette-filters');
+  if (!bar) return;
+  // The forward picker reuses this overlay to choose a chat. An attachment
+  // filter means nothing there, so the control leaves rather than sitting
+  // above a list it cannot apply.
+  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
+    `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
+    `${esc(t(label))}</button>`).join('');
+  $$('.palette-chip', bar).forEach((chip) => chip.addEventListener('click', () => {
+    const id = chip.dataset.filter;
+    if (id === state.searchFilter) return;
+    state.searchFilter = id;
+    // Re-rendering replaces the bar, so the keyboard has to be handed to the
+    // chip that took over this one rather than to the node that just left.
+    renderSearchFilters();
+    renderSearchResults();
+    bar.querySelector(`[data-filter="${id}"]`)?.focus({ preventScroll: true });
+  }));
+}
+function searchSnapshotCurrent(view) {
+  return !!view && state.searchSnapshot === view && state.searchRequest === view.request &&
+    !$('#overlay').hidden && !state.forwardID && !accountView.changing &&
+    view.query === $('#palette-input').value && view.peer === state.searchPeer &&
+    view.account === signedInAccount() && view.scope === chatMenuScope() &&
+    (!view.peer || (view.peer === state.active && view.chatLoad === state.chatLoad));
+}
+
+function beginSearch(query) {
+  // Retire the previous snapshot immediately, including during the debounce.
+  // A media chip can re-filter a completed snapshot, never give old hits a
+  // new request identity or read data while their replacement is pending.
+  const view = {
+    request: ++state.searchRequest, query, peer: state.searchPeer,
+    account: signedInAccount(), scope: chatMenuScope(), chatLoad: state.chatLoad,
+    phase: 'pending', hits: [], full: false,
+  };
+  state.searchSnapshot = view;
+  renderSearchResults();
+  return view;
+}
+
+function renderSearchResults() {
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.searchSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!searchSnapshotCurrent(view) || !view.query.trim()) return;
+  const status = (label) => {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t(label))}</div>`;
+  };
+  if (view.phase === 'pending') {
+    status('Searching cached messages…');
+    return;
+  }
+  if (view.phase === 'failed') {
+    status('Could not search cached messages. Try again.');
+    return;
+  }
+  if (!view.hits.length) {
+    status('Nothing cached matches that.');
+    return;
+  }
+  const filter = state.searchFilter;
+  const hits = view.hits.filter((h) => searchFilterMatches(h, filter));
+  const narrowedWindow = filter !== 'all' && view.full;
+  if (!hits.length) {
+    status('No cached message of that kind in these matches.');
+    if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
+    return;
+  }
+  box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
+      <div class="hit-text">${esc(h.text)}</div>
+    </button>`).join('');
+  $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
+    // Keyboard activation uses the same button handler. A detached row or a
+    // row restored from a replaced filter/query cannot open a different chat.
+    if (!searchSnapshotCurrent(view) || view.phase !== 'ready' ||
+        state.searchFilter !== filter || !box.contains(button)) return;
+    const hit = hits[index];
+    closeOverlays();
+    openPeer(hit.peer_key, hit.msg_id);
+  }));
+  const parts = [String(hits.length), searchFilterLabel()];
+  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
+  count.textContent = parts.join(' · ');
+}
+
 function openSearch(peer = null) {
   if (restoringSearchLauncher) return;
   const overlay = $('#overlay');
@@ -5631,44 +5817,42 @@ function openSearch(peer = null) {
   }
   state.searchPeer = peer;
   state.forwardID = null;
+  state.searchFilter = 'all';
+  state.searchSnapshot = null;
   overlay.hidden = false;
   const input = $('#palette-input');
+  renderSearchFilters();
+  renderSearchResults();
   const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   input.focus();
   input.select();
-  runSearch(input.value);
+  void runSearch(beginSearch(input.value));
 }
 
-async function runSearch(q) {
-  const request = ++state.searchRequest;
-  const current = () => request === state.searchRequest && !$('#overlay').hidden && !state.forwardID;
-  const box = $('#palette-results');
-  // A newly opened scope has no results until its own request answers.
-  box.replaceChildren();
-  if (!q.trim()) return;
-  const params = new URLSearchParams({ q });
-  if (state.searchPeer) params.set('peer', state.searchPeer);
+async function runSearch(view) {
+  if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
+  const params = new URLSearchParams({ q: view.query });
+  if (view.peer) params.set('peer', view.peer);
   try {
     const data = await api('/api/search?' + params);
-    if (!current()) return;
-    const hits = data.hits || [];
-    if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
-    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
-      <div class="hit-text">${esc(h.text)}</div>
-    </button>`).join('');
-    $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
-      if (!current()) return;
-      const id = Number(b.dataset.message);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      closeOverlays();
-      openPeer(b.dataset.peer, id);
-    }));
-  } catch (err) {
-    if (current()) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (!searchSnapshotCurrent(view)) return;
+    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
+      view.phase = 'failed';
+    } else {
+      const hits = data.hits || [];
+      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+      view.full = hits.length >= 40;
+      view.phase = 'ready';
+    }
+  } catch {
+    if (!searchSnapshotCurrent(view)) return;
+    view.phase = 'failed';
   }
+  renderSearchResults();
 }
 
 function dismissSearch() {
@@ -5719,6 +5903,7 @@ function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
+  state.searchSnapshot = null;
   searchReturn = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
@@ -5942,7 +6127,7 @@ function revealSettingsTab(list, tab) {
 function selectSettingsTab(id, focus = false) {
   const tabs = $$('.settings-tab', $('#settings'));
   const selected = tabs.find(tab => tab.id === id);
-  if (!selected) return;
+  if (!selected || selected.hidden) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
@@ -5952,11 +6137,13 @@ function selectSettingsTab(id, focus = false) {
   $('#settings .settings-body').scrollTop = 0;
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
+  if (id === 'settings-tab-downloads') void loadDownloadPreferences();
 }
 
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  const tabs = $$('.settings-tab', list);
+  $('#settings-tab-downloads').hidden = !useBridge();
+  const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
@@ -5999,6 +6186,81 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
+}
+
+const downloadPreferences = { value: null, busy: false };
+
+function paintDownloadPreferences() {
+  const { value, busy } = downloadPreferences;
+  const block = $('#download-preferences');
+  block.hidden = !value;
+  block.setAttribute('aria-busy', String(busy));
+  const ask = $('#download-always-ask');
+  const choose = $('#download-choose-folder');
+  const reset = $('#download-reset-folder');
+  ask.disabled = choose.disabled = !value;
+  reset.disabled = !value?.custom && !(busy && document.activeElement === reset);
+  for (const control of [ask, choose, reset]) {
+    if (busy) control.setAttribute('aria-disabled', 'true');
+    else control.removeAttribute('aria-disabled');
+  }
+  if (!value) return;
+  ask.checked = value.always_ask;
+  $('#download-folder-name').textContent = value.custom
+    ? value.folder_name || t('Custom folder') : t('Downloads / Telegram Desktop');
+}
+
+function acceptDownloadPreferences(data) {
+  if (data?.supported !== true || typeof data.always_ask !== 'boolean' || typeof data.custom !== 'boolean') return false;
+  downloadPreferences.value = data;
+  return true;
+}
+
+async function loadDownloadPreferences() {
+  if (!useBridge() || downloadPreferences.busy) return;
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = t('Loading…');
+  try {
+    // Its native route is read only after the user selects Downloads, not
+    // while opening unrelated settings or preparing a support report.
+    const data = await bridge.request('/__shell/download-preferences', 'GET', null, undefined, 5000);
+    if (acceptDownloadPreferences(data)) status.textContent = '';
+    else if (data?.supported === false) status.textContent = t('Download folder settings are available in the Windows app.');
+    else throw new Error('missing download settings');
+  } catch (_) {
+    status.textContent = t('Could not load the desktop download settings. Try reopening this section.');
+  } finally {
+    downloadPreferences.busy = false;
+    paintDownloadPreferences();
+  }
+}
+
+async function setDownloadPreference(action, alwaysAsk) {
+  if (!downloadPreferences.value || downloadPreferences.busy) {
+    paintDownloadPreferences();
+    return;
+  }
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = '';
+  const focus = document.activeElement;
+  try {
+    const body = action === 'ask' ? {action, always_ask: alwaysAsk} : {action};
+    const data = await bridge.request('/__shell/download-preferences', 'POST', body);
+    if (!acceptDownloadPreferences(data)) throw new Error('Uno could not save the download settings.');
+  } catch (err) {
+    status.textContent = t(err.message || 'Uno could not save the download settings.');
+  } finally {
+    downloadPreferences.busy = false;
+    const reset = $('#download-reset-folder');
+    if ($('#settings').open && focus === reset && document.activeElement === reset && !downloadPreferences.value?.custom) {
+      $('#download-choose-folder').focus({ preventScroll: true });
+    }
+    paintDownloadPreferences();
+  }
 }
 
 async function loadReadTimePrivacy() {
@@ -8411,6 +8673,9 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  $('#download-always-ask').addEventListener('change', event => setDownloadPreference('ask', event.target.checked));
+  $('#download-choose-folder').addEventListener('click', () => setDownloadPreference('choose'));
+  $('#download-reset-folder').addEventListener('click', () => setDownloadPreference('reset'));
   bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
@@ -8440,13 +8705,36 @@ function bindApp() {
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
     clearTimeout(searchTimer);
-    const q = e.target.value;
-    const inputRequest = ++state.searchRequest;
-    // Clear old clickable results during the debounce, not after the reply.
-    $('#palette-results').replaceChildren();
-    searchTimer = setTimeout(() => {
-      if (inputRequest === state.searchRequest) runSearch(q);
-    }, 180);
+    const view = beginSearch(e.target.value);
+    if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
+  });
+
+  /* ArrowDown enters from the query. Home, End and modified keys keep
+     their usual text-editing behavior there, and only result focus enables
+     plain result navigation. */
+  $('#overlay').addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    const view = state.searchSnapshot;
+    if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
+    const hits = $$('#palette-results .hit');
+    if (!hits.length) return;
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = hits.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return;
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = Math.min(index + 1, hits.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
+      case 'Home': target = 0; break;
+      case 'End': target = hits.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (target === 'field') { field.focus({ preventScroll: true }); return; }
+    const hit = hits[target];
+    hit.focus({ preventScroll: true });
+    hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   $('#btn-settings').addEventListener('click', () => openSettingsAndExtras());

@@ -27,6 +27,7 @@ run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/search-generation.js http://127.0.0.1:8901/
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
@@ -40,6 +41,22 @@ run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null
+
+pent=$(python3 test/ui/stub.py 8922 app-entities >/tmp/stub-8922.log 2>&1 & echo $!); sleep 1
+run node test/ui/entity-offsets.js http://127.0.0.1:8922/
+kill $pent 2>/dev/null
+
+pentall=$(python3 test/ui/stub.py 8923 app-entities-all >/tmp/stub-8923.log 2>&1 & echo $!); sleep 1
+run node test/ui/entity-types.js http://127.0.0.1:8923/
+kill $pentall 2>/dev/null
+
+pblank=$(python3 test/ui/stub.py 8919 app-blanks >/tmp/stub-8919.log 2>&1 & echo $!); sleep 1
+run node test/ui/message-blanks.js http://127.0.0.1:8919/
+kill $pblank 2>/dev/null
+
+pmedia=$(python3 test/ui/stub.py 8920 app-media >/tmp/stub-8920.log 2>&1 & echo $!); sleep 1
+run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
+kill $pmedia 2>/dev/null
 
 plive=$(python3 test/ui/stub.py 8921 app-live >/tmp/stub-8921.log 2>&1 & echo $!); sleep 1
 run node test/ui/live-message.js http://127.0.0.1:8921/
@@ -117,6 +134,7 @@ run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/download-preferences.js http://127.0.0.1:8909/
 kill $p9 2>/dev/null
 
 p10=$(start_stub 8910); sleep 1
@@ -183,5 +201,12 @@ run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 kill $p13 2>/dev/null
 
 run node test/ui/contract.js
+# Three self-contained harnesses: each serves web/static itself, so they need
+# no stub and no fixed port. They hold the states a theme can break to the same
+# 4.5:1 bar the chat already holds its timestamps to, keep the message action
+# row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
+run node test/ui/theme-state-contrast.js
+run node test/ui/message-actions-keyboard.js
+run node test/ui/search-filters.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

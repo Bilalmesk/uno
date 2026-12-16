@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -46,7 +47,7 @@ func (f *videoSaveFixture) MessagesGetChats(context.Context, []int64) (tg.Messag
 }
 
 func TestSaveOnlyTheExactUnprotectedVideo(t *testing.T) {
-	for _, variant := range []string{"valid", "missing-chat", "fallback-full", "fallback-protected", "protected-chat", "minimum", "wrong-peer", "wrong-id", "changed-media", "protected-message", "expiring-message", "ephemeral-media", "round"} {
+	for _, variant := range []string{"valid", "missing-chat", "fallback-full", "fallback-protected", "protected-chat", "minimum", "wrong-peer", "wrong-id", "changed-media", "paid", "protected-message", "expiring-message", "ephemeral-media", "round"} {
 		t.Run(variant, func(t *testing.T) {
 			ch := &tg.Channel{ID: 5, AccessHash: 888}
 			doc := &tg.Document{ID: 456, AccessHash: 999, FileReference: []byte{1}, DCID: 2, Size: 100, MimeType: "video/mp4",
@@ -81,6 +82,9 @@ func TestSaveOnlyTheExactUnprotectedVideo(t *testing.T) {
 				want = ErrVideoSaveUnavailable
 			case "changed-media":
 				doc.ID = 457
+				want = ErrVideoSaveUnavailable
+			case "paid":
+				m.Media = &tg.MessageMediaPaidMedia{StarsAmount: 1}
 				want = ErrVideoSaveUnavailable
 			case "protected-message":
 				m.Noforwards = true
@@ -231,5 +235,25 @@ func TestGroupVideoSaveRetainsChatProtection(t *testing.T) {
 		if got := verifyVideoChat(t.Context(), &directVideoSaveFixture{}, peer, []tg.ChatClass{chat}, 90); !errors.Is(got, want) {
 			t.Fatalf("group protection: %v; want %v", got, want)
 		}
+	}
+}
+
+func TestAutomaticVideoNameDoesNotUseSenderBasenameAndScopesCollisions(t *testing.T) {
+	info := MediaInfo{DocID: 71, Name: "untrusted/another/clip.WEBM", Mime: "video/webm"}
+	name := automaticVideoName(info, "channel:5", 12, 89)
+	if !strings.HasPrefix(name, "Uno video 12 (") || !strings.HasSuffix(name, ".webm") || strings.Contains(name, "clip") || name != automaticVideoName(info, "channel:5", 12, 89) {
+		t.Fatalf("name not stable and neutral: %q", name)
+	}
+	if name == automaticVideoName(info, "chat:5", 12, 89) || name == automaticVideoName(info, "channel:5", 12, 90) {
+		t.Fatal("collision across chat or account")
+	}
+	info.Name = "not-a-format"
+	info.Mime = "video/quicktime"
+	if !strings.HasSuffix(automaticVideoName(info, "channel:5", 12, 89), ".mov") {
+		t.Fatal("did not use recognized live media type")
+	}
+	info.Mime = "unknown"
+	if automaticVideoName(info, "channel:5", 12, 89) != "" {
+		t.Fatal("unknown video should request a filename instead of pretending to be MP4")
 	}
 }

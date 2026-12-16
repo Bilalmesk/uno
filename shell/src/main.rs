@@ -1276,13 +1276,14 @@ fn main() {
             }
         }
         if fallback && answer.is_none() {
-            // Falling back over a dialog the person can see would be a second
-            // bug hiding behind the first, so name it when it happens.
-            if close_prompt.awaiting_probe() {
-                log_line("close: the renderer did not answer the liveness probe; falling back to the native dialog over a dialog it had presented");
-            } else if close_prompt.presented() {
-                log_line("close: the render deadline passed with a presented dialog; falling back to the native dialog");
-            }
+            // Every fallback says so, with the session and its state. The two
+            // loud cases were named before; the silent one was a page that drew
+            // the dialog and never told the shell it had presented, which is
+            // exactly when a log is the only evidence there is.
+            log_line(&format!(
+                "close: falling back to the native dialog, {}",
+                close_prompt.describe()
+            ));
             if let Some(id) = close_prompt.cancel() {
                 dismiss_close(&webview, &id);
             }

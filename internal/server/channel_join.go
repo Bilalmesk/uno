@@ -26,9 +26,10 @@ func (s *Server) handleChannelJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.JoinChannel(ctx, req.Peer); err != nil {
+	status, err := s.mgr.JoinChannel(ctx, req.Peer)
+	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": req.Peer})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": req.Peer, "status": status})
 }

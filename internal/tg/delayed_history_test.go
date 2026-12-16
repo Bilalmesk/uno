@@ -56,6 +56,7 @@ func TestInFlightHistoryDoesNotRestoreConfirmedAutoDelete(t *testing.T) {
 					return ctx.Err()
 				}
 			}
+			m.state, m.self = StateReady, &Self{ID: 2}
 			m.client = telegram.NewClient(1, "unused-local-fixture", telegram.Options{Middlewares: []telegram.Middleware{
 				telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
 					return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
@@ -174,6 +175,7 @@ func TestUnrelatedTimedDeletionDoesNotDisturbExactRefill(t *testing.T) {
 	}
 	arrived, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
+	m.state, m.self = StateReady, &Self{ID: 2}
 	m.client = telegram.NewClient(1, "unused-local-fixture", telegram.Options{Middlewares: []telegram.Middleware{
 		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
 			return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {

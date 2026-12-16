@@ -168,3 +168,31 @@ func TestVerifiedExactHistoryInterruptionIsRetryableWithoutShowingCache(t *testi
 		t.Fatalf("history verify calls %v", calls)
 	}
 }
+
+func TestVerifiedLatestChannelRefusalDoesNotExposeCachedRows(t *testing.T) {
+	const peer = "channel:9"
+	var reads int
+	_, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: peer, MsgID: 316, Text: "saved but not currently authorized"},
+	}, messageHistoryFixture{history: func(_ context.Context, key string, before, limit int) ([]store.Message, error) {
+		reads++
+		if key != peer || before != 0 || limit != 50 {
+			t.Fatalf("wrong live preview request: %s %d %d", key, before, limit)
+		}
+		return nil, errors.New("Telegram refused the synthetic channel preview")
+	}})
+	path := "/api/messages?peer=channel%3A9&verify_access=1"
+	for _, tc := range []struct {
+		suffix string
+		status int
+	}{{"&cached=1", http.StatusServiceUnavailable}, {"", http.StatusBadGateway}} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path+tc.suffix, nil))
+		if w.Code != tc.status || strings.Contains(w.Body.String(), "not currently authorized") {
+			t.Fatalf("unverified preview: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("wanted one live read and no cached preview: %d", reads)
+	}
+}

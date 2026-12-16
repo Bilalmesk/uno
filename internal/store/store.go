@@ -100,6 +100,11 @@ type Store struct {
 
 	refillMu        sync.Mutex
 	autoDeleteEpoch uint64
+	// removals and droppedGen are the row-scoped half of the refill guard: what
+	// was removed for its timer, and the newest generation dropped from the
+	// record. Both are guarded by refillMu.
+	removals   []autoDeleteRemoval
+	droppedGen uint64
 }
 
 const schema = `
@@ -529,7 +534,7 @@ RETURNING text, deleted, auto_delete`,
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
-		s.autoDeleteEpoch++
+		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {

@@ -43,6 +43,7 @@ function msg(peerKey, id, text, extra = {}) {
 
 function serve() {
   const streams = [];
+  const emit = (name, data) => streams.forEach((s) => s.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -52,6 +53,12 @@ function serve() {
     const url = new URL(req.url, 'http://127.0.0.1');
     const p = url.pathname;
     if (p === '/api/state') return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 7, first_name: 'Bilal', last_name: '', username: 'bilalmesk', phone: '', photo_id: 0 } });
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      const status = { state: 'need_phone', configured: true, has_api_id: true };
+      emit('state', status);
+      emit('reset', null);
+      return json(res, status);
+    }
     if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
     if (p === '/api/messages') {
       const peerKey = url.searchParams.get('peer') || 'user:1';
@@ -84,7 +91,7 @@ function serve() {
   });
   const push = (params) => ({ peer: params.peer, id: params.id, edited: params.edited ? 1 : 0, out: params.out ? 1 : 0 });
   server.on('close', () => streams.forEach((s) => s.end()));
-  return { server, push };
+  return { server, push, emit };
 }
 
 const badge = (page) => page.evaluate(() => {
@@ -230,6 +237,41 @@ async function open(browser, port, lang) {
       capped.rows === 30 && capped.newest === '1530' && capped.oldest === '1501', JSON.stringify(capped));
     await page.keyboard.press('Escape');
     await sleep(300);
+
+    // A new login can reuse the document, including a previously opened list.
+    const emptyInbox = () => page.evaluate(() => !document.querySelector('#notifications').open &&
+      document.querySelector('#notif-count').hidden &&
+      !document.querySelector('#notifications-list').textContent.trim());
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-account');
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#btn-logout');
+    await page.waitForSelector('#form-phone', { visible: true });
+    check('sign-out scrubs the closed panel and badge', await emptyInbox());
+    await pushArrival(page, app, { peer: 'user:2', id: 1600 });
+    const ready = id => ({ state: 'ready', configured: true, self: { id, first_name: 'Fixture' } });
+    app.emit('state', ready(8));
+    await page.waitForSelector('#btn-notifications', { visible: true });
+    await page.click('#btn-notifications');
+    check('a different login sees no old or signed-out arrivals',
+      await page.$eval('#notifications-list', list => !!list.querySelector('.hit-empty')));
+    await page.click('#notifications-close');
+    await pushArrival(page, app, { peer: 'user:2', id: 1601 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1601));
+    await page.click('#btn-notifications');
+    app.emit('state', { ...ready(8), device_name: 'refreshed' });
+    await page.waitForFunction(() => state.status?.device_name === 'refreshed');
+    check('same-account refresh keeps a current notification',
+      !!await page.$('#notifications[open] [data-msg-id="1601"]'));
+    app.emit('state', ready(9));
+    await page.waitForFunction(() => state.status?.self?.id === 9);
+    check('a direct account change dismisses an open inbox', await emptyInbox());
+    await pushArrival(page, app, { peer: 'user:2', id: 1602 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1602));
+    app.emit('reset', null);
+    app.emit('state', { ...ready(9), device_name: 'after reset' });
+    await page.waitForFunction(() => state.status?.device_name === 'after reset');
+    check('reset retires notification contents', await emptyInbox());
 
     // 10. Arabic.
     await page.close();

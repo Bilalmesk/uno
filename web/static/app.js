@@ -2067,7 +2067,18 @@ function chatIsMuted(peerKey) {
   return entry ? chatMenuMuted(entry) : false;
 }
 
+// Telegram sign-out can return to login in this same document. The hidden
+// dialog also retains its old text until its children are removed.
+function retireNotifications() {
+  state.notifications = [];
+  closeNotifications();
+  $('#notifications-list').replaceChildren();
+  $('#notifications-clear').hidden = true;
+  renderNotificationBadge();
+}
+
 function notifyOfMessage(msg) {
+  if (!signedInAccount() || accountView.changing || draftSignOutPending) return false;
   if (!msg || msg.out || msg.peer_key === state.active) return false;
   if (chatIsMuted(msg.peer_key)) return false;
   const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
@@ -2141,6 +2152,7 @@ function bindNotifications() {
     openPeer(row.dataset.peer);
   });
   $('#notifications').addEventListener('close', () => {
+    if (!signedInAccount() || accountView.changing || $('#app').hidden) return;
     if (document.activeElement && !$('#notifications').contains(document.activeElement)) return;
     $('#btn-notifications').focus({ preventScroll: true });
   });
@@ -6854,6 +6866,7 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) {
         closeViewer(false);
         invalidateSupportView();
+        retireNotifications();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
@@ -6998,6 +7011,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'reset':
+      retireNotifications();
       pendingDialogSnapshot = null;
       state.dialogs = [];
       state.peers = {};
@@ -8974,6 +8988,7 @@ function bindApp() {
     cancelDraftSave();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      retireNotifications();
       state.status = status;
       closeOverlays();
       state.dialogs = [];
@@ -9190,6 +9205,7 @@ async function chooseAccount(id) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      retireNotifications();
       location.reload();
       return;
     }

@@ -246,85 +246,75 @@ func ParseLink(raw string) (kind, username, invite string) {
 	return link.Kind, link.Username, link.Invite
 }
 
-func peerOfChat(c tg.ChatClass) tg.PeerClass {
-	switch v := c.(type) {
-	case *tg.Chat:
-		return &tg.PeerChat{ChatID: v.ID}
-	case *tg.Channel:
-		return &tg.PeerChannel{ChannelID: v.ID}
-	}
-	return nil
-}
-
-// OpenLink resolves a Telegram link to a peer key, joining the chat when the
-// link is an invite.
-func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) {
+// OpenLink resolves ordinary Telegram destinations. Chat invites are routed
+// through ResolveChatInvite so joining always requires an exact preview.
+func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, error) {
 	if link.Kind == LinkExternal {
-		return "", 0, nil
+		return "", 0, false, nil
 	}
 	if link.Kind == LinkUnsupported {
-		return "", 0, errors.New(link.What)
+		return "", 0, false, errors.New(link.What)
 	}
 	if link.ChannelID != 0 {
 		key := fmt.Sprintf("channel:%d", link.ChannelID)
 		peer, err := m.st.GetPeer(key)
 		if err != nil || peer.Kind != store.KindChannel || peer.AccessHash == 0 {
-			return "", 0, errors.New("That private chat is not available in this account.")
+			return "", 0, false, errors.New("That private chat is not available in this account.")
 		}
-		return key, link.Post, nil
+		return key, link.Post, false, nil
 	}
 	m.mu.Lock()
 	client := m.client
 	m.mu.Unlock()
 	if client == nil {
-		return "", 0, errors.New("Telegram is not connected yet. Try again in a moment.")
+		return "", 0, false, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
 	if link.Chatlist != "" {
-		return "", 0, m.joinChatlist(ctx, link.Chatlist)
+		return "", 0, false, m.joinChatlist(ctx, link.Chatlist)
 	}
 	if link.StickerSet != "" {
-		return "", 0, m.installStickerSet(ctx, link.StickerSet)
+		return "", 0, false, m.installStickerSet(ctx, link.StickerSet)
 	}
-	username, invite := link.Username, link.Invite
+	username := link.Username
 	if username != "" {
-		res, err := client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
+		// A public channel is read, never joined: readPublicChannel can resolve
+		// and read and has no method that could subscribe the account. The
+		// access hash it resolved is cached afterwards, which is a peer row and
+		// not a membership.
+		result, err := m.readPublicChannel(ctx, client.API(), username, 0, func() bool {
+			return m.connectedClient() == client
+		})
 		if err != nil {
-			return "", 0, humanError(err)
+			return "", 0, false, humanError(err)
 		}
-		if res == nil || res.Peer == nil {
-			return "", 0, fmt.Errorf("Telegram does not know a chat called %s", username)
+		if result.channel != nil {
+			m.absorbEntities(nil, []tg.ChatClass{result.channel})
 		}
-		m.absorbEntities(res.Users, res.Chats)
-		if key, ok := PeerKey(res.Peer); ok {
-			return key, link.Post, nil
+		if result.Peer == "" {
+			return "", 0, false, fmt.Errorf("Telegram does not know a chat called %s", username)
 		}
-		return "", 0, errors.New("that link points at something Uno cannot open")
+		// A peer row is not membership, it only means the channel can be
+		// addressed. Telegram's own answer is the one the join will act on, so
+		// canJoinChannel decides from that alone.
+		return result.Peer, link.Post, canJoinChannel(result.Joined, nil, result.Peer), nil
 	}
-	if invite != "" {
-		checked, err := client.API().MessagesCheckChatInvite(ctx, invite)
-		if err != nil {
-			return "", 0, humanError(err)
-		}
-		switch v := checked.(type) {
-		case *tg.ChatInviteAlready:
-			m.absorbEntities(nil, []tg.ChatClass{v.Chat})
-			if key, ok := PeerKey(peerOfChat(v.Chat)); ok {
-				m.hub.Publish(Event{Type: "dialogs", Data: nil})
-				return key, 0, nil
-			}
-		case *tg.ChatInvite:
-			if _, err := client.API().MessagesImportChatInvite(ctx, invite); err != nil {
-				return "", 0, humanError(err)
-			}
-			if err := m.SyncDialogs(ctx); err != nil {
-				log.Printf("uno: joined an invite but could not refresh the list: %v", err)
-			}
-			m.hub.Publish(Event{Type: "dialogs", Data: nil})
-			return "", 0, nil
-		}
-		return "", 0, errors.New("that invite could not be opened")
-	}
-	return "", 0, errors.New("that link does not point at a chat")
+	return "", 0, false, errors.New("that link does not point at a chat")
+}
+
+// canJoinChannel decides whether a public channel preview offers Join. Left is
+// the only membership signal a read can see, and it is set for a stranger as
+// well as for someone who left, so the bar shows whenever the server does not
+// say the account is in; a member who sees it pays one click that comes back
+// already a participant and hides the bar again.
+//
+// The account's own chat list is deliberately not consulted. A dialog row can be
+// missing for a real member, never synced or joined on another device, and
+// reading that absence as "not a member" hides the only way in, while a row that
+// outlives a departure hides it from someone who needs it. The dialogs argument
+// stays in the signature so that a decision to consult the list again has to
+// change this function and answer to the tests below it.
+func canJoinChannel(serverJoined bool, _ []store.Dialog, _ string) bool {
+	return !serverJoined
 }
 
 // joinChatlist follows a t.me/addlist link: ask Telegram what the folder holds,

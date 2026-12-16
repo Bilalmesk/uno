@@ -399,31 +399,203 @@ jobs:
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
 
-  installer-upgrade:
-    name: Setup upgrades a previous Windows release
+  installer-upgrade-predecessor:
+    name: Build the helper-capable upgrade fixture
     runs-on: windows-latest
-    needs: windows
+    env:
+      # First integrated quit-helper release code (not a published release).
+      UNO_UPGRADE_PREDECESSOR: e8258b17e95c24bc056bc93218605bad1832371f
+      UNO_UPGRADE_FIXTURE_VERSION: 0.1.58
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.UNO_UPGRADE_PREDECESSOR }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build the pinned predecessor and its test-only MSI
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:UNO_UPGRADE_PREDECESSOR) { throw 'Wrong predecessor revision' }
+          New-Item -ItemType Directory -Path dist, fixture | Out-Null
+          go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=$env:UNO_UPGRADE_PREDECESSOR" -o dist/uno.exe ./cmd/uno
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/uno-session-cleanup.exe ./cmd/uno-session-cleanup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path shell/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item shell/target/release/uno-shell.exe dist/uno-shell.exe
+          # WiX compares ProductVersion, not source history. Change only the
+          # fixture version so the candidate must perform a real MajorUpgrade.
+          $wxs = (Resolve-Path packaging/uno.wxs).Path
+          [xml]$xml = Get-Content -LiteralPath $wxs -Raw
+          $package = $xml.DocumentElement.Package
+          if ($package.Version -ne '0.1.59') { throw 'Unexpected pinned WiX ProductVersion' }
+          $package.SetAttribute('Version', $env:UNO_UPGRADE_FIXTURE_VERSION)
+          $xml.Save($wxs)
+          dotnet tool install --global wix --version 4.0.5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add -g WixToolset.UI.wixext/4.0.5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add -g WixToolset.Util.wixext/4.0.5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = "dist/uno-$($env:UNO_UPGRADE_FIXTURE_VERSION)-x64.msi"
+          wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o $msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The rewrite is only worth anything if the package that came out of it
+          # says the same thing, so the built MSI is asked, not the source.
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @((Resolve-Path $msi).Path, 0))
+          $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductVersion'"))
+          $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+          $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+          if (-not $record) { throw 'The built fixture MSI carries no ProductVersion property' }
+          $msiVersion = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+          if ($msiVersion -ne $env:UNO_UPGRADE_FIXTURE_VERSION) {
+            throw "The built fixture MSI reports $msiVersion, not $env:UNO_UPGRADE_FIXTURE_VERSION"
+          }
+          Write-Host "the fixture MSI reports ProductVersion $msiVersion"
+          # A real upgrade is bundle over bundle: nobody has a helper-capable MSI
+          # installed, they have the Setup exe. The fixture is a bundle too, so
+          # the graceful case exercises the same shape the users will.
+          $bundleWxs = (Resolve-Path packaging/bundle.wxs).Path
+          [xml]$bundleXml = Get-Content -LiteralPath $bundleWxs -Raw
+          $bundleXml.DocumentElement.Bundle.SetAttribute('Version', $env:UNO_UPGRADE_FIXTURE_VERSION)
+          $bundleXml.DocumentElement.Bundle.Chain.MsiPackage.SetAttribute('SourceFile', $msi)
+          $bundleXml.Save($bundleWxs)
+          $setup = "fixture/Uno-Setup-$($env:UNO_UPGRADE_FIXTURE_VERSION)-fixture.exe"
+          wix extension add -g WixToolset.Bal.wixext/4.0.5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o $setup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @{
+            source = $env:UNO_UPGRADE_PREDECESSOR
+            version = $env:UNO_UPGRADE_FIXTURE_VERSION
+            sha256 = (Get-FileHash -LiteralPath $setup).Hash
+            payloads = @{
+              'uno.exe' = (Get-FileHash -LiteralPath 'dist/uno.exe').Hash
+              'uno-shell.exe' = (Get-FileHash -LiteralPath 'dist/uno-shell.exe').Hash
+            }
+          } | ConvertTo-Json | Set-Content -LiteralPath "$setup.json" -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-upgrade-predecessor
+          path: fixture/
+          if-no-files-found: error
+          retention-days: 7
+
+  installer-upgrade-cases:
+    name: Setup upgrade fixture (${{ matrix.mode }})
+    runs-on: windows-latest
+    needs: [windows, installer-upgrade-predecessor]
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [legacy, graceful]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: uno-windows-x64
           path: dist
-      # Compare against the exact shell payload that the Windows build fed WiX,
-      # without changing the contents of the downloadable installer artifact.
+      # Compare the installed shell against the exact candidate installer payload.
       - uses: actions/download-artifact@v4
         with:
           name: uno-shell
           path: dist
-      - name: Upgrade with a synthetic session and settings
+      - uses: actions/download-artifact@v4
+        if: matrix.mode == 'graceful'
+        with:
+          name: uno-upgrade-predecessor
+          path: predecessor
+      - name: Upgrade with a running previous shell and synthetic profile data
         shell: pwsh
-        run: ./test/windows/setup-upgrade.ps1 -Candidate dist\Uno-Setup-0.1.60.exe
+        env:
+          UNO_UPGRADE_MODE: ${{ matrix.mode }}
+        run: |
+          $candidate = @(Get-ChildItem dist/Uno-Setup-*.exe)
+          if ($candidate.Count -ne 1) { throw 'Expected exactly one candidate Setup EXE' }
+          $opts = @{}
+          if ($env:UNO_UPGRADE_MODE -eq 'graceful') {
+            $opts.Predecessor = (Get-ChildItem 'predecessor/Uno-Setup-*-fixture.exe' | Select-Object -First 1).FullName
+            if (-not $opts.Predecessor) { throw 'The helper-capable predecessor Setup was not built' }
+          }
+          ./test/windows/setup-upgrade.ps1 -Candidate $candidate[0].FullName -Mode $env:UNO_UPGRADE_MODE -DisposableRunner @opts
+      # A proof file per mode, because needs.<job>.result cannot tell the gate
+      # which legs actually ran: a dropped or skipped leg leaves it green.
+      - name: Record that this mode ran
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path proof | Out-Null
+          @{
+            mode = '${{ matrix.mode }}'
+            candidate = (Get-ChildItem dist/Uno-Setup-*.exe | Select-Object -First 1).Name
+            result = 'passed'
+            run = '${{ github.run_id }}'
+            sha = '${{ github.sha }}'
+          } | ConvertTo-Json | Set-Content -LiteralPath "proof/${{ matrix.mode }}.json" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installer-upgrade-logs
+          name: upgrade-proof-${{ matrix.mode }}
+          path: proof/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-upgrade-logs-${{ matrix.mode }}
           path: upgrade-logs
           retention-days: 7
+
+  # Keep the protected check and release dependency name, while requiring both
+  # Windows matrix cases (including an upstream build failure) to pass.
+  installer-upgrade:
+    name: Setup upgrades a previous Windows release
+    runs-on: windows-latest
+    needs: [installer-upgrade-predecessor, installer-upgrade-cases]
+    if: always()
+    steps:
+      - name: Require both upgrade cases, by name
+        shell: pwsh
+        env:
+          PREDECESSOR_RESULT: ${{ needs.installer-upgrade-predecessor.result }}
+          CASES_RESULT: ${{ needs.installer-upgrade-cases.result }}
+        run: |
+          if ($env:PREDECESSOR_RESULT -ne 'success') {
+            throw "The helper-capable predecessor fixture did not build: installer-upgrade-predecessor was $($env:PREDECESSOR_RESULT)"
+          }
+          if ($env:CASES_RESULT -ne 'success') {
+            throw "An upgrade case failed: installer-upgrade-cases was $($env:CASES_RESULT)"
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade-proof-legacy
+          path: proof
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade-proof-graceful
+          path: proof
+      - name: Require a proof from each mode
+        shell: pwsh
+        run: |
+          foreach ($mode in @('legacy', 'graceful')) {
+            $path = Join-Path 'proof' "$mode.json"
+            if (-not (Test-Path -LiteralPath $path)) { throw "No proof that the $mode upgrade case ran" }
+            $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            if ($proof.mode -ne $mode -or $proof.result -ne 'passed') {
+              throw "The $mode proof is not a pass for $mode"
+            }
+            Write-Host "the $mode upgrade case ran and passed against $($proof.candidate)"
+          }
 
   # An installer whose own windows nobody has looked at is the same gap as an
   # app nobody started: the banner and the side panel only exist on screen.

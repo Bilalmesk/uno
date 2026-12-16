@@ -474,6 +474,11 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details
+			// A channel that only admits people an admin approves: the button
+			// must say what it will actually do.
+			if details.JoinRequest {
+				out["join_request"] = true
+			}
 			if details.Bot && link.Start != nil && *link.Start != "" {
 				attempt, err := s.mgr.PrepareLinkedBot(peer, *link.Start)
 				if err != nil {

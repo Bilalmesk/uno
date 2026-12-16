@@ -120,6 +120,10 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 		m.ChannelJoinPending("channel:52") {
 		t.Fatalf("a reply from a replaced client was used: %q %v", status, err)
 	}
+	// Put the fixture's client back: the next case must start from a connection
+	// that answers through this fixture, not from the unused client a switch
+	// left behind, or its join would wait on a session that never exists.
+	m.client = original
 
 	// And the connection leaving the ready state during the RPC is the same
 	// fact seen from the other side.

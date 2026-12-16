@@ -792,6 +792,8 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
 
 function hydrateImages(root) {
   $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
+  // Custom emoji are documents too, and they are drawn once the rows exist.
+  paintCustomEmoji();
 }
 
 // A full chat list can have hundreds of avatars while the Windows pipe only
@@ -3424,6 +3426,12 @@ function messageLinkTag(href) {
 }
 
 function tagFor(e) {
+  if (e.t === 'custom') {
+    // The span holds the plain emoji the entity wraps until the document is
+    // drawn, so a failed or slow load leaves a real character, never a hole.
+    if (!e.doc) return null;
+    return [`<span class="cemoji" data-doc="${esc(e.doc)}">`, '</span>'];
+  }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
     if (!href) return null;
@@ -3472,6 +3480,113 @@ function renderText(m) {
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
   return out;
+}
+
+// Custom emoji are documents, not characters: the entity only carries an id.
+// They are fetched in one batch per render pass and deduped by id, because a
+// message full of premium emoji must not become a request each. What arrives
+// decides how it is drawn: a still picture becomes an img, a WebM becomes a
+// video, and anything this build cannot draw (a .tgs) keeps the character the
+// entity wrapped.
+const CUSTOM_EMOJI_BATCH = 24;
+const CUSTOM_EMOJI_ART_LIMIT = 512;
+// The same bytes are also in the DOM as data URLs, so a count alone is not a
+// ceiling. Base64 is a third larger than the bytes, so this is roughly six
+// megabytes of pictures.
+const CUSTOM_EMOJI_ART_BYTES = 8 << 20;
+const CUSTOM_EMOJI_DEFERRED_RETRIES = 3;
+// One cache, keyed by document id, holding the bytes themselves. A row rendered
+// later is drawn from it instead of asking again, and an id that failed is
+// remembered as failed so a redraw does not retry it forever. It is bounded and
+// belongs to one signed-in account.
+let customEmojiArt = new Map();
+let customEmojiPending = false;
+let customEmojiAgain = false;
+let customEmojiDeferredTries = 0;
+
+// Trim by count and by bytes, oldest first: the map is a cache, and a long
+// session with hundreds of animated emoji must not hold all of them.
+function trimCustomEmojiArt() {
+  let bytes = 0;
+  for (const one of customEmojiArt.values()) bytes += (one?.data?.length || 0);
+  while (customEmojiArt.size > 1 &&
+    (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT || bytes > CUSTOM_EMOJI_ART_BYTES)) {
+    const [id, one] = customEmojiArt.entries().next().value;
+    bytes -= (one?.data?.length || 0);
+    customEmojiArt.delete(id);
+  }
+}
+
+function resetCustomEmojiCache() {
+  customEmojiArt = new Map();
+  customEmojiAgain = false;
+  customEmojiDeferredTries = 0;
+}
+
+function drawCustomEmoji(el, one) {
+  el.dataset.painted = '1';
+  if (!one || one.error || typeof one.data !== 'string') return;
+  const mime = String(one.mime || '');
+  const isVideo = /^video\/webm$/i.test(mime);
+  if (!isVideo && !/^image\//i.test(mime)) return; // a .tgs: the character stays
+  const src = `data:${mime};base64,${one.data}`;
+  el.textContent = '';
+  const media = isVideo
+    ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
+    : Object.assign(document.createElement('img'), { src, alt: '' });
+  el.append(media);
+}
+
+function paintCustomEmoji() {
+  // A render that lands while a batch is in flight is not dropped: it sets a
+  // flag and the batch runs again when this one finishes.
+  if (customEmojiPending) { customEmojiAgain = true; return; }
+  const spans = [...document.querySelectorAll('#messages .cemoji[data-doc]')]
+    .filter((el) => !el.dataset.painted);
+  if (!spans.length) return;
+  const need = [];
+  for (const el of spans) {
+    const id = el.dataset.doc;
+    if (customEmojiArt.has(id)) { drawCustomEmoji(el, customEmojiArt.get(id)); continue; }
+    need.push(id);
+  }
+  const ids = [...new Set(need)].slice(0, CUSTOM_EMOJI_BATCH);
+  if (!ids.length) return;
+  customEmojiPending = true;
+  api(`/api/emoji?doc=${ids.map(encodeURIComponent).join(',')}`).then((reply) => {
+    const found = reply?.emoji || {};
+    for (const id of ids) {
+      // An id the core did not answer for is remembered as unavailable rather
+      // than retried on every redraw.
+      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      customEmojiArt.set(id, one);
+      for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(id)}"]`)) {
+        drawCustomEmoji(el, one);
+      }
+    }
+    trimCustomEmojiArt();
+    // Deferred ids did not fit the server's byte budget: drop them and ask
+    // again in this same pass rather than waiting for a render that may never
+    // come. Bounded, so a server that always defers cannot spin.
+    const deferred = reply?.deferred || [];
+    for (const id of deferred) {
+      customEmojiArt.delete(String(id));
+      for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(String(id))}"]`)) {
+        delete el.dataset.painted;
+      }
+    }
+    if (!deferred.length) customEmojiDeferredTries = 0;
+    else if (customEmojiDeferredTries < CUSTOM_EMOJI_DEFERRED_RETRIES) {
+      customEmojiDeferredTries++;
+      customEmojiAgain = true;
+    }
+  }).catch(() => {
+    // A failed batch is not remembered, so the next pass retries it.
+    for (const id of ids) customEmojiArt.delete(id);
+  }).finally(() => {
+    customEmojiPending = false;
+    if (customEmojiAgain) { customEmojiAgain = false; paintCustomEmoji(); }
+  });
 }
 
 function quoteText(m) {
@@ -6034,7 +6149,7 @@ function handleEvent(name, payload) {
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
-        if (wasReady) { state.peers = {}; resetConversation(); }
+        if (wasReady) { state.peers = {}; resetConversation(); resetCustomEmojiCache(); }
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
@@ -6329,6 +6444,7 @@ async function enterApp() {
     state.folderAccount = account;
     state.folder = 'all';
     applyChatFolders(null);
+    resetCustomEmojiCache();
   }
   $('#boot').hidden = true;
   $('#login').hidden = true;

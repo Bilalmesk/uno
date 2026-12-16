@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/telegram/downloader"
+	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -50,6 +50,12 @@ type MediaInfo struct {
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
 	Pending bool `json:"pending,omitempty"`
+	// Alt, Free and TextColor are the custom emoji document's own facts: the
+	// emoji the entity wraps, whether a non-premium account may send it, and
+	// whether it should take the colour of the text around it.
+	Alt       string `json:"alt,omitempty"`
+	Free      bool   `json:"free,omitempty"`
+	TextColor bool   `json:"text_color,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -269,7 +275,7 @@ func reactionsToJSON(rs tg.MessageReactions) string {
 		return ""
 	}
 	type row struct {
-		Emoji  string `json:"emoji,omitempty"`
+		Emoji string `json:"emoji,omitempty"`
 		// A document id is 64-bit and a page number is not, so it travels as a
 		// string: rounded to a float, 5361600000000000000 comes back wrong and
 		// the pill would react with a different document.
@@ -877,6 +883,10 @@ type entityInfo struct {
 	Len  int    `json:"l"`
 	URL  string `json:"u,omitempty"`
 	Lang string `json:"lang,omitempty"`
+	// Doc is a custom emoji's document id. The text already holds the plain
+	// emoji the entity wraps, so a page that cannot draw the document still
+	// shows something real.
+	Doc string `json:"doc,omitempty"`
 }
 
 // entitiesToJSON keeps the styling spans of a message so the UI can render
@@ -936,6 +946,11 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 		case *tg.MessageEntityEmail:
 			o, l := span(e)
 			out = append(out, entityInfo{Type: "email", Off: o, Len: l})
+		case *tg.MessageEntityCustomEmoji:
+			// 64-bit document id, so it travels as a string for the same reason
+			// a reaction's does: a JS number would round it to another document.
+			out = append(out, entityInfo{Type: "custom", Off: v.Offset, Len: v.Length,
+				Doc: strconv.FormatInt(v.DocumentID, 10)})
 		}
 	}
 	if len(out) == 0 {
@@ -1710,6 +1725,10 @@ func extFor(info MediaInfo) string {
 		return ".webp"
 	case "video/mp4":
 		return ".mp4"
+	case "application/x-tgsticker":
+		return ".tgs"
+	case "video/webm":
+		return ".webm"
 	case "audio/ogg":
 		return ".ogg"
 	case "audio/mpeg":

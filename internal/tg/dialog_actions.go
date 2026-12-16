@@ -184,13 +184,13 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 func (m *Manager) setDialogMuteOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, mute bool) error {
 	target := &tg.InputNotifyPeer{Peer: peer}
 	settings := &tg.InputPeerNotifySettings{}
+	// Previews are the person's own choice and are left exactly as they are:
+	// muting a chat must not switch something on as a side effect.
 	if mute {
-		settings.SetShowPreviews(true)
 		settings.SetSilent(true)
 		settings.SetMuteUntil(2147483647)
 		settings.SetSound(&tg.NotificationSoundDefault{})
 	} else {
-		settings.SetShowPreviews(true)
 		settings.SetSilent(false)
 		settings.SetMuteUntil(0)
 		settings.SetSound(&tg.NotificationSoundDefault{})

@@ -43,6 +43,7 @@ function msg(peerKey, id, text, extra = {}) {
 
 function serve() {
   const streams = [];
+  let heldSelect = null;
   const emit = (name, data) => streams.forEach((s) => s.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
@@ -58,6 +59,19 @@ function serve() {
       emit('state', status);
       emit('reset', null);
       return json(res, status);
+    }
+    // Held until /test/select-release, so a harness can look at the window
+    // while an account switch is in flight instead of after it has landed.
+    if (p === '/api/accounts/select' && req.method === 'POST') {
+      req.on('data', () => {});
+      req.on('end', () => { heldSelect = () => json(res, { reload: false }); });
+      return;
+    }
+    if (p === '/test/select-release') {
+      const held = heldSelect;
+      heldSelect = null;
+      if (held) held();
+      return json(res, { released: !!held });
     }
     if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
     if (p === '/api/messages') {
@@ -272,6 +286,37 @@ async function open(browser, port, lang) {
     app.emit('state', { ...ready(9), device_name: 'after reset' });
     await page.waitForFunction(() => state.status?.device_name === 'after reset');
     check('reset retires notification contents', await emptyInbox());
+
+    // A profile switch is not a sign-out: the document survives, so anything
+    // the old account left in the bell would be read under the new one. Push a
+    // real arrival, leave the panel open across the switch, and let one arrive
+    // while the switch is in flight.
+    const second = 'a'.repeat(32);
+    await page.evaluate((id) => {
+      accountView.snapshot = { active: 'primary', scope: 'fixture', profiles: [{ id: 'primary', label: 'First' }, { id, label: 'Second' }] };
+    }, second);
+    await pushArrival(page, app, { peer: 'user:2', id: 1610 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1610));
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true);
+    const switching = page.evaluate((id) => { void chooseAccount(id); }, second);
+    await page.waitForFunction(() => accountView.changing === true);
+    await pushArrival(page, app, { peer: 'user:2', id: 1611 });
+    await sleep(300);
+    const inflight = await page.evaluate(() => state.notifications.map(n => n.msg_id));
+    check('an arrival during a profile switch is not recorded', !inflight.includes(1611), JSON.stringify(inflight));
+    await page.evaluate(() => fetch('/test/select-release'));
+    await switching;
+    app.emit('state', ready(10));
+    await page.waitForFunction(() => state.status?.self?.id === 10);
+    const switched = await page.evaluate(() => ({
+      open: document.querySelector('#notifications').open,
+      ids: state.notifications.map(n => n.msg_id),
+      changing: accountView.changing,
+    }));
+    check('a mid-run profile switch leaves no entry from the old account',
+      switched.open === false && switched.changing === false && switched.ids.length === 0 && await emptyInbox(),
+      JSON.stringify(switched));
 
     // 10. Arabic.
     await page.close();

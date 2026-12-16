@@ -50,7 +50,7 @@ const puppeteer = require('puppeteer-core');
 
         if (kind === 'video') {
           // The explicit edit response uses the same row update as a live
-          // notification, even when the test core omits an updated snapshot.
+          // notification, using the confirmed message from the test core.
           await page.evaluate(() => startEdit(406));
           await page.keyboard.down('Control');
           await page.keyboard.press('KeyA');

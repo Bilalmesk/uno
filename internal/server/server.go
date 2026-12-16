@@ -387,8 +387,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 // what to do with anything else.
 func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL       string `json:"url"`
-		Confirmed bool   `json:"confirmed"`
+		URL           string                `json:"url"`
+		Confirmed     bool                  `json:"confirmed"`
+		InvitePreview *tg.ChatInvitePreview `json:"invite_preview"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -399,12 +400,41 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": link.Kind, "message": link.What})
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if link.Invite != "" {
+		if req.Confirmed && req.InvitePreview == nil {
+			fail(w, http.StatusBadRequest, errors.New("Open the Telegram invite before confirming it."))
+			return
+		}
+		preview := req.InvitePreview
+		if !req.Confirmed {
+			preview = nil // A preview alone does not authorize a join.
+		}
+		result, err := s.mgr.ResolveChatInvite(ctx, link.Invite, preview)
+		if err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		if result.Preview != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"kind": "confirm", "action": "join_chat", "invite_preview": result.Preview,
+			})
+			return
+		}
+		out := map[string]any{"kind": tg.LinkTelegram, "peer": result.Peer, "invite_status": result.Status}
+		if result.Peer != "" {
+			if details, err := s.st.GetPeer(result.Peer); err == nil {
+				out["peer_details"] = details
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	// Opening a conversation is read-only. Invite/folder membership and
 	// installed packs must never change without a second, explicit step.
 	action := ""
 	switch {
-	case link.Invite != "":
-		action = "join_chat"
 	case link.Chatlist != "":
 		action = "join_folder"
 	case link.StickerSet != "":
@@ -414,8 +444,6 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "confirm", "action": action})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	peer, post, err := s.mgr.OpenLink(ctx, link)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)

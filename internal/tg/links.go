@@ -246,18 +246,8 @@ func ParseLink(raw string) (kind, username, invite string) {
 	return link.Kind, link.Username, link.Invite
 }
 
-func peerOfChat(c tg.ChatClass) tg.PeerClass {
-	switch v := c.(type) {
-	case *tg.Chat:
-		return &tg.PeerChat{ChatID: v.ID}
-	case *tg.Channel:
-		return &tg.PeerChannel{ChannelID: v.ID}
-	}
-	return nil
-}
-
-// OpenLink resolves a Telegram link to a peer key, joining the chat when the
-// link is an invite.
+// OpenLink resolves ordinary Telegram destinations. Chat invites are routed
+// through ResolveChatInvite so joining always requires an exact preview.
 func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) {
 	if link.Kind == LinkExternal {
 		return "", 0, nil
@@ -285,7 +275,7 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) 
 	if link.StickerSet != "" {
 		return "", 0, m.installStickerSet(ctx, link.StickerSet)
 	}
-	username, invite := link.Username, link.Invite
+	username := link.Username
 	if username != "" {
 		res, err := client.API().ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: username})
 		if err != nil {
@@ -299,30 +289,6 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, error) 
 			return key, link.Post, nil
 		}
 		return "", 0, errors.New("that link points at something Uno cannot open")
-	}
-	if invite != "" {
-		checked, err := client.API().MessagesCheckChatInvite(ctx, invite)
-		if err != nil {
-			return "", 0, humanError(err)
-		}
-		switch v := checked.(type) {
-		case *tg.ChatInviteAlready:
-			m.absorbEntities(nil, []tg.ChatClass{v.Chat})
-			if key, ok := PeerKey(peerOfChat(v.Chat)); ok {
-				m.hub.Publish(Event{Type: "dialogs", Data: nil})
-				return key, 0, nil
-			}
-		case *tg.ChatInvite:
-			if _, err := client.API().MessagesImportChatInvite(ctx, invite); err != nil {
-				return "", 0, humanError(err)
-			}
-			if err := m.SyncDialogs(ctx); err != nil {
-				log.Printf("uno: joined an invite but could not refresh the list: %v", err)
-			}
-			m.hub.Publish(Event{Type: "dialogs", Data: nil})
-			return "", 0, nil
-		}
-		return "", 0, errors.New("that invite could not be opened")
 	}
 	return "", 0, errors.New("that link does not point at a chat")
 }

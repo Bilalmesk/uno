@@ -56,6 +56,20 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
+  'Join': 'انضمام', 'Request to join': 'طلب الانضمام',
+  'Join this chat with your current Telegram account.': 'انضم إلى هذه المحادثة بحساب تيليجرام الحالي.',
+  'An admin must approve your request before you can open this chat.': 'يجب أن يوافق مشرف على طلبك قبل أن تتمكن من فتح هذه المحادثة.',
+  'Sending to Telegram… Closing this card will not cancel the request.': 'جارٍ الإرسال إلى تيليجرام… لن يؤدي إغلاق البطاقة إلى إلغاء الطلب.',
+  'Request sent. A Telegram admin needs to approve it.': 'أُرسل الطلب. يحتاج إلى موافقة مشرف في تيليجرام.',
+  'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  'Telegram could not check this invite.': 'تعذّر على تيليجرام التحقق من هذه الدعوة.',
+  'This Telegram invite is invalid or has expired.': 'دعوة تيليجرام هذه غير صالحة أو انتهت صلاحيتها.',
+  'This invite needs a Telegram step Uno does not support.': 'تتطلب هذه الدعوة خطوة في تيليجرام لا يدعمها أونو.',
+  'Uno does not support joining with a Telegram Stars subscription.': 'لا يدعم أونو الانضمام باشتراك نجوم تيليجرام.',
+  'This invite changed. Close this card and open the link again.': 'تغيّرت الدعوة. أغلق هذه البطاقة وافتح الرابط مجددًا.',
+  'Could not confirm the join. Check your chats before trying again.': 'تعذّر تأكيد الانضمام. تحقّق من محادثاتك قبل المحاولة مجددًا.',
+
   'Support report': 'تقرير الدعم',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
@@ -3195,7 +3209,7 @@ async function activateInlineButton(btn) {
   const current = () => sameChat() && state.chatLoad === load && !state.selectMode &&
     $('#app').classList.contains('reading') && exactButton();
   if (!current()) return;
-  if (url) { await openLink(url); return; }
+  if (url) { await openLink(url, btn); return; }
   if (!action) return;
   // Keep the operation busy across message redraws and reopening this same
   // chat. Its eventual answer still belongs only to the original view.
@@ -3684,6 +3698,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  closeChatInvite();
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
   // composer or its local storage key can belong to the next chat.
@@ -4543,6 +4558,7 @@ function restoreFolderSettingsFocus(target) {
 }
 
 function closeOverlays() {
+  closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
@@ -5215,6 +5231,7 @@ function handleEvent(name, payload) {
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
+      if (chatInvite && !chatInvite.current()) closeChatInvite();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
@@ -5276,6 +5293,8 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      ++linkNavigation;
+      closeChatInvite();
       closePeerProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
@@ -5546,15 +5565,111 @@ async function enterApp() {
 // A link inside a conversation either names a Telegram chat or belongs to the
 // user's browser. Nothing is ever loaded into the app window.
 let linkNavigation = 0;
+let chatInvite = null;
 const linkConfirmations = {
-  join_chat: 'Join this Telegram chat?',
   join_folder: 'Add this Telegram chat folder?',
   install_pack: 'Install this Telegram sticker or emoji pack?',
 };
+const inviteJoinFailed = 'Could not confirm the join. Check your chats before trying again.';
+const inviteErrors = new Set([
+  'Telegram could not check this invite.',
+  'This Telegram invite is invalid or has expired.',
+  'This invite needs a Telegram step Uno does not support.',
+  'Uno does not support joining with a Telegram Stars subscription.',
+  'This invite changed. Close this card and open the link again.',
+  inviteJoinFailed,
+]);
 
-async function openLink(raw) {
+function closeChatInvite(restore = false) {
+  const view = chatInvite;
+  if (!view) return;
+  chatInvite = null;
+  $('#chat-invite').close();
+  for (const id of ['name', 'kind', 'description', 'status']) $('#chat-invite-' + id).textContent = '';
+  if (restore && view.current()) {
+    (view.origin?.isConnected ? view.origin : $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function showChatInvite(preview, route, current, origin) {
+  if (typeof preview?.title !== 'string' || !['channel', 'group'].includes(preview.type) ||
+      typeof preview.request_needed !== 'boolean') {
+    toast(t('Telegram could not check this invite.'), true);
+    return;
+  }
+  const dialog = $('#chat-invite');
+  chatInvite = { preview, route, current, origin, sent: false };
+  const kind = t(preview.type === 'channel' ? 'Telegram channel' : 'Telegram group');
+  $('#chat-invite-title').textContent = t('Telegram invite');
+  $('#chat-invite-name').textContent = preview.title || kind;
+  $('#chat-invite-kind').textContent = kind;
+  $('#chat-invite-kind').hidden = !preview.title;
+  $('#chat-invite-description').textContent = t(preview.request_needed
+    ? 'An admin must approve your request before you can open this chat.'
+    : 'Join this chat with your current Telegram account.');
+  const status = $('#chat-invite-status');
+  status.textContent = '';
+  status.removeAttribute('data-error');
+  $('#chat-invite-cancel').textContent = t('Cancel');
+  const join = $('#chat-invite-join');
+  join.textContent = t(preview.request_needed ? 'Request to join' : 'Join');
+  join.hidden = join.disabled = false;
+  dialog.showModal();
+  $('#chat-invite-cancel').focus({ preventScroll: true });
+}
+
+async function confirmChatInvite() {
+  const view = chatInvite;
+  if (!view || view.sent || !$('#chat-invite').open) return;
+  if (!view.current()) { closeChatInvite(); return; }
+  view.sent = true;
+  const status = $('#chat-invite-status');
+  const cancel = $('#chat-invite-cancel');
+  $('#chat-invite-join').disabled = true;
+  cancel.textContent = t('Close');
+  cancel.focus({ preventScroll: true });
+  status.textContent = t('Sending to Telegram… Closing this card will not cancel the request.');
+  const current = () => chatInvite === view && view.current();
+  try {
+    const result = await view.route(true, view.preview);
+    if (!current()) return;
+    if (result?.kind === 'telegram' && result.peer) {
+      // Telegram may say this account has already joined since the preview.
+      closeChatInvite();
+      await openTelegramLinkPeer(result);
+      return;
+    }
+    if (result?.kind !== 'telegram') throw new Error(inviteJoinFailed);
+    if (result.invite_status === 'pending') {
+      status.textContent = t('Request sent. A Telegram admin needs to approve it.');
+    } else if (result.invite_status === 'joined') {
+      status.textContent = t('Joined on Telegram.');
+      void refreshDialogs();
+    } else {
+      throw new Error(inviteJoinFailed);
+    }
+  } catch (err) {
+    if (!current()) return;
+    status.textContent = t(inviteErrors.has(err?.message) ? err.message : inviteJoinFailed);
+    status.setAttribute('data-error', '');
+  }
+  if (current()) $('#chat-invite-join').hidden = true; // Never retry a submitted invite automatically.
+}
+
+async function openTelegramLinkPeer(result) {
+  if (result.peer_details?.key === result.peer) {
+    if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
+    rememberPeer(result.peer_details);
+  }
+  const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
+  await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
+    : { botAttempt: result.bot_attempt });
+}
+
+async function openLink(raw, origin = document.activeElement) {
   const url = String(raw || '').trim();
   if (!url) return;
+  closeChatInvite();
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
   const sourceAccount = signedInAccount();
@@ -5562,8 +5677,8 @@ async function openLink(raw) {
   if (!sourceAccount || accountView.changing) return;
   const sameAccount = () => !accountView.changing && signedInAccount() === sourceAccount && chatMenuScope() === sourceScope;
   const current = () => attempt === linkNavigation && sourceLoad === state.chatLoad && sameAccount();
-  const route = (confirmed = false) => withTimeout(api('/api/open-link', {
-    method: 'POST', body: JSON.stringify({ url, confirmed }),
+  const route = (confirmed = false, invitePreview) => withTimeout(api('/api/open-link', {
+    method: 'POST', body: JSON.stringify({ url, confirmed, invite_preview: invitePreview }),
   }), 35000, 'Telegram did not answer about that link.');
 
   let result;
@@ -5571,13 +5686,17 @@ async function openLink(raw) {
     result = await route();
     if (!current()) return;
     if (result?.kind === 'confirm') {
+      if (result.action === 'join_chat') {
+        showChatInvite(result.invite_preview, route, current, origin);
+        return;
+      }
       const question = Object.hasOwn(linkConfirmations, result.action) && linkConfirmations[result.action];
       if (!question || !confirm(t(question))) return;
       result = await route(true);
       if (!current()) return;
     }
   } catch (err) {
-    if (current()) toast(err.message || 'That link could not be opened.', true);
+    if (current()) toast(t(err.message || 'That link could not be opened.'), true);
     return;
   }
   if (result?.kind === 'unsupported') {
@@ -5585,18 +5704,8 @@ async function openLink(raw) {
     return;
   }
   if (result?.kind === 'telegram') {
-    if (result.peer) {
-      if (result.peer_details?.key === result.peer) {
-        if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
-        rememberPeer(result.peer_details);
-      }
-      const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
-      await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
-        : { botAttempt: result.bot_attempt });
-    } else if (result.action) {
-      await refreshDialogs();
-      if (current() && result.action === 'join_chat') toast(t('Joined. The chat is in your list.'));
-    }
+    if (result.peer) await openTelegramLinkPeer(result);
+    else if (result.action) await refreshDialogs();
     return;
   }
   if (result?.kind === 'external') openExternal(url);
@@ -6041,19 +6150,27 @@ function bindTitlebar() {
 }
 
 function bindLinks() {
+  const invite = $('#chat-invite');
+  $('#chat-invite-cancel').addEventListener('click', () => closeChatInvite(true));
+  $('#chat-invite-join').addEventListener('click', confirmChatInvite);
+  invite.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeChatInvite(true);
+  });
+  invite.addEventListener('close', () => { if (!invite.open) closeChatInvite(); });
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
-      openLink(internal);
+      openLink(internal, a);
       return;
     }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#') || href.startsWith('javascript:')) return;
     e.preventDefault();
-    openLink(a.href);
+    openLink(a.href, a);
   });
 }
 
@@ -6457,7 +6574,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -6585,6 +6702,8 @@ function setAccountSwitchBusy(busy) {
   if (busy) closeViewer(false);
   accountView.changing = busy;
   if (busy) {
+    ++linkNavigation;
+    closeChatInvite();
     closePeerProfile();
     invalidateSupportView();
   }

@@ -623,6 +623,21 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
 .modal header h3 { margin: 0; font-size: 16px; }
 .modal-body { padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 6px; max-height: 70vh; overflow-y: auto; }
+.chat-invite { inline-size: min(410px, calc(100% - 24px)); max-inline-size: none; padding: 0; color: var(--text); }
+.chat-invite::backdrop { background: rgb(0 0 0 / 58%); }
+.chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }
+.chat-invite-mark { display: grid; place-items: center; inline-size: 42px; block-size: 42px; margin-block-end: 4px; border: 1px solid var(--line); border-radius: 13px; color: var(--accent); background: var(--panel-2); }
+.chat-invite-mark svg { inline-size: 22px; block-size: 22px; }
+.chat-invite h3 { margin: 0; font-size: 19px; }
+.chat-invite p { max-inline-size: 100%; margin: 0; overflow-wrap: anywhere; }
+.chat-invite-kind { display: inline-block; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 11px; }
+.chat-invite-name { font-size: clamp(16px, 4vw, 22px); font-weight: 700; }
+.chat-invite-description, .chat-invite-status { color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.chat-invite-status:empty { margin: -4px 0; }
+.chat-invite-status[data-error] { color: var(--danger); }
+.chat-invite-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; align-self: stretch; margin-block-start: 8px; }
+.chat-invite-actions button { margin: 0; inline-size: auto; min-inline-size: min(100px, 100%); min-block-size: 42px; white-space: normal; overflow-wrap: anywhere; }
+.chat-invite-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .account { display: flex; align-items: center; gap: 13px; padding: 13px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line-soft); margin-bottom: 10px; }
 .account-identity { min-inline-size: 0; }
 .account-meta { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); column-gap: 10px; row-gap: 3px; margin: 5px 0 0; font-size: 12px; }

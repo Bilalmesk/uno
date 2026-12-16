@@ -20,6 +20,7 @@ run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
 run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1

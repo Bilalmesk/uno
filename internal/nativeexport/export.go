@@ -43,6 +43,12 @@ func Destination(path string) bool {
 	}
 }
 
+// PublishStagedFile exposes the same-directory, no-replace filesystem
+// primitive. The caller owns the staged file, has closed it, and has already
+// checked completion and any feature-specific authorization. On Windows it
+// moves the source; elsewhere it links it for the caller to clean up.
+func PublishStagedFile(from, to string) error { return publish(from, to) }
+
 // WriteVideo never leaves an incomplete output under the user's chosen name
 // and never overwrites an existing file, even if a new file races the picker.
 func WriteVideo(ctx context.Context, path string, size int64, fetch func(context.Context, *os.File) error) error {

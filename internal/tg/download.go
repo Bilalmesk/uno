@@ -1,10 +1,15 @@
 package tg
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
@@ -13,136 +18,236 @@ import (
 	"uno/internal/store"
 )
 
-// transfer downloads the rest of a file into target, writing at absolute
-// offsets so a resume keeps the bytes that are already there.
-//
-// start must be a multiple of the downloader's part size (512 KB, the same
-// number the queue plans with), which is why the resume point is always a part
-// boundary. It is taken as a parameter rather than reached for so a test can
-// drive it with a client that answers from memory.
-func transfer(ctx context.Context, newBuilder func(tg.InputFileLocationClass) *downloader.Builder, loc tg.InputFileLocationClass, target string, size, start int64, threads int, progress func(done int64)) (int64, error) {
-	if size <= 0 {
-		return start, fmt.Errorf("that file does not say how big it is")
-	}
-	if threads <= 0 {
-		threads = 1
-	}
-	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return start, err
-	}
-	defer f.Close()
+var errVaultPartial = errors.New("Uno cannot use this partial. Move any .part file aside, remove this queue entry, then queue a fresh download.")
+var errVaultDestination = errors.New("Uno left the existing files untouched. Move the conflicting file aside, remove this queue entry, then queue a fresh download.")
 
-	builder := newBuilder(loc).
-		WithOffset(start).
-		WithSize(size).
-		WithThreads(threads)
-	// gotd counts progress from the start of the file, already including the
-	// offset given to WithOffset. Adding start again reported a resumed file as
-	// past 100% and made the bar jump on every resume.
-	last := start
-	if progress != nil {
-		builder = builder.WithProgress(func(done, total int64) {
-			if done > size {
-				done = size
-			}
-			if done > last {
-				last = done
-				progress(done)
-			}
-		})
-	}
-	if _, err := builder.Parallel(ctx, f); err != nil {
-		// Keep the furthest byte confirmed written instead of dropping back to
-		// start: a resumed or interrupted file still shows how far it got.
-		return last, err
-	}
-	st, err := f.Stat()
-	if err != nil {
-		return last, err
-	}
-	return st.Size(), nil
+type downloadBuilder func(tg.InputFileLocationClass) *downloader.Builder
+
+type vaultDownloadResult struct {
+	Bytes            int64
+	File             os.FileInfo
+	AlreadyPublished bool
 }
 
-// DownloadAttachment fetches one queued attachment into the file the queue
-// named, resuming from the parts already on disk.
-//
-// The resume point is the first part that is missing, so the download carries
-// on with every stream it had rather than dropping to one: that is the whole
-// reason the queue stores a bitmap and not a byte count.
-func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, progress func(done, total int64)) (int64, error) {
-	if dl.PeerKey == "" || dl.MsgID == 0 {
-		return 0, fmt.Errorf("that download does not name a message")
+// contiguousWriter observes actual WriteAt offsets, not gotd's aggregate
+// progress or the file extent. Parallel workers can complete out of order.
+type contiguousWriter struct {
+	ctx          context.Context
+	file         *os.File
+	size, prefix int64
+	written      map[int64]int64
+}
+
+func (w *contiguousWriter) WriteAt(data []byte, off int64) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if off < w.prefix || off >= w.size || off%download.PartSize != 0 ||
+		int64(len(data)) != min(int64(download.PartSize), w.size-off) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n, err := w.file.WriteAt(data, off)
+	if err != nil {
+		return n, err
+	}
+	w.written[off] = int64(n)
+	for {
+		span, ok := w.written[w.prefix]
+		if !ok {
+			break
+		}
+		delete(w.written, w.prefix)
+		w.prefix += span
+	}
+	return n, nil
+}
+
+// transfer writes the missing suffix without changing the established worker
+// policy. UI progress retains gotd's aggregate count; only w.prefix is saved.
+func transfer(ctx context.Context, newBuilder downloadBuilder, loc tg.InputFileLocationClass, file *os.File, size, start int64, threads int, progress func(done int64)) (int64, error) {
+	if size <= 0 || start < 0 || start >= size || start%download.PartSize != 0 {
+		return start, fmt.Errorf("invalid download range")
+	}
+	w := &contiguousWriter{ctx: ctx, file: file, size: size, prefix: start, written: make(map[int64]int64)}
+	builder := newBuilder(loc).WithOffset(start).WithSize(size).WithThreads(max(1, threads))
+	if progress != nil {
+		builder = builder.WithProgress(func(done, _ int64) {
+			progress(min(size, done)) // gotd already added the resume offset.
+		})
+	}
+	_, err := builder.Parallel(ctx, w)
+	if err == nil && w.prefix != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return w.prefix, err
+}
+
+func hashVaultPrefix(file *os.File, prefix int64) ([]byte, error) {
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.NewSectionReader(file, 0, prefix))
+	if err != nil {
+		return nil, err
+	}
+	if n != prefix {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return hash.Sum(nil), nil
+}
+
+// openVaultPartial never truncates someone else's file. A pre-checkpoint
+// partial (including legacy sparse files) is not safe to interpret.
+func openVaultPartial(path string, size, prefix int64, proven bool) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) && !proven {
+		return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	}
+	if err != nil || !proven || !info.Mode().IsRegular() || info.Size() < prefix || info.Size() > size {
+		return nil, errVaultPartial
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	got, err := file.Stat()
+	if err != nil || !os.SameFile(info, got) || got.Size() < prefix || got.Size() > size {
+		_ = file.Close()
+		return nil, errVaultPartial
+	}
+	return file, nil
+}
+
+// DownloadAttachment fetches or resumes the queue's exact cached document.
+func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, progress func(done, total int64)) (vaultDownloadResult, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return vaultDownloadResult{}, fmt.Errorf("not connected to Telegram")
+	}
+	return m.downloadAttachment(ctx, dl, progress, client.Download)
+}
+
+func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, progress func(int64, int64), newBuilder downloadBuilder) (saved vaultDownloadResult, retErr error) {
+	if dl.PeerKey == "" || dl.MsgID == 0 || !strings.HasSuffix(dl.Path, ".part") {
+		return vaultDownloadResult{}, fmt.Errorf("that download does not name a partial file and message")
 	}
 	msg, err := m.st.GetMessage(dl.PeerKey, dl.MsgID)
 	if err != nil {
-		return 0, fmt.Errorf("message not cached")
-	}
-	if msg.MediaJSON == "" {
-		return 0, fmt.Errorf("message has no media")
+		return vaultDownloadResult{}, fmt.Errorf("message not cached")
 	}
 	var info MediaInfo
-	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil {
-		return 0, err
+	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil ||
+		info.PhotoID != 0 || info.DocID <= 0 || info.Size <= 0 {
+		return vaultDownloadResult{}, errVaultPartial
 	}
-	size := dl.Size
-	if size <= 0 {
-		size = info.Size
-	}
-	if size <= 0 {
-		return 0, fmt.Errorf("that file does not say how big it is")
+	if (dl.FileID != 0 && dl.FileID != info.DocID) || (dl.Size != 0 && dl.Size != info.Size) {
+		return vaultDownloadResult{}, fmt.Errorf("The Telegram file changed. %w", errVaultPartial)
 	}
 	loc, err := fileLocation(info, false)
 	if err != nil {
-		return 0, err
+		return vaultDownloadResult{}, err
 	}
 
-	partSize, total, done, err := m.st.DownloadParts(dl.ID)
-	if err != nil || total == 0 {
-		partSize, total, err = download.Grid(size)
+	cp, found, err := m.st.DownloadCheckpoint(dl)
+	if errors.Is(err, store.ErrDownloadCheckpoint) {
+		return vaultDownloadResult{}, errVaultPartial
+	}
+	if err != nil {
+		return vaultDownloadResult{}, err
+	}
+	if found && (cp.DocumentID != info.DocID || cp.Size != info.Size) {
+		return vaultDownloadResult{}, fmt.Errorf("The Telegram file changed. %w", errVaultPartial)
+	}
+	if (found && cp.PartSize != download.PartSize) || (!found && dl.Offset != 0) {
+		return vaultDownloadResult{}, errVaultPartial
+	}
+	if !found {
+		cp = store.DownloadCheckpoint{DocumentID: info.DocID, Size: info.Size, PartSize: download.PartSize}
+	}
+
+	// Do not write when a different final already exists. Recover a crash
+	// between publication and SQLite commit only if the final matches our
+	// complete verified checkpoint (MoveFile on Windows leaves no .part).
+	final := strings.TrimSuffix(dl.Path, ".part")
+	if finalInfo, err := os.Lstat(final); err == nil {
+		if !found || cp.Prefix != cp.Size || !finalInfo.Mode().IsRegular() || finalInfo.Size() != cp.Size {
+			return vaultDownloadResult{}, errVaultDestination
+		}
+		partInfo, partErr := os.Lstat(dl.Path)
+		if errors.Is(partErr, os.ErrNotExist) {
+			fd, openErr := os.Open(final)
+			if openErr != nil {
+				return vaultDownloadResult{}, errVaultDestination
+			}
+			defer fd.Close()
+			actual, statErr := fd.Stat()
+			if statErr != nil || !os.SameFile(finalInfo, actual) || actual.Size() != cp.Size {
+				return vaultDownloadResult{}, errVaultDestination
+			}
+			digest, hashErr := hashVaultPrefix(fd, cp.Size)
+			if hashErr != nil || !bytes.Equal(digest, cp.Digest) {
+				return vaultDownloadResult{}, errVaultDestination
+			}
+			return vaultDownloadResult{Bytes: cp.Size, File: actual, AlreadyPublished: true}, nil
+		}
+		if partErr != nil || !partInfo.Mode().IsRegular() || !os.SameFile(partInfo, finalInfo) {
+			return vaultDownloadResult{}, errVaultDestination
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return vaultDownloadResult{}, errVaultDestination
+	}
+
+	file, err := openVaultPartial(dl.Path, cp.Size, cp.Prefix, found)
+	if err != nil {
+		return vaultDownloadResult{}, err
+	}
+	start := cp.Prefix
+	defer func() {
+		if err := file.Close(); err != nil {
+			saved, retErr = vaultDownloadResult{Bytes: start}, errors.Join(retErr, err)
+		}
+	}()
+	checkpoint := func(prefix int64) error {
+		if err := file.Sync(); err != nil {
+			return err
+		}
+		digest, err := hashVaultPrefix(file, prefix)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		if err := m.st.SetDownloadParts(dl.ID, partSize, total); err != nil {
-			return 0, err
+		cp.Prefix, cp.Digest = prefix, digest
+		return m.st.SaveDownloadCheckpoint(dl, cp)
+	}
+	if found {
+		digest, err := hashVaultPrefix(file, start)
+		if err != nil || !bytes.Equal(digest, cp.Digest) {
+			return vaultDownloadResult{}, errVaultPartial
 		}
-		done = make([]bool, total)
+	} else if err := checkpoint(0); err != nil {
+		return vaultDownloadResult{}, err
+	}
+	completed := func() (vaultDownloadResult, error) {
+		info, err := file.Stat()
+		if err != nil || info.Size() != cp.Size {
+			return vaultDownloadResult{}, errVaultPartial
+		}
+		return vaultDownloadResult{Bytes: cp.Size, File: info}, nil
+	}
+	if start == cp.Size {
+		return completed()
 	}
 
-	start := int64(0)
-	for i, d := range done {
-		if !d {
-			start = int64(i) * partSize
-			break
-		}
-	}
-	if start >= size {
-		// Everything is on disk already; nothing to fetch.
-		return size, nil
-	}
-
-	target := dl.Path
-	if target == "" {
-		return 0, fmt.Errorf("that download has no file to write to")
-	}
-
-	client := m.connectedClient()
-	if client == nil {
-		return start, fmt.Errorf("not connected to Telegram")
-	}
-	threads := download.Parallel(size-start, download.MaxParallel)
-	n, err := transfer(ctx, client.Download, loc, target, size, start, threads, func(written int64) {
+	threads := download.Parallel(cp.Size-start, download.MaxParallel)
+	prefix, err := transfer(ctx, newBuilder, loc, file, cp.Size, start, threads, func(written int64) {
 		if progress != nil {
-			progress(written, size)
+			progress(written, cp.Size)
 		}
 	})
-	if n > 0 {
-		_ = m.st.SetDownloadProgress(dl.ID, n)
-		for i := 0; i < total; i++ {
-			if int64(i+1)*partSize <= n {
-				_ = m.st.MarkDownloadPart(dl.ID, i)
-			}
+	if prefix > start {
+		if cpErr := checkpoint(prefix); cpErr != nil {
+			return vaultDownloadResult{Bytes: start}, errors.Join(err, cpErr)
 		}
 	}
-	return n, err
+	if err != nil {
+		return vaultDownloadResult{Bytes: prefix}, err
+	}
+	return completed()
 }

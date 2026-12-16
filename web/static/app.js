@@ -25,6 +25,8 @@ const state = {
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
+  searchFilter: 'all',
+  searchSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -229,6 +231,15 @@ const AR = {
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Send message': 'إرسال الرسالة',
+  /* Cached search filters. 'All' and 'Audio' are already in this table. */
+  'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Filter results by attachment': 'تصفية النتائج حسب المرفق',
+  'Search results': 'نتائج البحث',
+  'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
+  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
+  'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Manage your Uno experience': 'خصّص تجربة Uno',
   'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
@@ -3984,6 +3995,10 @@ function startForward(msgID) {
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = 'Forward to which chat?';
+  // A chat picker has no attachment filters and no message count.
+  state.searchSnapshot = null;
+  renderSearchFilters();
+  $('#palette-count').textContent = '';
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
@@ -5674,6 +5689,120 @@ async function sendAttachment() {
 let searchReturn = null;
 let restoringSearchLauncher = false;
 
+/* Cached-search filters. `SearchHit` already carries media_kind, sender_key and
+   title, so every filter here narrows rows the palette already has: no new
+   endpoint, no extra request. The core caps a search at 40 rows, so a filter
+   can only narrow the newest 40 matches — and the palette says that out loud
+   instead of presenting a narrowed list as the whole answer. */
+const SEARCH_FILTERS = [['all', 'All'], ['photo', 'Photos'], ['video', 'Videos'],
+  ['audio', 'Audio'], ['file', 'Files'], ['link', 'Links']];
+const SEARCH_MEDIA = {
+  photo: ['photo'],
+  video: ['video', 'round', 'gif'],
+  audio: ['voice', 'audio'],
+  file: ['file'],
+  link: ['page'],
+};
+function searchFilterMatches(hit, filter) {
+  const kinds = SEARCH_MEDIA[filter];
+  return !kinds || kinds.includes(hit.media_kind);
+}
+function searchFilterLabel() {
+  const found = SEARCH_FILTERS.find(([id]) => id === state.searchFilter);
+  return found ? t(found[1]) : t('All');
+}
+function renderSearchFilters() {
+  const bar = $('#palette-filters');
+  if (!bar) return;
+  // The forward picker reuses this overlay to choose a chat. An attachment
+  // filter means nothing there, so the control leaves rather than sitting
+  // above a list it cannot apply.
+  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
+    `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
+    `${esc(t(label))}</button>`).join('');
+  $$('.palette-chip', bar).forEach((chip) => chip.addEventListener('click', () => {
+    const id = chip.dataset.filter;
+    if (id === state.searchFilter) return;
+    state.searchFilter = id;
+    // Re-rendering replaces the bar, so the keyboard has to be handed to the
+    // chip that took over this one rather than to the node that just left.
+    renderSearchFilters();
+    renderSearchResults();
+    bar.querySelector(`[data-filter="${id}"]`)?.focus({ preventScroll: true });
+  }));
+}
+function searchSnapshotCurrent(view) {
+  return !!view && state.searchSnapshot === view && state.searchRequest === view.request &&
+    !$('#overlay').hidden && !state.forwardID && !accountView.changing &&
+    view.query === $('#palette-input').value && view.peer === state.searchPeer &&
+    view.account === signedInAccount() && view.scope === chatMenuScope() &&
+    (!view.peer || (view.peer === state.active && view.chatLoad === state.chatLoad));
+}
+
+function beginSearch(query) {
+  // Retire the previous snapshot immediately, including during the debounce.
+  // A media chip can re-filter a completed snapshot, never give old hits a
+  // new request identity or read data while their replacement is pending.
+  const view = {
+    request: ++state.searchRequest, query, peer: state.searchPeer,
+    account: signedInAccount(), scope: chatMenuScope(), chatLoad: state.chatLoad,
+    phase: 'pending', hits: [], full: false,
+  };
+  state.searchSnapshot = view;
+  renderSearchResults();
+  return view;
+}
+
+function renderSearchResults() {
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.searchSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!searchSnapshotCurrent(view) || !view.query.trim()) return;
+  const status = (label) => {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t(label))}</div>`;
+  };
+  if (view.phase === 'pending') {
+    status('Searching cached messages…');
+    return;
+  }
+  if (view.phase === 'failed') {
+    status('Could not search cached messages. Try again.');
+    return;
+  }
+  if (!view.hits.length) {
+    status('Nothing cached matches that.');
+    return;
+  }
+  const filter = state.searchFilter;
+  const hits = view.hits.filter((h) => searchFilterMatches(h, filter));
+  const narrowedWindow = filter !== 'all' && view.full;
+  if (!hits.length) {
+    status('No cached message of that kind in these matches.');
+    if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
+    return;
+  }
+  box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
+      <div class="hit-text">${esc(h.text)}</div>
+    </button>`).join('');
+  $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
+    // Keyboard activation uses the same button handler. A detached row or a
+    // row restored from a replaced filter/query cannot open a different chat.
+    if (!searchSnapshotCurrent(view) || view.phase !== 'ready' ||
+        state.searchFilter !== filter || !box.contains(button)) return;
+    const hit = hits[index];
+    closeOverlays();
+    openPeer(hit.peer_key, hit.msg_id);
+  }));
+  const parts = [String(hits.length), searchFilterLabel()];
+  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
+  count.textContent = parts.join(' · ');
+}
+
 function openSearch(peer = null) {
   if (restoringSearchLauncher) return;
   const overlay = $('#overlay');
@@ -5685,44 +5814,42 @@ function openSearch(peer = null) {
   }
   state.searchPeer = peer;
   state.forwardID = null;
+  state.searchFilter = 'all';
+  state.searchSnapshot = null;
   overlay.hidden = false;
   const input = $('#palette-input');
+  renderSearchFilters();
+  renderSearchResults();
   const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   input.focus();
   input.select();
-  runSearch(input.value);
+  void runSearch(beginSearch(input.value));
 }
 
-async function runSearch(q) {
-  const request = ++state.searchRequest;
-  const current = () => request === state.searchRequest && !$('#overlay').hidden && !state.forwardID;
-  const box = $('#palette-results');
-  // A newly opened scope has no results until its own request answers.
-  box.replaceChildren();
-  if (!q.trim()) return;
-  const params = new URLSearchParams({ q });
-  if (state.searchPeer) params.set('peer', state.searchPeer);
+async function runSearch(view) {
+  if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
+  const params = new URLSearchParams({ q: view.query });
+  if (view.peer) params.set('peer', view.peer);
   try {
     const data = await api('/api/search?' + params);
-    if (!current()) return;
-    const hits = data.hits || [];
-    if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
-    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
-      <div class="hit-text">${esc(h.text)}</div>
-    </button>`).join('');
-    $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
-      if (!current()) return;
-      const id = Number(b.dataset.message);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      closeOverlays();
-      openPeer(b.dataset.peer, id);
-    }));
-  } catch (err) {
-    if (current()) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (!searchSnapshotCurrent(view)) return;
+    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
+      view.phase = 'failed';
+    } else {
+      const hits = data.hits || [];
+      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+      view.full = hits.length >= 40;
+      view.phase = 'ready';
+    }
+  } catch {
+    if (!searchSnapshotCurrent(view)) return;
+    view.phase = 'failed';
   }
+  renderSearchResults();
 }
 
 function dismissSearch() {
@@ -5773,6 +5900,7 @@ function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
+  state.searchSnapshot = null;
   searchReturn = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
@@ -8558,13 +8686,36 @@ function bindApp() {
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
     clearTimeout(searchTimer);
-    const q = e.target.value;
-    const inputRequest = ++state.searchRequest;
-    // Clear old clickable results during the debounce, not after the reply.
-    $('#palette-results').replaceChildren();
-    searchTimer = setTimeout(() => {
-      if (inputRequest === state.searchRequest) runSearch(q);
-    }, 180);
+    const view = beginSearch(e.target.value);
+    if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
+  });
+
+  /* ArrowDown enters from the query. Home, End and modified keys keep
+     their usual text-editing behavior there, and only result focus enables
+     plain result navigation. */
+  $('#overlay').addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    const view = state.searchSnapshot;
+    if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
+    const hits = $$('#palette-results .hit');
+    if (!hits.length) return;
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = hits.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return;
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = Math.min(index + 1, hits.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
+      case 'Home': target = 0; break;
+      case 'End': target = hits.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (target === 'field') { field.focus({ preventScroll: true }); return; }
+    const hit = hits[target];
+    hit.focus({ preventScroll: true });
+    hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   $('#btn-settings').addEventListener('click', () => openSettingsAndExtras());

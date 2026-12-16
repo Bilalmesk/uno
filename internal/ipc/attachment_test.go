@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -79,5 +80,71 @@ func TestAttachmentPreviewOverNativePipe(t *testing.T) {
 	}
 	if r := replies[3]; r.Status != http.StatusNotFound || !strings.Contains(r.Error, "not connected") {
 		t.Fatalf("uncached image without Telegram: %+v", r)
+	}
+}
+
+func TestPhotoRevisionUsesTheSameMediaRouteOverTheNativePipe(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "uno.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	revision := func(id int64) store.Message {
+		raw := fmt.Sprintf(`{"kind":"photo","photo_id":%d,"thumb_type":"x","preview_type":"m"}`, id)
+		m := store.Message{PeerKey: "channel:4", MsgID: 3, MediaKind: "photo", MediaJSON: raw}
+		m.StampPhotoRevision()
+		return m
+	}
+	a, b := revision(901), revision(902)
+	fixture := []byte("synthetic JPEG response")
+	path := filepath.Join(dir, "current.jpg")
+	if err := os.WriteFile(path, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMediaPath("channel:4:3:thumb:"+b.PhotoRevision, path, "image/jpeg", int64(len(fixture))); err != nil {
+		t.Fatal(err)
+	}
+	hub := tg.NewHub()
+	mgr := tg.New(dir, config.Config{}, st, hub)
+	srv := server.New(config.Config{}, dir, st, mgr, hub, nil)
+	requests := &bytes.Buffer{}
+	for i, rev := range []string{b.PhotoRevision, a.PhotoRevision, ""} {
+		path := "/api/media-b64?peer=channel%3A4&id=3&thumb=1"
+		if rev != "" {
+			path += "&photo_rev=" + rev
+		}
+		if err := json.NewEncoder(requests).Encode(Request{ID: int64(i + 1), Method: "GET", Path: path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var replies bytes.Buffer
+	if err := Serve(srv.Handler(), hub, requests, &replies); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(replies.Bytes()), []byte("\n")) {
+		var r Response
+		if err := json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		count++
+		if r.ID == 2 {
+			if r.Status != http.StatusNotFound || !strings.Contains(r.Error, "photo changed") {
+				t.Fatalf("stale renderer token: %+v", r)
+			}
+			continue
+		}
+		var preview struct{ MIME, Data string }
+		if r.Status != http.StatusOK || json.Unmarshal(r.Body, &preview) != nil ||
+			preview.MIME != "image/jpeg" || preview.Data != base64.StdEncoding.EncodeToString(fixture) {
+			t.Fatalf("media response (expected current cache): %+v", r)
+		}
+	}
+	if count != 3 {
+		t.Fatalf("expected 3 responses, got %d", count)
 	}
 }

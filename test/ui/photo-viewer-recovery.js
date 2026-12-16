@@ -137,8 +137,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.ok(held.has(903), 'the older full response was truly pending');
       await held.get(903).respond(json(tiny));
       held.delete(903);
-      await page.waitForFunction(() => [...mediaCache.entries()].some(([p, entry]) =>
-        p.endsWith('&id=903') && entry.until === Infinity));
+      await page.waitForFunction(() => mediaRequests === 0);
       assert.equal(await page.$eval('#viewer-img', el => el.naturalWidth), 320, 'late bytes cannot replace the current image');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), 'The second image');
       await page.keyboard.press('Escape');
@@ -157,8 +156,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.ok(held.has(906));
       await held.get(906).respond(json(tiny));
       held.delete(906);
-      await page.waitForFunction(() => [...mediaCache.entries()].some(([p, entry]) =>
-        p.endsWith('&id=906') && entry.until === Infinity));
+      await page.waitForFunction(() => mediaRequests === 0);
       assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
       await scrollReady(907);
       // Hold two media slots so this full-size GET cannot be issued yet.

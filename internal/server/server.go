@@ -1206,13 +1206,17 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, r.URL.Query().Get("photo_rev"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if r.URL.Query().Get("photo_rev") != "" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	}
 	http.ServeFile(w, r, path)
 }
 
@@ -1239,11 +1243,14 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, r.URL.Query().Get("photo_rev"))
 	if err != nil {
 		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
 		fail(w, http.StatusNotFound, err)
 		return
+	}
+	if r.URL.Query().Get("photo_rev") != "" {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	writeFileBase64(w, path, mime)
 }

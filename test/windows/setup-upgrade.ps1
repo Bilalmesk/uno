@@ -118,19 +118,21 @@ if ($Mode -eq 'legacy') {
     }
     Invoke-Bundle $old (Join-Path $logs 'previous.log')
 } else {
-    if (-not $Predecessor) { throw 'A verified helper-capable predecessor MSI is required' }
+    if (-not $Predecessor) { throw 'A verified helper-capable predecessor Setup is required' }
     $old = (Resolve-Path -LiteralPath $Predecessor).Path
     $manifest = Get-Content -LiteralPath "$old.json" -Raw | ConvertFrom-Json
     if ($manifest.source -ne $gracefulRevision -or $manifest.version -ne $gracefulVersion.ToString() -or
         (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $manifest.sha256) {
-        throw 'The predecessor MSI does not match the pinned helper source and build manifest'
+        throw 'The predecessor Setup does not match the pinned helper source and build manifest'
     }
     if ($candidateVersion -le $gracefulVersion) {
-        throw 'The candidate must be newer than the test-only predecessor MSI'
+        throw 'The candidate must be newer than the test-only predecessor Setup'
     }
-    Invoke-Setup 'msiexec.exe' @('/i', (Quote-Argument $old), '/qn', '/norestart', '/l*v', (Quote-Argument (Join-Path $logs 'previous-msi.log')))
-    $oldEntries = @(Get-UnoEntries | Where-Object { $_.WindowsInstaller -eq 1 -and $_.DisplayVersion -eq $manifest.version })
-    if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior MSI installation was not registered' }
+    # Bundle over bundle, which is the shape every user upgrades in: nobody has
+    # a helper-capable MSI installed, they have the Setup exe.
+    Invoke-Bundle $old (Join-Path $logs 'previous.log')
+    $oldEntries = @(Get-UnoEntries | Where-Object { $_.DisplayVersion -eq $manifest.version })
+    if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         if ((Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash -ne $manifest.payloads.$exe) {
             throw "Installed predecessor $exe did not match the fixture payload"

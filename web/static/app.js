@@ -4603,7 +4603,6 @@ async function openPeer(key, around = 0, linked = null) {
   closeChannelJoin();
   closeChatInvite();
   closeFolderAdd();
-  closeFolderAdd();
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;

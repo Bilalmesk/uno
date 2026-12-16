@@ -284,3 +284,31 @@ func TestMessagesAroundIsBoundedAndRequiresAnExactPeerMatch(t *testing.T) {
 		t.Fatalf("absent target returned context: %+v, %v", missing, err)
 	}
 }
+
+// A channel that only admits approved people has to stay marked as one across a
+// restart, or the button offers a join the account will not get.
+func TestPeerKeepsItsJoinRequestFlag(t *testing.T) {
+	st := openTest(t)
+	peer := Peer{Key: "channel:42", Kind: "channel", ID: 42, Title: "Approval only", JoinRequest: true}
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer: %v", err)
+	}
+	got, err := st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer: %v", err)
+	}
+	if !got.JoinRequest {
+		t.Fatal("an approval-only channel came back as one that admits anyone")
+	}
+	peer.JoinRequest = false
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer again: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer again: %v", err)
+	}
+	if got.JoinRequest {
+		t.Fatal("a channel that now admits anyone stayed marked as approval only")
+	}
+}

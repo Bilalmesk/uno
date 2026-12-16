@@ -439,6 +439,22 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'joining unlocks the composer');
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), false);
     // A channel that only admits approved people must not promise a join.
+    // A channel that only admits approved people answers the join with a
+    // pending request. That is not a join: the composer must stay locked and
+    // the status must not claim it happened.
+    await source();
+    await page.evaluate(() => { window.linkNav.joinStatus = 'pending'; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    await page.click('#channel-join-btn');
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('admin needs to approve'));
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), true, 'a pending request does not unlock the composer');
+    assert.equal(await page.$eval('#btn-send', (el) => el.disabled), true);
+    assert.equal(await page.$eval('#channel-join-status', (e) => e.textContent.includes('Joined on Telegram')), false,
+      'a pending request is not reported as joined');
+    assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
+    await page.evaluate(() => { window.linkNav.joinStatus = 'joined'; });
+
     await source();
     await page.evaluate(() => { window.linkNav.joinRequest = true; });
     await page.click(link(908));
@@ -610,8 +626,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.click('#folder-add-cancel');
 
     const beforeRetired = await joins();
-    assert.deepEqual(beforeRetired, [{peer:'channel:51'},{peer:'channel:51'}],
-      'the two earlier trusted scenarios each submitted once');
+    assert.deepEqual(beforeRetired, [{peer:'channel:51'},{peer:'channel:51'},{peer:'channel:51'}],
+      'the three earlier trusted scenarios each submitted once');
     await page.evaluate(() => { window.linkNav.holdJoin = true; window.linkNav.heldJoinStatus = 'pending'; });
     await page.click(link(908));
     await page.waitForSelector('#channel-join', {visible:true});

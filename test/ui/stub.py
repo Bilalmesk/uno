@@ -144,6 +144,18 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Several photos and a sticker in one chat, in their own mode, so the viewer's
+# prev/next navigation and position counter are exercised rather than assumed.
+GALLERY_MESSAGES = MESSAGES + [
+  {**msg(451, now - 12, "first screenshot", sender="user:1"), "media_kind": "photo",
+   "media_json": json.dumps({"w": 800, "h": 600})},
+  msg(452, now - 11, "", kind="photo", mj='{"w": 320, "h": 200}'),
+  {**msg(453, now - 10, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
+  {**msg(454, now - 9, "second screenshot", sender="user:1"), "media_kind": "photo",
+   "media_json": json.dumps({"w": 640, "h": 480})},
+]
+
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
 # them. These messages put an emoji before a span, inside a span, an Arabic word
 # with combining marks inside a link, and a custom emoji next to both, so a
@@ -379,7 +391,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
-             'app-live': STATE_READY,
+             'app-live': STATE_READY, 'app-gallery': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -411,6 +423,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-gallery':
+                msgs = list(GALLERY_MESSAGES)
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
 

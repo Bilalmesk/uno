@@ -342,6 +342,9 @@ const AR = {
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
+  'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
+  'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
+  'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
   'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
   'Full image unavailable': 'الصورة بالحجم الكامل غير متاحة',
   'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
@@ -418,6 +421,11 @@ const AR = {
   'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
+  'Pause audio': 'إيقاف الصوت مؤقتًا', 'Playback speed': 'سرعة التشغيل',
+  'Mute': 'كتم الصوت', 'Unmute': 'تشغيل الصوت', 'Volume': 'مستوى الصوت', 'Seek': 'شريط التقديم',
+  'Playback controls': 'أدوات التشغيل',
+  'Picture in picture': 'صورة داخل صورة', 'Exit picture in picture': 'الخروج من صورة داخل صورة',
+  'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
@@ -3305,6 +3313,110 @@ function playbackURL(raw) {
   return '';
 }
 
+// ---------- advanced in-chat media player ----------
+
+// A small control strip that sits over the native player: speed, mute,
+// picture-in-picture and fullscreen. Native controls stay in charge of play,
+// pause, scrubbing and volume, so the keyboard and context menu keep working.
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
+  const host = player.closest('.video-surface, .audio-surface') || player.parentElement;
+  if (!host) return null;
+  host.classList.add('advanced-player', kind === 'video' ? 'with-video' : 'with-audio');
+  const strip = document.createElement('div');
+  strip.className = 'player-tools';
+  strip.setAttribute('role', 'group');
+  strip.setAttribute('aria-label', t('Playback controls'));
+
+  const speed = document.createElement('button');
+  speed.type = 'button';
+  speed.className = 'player-tool player-speed';
+  speed.title = t('Playback speed');
+  speed.setAttribute('aria-label', t('Playback speed'));
+  const currentSpeed = () => {
+    const rate = player.playbackRate || 1;
+    return PLAYBACK_SPEEDS.includes(rate) ? rate : 1;
+  };
+  const paintSpeed = () => {
+    const rate = currentSpeed();
+    speed.textContent = (rate === 1 ? '1' : String(rate).replace(/^0/, '')) + '×';
+    speed.setAttribute('aria-label', `${t('Playback speed')}: ${rate}×`);
+  };
+  speed.addEventListener('click', () => {
+    const index = PLAYBACK_SPEEDS.indexOf(currentSpeed());
+    const next = PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length];
+    player.defaultPlaybackRate = next;
+    player.playbackRate = next;
+    paintSpeed();
+  });
+  paintSpeed();
+
+  const mute = document.createElement('button');
+  mute.type = 'button';
+  mute.className = 'player-tool player-mute';
+  mute.textContent = '♪';
+  mute.setAttribute('aria-pressed', 'false');
+  const paintMute = () => {
+    const muted = player.muted || player.volume === 0;
+    mute.setAttribute('aria-pressed', String(muted));
+    mute.title = t(muted ? 'Unmute' : 'Mute');
+    mute.setAttribute('aria-label', t(muted ? 'Unmute' : 'Mute'));
+    mute.classList.toggle('is-muted', muted);
+  };
+  mute.addEventListener('click', () => {
+    player.muted = !player.muted;
+    if (!player.muted && player.volume === 0) player.volume = 1;
+    paintMute();
+  });
+  player.addEventListener('volumechange', paintMute);
+  paintMute();
+
+  const tools = [speed, mute];
+  let pip = null;
+  if (kind === 'video' && typeof player.requestPictureInPicture === 'function' && document.pictureInPictureEnabled !== false) {
+    pip = document.createElement('button');
+    pip.type = 'button';
+    pip.className = 'player-tool player-pip';
+    pip.textContent = '⧉';
+    pip.title = t('Picture in picture');
+    pip.setAttribute('aria-label', t('Picture in picture'));
+    pip.addEventListener('click', () => {
+      if (document.pictureInPictureElement === player) {
+        document.exitPictureInPicture?.().catch(() => {});
+      } else {
+        player.requestPictureInPicture?.().catch(() => {});
+      }
+    });
+    player.addEventListener('enterpictureinpicture', () => { pip.title = pip.getAttribute('aria-label') = t('Exit picture in picture'); });
+    player.addEventListener('leavepictureinpicture', () => { pip.title = pip.getAttribute('aria-label') = t('Picture in picture'); });
+    tools.push(pip);
+  }
+
+  let full = null;
+  if (kind === 'video' && typeof player.requestFullscreen === 'function') {
+    full = document.createElement('button');
+    full.type = 'button';
+    full.className = 'player-tool player-fullscreen';
+    full.textContent = '⛶';
+    full.title = t('Fullscreen');
+    full.setAttribute('aria-label', t('Fullscreen'));
+    full.addEventListener('click', () => {
+      if (document.fullscreenElement === player) document.exitFullscreen?.().catch(() => {});
+      else player.requestFullscreen?.().catch(() => {});
+    });
+    player.addEventListener('fullscreenchange', () => {
+      const on = document.fullscreenElement === player;
+      full.title = full.getAttribute('aria-label') = t(on ? 'Exit fullscreen' : 'Fullscreen');
+    });
+    tools.push(full);
+  }
+
+  strip.append(...tools);
+  host.append(strip);
+  return { host, strip, tools, destroy() { strip.remove(); host.classList.remove('advanced-player', 'with-video', 'with-audio'); } };
+}
+
 async function playVideo(btn) {
   const { peer, id } = btn.dataset;
   const scope = chatMenuScope();
@@ -3363,12 +3475,13 @@ async function playVideo(btn) {
   status.before(toggle);
   const setStatus = (text) => { status.textContent = text; };
   const visible = () => player.isConnected && videoSurface(intent) === ui;
+  let tools = null;
   toggle.addEventListener('click', () => {
     if (!visible()) return;
     if (player.paused) player.play().catch(() => setStatus(t('Video could not be played. Try again.')));
     else { player.pause(); updateToggle(); }
   });
-  const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); };
+  const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); toggle.setAttribute('aria-pressed', String(!player.paused)); };
   const failed = (text) => {
     clearTimeout(openTimer);
     if (!visible()) return;
@@ -3376,6 +3489,7 @@ async function playVideo(btn) {
     player.pause();
     player.removeAttribute('src');
     player.load();
+    tools?.destroy();
     player.replaceWith(opener);
     toggle.remove();
     setStatus(text);
@@ -3403,6 +3517,7 @@ async function playVideo(btn) {
   setStatus(t('Opening video player…'));
   const hadFocus = document.activeElement === opener;
   opener.replaceWith(player);
+  tools = mountAdvancedPlayer(player, { kind: 'video' });
   if (hadFocus) player.focus({ preventScroll: true });
   player.src = source;
 }
@@ -3438,9 +3553,11 @@ async function playMedia(btn) {
     player.tabIndex = 0;
     player.setAttribute('aria-label', btn.getAttribute('aria-label'));
     const visible = () => current() && player.isConnected;
+    let tools = null;
     player.addEventListener('error', () => {
       if (!visible()) return;
       const focused = document.activeElement === player;
+      tools?.destroy();
       player.replaceWith(btn);
       player.removeAttribute('src');
       player.load();
@@ -3460,6 +3577,7 @@ async function playMedia(btn) {
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
     const focused = document.activeElement === btn;
     btn.replaceWith(player);
+    tools = mountAdvancedPlayer(player, { kind: 'audio' });
     if (focused) player.focus({ preventScroll: true });
     player.src = src;
   } catch (_) {
@@ -8302,18 +8420,102 @@ function currentViewerMessage(target) {
     !!m.ttl === target.ttl && !!m.deleted === target.deleted);
 }
 
-function openViewer(m) {
+function viewerTargetFor(m) {
+  return {
+    id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted,
+  };
+}
+
+function viewerGallery(target = viewerTarget) {
+  if (!viewerContextCurrent(target)) return [];
+  return state.messages.filter(m => m.peer_key === target.peer &&
+    ['photo', 'sticker'].includes(m.media_kind) && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
+    !mediaInfoOf(m).missing);
+}
+
+function updateViewerNav() {
   const box = $('#viewer');
-  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
-    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
-  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
-  viewerTarget = target;
+  const prev = $('#viewer-prev');
+  const next = $('#viewer-next');
+  const count = $('#viewer-count');
+  if (!box || !prev || !next || !count) return;
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  const index = target ? gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer) : -1;
+  if (!box.open || index < 0) {
+    prev.hidden = next.hidden = count.hidden = true;
+    prev.disabled = next.disabled = true;
+    count.textContent = '';
+    return;
+  }
+  const photo = target.kind === 'photo';
+  if (gallery.length <= 1) {
+    prev.hidden = next.hidden = count.hidden = true;
+    prev.disabled = next.disabled = true;
+    count.textContent = '';
+    return;
+  }
+  const hasPrev = index > 0;
+  const hasNext = index < gallery.length - 1;
+  prev.hidden = next.hidden = count.hidden = false;
+  prev.disabled = !hasPrev;
+  next.disabled = !hasNext;
+  prev.setAttribute('aria-label', t(photo ? 'Previous photo' : 'Previous sticker'));
+  next.setAttribute('aria-label', t(photo ? 'Next photo' : 'Next sticker'));
+  count.textContent = t(photo ? 'Photo {n} of {total}' : 'Sticker {n} of {total}')
+    .replace('{n}', String(index + 1)).replace('{total}', String(gallery.length));
+}
+
+function paintViewerMessage(target, m) {
+  const box = $('#viewer');
   box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
   $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
   $('#viewer-name').textContent = m.text || '';
+  updateViewerNav();
+}
+
+function showViewerMessage(m) {
+  const box = $('#viewer');
+  if (!box.open) return false;
+  const target = viewerTargetFor(m);
+  if (!target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return false;
+  closeViewerMenu(false);
+  viewerTarget = target;
+  paintViewerMessage(target, m);
+  void loadViewerImage(target);
+  return true;
+}
+
+function stepViewer(delta) {
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  if (!gallery.length) return false;
+  const index = gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer);
+  const next = gallery[index + delta];
+  if (!next) return false;
+  const box = $('#viewer');
+  const focused = document.activeElement;
+  const moved = showViewerMessage(next);
+  if (moved && focused?.matches?.('#viewer-prev, #viewer-next') && focused.disabled) {
+    const other = focused.id === 'viewer-prev' ? $('#viewer-next') : $('#viewer-prev');
+    (other && !other.disabled ? other : $('#viewer-close')).focus({ preventScroll: true });
+  }
+  return moved;
+}
+
+function openViewer(m) {
+  const box = $('#viewer');
+  const target = viewerTargetFor(m);
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  paintViewerMessage(target, m);
   box.hidden = false;
   box.showModal();
+  // showModal flips box.open, which updateViewerNav checks.
+  updateViewerNav();
   void loadViewerImage(target);
 }
 
@@ -8327,6 +8529,7 @@ async function loadViewerImage(target, retry = false) {
       (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
   box.dataset.state = 'loading';
   img.hidden = true;
+  if (img.dataset.msgId !== `${target.peer}|${target.id}`) img.removeAttribute('src');
   feedback.hidden = false;
   status.textContent = t('Loading full image…');
   retryButton.hidden = !retry;
@@ -8344,6 +8547,7 @@ async function loadViewerImage(target, retry = false) {
     retryButton.removeAttribute('aria-disabled');
     return;
   }
+  img.dataset.msgId = `${target.peer}|${target.id}`;
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
@@ -8505,8 +8709,10 @@ function closeViewer(restore = true) {
   const img = $('#viewer-img');
   img.hidden = true;
   img.removeAttribute('src');
+  delete img.dataset.msgId;
   $('#viewer-name').textContent = '';
   $('#viewer-status').textContent = '';
+  updateViewerNav();
   if (restore && viewerContextCurrent(target)) {
     const row = $(`#messages .msg[data-id="${target.id}"]`);
     const freshOpener = currentViewerMessage(target) && row?.querySelector('[data-view-image]:not([hidden])');
@@ -8517,11 +8723,46 @@ function closeViewer(restore = true) {
 function bindPhotoViewer() {
   const viewer = $('#viewer');
   const history = $('#messages');
+  let swipe = null;
+  // A click right after a swipe gesture, recorded by the pointer handlers.
+  let lastSwipeGesture = null;
   viewer.addEventListener('click', event => {
     if (!event.isTrusted) return;
+    // A swipe that ends off the picture still ends in a click on the empty
+    // stage. It must not close what the swipe just moved.
+    const swipeClick = event.detail === 1 ? lastSwipeGesture : null;
+    if (swipeClick && Math.abs(event.clientX - swipeClick.x) < 8 && performance.now() - swipeClick.at < 400) return;
     if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
     if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+    if (event.target.closest('#viewer-prev')) stepViewer(-1);
+    if (event.target.closest('#viewer-next')) stepViewer(1);
   });
+  const photo = event => event.target.closest?.('button, a, input, textarea, select, [contenteditable]') ||
+    event.target.closest?.('#viewer-menu');
+  viewer.addEventListener('keydown', event => {
+    if (!event.isTrusted || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+        event.target.closest?.('#viewer-menu')) return;
+    if (event.key === 'ArrowLeft') { event.preventDefault(); stepViewer(document.documentElement.dir === 'rtl' ? 1 : -1); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); stepViewer(document.documentElement.dir === 'rtl' ? -1 : 1); }
+  }, true);
+  viewer.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || event.button !== 0 || photo(event)) return;
+    lastSwipeGesture = { x: event.clientX, y: event.clientY, at: 0 };
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    if (viewer.dataset.state !== 'ready') swipe.idle = true;
+  });
+  viewer.addEventListener('pointerup', event => {
+    const start = swipe;
+    if (start && start.id === event.pointerId && lastSwipeGesture) lastSwipeGesture.at = performance.now();
+    swipe = null;
+    if (!start || start.idle || start.id !== event.pointerId || viewer.dataset.state !== 'ready' || photo(event)) return;
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+    // Swipe left shows the next photo in LTR, the previous one in RTL.
+    const forward = document.documentElement.dir === 'rtl' ? dx > 0 : dx < 0;
+    stepViewer(forward ? 1 : -1);
+  });
+  viewer.addEventListener('pointercancel', () => { swipe = null; });
   viewer.addEventListener('cancel', event => {
     event.preventDefault();
     closeViewer();
@@ -8532,7 +8773,8 @@ function bindPhotoViewer() {
     if (!viewerTarget) return;
     const message = currentViewerMessage(viewerTarget);
     if (!message) closeViewer(false);
-    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
+    else if ($('#viewer-name').textContent !== (message.text || '')) paintViewerMessage(viewerTarget, message);
+    else updateViewerNav();
   }).observe(history, { childList: true, subtree: true });
 }
 

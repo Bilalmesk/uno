@@ -726,13 +726,20 @@
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
     <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
     <div id="viewer-stage" class="viewer-stage">
-      <img id="viewer-img" alt="" hidden />
+      <img id="viewer-img" alt="" draggable="false" hidden />
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
         <button type="button" id="viewer-retry" hidden>Retry full image</button>
       </div>
     </div>
     <p id="viewer-name" dir="auto"></p>
+    <p id="viewer-count" dir="ltr" hidden></p>
+    <button type="button" class="viewer-nav viewer-prev" id="viewer-prev" aria-label="Previous photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <button type="button" class="viewer-nav viewer-next" id="viewer-next" aria-label="Next photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">

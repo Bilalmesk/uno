@@ -44,6 +44,13 @@ const puppeteer = require('puppeteer-core');
     await page.waitForSelector('#chatlist [data-peer="user:1"]');
     const open = p => page.click(`#chatlist [data-peer="${p}"]`);
     const button = 'button[data-video-save]';
+    // The download control floats over the video and only appears on hover
+    // or focus, so a mouse click must hover the card first, like a person.
+    const clickDownload = async () => {
+      await page.hover('.video-surface');
+      await page.waitForFunction(s => getComputedStyle(document.querySelector(s).parentElement).opacity === '1', {}, button);
+      await page.click(button);
+    };
     await open('user:1');
     await page.waitForSelector(button);
     assert.equal(await page.$$eval(button,x=>x.length),1);
@@ -64,18 +71,18 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => window.completedVideoSave.shift()({cancelled:true}));
     await page.waitForFunction((selector)=>!document.querySelector(selector).hasAttribute('aria-busy'),{},button);
     assert.equal(await page.evaluate(()=>document.body.textContent.includes('Video saved.')), false);
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===2);
     await open('user:2');
     await page.waitForSelector(`${button}[data-peer="user:2"]`);
     await page.evaluate(()=>window.completedVideoSave.shift()({ok:true}));
     await page.waitForFunction(()=>videoSaves.size===0);
     assert.equal(await page.evaluate(()=>document.body.textContent.includes('Video saved.')), false);
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===3);
     await page.evaluate(()=>window.completedVideoSave.shift()({ok:true}));
     await page.waitForFunction(()=>document.body.textContent.includes('Video saved.'));
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===4);
     await page.evaluate(()=>window.completedVideoSave.shift()({error:'Telegram does not allow saving this video.'}, 403));
     await page.waitForFunction(()=>document.body.textContent.includes('Telegram does not allow saving this video.'));

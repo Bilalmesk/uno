@@ -2786,11 +2786,15 @@ function bubbleContent(m) {
       contact: 'Contact', poll: 'Poll', dice: 'Dice', unsupported: 'Unsupported attachment', file: 'File' };
     const label = t(Object.hasOwn(labels, m.media_kind) ? labels[m.media_kind] : 'Unsupported attachment');
     const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
-    const extension = m.media_kind === 'file' && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
-    const sub = [extension || (name !== label ? label : ''), info.size > 0 ? bytes(info.size) : '',
-      mediaDuration(info.duration)].filter(Boolean).join(' · ');
-    html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
+    const isDocument = m.media_kind === 'file';
+    const extension = isDocument && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
+    const size = Number.isFinite(info.size) && info.size > 0 ? bytes(info.size) : '';
+    const facts = [[extension || (name !== label ? label : ''), extension ? 'ltr' : 'auto'],
+      [size, 'ltr'], [mediaDuration(info.duration), 'ltr']].filter(([value]) => value);
+    const sub = isDocument ? facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')
+      : esc(facts.map(([value]) => value).join(' · '));
+    html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;

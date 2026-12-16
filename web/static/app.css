@@ -547,6 +547,21 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .file-name { font-size: 13px; font-weight: 600; }
 .bubble .file-sub { font-size: 11.5px; color: var(--muted); }
 .msg.out .bubble .file-sub { color: rgba(255, 255, 255, .7); }
+/* A document's old intrinsic minimum clipped the bubble at compact widths.
+   Let the file details wrap without narrowing the sender avatar or mixing a
+   size with its unit in an RTL chat. */
+.msg:has(> .bubble > .file[data-document]) > .avatar { flex-shrink: 0; }
+.bubble:has(> .file[data-document]), .bubble .file[data-document] { min-inline-size: 0; }
+.file[data-document] .file-details { min-inline-size: 0; }
+.file[data-document] .file-name { overflow-wrap: anywhere; word-break: normal; }
+.file[data-document] .file-sub bdi { white-space: nowrap; }
+@media (max-width: 480px) {
+  /* Keep the chat's own gutters, not the desktop text-bubble width cap.
+     The avatar and message-actions button still get their own space. */
+  .msg:has(> .bubble > .file[data-document]) { max-inline-size: 100%; }
+  .bubble .file[data-document] { gap: 6px; }
+  .file[data-document] .file-ico { inline-size: 28px; block-size: 28px; }
+}
 .bubble.pending { opacity: .6; }
 /* A video or a voice note is a card until it is played: nothing is downloaded
    until then, so a chat full of videos does not pull them all at once. */

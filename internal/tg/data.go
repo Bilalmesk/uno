@@ -59,6 +59,12 @@ type MediaInfo struct {
 	// URL is a link preview's own address, kept so a preview that carries no
 	// site name and no title can still name where it points.
 	URL string `json:"url,omitempty"`
+	// Emoticon and Value are a dice message's own facts: which game was thrown
+	// (die, dart, ball, football, bowling, slot) and the number it landed on.
+	// The number is the whole point of the message, so it travels even though
+	// the animation itself is not fetched.
+	Emoticon string `json:"emoticon,omitempty"`
+	Value    int    `json:"value,omitempty"`
 	// GroupedID is Telegram's own album id: photos and documents posted together
 	// share it. It was never read, so an album of twelve arrived as twelve
 	// unrelated messages, each with its own time and its own actions.
@@ -874,7 +880,11 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	case *tg.MessageMediaPoll:
 		return "poll", MediaInfo{Kind: "poll"}
 	case *tg.MessageMediaDice:
-		return "dice", MediaInfo{Kind: "dice"}
+		// The whole point of a dice message is the number it landed on, so the
+		// value and the game travel with the card: a page that cannot fetch the
+		// animation still shows what the roll was, and a value of 0 means the
+		// roll is still running on Telegram's side.
+		return "dice", MediaInfo{Kind: "dice", Emoticon: v.Emoticon, Value: v.Value}
 	case *tg.MessageMediaEmpty:
 		return "", MediaInfo{}
 	}

@@ -229,6 +229,20 @@ MEDIA_MESSAGES = [
   _media(481, "page", {"pending": True}),
 ]
 
+# Dice messages carry the number they landed on, which is the whole point of
+# the message: a die, a dart, a basketball and a slot machine, each with its
+# result, plus one still rolling (value 0) and one with no game info at all.
+DICE_MESSAGES = [
+  {**_media(490, "dice", {"emoticon": "die", "value": 4}), "text": ""},
+  {**_media(491, "dice", {"emoticon": "dart", "value": 3}), "text": ""},
+  {**_media(492, "dice", {"emoticon": "ball", "value": 5}), "text": ""},
+  {**_media(493, "dice", {"emoticon": "slot", "value": 31}), "text": ""},
+  {**_media(494, "dice", {"emoticon": "football", "value": 2}), "text": ""},
+  {**_media(495, "dice", {"emoticon": "bowling", "value": 6}), "text": ""},
+  {**_media(496, "dice", {"emoticon": "die", "value": 0}), "text": ""},
+  _media(497, "dice", {}),
+]
+
 
 # The live-arrival fixture: a long chat so the DOM window is exercised, and a
 # chat that does not exist until a message arrives for it, which is the case a
@@ -379,12 +393,20 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-dice': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs':
+            if MODE == 'app-dice':
+                # The last message in the dice chat is a bowling throw, so the
+                # list preview is checked against a roll, not plain text.
+                dialogs = [dict(DIALOGS[0])]
+                dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=495, order_ts=now-60)
+                dialogs[0]["last"] = DICE_MESSAGES[5]
+                return self._json({"dialogs": dialogs})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})
             # The first list is what the app loads with. After that the chat a
@@ -421,6 +443,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(BLANK_MESSAGES)
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
+            if MODE == 'app-dice':
+                msgs = list(DICE_MESSAGES)
             if MODE == 'app-live':
                 query = parse_qs(urlparse(self.path).query)
                 peer = (query.get('peer') or ['user:1'])[0]

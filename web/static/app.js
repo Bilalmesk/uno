@@ -799,13 +799,53 @@ function runStickerTicker() {
     stickerTicker = null;
     if (!liveStickers.size) return;
     const now = performance.now();
+    let drawing = false;
     for (const live of [...liveStickers]) {
-      if (!live.canvas.isConnected) { liveStickers.delete(live); continue; }
+      if (!live.canvas.isConnected) { stickerUnwatch(live); liveStickers.delete(live); continue; }
+      // A sticker scrolled out of view keeps its place but costs nothing: the
+      // clock it reads is shifted by the time it spent hidden, so it carries on
+      // from where it stopped instead of jumping.
+      if (live.hidden) continue;
+      drawing = true;
       drawStickerFrame(live, now);
     }
-    if (liveStickers.size) stickerTicker = requestAnimationFrame(step);
+    // Stop the frame loop entirely when nothing is being drawn, so a chat left
+    // open on a hidden sticker is not one animation frame after another.
+    if (drawing && liveStickers.size) stickerTicker = requestAnimationFrame(step);
   };
   stickerTicker = requestAnimationFrame(step);
+}
+
+// A sticker only animates while it can be seen.
+let stickerObserver = null;
+function stickerObserverFor() {
+  if (stickerObserver || typeof IntersectionObserver !== 'function') return stickerObserver;
+  stickerObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      for (const live of liveStickers) {
+        if (live.canvas !== entry.target) continue;
+        if (entry.isIntersecting) {
+          if (live.hiddenAt) live.started += performance.now() - live.hiddenAt;
+          live.hidden = false;
+          live.hiddenAt = 0;
+          runStickerTicker();
+        } else {
+          live.hidden = true;
+          live.hiddenAt = performance.now();
+        }
+      }
+    }
+  }, { root: null, threshold: 0 });
+  return stickerObserver;
+}
+
+function stickerWatch(live) {
+  const observer = stickerObserverFor();
+  if (observer) observer.observe(live.canvas);
+}
+
+function stickerUnwatch(live) {
+  if (stickerObserver) stickerObserver.unobserve(live.canvas);
 }
 
 // drawStickerFrame paints one frame and remembers what the renderer could not
@@ -841,8 +881,9 @@ function drawStickerFrame(live, now) {
 }
 
 function startSticker(canvas, doc, started, card = null, status = null) {
-  const live = { canvas, doc, started, held: stickerReducedMotion(), reported: false, blank: false, card, status };
+  const live = { canvas, doc, started, held: stickerReducedMotion(), reported: false, blank: false, card, status, hidden: false, hiddenAt: 0 };
   liveStickers.add(live);
+  stickerWatch(live);
   drawStickerFrame(live, performance.now());
   if (!live.held) runStickerTicker();
   return live;

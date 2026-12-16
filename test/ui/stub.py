@@ -144,6 +144,16 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# One real .tgs sticker document, with filler above and below it so a harness
+# can scroll it out of view. The bytes are the generated fixture in test/ui/tgs,
+# which is a document this repository wrote; the corpus run is what speaks for
+# documents nobody here wrote.
+TGS_STICKER_DOC = 450
+TGS_MESSAGES = [msg(i, now - (60 - i), "filler %d" % i, sender="user:1") for i in range(440, 470)] + [
+  {**msg(TGS_STICKER_DOC, now, "", sender="user:1"), "media_kind": "sticker",
+   "media_json": json.dumps({"mime": "application/x-tgsticker", "size": 0, "w": 512, "h": 512, "thumb_type": "m"})},
+]
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -239,7 +249,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-tgs': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -258,6 +268,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-tgs':
+                msgs = list(TGS_MESSAGES)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -367,6 +379,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                     clip = f.read()
                 self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
                 return
+            if MODE == 'app-tgs' and msg_id == str(TGS_STICKER_DOC):
+                thumb = (query.get('thumb') or [''])[0] in ('1', 'true')
+                if not thumb:
+                    with open(os.path.join(HERE, 'tgs', 'dot.tgs'), 'rb') as f:
+                        doc = f.read()
+                    self._json({"mime": "application/x-tgsticker", "size": len(doc), "data": base64.b64encode(doc).decode()})
+                    return
             png = _make_png()
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return

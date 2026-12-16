@@ -150,25 +150,45 @@ func TestCachedInlineButtonsNeverActivateDeletedMessages(t *testing.T) {
 	}
 }
 
-func TestInlineURLsOnlyPermitReadOnlyTelegramDestinations(t *testing.T) {
+// A button opens in the system browser, the same handoff a link in the message
+// text takes, so the only rule is the scheme. Anything the OS could be asked to
+// run is refused here and again in the shell.
+func TestInlineURLsPermitWebDestinationsAndNothingElse(t *testing.T) {
 	for _, u := range []string{
 		"https://t.me/telegram/3",
 		"https://telegram.me/reference",
-		"https://telegram.dog/reference",
+		"https://evil.invalid/reference",
+		"https://example.com/login?token=abc#step",
+		"http://example.com/plain",
 	} {
-		if got := safeInlineURL(u); got != u {
-			t.Errorf("rejected plain destination %q", got)
+		if got := inlineWebURL(u); got != u {
+			t.Errorf("rejected a web destination %q", u)
 		}
 	}
 	for _, u := range []string{
-		"https://t.me/+invite", "https://t.me/addstickers/reference", "https://t.me/web",
-		"https://t.me/login/12", "https://t.me/invoice", "https://t.me/joinchat/reference",
-		"https://t.me/reference?start=test", "https://t.me/reference?startapp=test",
-		"https://t.me/reference?connect", "https://t.me/reference#details", "https://evil.invalid/reference",
-		"https://t.me@evil.invalid/reference", "https://t.me:8443/reference", "javascript:alert(1)",
+		"javascript:alert(1)", "file:///C:/Windows/system32/calc.exe", "data:text/html,<b>x</b>",
+		"tg://resolve?domain=reference", "mailto:someone@example.com", "intent://scan/#Intent;end",
+		"", "   ", "example.com/no-scheme", "/relative", "//example.com/protocol-relative",
 	} {
-		if got := safeInlineURL(u); got != "" {
-			t.Errorf("accepted non-navigation destination %q", got)
+		if got := inlineWebURL(u); got != "" {
+			t.Errorf("accepted non-web destination %q", u)
 		}
+	}
+}
+
+// A keyboard must never disappear because the account has not finished
+// settling: the URL buttons need no session at all, and only the callback
+// buttons wait for one.
+func TestURLButtonsSurviveWithoutASignedSession(t *testing.T) {
+	raw := inlineMarkupJSONFor(inlineSession{}, false, "channel:9", testInlineMessage())
+	var rows [][]inlineButton
+	if json.Unmarshal([]byte(raw), &rows) != nil {
+		t.Fatalf("unsigned markup was not JSON: %q", raw)
+	}
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].URL != "https://t.me/reference/12" {
+		t.Fatalf("the URL button did not survive an unsigned session: %s", raw)
+	}
+	if strings.Contains(raw, "proof") {
+		t.Fatalf("an unsigned session produced a callback proof: %s", raw)
 	}
 }

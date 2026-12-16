@@ -340,7 +340,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # with the alert flag and one without, so a harness can see both
             # shapes from the same page.
             if body.get("row") == 2:
-                return self._json({"message": "Claim expired, press /bank and withdraw again.", "alert": True})
+                return self._json({"message": "Claim expired <b>today</b>, press /bank or open https://example.invalid/bank and withdraw again.", "alert": True})
             return self._json({"message": "Choice saved <b>details</b>", "alert": False, "url": "https://example.invalid/ignored"})
         if route == '/api/open-link':
             try:

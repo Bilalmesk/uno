@@ -64,6 +64,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     Boolean(s.center) && Math.abs(s.center[0] - s.viewport[0] / 2) < 30 && Math.abs(s.center[1] - s.viewport[1] / 2) < 40,
     JSON.stringify(s.center) + ' vs ' + JSON.stringify(s.viewport));
 
+  // --- bot text is text, never markup: a bot that could put a link in a dialog
+  // could phish with it
+  const literal = await page.evaluate(() => {
+    const p = document.querySelector('#alert-modal-text');
+    return {
+      text: p.textContent,
+      elements: p.childElementCount,
+      anchors: p.querySelectorAll('a').length,
+      html: p.innerHTML.slice(0, 200),
+    };
+  });
+  check('a tag in the bot message is shown as characters, not markup',
+    /<b>today<\/b>/.test(literal.text), literal.text);
+  check('the dialog builds no element from it', literal.elements === 0 && literal.anchors === 0, JSON.stringify(literal));
+  check('a url in the bot message is not turned into a link',
+    /https:\/\/example\.invalid\/bank/.test(literal.text) && !/<a /.test(literal.html), literal.html);
+
+  const toastLiteral = await page.evaluate(() => {
+    const toast = [...document.querySelectorAll('.toast')].pop();
+    if (!toast) return null;
+    return { text: toast.textContent, elements: toast.childElementCount, anchors: toast.querySelectorAll('a').length };
+  });
+  check('a tag in a notice is shown as characters too',
+    Boolean(toastLiteral) && /<b>details<\/b>/.test(toastLiteral.text) && toastLiteral.elements === 0 && toastLiteral.anchors === 0,
+    JSON.stringify(toastLiteral));
+
   // --- no timer closes it
   await sleep(6000);
   s = await state();

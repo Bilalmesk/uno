@@ -50,13 +50,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const batched = requests.length === 1 && /5361600000000000001/.test(requests[0]) && /5361600000000000002/.test(requests[0]);
   check('both ids are asked for in one request', batched, JSON.stringify(requests));
 
-  // --- a redraw does not ask again
+  // --- rows rendered later for an id already resolved ask for nothing. This is
+  // the case the resolved set exists for: a fresh row has no painted marker, so
+  // only the set can stop the fetch.
   requests.length = 0;
-  await page.evaluate(() => { document.querySelector('#messages').scrollTop = 0; });
-  await sleep(300);
-  await page.evaluate(() => { document.querySelector('#messages').scrollTop = 99999; });
-  await sleep(600);
-  check('a redraw asks for nothing already known', requests.length === 0, JSON.stringify(requests));
+  await page.click('.row[data-peer="user:2"]');
+  await sleep(700);
+  await page.click('.row[data-peer="user:1"]');
+  await sleep(1000);
+  check('the same emoji in rows rendered later asks for nothing', requests.length === 0, JSON.stringify(requests));
+  const again = await spans();
+  check('and those rows are drawn from what was already known',
+    Boolean(again) && again[0].img === true, JSON.stringify(again));
+
+  // --- the cache belongs to one account: switching account clears it, so one
+  // account's bytes cannot be drawn for another
+  requests.length = 0;
+  await page.evaluate(async () => {
+    await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'need_phone' }) });
+    await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'ready', self_id: 5012345679 }) });
+  });
+  await sleep(2500);
+  requests.length = 0;
+  const reopened = await page.$('.row[data-peer="user:1"]');
+  if (reopened) await reopened.click();
+  await sleep(1200);
+  check('switching account forgets the emoji it had resolved', requests.length > 0, JSON.stringify(requests));
+  const afterSwitch = await spans();
+  check('and the new session draws them again from the core',
+    Boolean(afterSwitch) && afterSwitch[0].img === true, JSON.stringify(afterSwitch));
 
   // --- a document that fails keeps the character instead of a hole
   const fallback = await page.evaluate(() => {

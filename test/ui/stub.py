@@ -144,6 +144,8 @@ PREMIUM = {"enabled": False}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
 BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
+# App states queued by /test/state and delivered on the events stream.
+PENDING_STATES = []
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -274,7 +276,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             payload = json.dumps({"user_key": "user:1", "action": "typing"})
             self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
             self.wfile.flush()
-            _t.sleep(30)
+            # Anything the harness queued through /test/state is delivered here,
+            # so a page can be taken out of the ready state and back as another
+            # account without a reload.
+            for _ in range(150):
+                while PENDING_STATES:
+                    one = PENDING_STATES.pop(0)
+                    self.wfile.write(("event: state\ndata: " + json.dumps(one) + "\n\n").encode())
+                    self.wfile.flush()
+                _t.sleep(0.2)
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"]})
         if p == '/api/media':
@@ -331,6 +341,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             # fixture keeps the exact buttons the other harnesses assert.
             BOT_ANSWER.update({k: v for k, v in json.loads(raw or b'{}').items() if k in BOT_ANSWER})
             return self._json(BOT_ANSWER)
+        if route == '/test/state':
+            # Test-only: queue an app state for the events stream. Used to take
+            # the page out of the ready state and back as a different account.
+            body = json.loads(raw or b'{}')
+            state = dict(STATE_READY if body.get("state") == "ready" else STATE_PHONE)
+            if body.get("self_id"):
+                state = dict(state, self=dict(SELF, id=body["self_id"]))
+            PENDING_STATES.append(state)
+            return self._json({"queued": len(PENDING_STATES)})
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the
             # page gates custom reactions on.

@@ -3490,6 +3490,11 @@ function renderText(m) {
 // entity wrapped.
 const CUSTOM_EMOJI_BATCH = 24;
 const CUSTOM_EMOJI_ART_LIMIT = 512;
+// The same bytes are also in the DOM as data URLs, so a count alone is not a
+// ceiling. Base64 is a third larger than the bytes, so this is roughly six
+// megabytes of pictures.
+const CUSTOM_EMOJI_ART_BYTES = 8 << 20;
+const CUSTOM_EMOJI_DEFERRED_RETRIES = 3;
 // One cache, keyed by document id, holding the bytes themselves. A row rendered
 // later is drawn from it instead of asking again, and an id that failed is
 // remembered as failed so a redraw does not retry it forever. It is bounded and
@@ -3497,10 +3502,25 @@ const CUSTOM_EMOJI_ART_LIMIT = 512;
 let customEmojiArt = new Map();
 let customEmojiPending = false;
 let customEmojiAgain = false;
+let customEmojiDeferredTries = 0;
+
+// Trim by count and by bytes, oldest first: the map is a cache, and a long
+// session with hundreds of animated emoji must not hold all of them.
+function trimCustomEmojiArt() {
+  let bytes = 0;
+  for (const one of customEmojiArt.values()) bytes += (one?.data?.length || 0);
+  while (customEmojiArt.size > 1 &&
+    (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT || bytes > CUSTOM_EMOJI_ART_BYTES)) {
+    const [id, one] = customEmojiArt.entries().next().value;
+    bytes -= (one?.data?.length || 0);
+    customEmojiArt.delete(id);
+  }
+}
 
 function resetCustomEmojiCache() {
   customEmojiArt = new Map();
   customEmojiAgain = false;
+  customEmojiDeferredTries = 0;
 }
 
 function drawCustomEmoji(el, one) {
@@ -3544,16 +3564,21 @@ function paintCustomEmoji() {
         drawCustomEmoji(el, one);
       }
     }
-    if (customEmojiArt.size > CUSTOM_EMOJI_ART_LIMIT) {
-      customEmojiArt = new Map([...customEmojiArt].slice(-CUSTOM_EMOJI_ART_LIMIT));
-    }
-    // Deferred ids did not fit the server's byte budget: drop them so a later
-    // pass asks again rather than leaving them on the fallback for good.
-    for (const id of reply?.deferred || []) {
+    trimCustomEmojiArt();
+    // Deferred ids did not fit the server's byte budget: drop them and ask
+    // again in this same pass rather than waiting for a render that may never
+    // come. Bounded, so a server that always defers cannot spin.
+    const deferred = reply?.deferred || [];
+    for (const id of deferred) {
       customEmojiArt.delete(String(id));
       for (const el of document.querySelectorAll(`#messages .cemoji[data-doc="${CSS.escape(String(id))}"]`)) {
         delete el.dataset.painted;
       }
+    }
+    if (!deferred.length) customEmojiDeferredTries = 0;
+    else if (customEmojiDeferredTries < CUSTOM_EMOJI_DEFERRED_RETRIES) {
+      customEmojiDeferredTries++;
+      customEmojiAgain = true;
     }
   }).catch(() => {
     // A failed batch is not remembered, so the next pass retries it.

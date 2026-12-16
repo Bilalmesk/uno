@@ -26,6 +26,9 @@ const puppeteer = require('puppeteer-core');
       const actions = [];
       // Set to a peer whose action must come back refused, for the rollback row.
       let failPeer = '';
+      // A held action, for the row that moves the scope while it is in flight.
+      let holdPeer = '';
+      let heldAction = null;
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       await page.setRequestInterception(true);
       page.on('request', req => {
@@ -37,6 +40,10 @@ const puppeteer = require('puppeteer-core');
         }
         const data = JSON.parse(req.postData() || '{}');
         actions.push(data);
+        if (holdPeer && data.peer === holdPeer) {
+          heldAction = req;
+          return;
+        }
         if (failPeer && data.peer === failPeer) {
           return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
         }
@@ -170,6 +177,26 @@ const puppeteer = require('puppeteer-core');
         'a refused action must revert the folder');
       assert.notEqual(await page.$(row('user:2')), null, 'a refused action must leave the chat in the list');
       failPeer = '';
+
+      // The revert is by identity, not by session: a scope change while the
+      // request is in flight must still correct a row that survived it.
+      holdPeer = 'user:2';
+      await page.evaluate(() => document.querySelector('#chatlist .row[data-peer="user:2"] [data-row-archive]').click());
+      await page.waitForFunction(() => state.dialogs.find(d => d.peer.key === 'user:2')?.dialog.folder === 1);
+      const oldID = await page.evaluate(() => {
+        const before = state.status.self.id;
+        state.status.self.id = before + 1;
+        return before;
+      });
+      await page.evaluate(() => {}); // let the render settle before the reply
+      heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(await page.evaluate(() => state.dialogs.find(d => d.peer.key === 'user:2')?.dialog.folder), 0,
+        'a refused reply must revert the folder even when the scope moved under it');
+      assert.notEqual(await page.$(row('user:2')), null, 'the chat stays in the list when the refused reply lands under a moved scope');
+      await page.evaluate((id) => { state.status.self.id = id; }, oldID);
+      holdPeer = '';
+      heldAction = null;
 
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }

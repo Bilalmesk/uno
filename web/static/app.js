@@ -2328,10 +2328,17 @@ function showChatRowMenu(row, point) {
   return true;
 }
 
+// One predicate for both ways into a dialog action, the chat menu and the row's
+// quick button. They differ only in where the scope came from, and two copies of
+// the same guard is how one gets fixed and the other is missed.
+function dialogActionCurrent(scope) {
+  return !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+}
+
 async function runChatMenuAction(action) {
   const target = chatMenuTarget;
   const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
-  const current = () => target && !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === target.scope;
+  const current = () => !!target && dialogActionCurrent(target.scope);
   closeChatRowMenu(true);
   if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
   if (action === 'open') {
@@ -2418,8 +2425,7 @@ async function runRowArchive(button) {
   const action = button.dataset.rowArchive === 'unarchive' ? 'unarchive' : 'archive';
   const scope = chatMenuScope();
   const dialog = state.dialogs.find((entry) => entry.peer.key === peer);
-  const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope &&
-    state.dialogs.some((entry) => entry.peer.key === peer);
+  const current = () => dialogActionCurrent(scope) && state.dialogs.some((entry) => entry.peer.key === peer);
   if (!dialog || !current() || pendingRowArchives.has(scope + '|' + peer)) return;
   if (!chatMenuActions(dialog).includes(action)) return;
   pendingRowArchives.add(scope + '|' + peer);
@@ -2434,15 +2440,22 @@ async function runRowArchive(button) {
       method: 'POST',
       body: JSON.stringify({ peer, action }),
     });
-    if (!current()) return;
+    // A refusal is corrected whoever is signed in when it lands, so it is
+    // checked before the session guard: the session decides whether the result
+    // can be shown, not whether a refused move may be left on screen.
     if (result?.ok !== true) throw new Error('action not confirmed');
+    if (!current()) return;
     toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
     // Leaving the archive view when its last chat leaves it reads as breakage;
     // refetch first so the empty state renders with fresh data.
     await fetchDialogSnapshot(current);
   } catch (err) {
-    if (current()) {
-      dialog.dialog.folder = before;
+    // Revert by identity, not by session: if this chat is still in the list its
+    // folder must not stay optimistic, whatever the account did meanwhile. If
+    // the row is gone there is nothing left to correct.
+    const row = state.dialogs.find((entry) => entry.peer.key === peer);
+    if (row) {
+      row.dialog.folder = before;
       renderDialogs();
       toast(t('Could not confirm the update. Check the chat list before trying again.'), true);
     }

@@ -90,6 +90,17 @@ const AR = {
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
+  'Telegram profile': 'الملف الشخصي في تيليجرام', 'Update your name and bio.': 'حدّث اسمك ونبذتك.',
+  'Edit my profile': 'تعديل ملفي الشخصي', 'Bio': 'النبذة',
+  'Your name is visible on Telegram. Who can see your bio depends on your Telegram privacy settings.': 'يظهر اسمك في تيليجرام. تعتمد رؤية نبذتك على إعدادات الخصوصية في تيليجرام.',
+  '{used} of {limit} characters': '{used} من {limit} حرفًا',
+  'Loading your Telegram profile…': 'جارٍ تحميل ملفك الشخصي من تيليجرام…',
+  'Could not load your Telegram profile.': 'تعذّر تحميل ملفك الشخصي من تيليجرام.',
+  'Saving your Telegram profile…': 'جارٍ حفظ ملفك الشخصي في تيليجرام…',
+  'Enter a valid first and last name.': 'أدخل اسمًا أول صالحًا واسم عائلة صالحًا إن أردت إضافته.',
+  'The bio is too long or contains unsupported characters.': 'النبذة طويلة جدًا أو تتضمن أحرفًا غير مدعومة.',
+  'Could not confirm the save. Reopen your profile to check Telegram before trying again.': 'تعذّر تأكيد الحفظ. أعد فتح ملفك الشخصي للتحقق من تيليجرام قبل المحاولة مجددًا.',
+  'Profile saved to Telegram.': 'تم حفظ الملف الشخصي في تيليجرام.',
   'You’re signed out, but Uno couldn’t clear all cached chats and media for this account.': 'تم تسجيل خروجك، لكن أونو لم يتمكّن من إزالة جميع المحادثات والوسائط المخزّنة محليًا لهذا الحساب.',
   'Uno could not remove this profile’s saved sign-in. Retry before restarting or switching accounts.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي. أعد المحاولة قبل إعادة التشغيل أو تبديل الحساب.',
   'Retry local sign-out cleanup': 'إعادة محاولة إكمال تسجيل الخروج على هذا الجهاز',
@@ -128,6 +139,8 @@ const AR = {
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
+  'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
@@ -219,6 +232,11 @@ const AR = {
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
+  'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
+  'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
+  'Full image unavailable': 'الصورة بالحجم الكامل غير متاحة',
+  'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
@@ -227,6 +245,7 @@ const AR = {
   'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
@@ -239,6 +258,8 @@ const AR = {
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'Linked Telegram post': 'منشور تيليجرام مرتبط',
+  'Could not open this Telegram post.': 'تعذّر فتح منشور تيليجرام هذا.',
   'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
   'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
   'Drop a file to review': 'أفلِت ملفًا لمراجعته',
@@ -252,6 +273,10 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
+  'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
+  'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
+  'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -264,6 +289,20 @@ const AR = {
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
+
+// Read-only profile strings sit together rather than in the message actions.
+Object.assign(AR, {
+  'View chat profile': 'عرض ملف المحادثة', 'Chat profile': 'ملف المحادثة',
+  'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
+  'Mutual contact': 'جهة اتصال مشتركة', 'Telegram bot': 'بوت تيليجرام',
+  'Basic group': 'مجموعة أساسية', 'Supergroup': 'مجموعة فائقة', 'Telegram channel': 'قناة تيليجرام',
+  'Your account': 'حسابك', 'Verified': 'موثّق', 'Deleted account': 'حساب محذوف',
+  'Biography': 'النبذة', 'Description': 'الوصف',
+  'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
+  'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
+  'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -312,12 +351,12 @@ const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body) {
+  request(path, method, body, onUploadProgress) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path });
+      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
@@ -346,6 +385,12 @@ window.__unoReply = (id, status, body, scope = '') => {
 
 window.__unoEvent = (name, data, scope = '') => {
   if (name !== 'core_exit' && (accountView.changing || scope !== (accountView.snapshot?.scope || ''))) return;
+  if (name === 'upload_progress') {
+    if (!scope || !Number.isSafeInteger(data?.request_id) || data.request_id <= 0) return;
+    const pending = bridge.pending.get(data.request_id);
+    if (pending?.path === '/api/upload-b64' && pending.scope === scope) pending.onUploadProgress?.(data);
+    return;
+  }
   handleEvent(name, data);
 };
 
@@ -364,7 +409,7 @@ function fileToBase64(file) {
 // spending a minute turning it into base64 first.
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
-async function api(path, { beforeUpload, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -382,7 +427,7 @@ async function api(path, { beforeUpload, ...options } = {}) {
       };
       // FileReader can outlive the chat/profile that approved this upload.
       beforeUpload?.();
-      return bridge.request('/api/upload-b64', 'POST', body);
+      return bridge.request('/api/upload-b64', 'POST', body, onUploadProgress);
     }
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
@@ -475,6 +520,9 @@ function toast(text, bad) {
 }
 
 function avatarHTML(key, title, cls = '') {
+  if (isDeletedPeer(peerOf(key))) {
+    return `<div class="avatar ${cls}" data-deleted-avatar aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></div>`;
+  }
   const name = esc(title || '?');
   return `<div class="avatar ${cls}" style="${avatarStyle(key)}" data-avatar="${esc(key)}" data-name="${name}">${esc(initials(title))}</div>`;
 }
@@ -487,6 +535,12 @@ let mediaRequests = 0;
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, entry, resolve } = mediaQueue.shift();
+    if (entry.startAllowed && !entry.startAllowed()) {
+      if (mediaCache.get(path) === entry) mediaCache.delete(path);
+      resolve('');
+      continue;
+    }
+    entry.startAllowed = null;
     mediaRequests++;
     (async () => {
       const reply = await api(path);
@@ -513,12 +567,13 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false) {
+function mediaSrc(path, retry = false, startAllowed = null) {
   const old = mediaCache.get(path);
-  if (old && (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+  if (old && (!old.startAllowed || old.startAllowed()) &&
+      (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
     return old.promise;
   }
-  const entry = { until: 0 };
+  const entry = { until: 0, startAllowed };
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, entry, resolve });
     else mediaQueue.push({ path, entry, resolve });
@@ -546,6 +601,8 @@ async function showInlineImage(card, retry = false) {
   }
   image.src = src;
   image.hidden = false;
+  const opener = $('[data-view-image]', card);
+  if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
   if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
@@ -1046,8 +1103,7 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 }
 
 // Moving or showing the strip must not hide the currently applied filter.
-function revealSelectedFolder(bar) {
-  const chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder);
+function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
   const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
   revealStripItem(bar, chip, { axis });
 }
@@ -1064,7 +1120,7 @@ function setFolderPosition(position) {
   }
   rail.hidden = !side;
   $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealSelectedFolder(folders);
+  revealFolderChip(folders);
 }
 
 function renderFolderChips() {
@@ -1147,6 +1203,7 @@ function renderFolderChips() {
 }
 
 let folderMenuTarget = null;
+let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
@@ -1224,7 +1281,10 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
-    } else if (button.dataset.folderAction === 'settings') {
+    } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
+      // Folder sync can replace the invoking button while Settings is open.
+      // Use its identity, not its DOM node, to return to the same folder.
+      folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
       $('#folder-position').focus();
     }
@@ -1505,11 +1565,11 @@ function renderDialogs() {
     const tab = tabKey === d.peer.key ? 0 : -1;
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
-    const verified = d.peer.verified ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
+    const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
-      ${avatarHTML(d.peer.key, d.peer.title)}
+      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(d.peer.title || t('Unnamed'))}</span>${verified}${pin}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
@@ -1612,7 +1672,7 @@ function showChatRowMenu(row, point) {
   chatMenuTarget = { peer, scope };
   row.setAttribute('aria-expanded', 'true');
   const menu = $('#chat-row-menu');
-  $('#chat-row-menu-title').textContent = dialog.peer.title || t('Unnamed');
+  $('#chat-row-menu-title').textContent = peerTitle(dialog.peer, t('Unnamed'));
   $('#chat-row-menu-actions').innerHTML = chatMenuActions(dialog).map(action =>
     `<button type="button" role="menuitem" tabindex="-1" data-chat-action="${action}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[action]}</svg><span>${esc(t(chatMenuLabels[action]))}</span>
@@ -1723,15 +1783,33 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+
+function messageMenuActions(row, message) {
+  const actions = ['reply', 'react'];
+  // Don't add clipboard actions: the cache doesn't retain Telegram's
+  // content-protection flags. The existing editor still checks Telegram on save.
+  if (message.out === true && !message.media_kind && !message.ttl &&
+      typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
+    actions.push('edit');
+  }
+  actions.push('select');
+  return actions;
+}
 
 function messageMenuMessage(row) {
-  if (!row?.isConnected || state.searchTarget || state.selectMode || accountView.changing ||
+  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
   const id = Number(row.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
+}
+
+function messageMenuCurrent(target) {
+  return !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.account === signedInAccount() &&
+    target.load === state.chatLoad && target.peer === state.active;
 }
 
 function closeMessageMenu(restore = false) {
@@ -1742,14 +1820,16 @@ function closeMessageMenu(restore = false) {
   menu.hidden = true;
   menu.replaceChildren();
   target.trigger?.setAttribute('aria-expanded', 'false');
-  if (restore && target.load === state.chatLoad && target.scope === chatMenuScope() && target.peer === state.active) {
+  if (restore && messageMenuCurrent(target)) {
     const history = $('#messages');
     const row = target.row.isConnected ? target.row :
-      target.trigger && $(`.msg[data-id="${target.id}"]`, history);
+      (target.trigger || target.preview) && $(`.msg[data-id="${target.id}"]`, history);
     if (row && messageMenuMessage(row)) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
-      const trigger = target.trigger && $('.msg-more', row);
+      const trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
+        : target.trigger && $('.msg-more', row);
       if (trigger) trigger.focus({ preventScroll: true });
       else {
         row.tabIndex = -1;
@@ -1767,10 +1847,13 @@ function showMessageMenu(row, point, trigger = null) {
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, id: message.msg_id, peer: message.peer_key, load: state.chatLoad, scope: chatMenuScope() };
-  const actions = ['reply', 'react', 'select'];
+  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+    id: message.msg_id, peer: message.peer_key,
+    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
+  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
@@ -1798,15 +1881,16 @@ function bindMessageMenu() {
     });
   };
   history.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     const target = event.target;
-    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]') ||
-        !window.getSelection()?.isCollapsed) return;
+    if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
     const trigger = request && event.target.matches('.msg-more') ? event.target : null;
     const row = event.target === history ? visibleTarget() :
@@ -1826,11 +1910,13 @@ function bindMessageMenu() {
     const button = event.target.closest('[data-message-menu-action]');
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
-    const valid = message && target.load === state.chatLoad && target.scope === chatMenuScope() &&
-      target.peer === message.peer_key && target.id === message.msg_id;
     const action = button?.dataset.messageMenuAction;
     closeMessageMenu(true);
-    if (!valid) return;
+    if (!message || message !== target.message || !messageMenuCurrent(target) ||
+        messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
+    if (action === 'edit' && message.text === target.text && message.edit_ts === target.editTS) {
+      startEdit(message.msg_id, message);
+    }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
@@ -1868,6 +1954,59 @@ function bindMessageMenu() {
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
   }).observe(history, { childList: true, subtree: true });
+  bindVideoPreviewMenu(history);
+}
+
+function messageMenuVideoSave(row, message) {
+  if (!useBridge() || !accountView.snapshot?.scope || !videoSaveEligible(message) || videoSaves.size) return null;
+  const save = $('button[data-video-save]', row);
+  return save && !save.disabled && save.getAttribute('aria-disabled') !== 'true' &&
+    save.dataset.peer === message.peer_key && Number(save.dataset.msgId) === message.msg_id ? save : null;
+}
+
+function addVideoMessageMenuItem(menu, row, message, target) {
+  if (!messageMenuVideoSave(row, message)) return;
+  const account = signedInAccount(), media = message.media_json;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute('role', 'menuitem');
+  button.tabIndex = -1;
+  button.dataset.messageMenuAction = 'download';
+  button.textContent = t('Download video') + '…';
+  menu.insertBefore(button, menu.lastElementChild);
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!event.isTrusted || messageMenuTarget !== target) return;
+    const save = messageMenuMessage(row) === message && message.media_json === media &&
+      target.load === state.chatLoad && target.scope === chatMenuScope() &&
+      target.peer === state.active && account === signedInAccount()
+      ? messageMenuVideoSave(row, message) : null;
+    closeMessageMenu(true);
+    // The card and menu share the native picker and Telegram protection checks.
+    if (save) void saveVideo(save);
+  });
+}
+
+function bindVideoPreviewMenu(history) {
+  const open = (event, preview, point) => {
+    if (!event.isTrusted || !preview || preview.hidden || window.getSelection()?.isCollapsed === false) return;
+    const row = preview.closest('.msg'), message = messageMenuMessage(row);
+    if (!message || preview.dataset.peer !== message.peer_key || Number(preview.dataset.id) !== message.msg_id ||
+        !messageMenuVideoSave(row, message)) return;
+    if (showMessageMenu(row, point)) {
+      messageMenuTarget.preview = preview;
+      event.preventDefault();
+    }
+  };
+  const selector = '.play.video[data-kind="video"]';
+  history.addEventListener('contextmenu', event => {
+    open(event, event.target.closest(selector), { x: event.clientX, y: event.clientY });
+  });
+  history.addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+    open(event, event.target.matches(selector) ? event.target : null, null);
+  });
 }
 
 /* ---------- conversation ---------- */
@@ -1898,8 +2037,36 @@ function draftKey() {
   return profileKey('uno-draft:' + (state.active || ''));
 }
 
+let pendingDraftSave = null;
+let draftSignOutPending = false;
+
+function cancelDraftSave() {
+  if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
+  pendingDraftSave = null;
+}
+
+function flushDraftSave() {
+  const draft = pendingDraftSave;
+  cancelDraftSave();
+  if (!draft || accountView.changing || state.editing || state.searchTarget ||
+      draft.peer !== state.active || draft.load !== state.chatLoad ||
+      draft.account !== signedInAccount() || draft.scope !== chatMenuScope() ||
+      draft.key !== draftKey()) return;
+  saveDraft();
+}
+
+function scheduleDraftSave() {
+  cancelDraftSave();
+  const account = signedInAccount();
+  if (!state.active || !account || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
+  const draft = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), key: draftKey() };
+  draft.timer = setTimeout(() => { if (pendingDraftSave === draft) flushDraftSave(); }, 250);
+  pendingDraftSave = draft;
+}
+
 function saveDraft() {
-  if (!state.active || state.editing) return;
+  cancelDraftSave();
+  if (!state.active || state.editing || draftSignOutPending) return;
   const text = $('#composer').value;
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
@@ -1956,8 +2123,73 @@ function peerOf(key) {
     (key && key === savedMessagesKey() ? { key, kind: 'user', title: t('Saved Messages') } : null);
 }
 
+function isDeletedPeer(peer) {
+  return peer?.kind === 'user' && peer.deleted === true;
+}
+
+function peerTitle(peer, fallback = '') {
+  return isDeletedPeer(peer) ? t('Deleted Account') : (peer?.title || fallback);
+}
+
+function rememberPeer(peer) {
+  const known = state.peers[peer.key];
+  if (isDeletedPeer(known)) return known;
+  state.peers[peer.key] = peer;
+  return peer;
+}
+
+function rememberPeers(peers) {
+  for (const [key, peer] of Object.entries(peers)) {
+    if (peer?.key === key) rememberPeer(peer);
+  }
+}
+
+function showDeletedPeer(key, redrawDialogs = true) {
+  if (!/^user:[1-9]\d*$/.test(key) || state.status?.state !== 'ready' ||
+      accountView.changing || isDeletedPeer(state.peers[key])) return;
+  const peer = rememberPeer({ key, kind: 'user', deleted: true });
+  // A dialog or history snapshot can confirm deletion before the live event.
+  // Close and scrub an already-open profile so its pending reply cannot repaint it.
+  if (peerProfileView?.peer === key) closePeerProfile();
+  const title = peerTitle(peer);
+  const row = state.dialogs.find(d => d.peer.key === key);
+  if (row) {
+    row.peer = peer;
+    if (redrawDialogs) renderDialogs();
+  }
+  if (state.active === key) renderChatHead(peer);
+  if (chatMenuTarget?.peer === key) $('#chat-row-menu-title').textContent = title;
+  if (pendingAttachment?.target.peer === key) $('#attachment-destination').textContent = title;
+  avatarCache.delete(key);
+
+  // Change only the old identity in visible history. Replacing whole message
+  // rows would interrupt audio/video or move the reader's keyboard focus.
+  const messages = new Map(state.messages.map(m => [String(m.msg_id), m]));
+  const fromDeletedPeer = m => m && !m.out && m.sender_key === key;
+  for (const el of $$('#messages .msg')) {
+    const m = messages.get(el.dataset.id);
+    if (fromDeletedPeer(m)) {
+      const avatar = $('.avatar[data-avatar]', el);
+      if (avatar?.dataset.avatar === key) avatar.outerHTML = avatarHTML(key, title);
+      const sender = $('.sender', el);
+      if (sender) sender.textContent = title;
+    }
+    if (fromDeletedPeer(messages.get(String(m?.reply_to)))) {
+      const quote = $('.quote-name', el);
+      if (quote) quote.textContent = title;
+    }
+  }
+  const reply = messages.get(String(state.replyTo));
+  if (fromDeletedPeer(reply)) renderReplyText(reply);
+  for (const hit of $$('#palette-results .hit')) {
+    if (hit.dataset.peer !== key && hit.dataset.forwardTo !== key) continue;
+    const label = $('.hit-title', hit);
+    if (label) label.textContent = title;
+  }
+}
+
 function statusLabel(peer) {
-  if (!peer || peer.kind !== 'user') return '';
+  if (!peer || peer.kind !== 'user' || isDeletedPeer(peer)) return '';
   switch (peer.status) {
     case 'online': return 'online';
     case 'recently': return 'last seen recently';
@@ -1977,7 +2209,7 @@ function statusLabel(peer) {
 }
 
 function peerSubtitle(peer) {
-  if (!peer) return '';
+  if (!peer || isDeletedPeer(peer)) return '';
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
@@ -1988,12 +2220,152 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
-  const saved = peer.key === savedMessagesKey();
-  const title = saved ? t('Saved Messages') : peer.title || t('Unnamed');
+  const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
+  const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
+  $('#btn-peer-profile').dataset.peer = peer.key;
+}
+
+/* ---------- chat profile ---------- */
+
+let peerProfileView = null;
+const peerProfileTypes = {
+  self: 'Your account', user: 'Telegram user', bot: 'Telegram bot', group: 'Basic group',
+  supergroup: 'Supergroup', channel: 'Telegram channel', deleted: 'Deleted account',
+};
+
+function peerProfileCurrent(view) {
+  return peerProfileView === view && !accountView.changing && signedInAccount() === view.account &&
+    chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer;
+}
+
+function cachedPeerProfile(peer) {
+  const kind = peer.deleted === true ? 'deleted' : peer.self || peer.key === savedMessagesKey() ? 'self'
+    : peer.bot ? 'bot' : peer.kind === 'chat' ? 'group' : peer.kind === 'channel'
+      ? (peer.group ? 'supergroup' : 'channel') : 'user';
+  if (kind === 'deleted') return {kind};
+  return {
+    kind, name: peer.title, username: peer.username, verified: peer.verified === true,
+    contact: kind === 'user' && peer.contact === true, avatar: Boolean(peer.photo_id),
+  };
+}
+
+function paintPeerProfile(profile, view, status = '') {
+  const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
+  const deleted = kind === 'deleted';
+  const suppliedName = typeof profile.name === 'string' ? profile.name.trim() : '';
+  const userKey = /^user:([1-9][0-9]*)$/.exec(view.peer);
+  // Both the immediate preview and an offline reply can come from the
+  // dialog cache. Never draw its generated "User <id>" as a profile name.
+  const placeholder = profile.live !== true && userKey && suppliedName === 'User ' + userKey[1];
+  const name = deleted ? t(peerProfileTypes.deleted) : suppliedName && !placeholder ? suppliedName : t('Unnamed');
+  $('#peer-profile-name').textContent = name;
+  const relationship = kind === 'user' && profile.contact === true
+    ? (profile.mutual === true ? 'Mutual contact' : 'Telegram contact') : peerProfileTypes[kind];
+  $('#peer-profile-kind').textContent = (deleted ? '' : t(relationship)) +
+    (!deleted && profile.verified === true ? ' · ' + t('Verified') : '');
+  $('#peer-profile-kind').hidden = deleted;
+  const photo = $('#peer-profile-photo');
+  photo.setAttribute('style', avatarStyle(view.peer));
+  photo.replaceChildren(initials(name));
+  // Reuse the exact chat's already displayed photo. Don't fetch or cache a
+  // separate image just because the person looked at its profile.
+  if (!deleted && profile.avatar === true) {
+    const header = $('#chat-avatar');
+    const existing = header?.dataset.avatarShown === view.peer && $('img', header);
+    if (existing) photo.replaceChildren(existing.cloneNode());
+  }
+  const rows = $('#peer-profile-rows');
+  rows.replaceChildren();
+  const add = (label, value, dir = 'auto') => {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = t(label);
+    const dd = document.createElement('dd');
+    dd.dir = dir;
+    dd.textContent = value;
+    row.append(dt, dd);
+    rows.append(row);
+  };
+  if (!deleted) {
+    if (typeof profile.username === 'string' && /^[a-z0-9_]{1,64}$/i.test(profile.username)) {
+      add('Username', '@' + profile.username, 'ltr');
+    }
+    if (profile.live === true) {
+      add(kind === 'user' || kind === 'self' ? 'Biography' : 'Description', profile.about);
+      if (kind === 'user' && profile.contact === true && typeof profile.phone === 'string' && /^\+[0-9]{5,15}$/.test(profile.phone)) {
+        add('Phone number', profile.phone, 'ltr');
+      }
+      const fmt = new Intl.NumberFormat(dateLocale());
+      if (['group', 'supergroup', 'channel'].includes(kind) &&
+          Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
+        add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+      }
+      if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
+        add('Online now', fmt.format(profile.online_count));
+      }
+    }
+  }
+  rows.hidden = !rows.childElementCount;
+  $('#peer-profile-status').textContent = status ? t(status) : '';
+}
+
+function closePeerProfile() {
+  peerProfileView = null;
+  const dialog = $('#peer-profile');
+  if (dialog.open) dialog.close();
+  $('#peer-profile-name').replaceChildren();
+  $('#peer-profile-photo').replaceChildren();
+  $('#peer-profile-kind').replaceChildren();
+  $('#peer-profile-rows').replaceChildren();
+  $('#peer-profile-status').replaceChildren();
+}
+
+async function openPeerProfile() {
+  const trigger = $('#btn-peer-profile');
+  const peer = state.active && peerOf(state.active);
+  const account = signedInAccount();
+  const dialog = $('#peer-profile');
+  if (dialog.open || accountView.changing || !account || !peer || trigger.dataset.peer !== state.active ||
+      $('#chat-pane').hidden) return;
+  const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope() };
+  const cached = cachedPeerProfile(peer);
+  peerProfileView = view;
+  const savedNotice = 'Showing saved details. Live profile information is unavailable.';
+  paintPeerProfile(cached, view, cached.kind === 'deleted' ? '' : 'Loading profile details…');
+  dialog.showModal();
+  if (cached.kind === 'deleted') return;
+  try {
+    const profile = await withTimeout(api('/api/peer-profile?peer=' + encodeURIComponent(view.peer), {cache: 'no-store'}), 8500, savedNotice);
+    if (!peerProfileCurrent(view) || !dialog.open) return;
+    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) {
+      paintPeerProfile(cached, view, savedNotice);
+      return;
+    }
+    paintPeerProfile(profile, view, profile.live === true ? '' : savedNotice);
+  } catch {
+    if (peerProfileCurrent(view) && dialog.open) paintPeerProfile(cached, view, savedNotice);
+  }
+}
+
+function bindPeerProfile() {
+  const dialog = $('#peer-profile');
+  $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
+  $('#peer-profile-close').addEventListener('click', closePeerProfile);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
+  // This read-only panel has one tab stop. Don't let a native WebView
+  // move window focus out of the dialog when Tab reaches the boundary.
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    $('#peer-profile-close').focus({preventScroll: true});
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
 
 // The core prepares the whole Telegram file before this window receives a
@@ -2031,7 +2403,7 @@ function stopVideoWait(intent, status = '') {
   if (restoreFocus) $('.play.video', ui)?.focus({ preventScroll: true });
 }
 
-function videoURL(raw) {
+function playbackURL(raw) {
   try {
     const url = new URL(raw);
     if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && !url.username && !url.password) return url.href;
@@ -2069,7 +2441,7 @@ async function playVideo(btn) {
   }, VIDEO_FAST_START_MS);
   let source;
   try {
-    source = videoURL((await job)?.url);
+    source = playbackURL((await job)?.url);
     if (!source) throw new Error('no media URL');
   } catch (_) {
     stopVideoWait(intent, t('Video could not be played. Try again.'));
@@ -2141,25 +2513,66 @@ async function playVideo(btn) {
   player.src = source;
 }
 
-// Preserve existing voice and audio playback independently of video preparation.
+// Voice messages and audio tracks use the same local audio controls, but
+// leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
   if (btn.classList.contains('video')) return playVideo(btn);
-  if (btn.dataset.busy) return;
+  const { peer, id, kind } = btn.dataset;
+  if (!['voice', 'audio'].includes(kind) || state.active !== peer || state.selectMode ||
+      accountView.changing || btn.dataset.busy) return;
+  const surface = btn.closest('.audio-surface');
+  const status = surface && $('.audio-status', surface);
+  if (!status) return;
+  const scope = chatMenuScope(), load = state.chatLoad, started = performance.now();
+  const current = () => surface.isConnected && state.active === peer && state.chatLoad === load &&
+    chatMenuScope() === scope && !accountView.changing;
+  const quick = () => document.hasFocus() && performance.now() - started < VIDEO_FAST_START_MS;
+  const mayAutoplay = document.hasFocus();
+  const failed = () => { if (current()) status.textContent = t('Audio could not be played. Try again.'); };
   btn.dataset.busy = '1';
-  const sub = btn.querySelector('.play-sub');
-  if (sub) sub.textContent = 'Preparing…';
+  btn.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Preparing audio…');
   try {
-    const info = await api(`/api/play?peer=${encodeURIComponent(btn.dataset.peer)}&id=${encodeURIComponent(btn.dataset.id)}`);
-    const player = document.createElement(btn.dataset.kind === 'voice' ? 'audio' : 'video');
+    const result = await api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`);
+    if (!current() || !btn.isConnected) return;
+    const src = playbackURL(result?.url);
+    if (!src) { failed(); return; }
+    const player = document.createElement('audio');
     player.className = 'player';
     player.controls = true;
-    player.autoplay = true;
-    if (btn.dataset.kind !== 'voice') player.playsInline = true;
-    player.src = info.url;
+    player.preload = 'auto';
+    player.tabIndex = 0;
+    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
+    const visible = () => current() && player.isConnected;
+    player.addEventListener('error', () => {
+      if (!visible()) return;
+      const focused = document.activeElement === player;
+      player.replaceWith(btn);
+      player.removeAttribute('src');
+      player.load();
+      failed();
+      if (focused) btn.focus({ preventScroll: true });
+    }, { once: true });
+    player.addEventListener('canplay', () => {
+      if (!visible()) return;
+      if (mayAutoplay && quick()) {
+        player.play().catch(() => {
+          if (visible()) status.textContent = t('Audio ready. Press Play in the player.');
+        });
+      } else {
+        status.textContent = t('Audio ready. Press Play in the player.');
+      }
+    }, { once: true });
+    player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
+    const focused = document.activeElement === btn;
     btn.replaceWith(player);
-  } catch (err) {
+    if (focused) player.focus({ preventScroll: true });
+    player.src = src;
+  } catch (_) {
+    failed();
+  } finally {
     delete btn.dataset.busy;
-    if (sub) sub.textContent = err.message || 'That media could not be played.';
+    btn.removeAttribute('aria-disabled');
   }
 }
 
@@ -2247,7 +2660,9 @@ function inlineImage(m, kind) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
   const label = t(photo ? 'Photo' : 'Sticker');
   return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
-    <img data-media="${esc(src)}" alt="${esc(label)}" hidden />
+    <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
+      <img data-media="${esc(src)}" alt="" hidden />
+    </button>
     <div class="inline-preview-fallback">
       <strong>${esc(label)}</strong>
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
@@ -2341,18 +2756,20 @@ function bubbleContent(m) {
     const length = mediaDuration(info.duration);
     const sub = [size, length].filter(Boolean).join(' · ');
     const ico = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>';
-    // A voice note and an audio file are the same card: a play control and a
-    // shape. The bars are derived from the message id and the duration, so they
-    // stay the same between redraws.
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
-      const bars = waveform(m.msg_id, info.duration || 0);
-      const title = m.media_kind === 'audio' && typeof info.name === 'string' && info.name.trim()
-        ? info.name : '';
-      html += `<button class="play voice" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}">
-        <span class="play-ico">${ico}</span>
-        <span class="wave" aria-hidden="true">${bars}</span>
-        <span class="play-text">${title ? `<span class="play-title" dir="auto">${esc(title)}</span>` : ''}<span class="play-sub">${sub ? `<span dir="ltr">${esc(sub)}</span>` : esc(t('Play'))}</span></span>
-      </button>`;
+      const voice = m.media_kind === 'voice';
+      const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
+      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
+      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
+      html += `<div class="audio-surface">
+        <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
+          data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${ico}</span>${bars}
+          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+        </button>
+        <p class="audio-status" role="status"></p>
+      </div>`;
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
@@ -2374,11 +2791,21 @@ function bubbleContent(m) {
       contact: 'Contact', poll: 'Poll', dice: 'Dice', unsupported: 'Unsupported attachment', file: 'File' };
     const label = t(Object.hasOwn(labels, m.media_kind) ? labels[m.media_kind] : 'Unsupported attachment');
     const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
-    const extension = m.media_kind === 'file' && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
-    const sub = [extension || (name !== label ? label : ''), info.size > 0 ? bytes(info.size) : '',
-      mediaDuration(info.duration)].filter(Boolean).join(' · ');
-    html += `<div class="file"><div class="file-ico"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
-      <div><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${esc(sub)}</div>` : ''}</div></div>`;
+    const isDocument = m.media_kind === 'file';
+    const extension = isDocument && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
+    const size = Number.isFinite(info.size) && info.size > 0 ? bytes(info.size) : '';
+    const facts = [[extension || (name !== label ? label : ''), extension ? 'ltr' : 'auto'],
+      [size, 'ltr'], [mediaDuration(info.duration), 'ltr']].filter(([value]) => value);
+    // Each fact is isolated so a number cannot be split from its unit, and the
+    // group is isolated as a whole with an explicit LTR direction so the facts
+    // keep Telegram's order. The group is inline, not a block with dir: the
+    // line itself keeps the card's direction, so it sits under the end of the
+    // name exactly as it does without any of this.
+    const sub = isDocument
+      ? `<bdi dir="ltr">${facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')}</bdi>`
+      : esc(facts.map(([value]) => value).join(' · '));
+    html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+      <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
@@ -2493,7 +2920,7 @@ function quoteHTML(m) {
   if (!m.reply_to) return '';
   const target = state.messages.find((x) => x.msg_id === m.reply_to);
   if (!target) return '<div class="quote"><span class="quote-name">Reply</span><span class="quote-text">message not in view</span></div>';
-  const who = target.out ? 'You' : (peerOf(target.sender_key)?.title || '');
+  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
   return `<div class="quote"><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></div>`;
 }
 
@@ -2501,10 +2928,14 @@ function startReply(msgID) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target) return;
   state.replyTo = target.msg_id;
-  const who = target.out ? 'you' : (peerOf(target.sender_key)?.title || 'them');
-  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  renderReplyText(target);
   $('#reply-bar').hidden = false;
   $('#composer').focus();
+}
+
+function renderReplyText(target) {
+  const who = target.out ? 'you' : peerTitle(peerOf(target.sender_key), 'them');
+  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
 }
 
 function startForward(msgID) {
@@ -2517,7 +2948,7 @@ function startForward(msgID) {
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
-        <div class="hit-title">${esc(d.peer.title || t('Unnamed'))}</div>
+        <div class="hit-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>
         <div class="hit-text">${esc(d.peer.kind)}</div>
       </button>`).join('');
   $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
@@ -2532,7 +2963,7 @@ async function doForward(toKey) {
   try {
     await api('/api/forward', { method: 'POST', body: JSON.stringify({ from: state.active, to: toKey, ids: [id] }) });
     const row = state.dialogs.find((d) => d.peer.key === toKey);
-    toast(t('Forwarded') + (row ? ' to ' + row.peer.title : ''));
+    toast(t('Forwarded') + (row ? ' to ' + peerTitle(row.peer, t('Unnamed')) : ''));
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -2541,8 +2972,7 @@ async function doForward(toKey) {
   }
 }
 
-function startEdit(msgID) {
-  const target = state.messages.find((x) => x.msg_id === msgID);
+function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
   if (!target || !target.text) return;
   state.editing = msgID;
   state.replyTo = null;
@@ -2553,7 +2983,7 @@ function startEdit(msgID) {
   box.style.height = 'auto';
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
-  $('#edit-text').textContent = 'Editing message · Enter to save, Esc to cancel';
+  $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
 }
 
 function cancelEdit() {
@@ -2642,6 +3072,7 @@ function ctxBefore(idx) {
 }
 
 const pendingInlineActions = new Set();
+const inlineFocusViews = new WeakMap();
 
 function inlineButtonAccount() {
   const account = signedInAccount();
@@ -2692,6 +3123,39 @@ function inlineKeyboardHTML(m) {
   }).join('');
   return html ? `<div class="inline-keyboard" role="group" aria-label="${esc(t('Message buttons'))}">${html}
     <span class="inline-key-status" role="status"${waiting ? '' : ' hidden'}>${esc(t('Waiting for the bot…'))}</span></div>` : '';
+}
+
+function inlineButtonFocusIdentity(button) {
+  const { inlineUrl, inlineProof, inlineRow, inlineCol } = button.dataset;
+  const label = $('.inline-key-label', button)?.textContent;
+  if (inlineUrl) {
+    // Two link controls may show the same name and destination. Keep the
+    // original visible slot as well, rather than moving to its first copy.
+    const row = button.parentElement;
+    return JSON.stringify([inlineUrl, label, [...row.parentElement.children].indexOf(row), [...row.children].indexOf(button)]);
+  }
+  return JSON.stringify([inlineProof, inlineRow, inlineCol, label]);
+}
+
+function inlineFocusCurrent(target) {
+  return target && target.account && target.account === inlineButtonAccount() && target.peer === state.active &&
+    target.load === state.chatLoad && !state.searchTarget && !state.selectMode;
+}
+
+function captureInlineFocus(box) {
+  const button = document.activeElement;
+  const view = inlineFocusViews.get(button);
+  if (!inlineFocusCurrent(view) || !box.contains(button)) return null;
+  return { ...view, button, identity: inlineButtonFocusIdentity(button) };
+}
+
+function restoreInlineFocus(box, target) {
+  if (!inlineFocusCurrent(target) || target.button.isConnected || document.activeElement !== document.body) return false;
+  const row = $(`.msg[data-id="${CSS.escape(target.id)}"]`, box);
+  const exact = row && $$('.inline-key', row).find(button => inlineButtonFocusIdentity(button) === target.identity);
+  if (!exact && row) row.tabIndex = -1;
+  (exact || row || box).focus({ preventScroll: true });
+  return true;
 }
 
 function setInlineButtonWaiting(btn, waiting) {
@@ -2775,11 +3239,11 @@ function messageMarkup(m, ctx) {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
-    const senderName = isGroup && sender ? sender.title : '';
+    const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
     html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
-      ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || (peer ? peer.title : '')) : (!m.out ? '<div style="width:30px"></div>' : '')}
+      ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${m.media_kind ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
@@ -2834,6 +3298,7 @@ function messageBox() {
 // specific, which is how a jump to an old message lands on it.
 function renderMessages(forceFrom) {
   const box = $('#messages');
+  const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
     ? document.activeElement.dataset : null;
@@ -2880,7 +3345,7 @@ function renderMessages(forceFrom) {
     // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
     const message = failed
-      ? t('Could not load this chat.')
+      ? chatHistoryFailure()
       : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
     const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
@@ -2908,7 +3373,7 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
-  } else if (focusedDownload?.peer === state.active) {
+  } else if (!restoreInlineFocus(box, focusedInline) && focusedDownload?.peer === state.active) {
     const next = $$('.video-download', box).find((b) =>
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
@@ -3037,6 +3502,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
   const row = rowFor(msg.msg_id);
   const focus = document.activeElement;
   const wasFocused = row?.contains(focus);
+  const focusedInline = wasFocused && captureInlineFocus(box);
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   if (row) {
     // Keep the existing dividers, but never transplant a player from the old
@@ -3044,7 +3510,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
     const revised = $('.msg', nodesFromHTML(messageMarkup(msg, ctxBefore(idx))));
     if (!revised) { renderMessages(); return; }
     row.replaceWith(revised);
-    if (wasFocused) {
+    if (wasFocused && !restoreInlineFocus(box, focusedInline)) {
       const check = focus.matches('.select-check') && $('.select-check', revised);
       revised.tabIndex = -1;
       (check || revised).focus({ preventScroll: true });
@@ -3118,14 +3584,40 @@ function scrollToLatest() {
   box.scrollTop = box.scrollHeight;
 }
 
-function setSearchContext(id) {
+let linkedPostView = null;
+
+function setSearchContext(id, linkedPost = null) {
   closeMessageMenu();
   state.searchTarget = id;
+  linkedPostView = linkedPost;
   $('#chat-pane').classList.toggle('search-context', id > 0);
   $('#search-context').hidden = !id;
+  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' : 'Cached search result');
+  $('#search-latest').hidden = linkedPost?.verifyAccess === true;
+}
+
+function linkedPostCurrent(view) {
+  return view === linkedPostView && !accountView.changing && signedInAccount() === view.account &&
+    chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer &&
+    state.searchTarget === view.post;
+}
+
+function reloadCurrentHistory() {
+  const view = linkedPostView;
+  if (view) {
+    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    return;
+  }
+  if (state.active) void openPeer(state.active);
+}
+
+function chatHistoryFailure() {
+  return t(linkedPostView ? 'Could not open this Telegram post.' : 'Could not load this chat.');
 }
 
 function resetConversation() {
+  cancelDraftSave();
+  closeViewer(false);
   if (state.selectMode) stopSelect();
   clearBotLink();
   discardAttachment();
@@ -3176,11 +3668,15 @@ function applyHistory(key, data, changes) {
   const peers = data.peers || {};
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readOutbox !== outbox ||
-    Object.keys(peers).some((id) => JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
+    Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
+      JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
   state.readInbox = inbox;
-  Object.assign(state.peers, peers);
+  for (const [key, peer] of Object.entries(peers)) {
+    if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
+  }
+  rememberPeers(peers);
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
   if (changed || wasEmpty) renderMessages();
@@ -3188,12 +3684,23 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null) {
+  closeViewer(false);
+  // Save only an outstanding draft for the view being left, before the
+  // composer or its local storage key can belong to the next chat.
+  flushDraftSave();
   clearBotLink();
+  const openingPost = around > 0 && linked !== null;
+  const account = openingPost ? signedInAccount() : '';
+  if (openingPost && (!account || accountView.changing)) return false;
   discardAttachment();
-  setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
-  const current = () => load === state.chatLoad;
+  const linkView = openingPost ? {
+    peer: key, post: around, load, account, scope: chatMenuScope(), verifyAccess: linked.verifyAccess === true,
+  } : null;
+  setSearchContext(around, linkView);
+  closePeerProfile();
+  const current = () => load === state.chatLoad && (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.active = key;
@@ -3232,9 +3739,9 @@ async function openPeer(key, around = 0, linked = null) {
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   if (around) params.set('around', String(around));
-  if (around && linked) {
+  if (linkView) {
     params.set('linked', '1');
-    if (linked.verifyAccess) params.set('verify_access', '1');
+    if (linkView.verifyAccess) params.set('verify_access', '1');
   }
   const preview = around ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
@@ -3247,6 +3754,9 @@ async function openPeer(key, around = 0, linked = null) {
     const data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
+    if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
+      throw new Error(chatHistoryFailure());
+    }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     state.hasMore = !around && data.messages?.length >= 50;
@@ -3256,7 +3766,10 @@ async function openPeer(key, around = 0, linked = null) {
         hit.scrollIntoView({ block: 'center' });
         hit.tabIndex = -1;
         hit.focus({ preventScroll: true });
-        if (linked) {
+        if (linkView) {
+          // A private link stays in its verified history path until the
+          // exact post is available. Latest history is a separate choice.
+          $('#search-latest').hidden = false;
           hit.classList.add('linked');
           setTimeout(() => hit.classList.remove('linked'), 2400);
         }
@@ -3301,7 +3814,7 @@ async function openPeer(key, around = 0, linked = null) {
       // as the element's title instead of being spliced into an Arabic sentence.
       state.chatDetail = String(err.message || '').trim();
       const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
-      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(chatHistoryFailure())} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {
@@ -3329,7 +3842,11 @@ async function loadOlder() {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
     if (load !== state.chatLoad) return;
     const older = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
-    Object.assign(state.peers, data.peers || {});
+    const peers = data.peers || {};
+    for (const [key, peer] of Object.entries(peers)) {
+      if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
+    }
+    rememberPeers(peers);
     if (!older.length) {
       state.hasMore = false;
     } else {
@@ -3519,16 +4036,27 @@ async function startCurrentBot() {
 
 /* ---------- composer ---------- */
 
+function textSendView(peer) {
+  const account = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
+  if (!peer || peer !== state.active || !account || accountView.changing) return null;
+  return () => !accountView.changing && signedInAccount() === account && chatMenuScope() === scope &&
+    state.active === peer && state.chatLoad === load;
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
-  if (!text || !state.active || state.selectMode) return;
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!text || !current || state.selectMode) return;
   if (state.editing) { await saveEdit(); return; }
+  const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   box.style.height = 'auto';
   const pending = {
-    peer_key: state.active,
+    peer_key: peer,
+    reply_to: replyTo,
     msg_id: -Date.now(),
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
@@ -3548,17 +4076,18 @@ async function sendMessage() {
     appendDOM([pending]);
     scrollToLatest();
   }
-  const replyTo = state.replyTo || 0;
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: state.active, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
     let tail;
-    if (data.message) {
-      tail = data.message;
+    if (message) {
+      tail = message;
     } else {
       // The core says the message went but had no copy to hand back. Keep the
       // bubble where it is and stop calling it pending; the copy that arrives
@@ -3576,10 +4105,13 @@ async function sendMessage() {
       state.pinBottom = true;
       renderMessages();
     }
-    state.replyTo = null;
-    $('#reply-bar').hidden = true;
-    touchDialog(state.active, data.message);
+    if ((state.replyTo || 0) === replyTo) {
+      state.replyTo = null;
+      $('#reply-bar').hidden = true;
+    }
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
     pending.pending = false;
@@ -3592,27 +4124,36 @@ async function sendMessage() {
 // retrySend puts a failed message on the wire again, in place.
 async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
-  if (!row || !row.failed) return;
+  if (!row?.failed) return;
+  const peer = row.peer_key;
+  const current = textSendView(peer);
+  if (!current) return;
   row.failed = false;
   row.pending = true;
   replaceRow(row);
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer: row.peer_key, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
     });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);
     state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    if (data.message) state.messages.push(data.message);
-    if (dropped && data.message) {
+    row.pending = false;
+    row.local = !message;
+    const tail = message || row;
+    state.messages.push(tail);
+    if (dropped) {
       state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([data.message]);
+      appendDOM([tail]);
       scrollToLatest();
     } else {
       renderMessages();
     }
-    touchDialog(row.peer_key, data.message);
+    touchDialog(peer, message);
   } catch (err) {
+    if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);
@@ -3715,8 +4256,13 @@ function reviewPastedImage(event) {
 // conversation to open the same review as the file picker.
 function bindAttachmentDrop() {
   const pane = $('#chat-pane');
+  let dragTarget = null;
   const isFileDrag = event => event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length;
-  const reset = () => pane.removeAttribute('data-file-drop');
+  const clearCue = () => pane.removeAttribute('data-file-drop');
+  const endDrag = () => {
+    dragTarget = null;
+    clearCue();
+  };
   const targetFor = event => {
     if (!(event.target instanceof Element) || !pane.contains(event.target) ||
         !event.target.closest('#messages, .composer') || pendingAttachment ||
@@ -3726,28 +4272,44 @@ function bindAttachmentDrop() {
   window.addEventListener('dragover', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    const target = targetFor(event);
-    event.dataTransfer.dropEffect = target ? 'copy' : 'none';
-    if (target) {
+    const candidate = targetFor(event);
+    // Pin the chat that shows the first drop cue. A new chat can redraw
+    // beneath a pointer that is still holding the original file.
+    if (candidate && !dragTarget) dragTarget = candidate;
+    const accepted = candidate && isAttachmentTarget(dragTarget);
+    event.dataTransfer.dropEffect = accepted ? 'copy' : 'none';
+    if (accepted) {
       if (!pane.hasAttribute('data-file-drop')) pane.dataset.fileDrop = t('Drop a file to review');
-    } else reset();
+    } else clearCue();
   });
   window.addEventListener('drop', event => {
     if (!isFileDrag(event)) return;
     event.preventDefault();
-    reset();
-    const target = targetFor(event);
-    if (!target) return;
+    const candidate = targetFor(event);
+    const intended = dragTarget;
+    endDrag();
+    if (!candidate || !intended) return;
+    if (!isAttachmentTarget(intended)) {
+      toast(t('The conversation changed. Select the file again.'), true);
+      return;
+    }
     const files = event.dataTransfer.files;
     if (files.length !== 1) {
       if (files.length) toast(t('Drop one file at a time.'), true);
       return;
     }
-    reviewAttachment(files[0], target);
+    reviewAttachment(files[0], intended);
   });
-  window.addEventListener('dragend', reset);
-  window.addEventListener('dragleave', event => { if (!event.relatedTarget) reset(); });
-  window.addEventListener('blur', reset);
+  window.addEventListener('dragend', endDrag);
+  window.addEventListener('dragleave', event => {
+    if (event.relatedTarget) return;
+    clearCue();
+    // A removed row can generate dragleave with no related target while
+    // the pointer is still inside. Only leaving the viewport ends this drag.
+    if (event.clientX <= 0 || event.clientY <= 0 ||
+        event.clientX >= innerWidth || event.clientY >= innerHeight) endDrag();
+  });
+  window.addEventListener('blur', clearCue);
 }
 
 function bindAttachmentPreview() {
@@ -3798,7 +4360,18 @@ function isAttachmentTarget(target) {
     current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
 
+function showAttachmentTransfer(label, percent = null) {
+  const stage = $('#attachment-stage');
+  const meter = $('#attachment-progress');
+  $('#attachment-transfer').hidden = !label;
+  if (stage.textContent !== label) stage.textContent = label;
+  $('#attachment-percent').textContent = percent === null ? '' : percent + '%';
+  if (percent === null) meter.removeAttribute('value');
+  else meter.value = percent;
+}
+
 function discardAttachment() {
+  showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
   attachmentPicker = null;
   attachmentReplacement = null;
@@ -3827,13 +4400,14 @@ function reviewAttachment(file, target) {
   pendingAttachment = { target, file, originalDraft, sending: false };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
-  $('#attachment-destination').textContent = peerOf(target.peer)?.title || target.peer;
+  $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
   $('#attachment-error').textContent = '';
   $('#attachment-review').showModal();
   setAttachmentBusy(false);
 }
 
 function setAttachmentBusy(sending) {
+  if (!sending) showAttachmentTransfer('');
   $('#attachment-caption').disabled = sending;
   $('#attachment-cancel').disabled = sending;
   $('#attachment-choose').disabled = sending;
@@ -3857,10 +4431,27 @@ async function sendAttachment() {
   form.append('file', draft.file);
   draft.sending = true;
   setAttachmentBusy(true);
+  showAttachmentTransfer(t(useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…'));
+  let acknowledged = -1;
+  let confirming = false;
   $('#attachment-error').textContent = '';
   try {
     const data = await api('/api/upload', {
       method: 'POST', body: form,
+      onUploadProgress({ stage, acked, total }) {
+        if (pendingAttachment !== draft || !draft.sending || !isAttachmentTarget(draft.target) || confirming ||
+            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_UPLOAD ||
+            !Number.isSafeInteger(acked) || acked < 0 || acked > total) return;
+        // Byte acknowledgements are not send receipts. Only the final response
+        // can close the dialog, clear the draft or report a failed send.
+        if (stage === 'confirming' && acked === total) {
+          confirming = true;
+          showAttachmentTransfer(t('Confirming send…'));
+        } else if (stage === 'uploading' && acked > acknowledged) {
+          acknowledged = acked;
+          showAttachmentTransfer(t('Uploading file…'), Math.min(99, Math.floor(acked * 100 / total)));
+        }
+      },
       beforeUpload() {
         if (pendingAttachment !== draft || !isAttachmentTarget(draft.target)) {
           throw new Error('attachment review expired before upload');
@@ -3922,7 +4513,7 @@ async function runSearch(q) {
     const hits = data.hits || [];
     if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
     box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.title || h.peer_key)}</div>
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
     $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
@@ -3936,10 +4527,30 @@ async function runSearch(q) {
   }
 }
 
+function restoreFolderSettingsFocus(target) {
+  if (!target || accountView.changing || !target.account || signedInAccount() !== target.account ||
+      chatMenuScope() !== target.scope || $('#app').hidden) return;
+  const bar = $('#folders');
+  const chips = $$('.chip', bar).filter(chip => chip.getClientRects().length);
+  const chip = chips.find(chip => chip.dataset.folder === target.id) ||
+    chips.find(chip => chip.dataset.folder === state.folder);
+  if (chip) {
+    chip.focus({ preventScroll: true });
+    revealFolderChip(bar, chip);
+  } else {
+    $('#btn-settings').focus({ preventScroll: true });
+  }
+}
+
 function closeOverlays() {
+  closePeerProfile();
   state.searchRequest++;
   $('#overlay').hidden = true;
-  $('#settings').close();
+  const settings = $('#settings');
+  const folderReturn = settings.open ? folderSettingsReturn : null;
+  folderSettingsReturn = null;
+  settings.close();
+  restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
   ++tmdbSettings.revision;
@@ -3948,6 +4559,181 @@ function closeOverlays() {
     state.forwardID = null;
     $('#palette-input').placeholder = 'Search every message you have cached';
   }
+}
+
+/* ---------- my Telegram profile ---------- */
+
+// This editor belongs to the signed-in account only. Drafts live in this
+// dialog, never in local storage or the account/peer cache.
+let myProfileEdit = null;
+const myProfileFields = { first_name: 'my-profile-first', last_name: 'my-profile-last', bio: 'my-profile-bio' };
+
+function myProfileCurrent(target) {
+  return myProfileEdit === target && $('#my-profile').open && $('#settings').open &&
+    !accountView.changing && target.account === signedInAccount() && target.scope === chatMenuScope();
+}
+
+function myProfilePayload(data, target) {
+  return data?.account_id === target.account && Object.keys(myProfileFields).every(key => typeof data[key] === 'string') &&
+    Number.isInteger(data.name_limit) && data.name_limit >= 1 && data.name_limit <= 64 &&
+    Number.isInteger(data.bio_limit) && data.bio_limit >= 1 && data.bio_limit <= 1024;
+}
+
+function clearMyProfile() {
+  myProfileEdit = null;
+  $('#my-profile').close();
+  for (const id of Object.values(myProfileFields)) $('#' + id).value = '';
+  $('#my-profile-limit').textContent = '';
+  $('#my-profile-status').textContent = '';
+}
+
+function myProfileChanges(target) {
+  const patch = { account_id: target.account };
+  for (const [field, id] of Object.entries(myProfileFields)) {
+    const value = $('#' + id).value;
+    if (value !== target.before[field] && value.trim() !== target.before[field]) patch[field] = value.trim();
+  }
+  return patch;
+}
+
+function myProfilePaint(target) {
+  if (!myProfileCurrent(target)) return;
+  const fields = $('#my-profile-fields');
+  const save = $('#my-profile-save');
+  const cancel = $('#my-profile-cancel');
+  fields.setAttribute('aria-busy', String(target.loading || target.saving));
+  fields.disabled = !target.before || target.saving || target.uncertain;
+  cancel.disabled = target.saving;
+  $('#my-profile-retry').hidden = !!target.before || target.loading;
+  save.disabled = true;
+  if (!target.before) return;
+  const patch = myProfileChanges(target);
+  const used = [...$('#my-profile-bio').value.trim()].length;
+  $('#my-profile-limit').textContent = t('{used} of {limit} characters')
+    .replace('{used}', String(used)).replace('{limit}', String(target.before.bio_limit));
+  if (fields.disabled) return;
+  save.disabled = Object.keys(patch).length === 1;
+}
+
+async function loadMyProfile(target) {
+  if (!myProfileCurrent(target) || target.loading || target.before) return;
+  target.loading = true;
+  const status = $('#my-profile-status');
+  const retry = $('#my-profile-retry');
+  status.textContent = t('Loading your Telegram profile…');
+  // Retry disappears during loading. Keep keyboard focus inside the dialog.
+  if (document.activeElement === retry) status.focus();
+  myProfilePaint(target);
+  try {
+    const data = await withTimeout(api('/api/profile/self'), 14000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid profile response');
+    target.before = data;
+    for (const [field, id] of Object.entries(myProfileFields)) {
+      const control = $('#' + id);
+      control.value = data[field];
+      if (field !== 'bio') control.maxLength = data.name_limit;
+    }
+  } catch (_) {
+    if (myProfileCurrent(target)) status.textContent = t('Could not load your Telegram profile.');
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.loading = false;
+      myProfilePaint(target);
+      const focus = document.activeElement;
+      if (target.before) {
+        // Hand off focus before clearing the status, which hides it.
+        if (focus === status || focus === $('#my-profile-title')) $('#my-profile-first').focus();
+        status.textContent = '';
+      } else if (focus === status) {
+        retry.focus();
+      }
+    }
+  }
+}
+
+async function saveMyProfile(target) {
+  if (!myProfileCurrent(target) || !target.before || target.saving || target.uncertain) return;
+  const patch = myProfileChanges(target);
+  if (Object.keys(patch).length === 1) return;
+  const status = $('#my-profile-status');
+  const invalidName = ['first_name', 'last_name'].find(field => Object.hasOwn(patch, field) && (
+    (field === 'first_name' && !patch[field]) || patch[field].length > target.before.name_limit ||
+    /[\p{Cc}\u2028\u2029]/u.test(patch[field])
+  ));
+  if (invalidName) {
+    status.textContent = t('Enter a valid first and last name.');
+    $('#' + myProfileFields[invalidName]).focus();
+    return;
+  }
+  if (Object.hasOwn(patch, 'bio') && ([...patch.bio].length > target.before.bio_limit ||
+      /[\p{Cc}\u2028\u2029]/u.test(patch.bio))) {
+    status.textContent = t('The bio is too long or contains unsupported characters.');
+    $('#my-profile-bio').focus();
+    return;
+  }
+  target.saving = true;
+  status.textContent = t('Saving your Telegram profile…');
+  myProfilePaint(target);
+  status.focus();
+  try {
+    const data = await withTimeout(api('/api/profile/self', { method: 'PUT', body: JSON.stringify(patch) }), 22000);
+    if (!myProfileCurrent(target)) return;
+    if (!myProfilePayload(data, target)) throw new Error('invalid save response');
+    // Never refresh unrelated account data or copy a Telegram bio into
+    // app-wide state. Only the confirmed matching self header gets updated.
+    state.status.self = { ...state.status.self, first_name: data.first_name, last_name: data.last_name };
+    renderSettings();
+    clearMyProfile();
+    toast(t('Profile saved to Telegram.'));
+  } catch (err) {
+    if (!myProfileCurrent(target)) return;
+    if (err.code === 'profile_invalid_name' || err.code === 'profile_invalid_bio') {
+      status.textContent = t(err.code === 'profile_invalid_name' ? 'Enter a valid first and last name.'
+        : 'The bio is too long or contains unsupported characters.');
+    } else {
+      target.uncertain = true;
+      status.textContent = t('Could not confirm the save. Reopen your profile to check Telegram before trying again.');
+    }
+  } finally {
+    if (myProfileCurrent(target)) {
+      target.saving = false;
+      myProfilePaint(target);
+      if (target.uncertain) $('#my-profile-cancel').focus();
+    }
+  }
+}
+
+function bindMyProfile() {
+  const dialog = $('#my-profile');
+  const settings = $('#settings');
+  $('#my-profile-open').addEventListener('click', event => {
+    const account = signedInAccount();
+    const scope = chatMenuScope();
+    if (!event.isTrusted || !settings.open || dialog.open || accountView.changing || !account || !scope) return;
+    myProfileEdit = { account, scope, before: null, loading: false, saving: false, uncertain: false };
+    dialog.showModal();
+    $('#my-profile-title').focus();
+    void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-save').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void saveMyProfile(myProfileEdit);
+  });
+  $('#my-profile-retry').addEventListener('click', event => {
+    if (event.isTrusted && myProfileEdit) void loadMyProfile(myProfileEdit);
+  });
+  $('#my-profile-cancel').addEventListener('click', () => clearMyProfile());
+  $('#my-profile-form').addEventListener('submit', event => event.preventDefault());
+  $('#my-profile-form').addEventListener('input', () => {
+    if (myProfileEdit) myProfilePaint(myProfileEdit);
+  });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!myProfileEdit?.saving) clearMyProfile();
+  });
+  settings.addEventListener('close', () => {
+    if (!settings.open && dialog.open) clearMyProfile();
+  });
 }
 
 /* ---------- settings ---------- */
@@ -4421,13 +5207,18 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) invalidateSupportView();
+      if (signedInAccount() !== previousSupportOwner) {
+        closeViewer(false);
+        invalidateSupportView();
+      }
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
+      if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
         pendingDialogSnapshot = null;
-        if (wasReady) resetConversation();
+        if (wasReady) { state.peers = {}; resetConversation(); }
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
@@ -4485,6 +5276,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      closePeerProfile();
       // One sentence, one cause, one action. The shell sends the exit code and
       // the log tail, because the core is gone and cannot be asked.
       const code = payload && payload.exit_code ? ` (exit code ${payload.exit_code})` : '';
@@ -4509,9 +5301,13 @@ function handleEvent(name, payload) {
       }
       if (payload && payload.text) toast(payload.text, true);
       break;
+    case 'peer_deleted':
+      showDeletedPeer(payload?.peer_key || '');
+      break;
     case 'reset':
       pendingDialogSnapshot = null;
       state.dialogs = [];
+      state.peers = {};
       state.folder = 'all';
       state.folderAccount = null;
       applyChatFolders(null);
@@ -4544,7 +5340,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'typing': {
-      if (!payload || !state.active || payload.user_key !== state.active) break;
+      if (!payload || !state.active || payload.user_key !== state.active || isDeletedPeer(peerOf(state.active))) break;
       const label = typingLabel(payload.action);
       const sub = $('#chat-sub');
       if (!label) {
@@ -4563,7 +5359,7 @@ function handleEvent(name, payload) {
     case 'status': {
       if (!payload) break;
       const peer = state.peers[payload.peer_key];
-      if (peer) { peer.status = payload.status; peer.status_at = payload.status_at; }
+      if (peer && !isDeletedPeer(peer)) { peer.status = payload.status; peer.status_at = payload.status_at; }
       if (state.active === payload.peer_key) {
         const p = peerOf(state.active);
         if (p) $('#chat-sub').textContent = peerSubtitle(p);
@@ -4578,7 +5374,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'reset', 'delete', 'read', 'typing', 'status']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -4629,12 +5425,17 @@ function applyDialogMessage({ msg, edited, unread }) {
 }
 
 function applyDialogs(data, changes = []) {
-  state.dialogs = data.dialogs || [];
+  const dialogs = data.dialogs || [];
+  // The snapshot can arrive before the matching live event. Patch any
+  // visible identity before caching the tombstone and redrawing the list.
+  for (const { peer } of dialogs) {
+    if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
+  }
+  state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
-  state.dialogs.forEach((d) => { state.peers[d.peer.key] = d.peer; });
   renderDialogs();
 }
 
@@ -4756,8 +5557,10 @@ async function openLink(raw) {
   if (!url) return;
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
-  const sourceAccount = state.status?.self?.id;
-  const sameAccount = () => state.status?.self?.id === sourceAccount;
+  const sourceAccount = signedInAccount();
+  const sourceScope = chatMenuScope();
+  if (!sourceAccount || accountView.changing) return;
+  const sameAccount = () => !accountView.changing && signedInAccount() === sourceAccount && chatMenuScope() === sourceScope;
   const current = () => attempt === linkNavigation && sourceLoad === state.chatLoad && sameAccount();
   const route = (confirmed = false) => withTimeout(api('/api/open-link', {
     method: 'POST', body: JSON.stringify({ url, confirmed }),
@@ -4783,7 +5586,10 @@ async function openLink(raw) {
   }
   if (result?.kind === 'telegram') {
     if (result.peer) {
-      if (result.peer_details?.key === result.peer) state.peers[result.peer] = result.peer_details;
+      if (result.peer_details?.key === result.peer) {
+        if (isDeletedPeer(result.peer_details)) showDeletedPeer(result.peer);
+        rememberPeer(result.peer_details);
+      }
       const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
       await openPeer(result.peer, post, post ? { verifyAccess: result.verify_link_access === true }
         : { botAttempt: result.bot_attempt });
@@ -5073,26 +5879,110 @@ async function downloadAction(id, action) {
   await refreshDownloads();
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const img = $('#viewer-img');
-  if (!box || !img) return;
-  img.removeAttribute('src');
-  mediaSrc(`/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${m.msg_id}`).then((src) => {
-    if (src) img.src = src;
-  });
-  img.alt = m.text || 'photo';
-  // A caption if there is one; nothing otherwise. A clock in the corner of a
-  // photo viewer is noise, not information.
-  $('#viewer-name').textContent = m.text || '';
-  box.hidden = false;
+let viewerTarget = null;
+
+function viewerContextCurrent(target) {
+  return target && !accountView.changing && state.status?.state === 'ready' &&
+    target.scope === chatMenuScope() && target.load === state.chatLoad && target.peer === state.active;
 }
 
-function closeViewer() {
+function currentViewerMessage(target) {
+  if (!viewerContextCurrent(target)) return null;
+  return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
+    m.media_kind === target.kind && m.media_json === target.media &&
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+}
+
+function openViewer(m) {
   const box = $('#viewer');
-  if (box) box.hidden = true;
+  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
+  $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
+  $('#viewer-name').textContent = m.text || '';
+  box.hidden = false;
+  box.showModal();
+  void loadViewerImage(target);
+}
+
+async function loadViewerImage(target, retry = false) {
+  const box = $('#viewer');
   const img = $('#viewer-img');
-  if (img) img.src = '';
+  const feedback = $('#viewer-feedback');
+  const status = $('#viewer-status');
+  const retryButton = $('#viewer-retry');
+  if (viewerTarget !== target || !currentViewerMessage(target) ||
+      (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
+  box.dataset.state = 'loading';
+  img.hidden = true;
+  feedback.hidden = false;
+  status.textContent = t('Loading full image…');
+  retryButton.hidden = !retry;
+  retryButton.setAttribute('aria-disabled', 'true');
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // The small media queue can outlive a closed viewer. Do not start a full
+  // fetch after the person has left its photo, chat, or account.
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  if (viewerTarget !== target) return;
+  if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  if (!src) {
+    box.dataset.state = 'failed';
+    status.textContent = t('Full image unavailable');
+    retryButton.hidden = target.ttl || target.deleted;
+    retryButton.removeAttribute('aria-disabled');
+    return;
+  }
+  img.src = src;
+  img.hidden = false;
+  box.dataset.state = 'ready';
+  if (document.activeElement === retryButton) $('#viewer-close').focus();
+  status.textContent = '';
+  feedback.hidden = true;
+}
+
+function closeViewer(restore = true) {
+  const box = $('#viewer');
+  const target = viewerTarget;
+  if (!target && !box.open) return;
+  viewerTarget = null;
+  box.hidden = true;
+  if (box.open) box.close();
+  delete box.dataset.state;
+  const img = $('#viewer-img');
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#viewer-name').textContent = '';
+  $('#viewer-status').textContent = '';
+  if (restore && viewerContextCurrent(target)) {
+    const row = $(`#messages .msg[data-id="${target.id}"]`);
+    const freshOpener = currentViewerMessage(target) && row?.querySelector('[data-view-image]:not([hidden])');
+    (freshOpener || $('#messages')).focus({ preventScroll: true });
+  }
+}
+
+function bindPhotoViewer() {
+  const viewer = $('#viewer');
+  const history = $('#messages');
+  viewer.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
+    if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+  });
+  viewer.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeViewer();
+  });
+  // A reloaded or edited row can revoke or replace what the viewer opened.
+  // Never show the old response under a newer caption or in another account.
+  new MutationObserver(() => {
+    if (!viewerTarget) return;
+    const message = currentViewerMessage(viewerTarget);
+    if (!message) closeViewer(false);
+    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
+  }).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -5171,6 +6061,7 @@ function bindLinks() {
 
 function bindApp() {
   unoUpdates.bind();
+  bindPeerProfile();
   const vaultBtn = $('#btn-vault');
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
@@ -5242,16 +6133,7 @@ function bindApp() {
     ev.stopPropagation();
     void saveVideo(button);
   });
-  // Photos open at full size; Escape and a click on the dimmed area close them.
-  const viewer = $('#viewer');
-  if (viewer) {
-    viewer.addEventListener('click', (e) => {
-      if (e.target.id === 'viewer' || e.target.id === 'viewer-close') closeViewer();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !viewer.hidden) closeViewer();
-    });
-  }
+  bindPhotoViewer();
   const msgs = $('#messages');
   if (msgs) {
     msgs.addEventListener('click', (e) => {
@@ -5261,23 +6143,27 @@ function bindApp() {
         void showInlineImage(retry.closest('.inline-preview'), true);
         return;
       }
-      const img = e.target.closest('.shot img[data-media], .inline-sticker img[data-media]');
-      if (!img || img.closest('.inline-preview')?.dataset.state !== 'ready') return;
-      const row = img.closest('.msg');
-      const m = row && state.messages.find((x) => String(x.msg_id) === row.dataset.id);
+      const opener = e.target.closest('[data-view-image]');
+      if (!opener || !e.isTrusted || opener.closest('.inline-preview')?.dataset.state !== 'ready') return;
+      const id = Number(opener.closest('.msg')?.dataset.id);
+      const m = state.messages.find(x => x.msg_id === id && x.peer_key === state.active);
       if (m) openViewer(m);
     });
   }
   const folders = $('#folders');
   // A narrow open chat can temporarily hide the folder strip. Reveal the
-  // selected folder when the chat list returns, without moving focus.
-  new ResizeObserver(() => revealSelectedFolder(folders)).observe(folders);
+  // focused chip if there is one; otherwise reveal the selected folder when
+  // the chat list returns. Never scroll keyboard focus back out of view.
+  new ResizeObserver(() => {
+    const focused = document.activeElement;
+    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+  }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
     state.folder = chip.dataset.folder;
     renderDialogs();
-    revealSelectedFolder(folders);
+    revealFolderChip(folders);
   });
 
   $('#messages').addEventListener('click', (event) => {
@@ -5291,12 +6177,10 @@ function bindApp() {
     $('#composer').focus();
   });
   const composer = $('#composer');
-  let draftTimer = null;
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(saveDraft, 250);
+    scheduleDraftSave();
     maybeSendTyping();
   });
   composer.addEventListener('keydown', (e) => {
@@ -5341,7 +6225,7 @@ function bindApp() {
     e.preventDefault();
     sendAttachment();
   });
-  $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -5394,10 +6278,18 @@ function bindApp() {
     state.replyTo = null;
     $('#reply-bar').hidden = true;
   });
+  $('#messages').addEventListener('focusin', event => {
+    const button = event.target;
+    if (!button.matches('.inline-key')) return;
+    const id = button.closest('.msg')?.dataset.id;
+    if (id) inlineFocusViews.set(button, {
+      id, account: inlineButtonAccount(), peer: state.active, load: state.chatLoad,
+    });
+  });
   $('#messages').addEventListener('click', (e) => {
     // A chat that could not load offers the retry where the failure is shown.
     if (e.target.closest('#chat-retry')) {
-      if (state.active) void openPeer(state.active);
+      reloadCurrentHistory();
       return;
     }
     const inline = e.target.closest('.inline-key');
@@ -5467,7 +6359,10 @@ function bindApp() {
   });
   $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
-  $('#search-latest').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#search-latest').addEventListener('click', () => {
+    if (!state.active || $('#search-latest').hidden || (linkedPostView && !linkedPostCurrent(linkedPostView))) return;
+    void openPeer(state.active);
+  });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
   $('#settings').addEventListener('cancel', (e) => {
     e.preventDefault();
@@ -5476,6 +6371,7 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));
   $('#tmdb-get-key').addEventListener('click', () => openExternal('https://www.themoviedb.org/settings/api'));
@@ -5505,7 +6401,9 @@ function bindApp() {
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
   $('#btn-logout').addEventListener('click', async () => {
-    if (!confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
+    draftSignOutPending = true;
+    cancelDraftSave();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       state.status = status;
@@ -5514,6 +6412,7 @@ function bindApp() {
       resetConversation();
       renderLogin(status);
     } catch (err) { toast(t(err.message), true); }
+    finally { draftSignOutPending = false; }
   });
 
   const langSel = $('#lang');
@@ -5558,7 +6457,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -5569,7 +6468,6 @@ function bindApp() {
     }
     if (e.key === 'Escape') {
       if (state.selectMode) {
-        if (!$('#viewer').hidden) return;
         const deletes = $('#sel-delete');
         if (!$('#overlay').hidden) {
           closeOverlays();
@@ -5684,12 +6582,19 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
+  if (busy) closeViewer(false);
   accountView.changing = busy;
-  if (busy) invalidateSupportView();
+  if (busy) {
+    closePeerProfile();
+    invalidateSupportView();
+  }
   const dialog = $('#account-switcher');
   dialog.setAttribute('aria-busy', String(busy));
   for (const button of $$('button', dialog)) button.disabled = busy;
-  if (busy) $('#account-switch-status').focus();
+  if (busy) {
+    if (myProfileEdit) clearMyProfile();
+    $('#account-switch-status').focus();
+  }
 }
 
 async function chooseAccount(id) {

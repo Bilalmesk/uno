@@ -17,7 +17,12 @@ if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
 
 function Install-Quietly([string]$Setup, [string]$Log) {
     $p = Start-Process -FilePath (Resolve-Path $Setup) -ArgumentList '/quiet','/norestart','/log',("`"$Log`"") -Wait -PassThru
-    if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode); see installer logs" }
+    # 3010 is ERROR_SUCCESS_REBOOT_REQUIRED and 1641 is
+    # ERROR_SUCCESS_REBOOT_INITIATED. Both are success codes an upgrade over a
+    # running shell can return; treating them as failure failed a successful
+    # upgrade. A genuinely failed install still throws: 1603, 1618 and any
+    # other code are not in this list.
+    if ($p.ExitCode -notin 0, 3010, 1641) { throw "Setup exited with $($p.ExitCode); see installer logs" }
 }
 
 Install-Quietly $old (Join-Path $logs 'previous.log')
@@ -104,8 +109,30 @@ foreach ($exe in @('uno.exe','uno-shell.exe')) {
 if ((Get-FileHash -LiteralPath (Join-Path $program 'uno.exe')).Hash -eq $before) {
     throw 'Previous and upgraded core unexpectedly have the same hash'
 }
-$entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-    ForEach-Object { Get-ItemProperty $_.PSPath } |
-    Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+# The bundle writes its own entry in the Uninstall list, and that write can land
+# a moment after the setup process exits. Reading once raced it three times in
+# half an hour. This waits for the entry, and still fails hard when it never
+# arrives: an empty list is a broken upgrade, not a slow one.
+$entry = @()
+$polls = 0
+$agreed = 0
+$waited = [System.Diagnostics.Stopwatch]::StartNew()
+while ($waited.Elapsed.TotalSeconds -lt 30) {
+    $polls++
+    $entry = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+        ForEach-Object { Get-ItemProperty $_.PSPath } |
+        Where-Object { $_.DisplayName -eq 'Uno' -and $_.BundleCachePath -and -not $_.SystemComponent })
+    # One poll seeing exactly one entry is not enough: a second entry can land a
+    # second later, and the old single read, arriving later, would have seen it.
+    if ($entry.Count -eq 1) {
+        $agreed++
+        if ($agreed -ge 2) { break }
+    } else {
+        $agreed = 0
+    }
+    Start-Sleep -Seconds 1
+}
+$waited.Stop()
+Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
 if ($entry.Count -ne 1) { throw "Expected one Uno entry after upgrade, found $($entry.Count)" }
 Write-Host 'Upgrade preserved the synthetic session, settings and download and installed both candidate binaries.'

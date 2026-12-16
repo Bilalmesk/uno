@@ -80,15 +80,15 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/4.0.5
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.59-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.60-x64.msi
       # The bootstrapper is the file users are meant to take: one exe that
       # installs the MSI and draws its own setup window.
       - name: Install the bootstrapper extension
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
-        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.59.exe
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.60.exe
       # The setup exe is what a person downloads, so its icon is the first thing
-      # they see. The released 0.1.59 bootstrapper did carry all nine frames, and
+      # they see. The released 0.1.60 bootstrapper did carry all nine frames, and
       # a report that it did not is worth answering with bytes rather than a
       # squint. This reads the icon group out of the built bootstrapper and fails
       # when a frame is missing.
@@ -221,8 +221,8 @@ jobs:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.59-x64.msi
-            dist/Uno-Setup-0.1.59.exe
+            dist/uno-0.1.60-x64.msi
+            dist/Uno-Setup-0.1.60.exe
           retention-days: 7
 
   installer:
@@ -240,7 +240,7 @@ jobs:
       - name: Install with the setup exe and check the result
         shell: pwsh
         run: |
-          $exe = "dist\Uno-Setup-0.1.59.exe"
+          $exe = "dist\Uno-Setup-0.1.60.exe"
           if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
           $log = "$env:TEMP\uno-bundle.log"
           $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
@@ -417,7 +417,7 @@ jobs:
           path: dist
       - name: Upgrade with a synthetic session and settings
         shell: pwsh
-        run: ./test/windows/setup-upgrade.ps1 -Candidate dist\Uno-Setup-0.1.59.exe
+        run: ./test/windows/setup-upgrade.ps1 -Candidate dist\Uno-Setup-0.1.60.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -630,7 +630,7 @@ jobs:
             return [Win]::ClickButton($hwnd, $b.Native)
           }
 
-          $exe = Resolve-Path "dist\Uno-Setup-0.1.59.exe"
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.60.exe"
           # Exercise the actual setup bundle, not an already-installed shortcut.
           $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
@@ -939,7 +939,7 @@ jobs:
       - name: Install quietly
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.59.exe") -ArgumentList "/quiet" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.60.exe") -ArgumentList "/quiet" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
       - name: Start the app and check it came up
         shell: pwsh

@@ -1,0 +1,248 @@
+package tg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
+
+// PeerProfile is a display-only projection, never a raw Telegram envelope or
+// store.Peer. Live fields are not written to the database.
+type PeerProfile struct {
+	Peer        string `json:"peer"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Username    string `json:"username,omitempty"`
+	About       string `json:"about,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+	Contact     bool   `json:"contact,omitempty"`
+	Mutual      bool   `json:"mutual,omitempty"`
+	Verified    bool   `json:"verified,omitempty"`
+	Avatar      bool   `json:"avatar,omitempty"`
+	MemberCount *int   `json:"member_count,omitempty"`
+	OnlineCount *int   `json:"online_count,omitempty"`
+	Live        bool   `json:"live"`
+}
+
+type peerProfileRPC interface {
+	UsersGetFullUser(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error)
+	MessagesGetFullChat(context.Context, int64) (*tg.MessagesChatFull, error)
+	ChannelsGetFullChannel(context.Context, tg.InputChannelClass) (*tg.MessagesChatFull, error)
+}
+
+var (
+	peerProfileUsername = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+	peerProfilePhone    = regexp.MustCompile(`^\+?[0-9]{5,15}$`)
+)
+
+func profileText(value string, max int, multiline bool) string {
+	value = strings.Map(func(r rune) rune {
+		switch {
+		case multiline && r == '\n':
+			return '\n'
+		case unicode.IsControl(r) || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069'):
+			return -1
+		default:
+			return r
+		}
+	}, value)
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) > max {
+		runes = runes[:max]
+	}
+	return string(runes)
+}
+
+func profileUsername(name string) string {
+	if !peerProfileUsername.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+func cachedPeerProfile(peer store.Peer) PeerProfile {
+	if peer.Deleted {
+		return PeerProfile{Peer: peer.Key, Kind: "deleted"}
+	}
+	kind := peer.Kind
+	switch {
+	case peer.Self:
+		kind = "self"
+	case peer.Bot:
+		kind = "bot"
+	case peer.Kind == store.KindChat:
+		kind = "group"
+	case peer.Kind == store.KindChannel && peer.Group:
+		kind = "supergroup"
+	}
+	name := profileText(peer.Title, 120, false)
+	// The dialog cache uses this placeholder when Telegram did not give
+	// a name. It is not a profile field and would expose the numeric ID.
+	if peer.Kind == store.KindUser && name == fmt.Sprintf("User %d", peer.ID) {
+		name = ""
+	}
+	return PeerProfile{
+		Peer: peer.Key, Kind: kind, Name: name,
+		Username: profileUsername(peer.Username), Verified: peer.Verified,
+		Contact: kind == "user" && peer.Contact != nil && *peer.Contact, Avatar: peer.PhotoID != 0,
+	}
+}
+
+func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile, error) {
+	m.mu.Lock()
+	client, self, ready := m.client, m.self, m.state == StateReady
+	m.mu.Unlock()
+	if !ready || self == nil || self.ID <= 0 {
+		return PeerProfile{}, ErrPeerProfileUnavailable
+	}
+	peer, err := m.st.GetPeer(key)
+	if err != nil || peer.ID <= 0 || key != fmt.Sprintf("%s:%d", peer.Kind, peer.ID) {
+		return PeerProfile{}, ErrPeerProfileUnavailable
+	}
+	cached := cachedPeerProfile(peer)
+	result := cached
+	if client != nil && !peer.Deleted {
+		if live, ok := fetchPeerProfile(ctx, client.API(), peer, self.ID); ok {
+			result = live
+		}
+		if peer.Kind == store.KindUser {
+			// Updates can confirm deletion while a full-profile lookup is in
+			// flight. The account's confirmed deletion wins over either the
+			// previous cached identity or an older response from Telegram.
+			current, err := m.st.GetPeer(key)
+			if err != nil {
+				return PeerProfile{}, ErrPeerProfileUnavailable
+			}
+			if current.Deleted {
+				result = cachedPeerProfile(current)
+			}
+		}
+	}
+	m.mu.Lock()
+	current := m.client == client && m.self == self && m.state == StateReady
+	m.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		return PeerProfile{}, ErrPeerProfileUnavailable
+	}
+	return result, nil
+}
+
+func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, selfID int64) (PeerProfile, bool) {
+	switch peer.Kind {
+	case store.KindUser:
+		var req tg.InputUserClass = &tg.InputUser{UserID: peer.ID, AccessHash: peer.AccessHash}
+		if peer.ID == selfID {
+			req = &tg.InputUserSelf{}
+		}
+		full, err := api.UsersGetFullUser(ctx, req)
+		if err != nil || full == nil || full.FullUser.ID != peer.ID {
+			return PeerProfile{}, false
+		}
+		for _, raw := range full.Users {
+			u, ok := raw.(*tg.User)
+			if !ok || u == nil || u.ID != peer.ID || u.Min {
+				continue
+			}
+			if u.Deleted {
+				return PeerProfile{Peer: peer.Key, Kind: "deleted", Live: true}, true
+			}
+			kind := "user"
+			switch {
+			case peer.ID == selfID:
+				kind = "self"
+			case u.Bot:
+				kind = "bot"
+			}
+			about, _ := full.FullUser.GetAbout()
+			if kind == "bot" && strings.TrimSpace(about) == "" {
+				if info, ok := full.FullUser.GetBotInfo(); ok {
+					id, hasID := info.GetUserID()
+					if !hasID || id == peer.ID {
+						about, _ = info.GetDescription()
+					}
+				}
+			}
+			photo, hasPhoto := u.Photo.(*tg.UserProfilePhoto)
+			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
+			out := PeerProfile{Peer: peer.Key, Kind: kind, Live: true,
+				Name: profileText(u.FirstName+" "+u.LastName, 120, false), Username: profileUsername(u.Username),
+				About: profileText(about, 1500, true), Contact: kind == "user" && u.Contact, Mutual: kind == "user" && u.Contact && u.MutualContact, Verified: u.Verified, Avatar: avatar}
+			// Do not promote a cached phone, a stranger's number, or a phone
+			// omitted by Telegram. Require both known contact and fresh contact.
+			if out.Contact && peer.Contact != nil && *peer.Contact {
+				if phone, known := u.GetPhone(); known && peerProfilePhone.MatchString(phone) {
+					out.Phone = "+" + strings.TrimPrefix(phone, "+")
+				}
+			}
+			return out, true
+		}
+	case store.KindChat:
+		full, err := api.MessagesGetFullChat(ctx, peer.ID)
+		if err != nil || full == nil {
+			return PeerProfile{}, false
+		}
+		info, ok := full.FullChat.(*tg.ChatFull)
+		if !ok || info == nil || info.ID != peer.ID {
+			return PeerProfile{}, false
+		}
+		for _, raw := range full.Chats {
+			chat, ok := raw.(*tg.Chat)
+			if !ok || chat == nil || chat.ID != peer.ID {
+				continue
+			}
+			photo, hasPhoto := chat.Photo.(*tg.ChatPhoto)
+			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
+			return PeerProfile{Peer: peer.Key, Kind: "group", Name: profileText(chat.Title, 120, false),
+				About: profileText(info.About, 1500, true), MemberCount: profileCount(chat.ParticipantsCount, true),
+				Avatar: avatar, Live: true}, true
+		}
+	case store.KindChannel:
+		full, err := api.ChannelsGetFullChannel(ctx, &tg.InputChannel{ChannelID: peer.ID, AccessHash: peer.AccessHash})
+		if err != nil || full == nil {
+			return PeerProfile{}, false
+		}
+		info, ok := full.FullChat.(*tg.ChannelFull)
+		if !ok || info == nil || info.ID != peer.ID {
+			return PeerProfile{}, false
+		}
+		for _, raw := range full.Chats {
+			ch, ok := raw.(*tg.Channel)
+			if !ok || ch == nil || ch.ID != peer.ID || ch.Min {
+				continue
+			}
+			kind := "channel"
+			if ch.Megagroup || ch.Gigagroup {
+				kind = "supergroup"
+			}
+			count, hasCount := info.GetParticipantsCount()
+			if !hasCount {
+				count, hasCount = ch.GetParticipantsCount()
+			}
+			online, hasOnline := info.GetOnlineCount()
+			photo, hasPhoto := ch.Photo.(*tg.ChatPhoto)
+			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
+			return PeerProfile{Peer: peer.Key, Kind: kind, Name: profileText(ch.Title, 120, false),
+				Username: profileUsername(ch.Username), Verified: ch.Verified,
+				About: profileText(info.About, 1500, true), MemberCount: profileCount(count, hasCount),
+				OnlineCount: profileCount(online, hasOnline && kind == "supergroup"),
+				Avatar:      avatar, Live: true}, true
+		}
+	}
+	return PeerProfile{}, false
+}
+
+func profileCount(value int, known bool) *int {
+	if !known || value < 0 {
+		return nil
+	}
+	return &value
+}

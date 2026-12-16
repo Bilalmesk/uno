@@ -486,6 +486,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .chat-head { display: flex; align-items: center; gap: 13px; min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); background: var(--bg-2); }
 .chat-head .avatar { width: 40px; height: 40px; font-size: 14px; }
+/* The heading stays a heading while one real button covers avatar and title. */
+.peer-profile-entry { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; gap: 13px; border-radius: 9px; }
+.peer-profile-trigger { position: absolute; inset: 0; inline-size: 100%; border: 0; background: transparent; border-radius: inherit; cursor: pointer; }
+.peer-profile-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.peer-profile-entry:hover .chat-head-text h3 { text-decoration: underline; text-underline-offset: .2em; }
 .chat-head-text { flex: 1; min-width: 0; }
 /* The header's buttons sit in a row. They had no rule and stacked in a column,
    which made the header three buttons tall. */
@@ -542,6 +547,21 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .file-name { font-size: 13px; font-weight: 600; }
 .bubble .file-sub { font-size: 11.5px; color: var(--muted); }
 .msg.out .bubble .file-sub { color: rgba(255, 255, 255, .7); }
+/* A document's old intrinsic minimum clipped the bubble at compact widths.
+   Let the file details wrap without narrowing the sender avatar or mixing a
+   size with its unit in an RTL chat. */
+.msg:has(> .bubble > .file[data-document]) > .avatar { flex-shrink: 0; }
+.bubble:has(> .file[data-document]), .bubble .file[data-document] { min-inline-size: 0; }
+.file[data-document] .file-details { min-inline-size: 0; }
+.file[data-document] .file-name { overflow-wrap: anywhere; word-break: normal; }
+.file[data-document] .file-sub bdi { white-space: nowrap; }
+@media (max-width: 480px) {
+  /* Keep the chat's own gutters, not the desktop text-bubble width cap.
+     The avatar and message-actions button still get their own space. */
+  .msg:has(> .bubble > .file[data-document]) { max-inline-size: 100%; }
+  .bubble .file[data-document] { gap: 6px; }
+  .file[data-document] .file-ico { inline-size: 28px; block-size: 28px; }
+}
 .bubble.pending { opacity: .6; }
 /* A video or a voice note is a card until it is played: nothing is downloaded
    until then, so a chat full of videos does not pull them all at once. */
@@ -634,6 +654,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .attachment-review textarea { color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; font: inherit; padding: 9px; resize: vertical; }
 .attachment-review [role="status"] { color: var(--danger); margin: 0; }
 .attachment-review [role="status"]:empty { display: none; }
+#attachment-transfer { font-size: 13px; color: var(--control-text, var(--text-2)); }
+#attachment-transfer > div { display: flex; justify-content: space-between; gap: 8px; }
+#attachment-percent { font-variant-numeric: tabular-nums; }
+#attachment-progress { display: block; width: 100%; height: 8px; margin-block-start: 6px; accent-color: var(--accent); }
 .attachment-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 8px; }
 
 /* Local attachment review: clear file, recipient, caption, and send action. */
@@ -1026,17 +1050,29 @@ body { padding-top: 34px; }
 .pane .secondary { width: 100%; min-height: 44px; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .pane .secondary:hover { border-color: var(--accent); color: var(--accent); }
 
-/* The photo viewer: the picture at full size, the chat behind it all but gone.
-   One control, at the top right, the way every photo viewer does it. */
-.viewer { position: fixed; inset: 34px 0 0 0; background: rgba(0, 0, 0, .94); display: flex; align-items: center; justify-content: center; z-index: 80; padding: 40px; }
-.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+/* Full-size image viewer: keep controls and readable captions out of the artwork. */
+.viewer {
+  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none; max-block-size: none;
+  margin: 0; border: 0; color: #fff; background: rgba(0, 0, 0, .94);
+  padding: 62px clamp(12px, 4vw, 40px) 16px;
+}
+.viewer[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
+.viewer::backdrop { background: transparent; }
+.viewer-stage { min-inline-size: 0; min-block-size: 0; display: grid; place-items: center; }
+.viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 6px; }
 .viewer #viewer-close {
-  position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%;
-  background: rgba(255, 255, 255, .12); border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer;
-  display: grid; place-items: center;
+  position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
+  width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
+  border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
-.viewer #viewer-name { position: absolute; left: 20px; bottom: 18px; right: 72px; color: rgba(255, 255, 255, .85); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
+.viewer #viewer-name:empty { display: none; }
+.viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
+.viewer-feedback p { margin: 0; color: #e9edf5; }
+.viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
+.viewer-feedback button[aria-disabled="true"] { opacity: .7; cursor: wait; }
+.viewer button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .bubble img { cursor: zoom-in; }
 /* A picture that did not arrive says so, instead of showing a broken icon
    with no explanation. */
@@ -1140,6 +1176,30 @@ body { padding-top: 34px; }
 .account-switch-saved svg { inline-size: 15px; block-size: 15px; vertical-align: -.15em; margin-inline-end: 4px; }
 .account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
 .account-switch-status:empty { display: none; }
+
+/* Editing a Telegram profile is separate from the device settings panel. */
+.my-profile {
+  inline-size: min(480px, calc(100% - 24px)); max-inline-size: none;
+  max-block-size: calc(100% - 24px); padding: clamp(14px, 4vw, 24px);
+  color: var(--text); background: var(--panel); overflow: auto;
+}
+.my-profile form { display: grid; gap: 14px; }
+.my-profile h2, .my-profile p { margin: 0; }
+.my-profile header { display: grid; gap: 6px; padding: 0 0 12px; }
+.my-profile header p { color: var(--text-2); line-height: 1.45; }
+.my-profile fieldset { display: grid; min-inline-size: 0; gap: 10px; margin: 0; padding: 0; border: 0; }
+.my-profile-names { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 10px; }
+.my-profile label { min-inline-size: 0; display: grid; gap: 5px; font-weight: 600; }
+.my-profile input, .my-profile textarea {
+  min-inline-size: 0; inline-size: 100%; padding: 8px 10px; font: inherit; font-weight: 400;
+  color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px;
+}
+.my-profile textarea { resize: vertical; }
+.my-profile #my-profile-limit, .my-profile #my-profile-status { color: var(--text-2); font-size: 12px; }
+.my-profile #my-profile-status:empty, .my-profile #my-profile-limit:empty { display: none; }
+.my-profile-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.my-profile-actions button { min-block-size: 38px; padding-inline: 12px; }
+.my-profile-actions button:disabled { opacity: .55; cursor: default; }
 
 /* Settings tabs share one content area; inactive panels stay hidden. */
 .settings-dialog {
@@ -1278,6 +1338,8 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .bubble.media { padding: 4px; }
 .msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
+.inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }
@@ -1300,6 +1362,12 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .play.voice .wave { display: flex; align-items: center; gap: 2px; block-size: 26px; flex: 1; }
 .bubble .play.voice .wave i { inline-size: 2px; border-radius: 1px; background: var(--accent); opacity: .7; }
 .bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
+
+.bubble .audio-surface .play { max-inline-size: 100%; min-inline-size: min(230px, 100%); }
+.bubble .audio-surface .audio-track .play-text { flex: 1; max-inline-size: none; }
+.bubble .audio-surface audio { display: block; }
+.bubble .audio-status { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.bubble .audio-status:not(:empty) { padding: 4px; }
 
 /* Each video has one preview, one feedback strip, and one optional
    download action. None of that chrome obscures native player controls. */
@@ -1430,3 +1498,26 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .msg-more:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .msg-more:hover { background: var(--panel); color: var(--text); }
 .msg.out .msg-more { order: -1; }
+
+/* Read-only chat profile; keep the data in this modal's lifetime only. */
+.peer-profile { --profile-secondary: color-mix(in srgb, var(--muted) 70%, var(--text)); color: var(--text); inline-size: min(456px, calc(100vw - 24px)); padding: 0; }
+.peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto; }
+.peer-profile-identity { display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding-block-end: 12px; }
+.peer-profile .peer-profile-photo { inline-size: 58px; block-size: 58px; flex: 0 0 58px; font-size: 21px; }
+.peer-profile-identity-text { min-inline-size: 0; }
+.peer-profile-identity h4 { margin: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.peer-profile-identity p { margin: .25rem 0 0; color: var(--profile-secondary); font-size: 13px; }
+.peer-profile-rows { display: grid; gap: 0; margin: 0; }
+.peer-profile-rows > div { border-block-start: 1px solid var(--line-soft); padding-block: 10px; }
+.peer-profile-rows dt { color: var(--profile-secondary); font-size: 12px; font-weight: 600; }
+.peer-profile-rows dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer-profile-rows dd[dir="auto"] { unicode-bidi: plaintext; }
+.peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
+.peer-profile-status:empty { display: none; }
+.peer-profile-rows[hidden] { display: none; }
+@media (max-width: 480px) {
+  .peer-profile-entry { gap: 8px; }
+  .peer-profile .modal-body, .peer-profile > header { padding-inline: 14px; }
+  .peer-profile .peer-profile-photo { inline-size: 48px; block-size: 48px; flex-basis: 48px; font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { .peer-profile { animation: none; } }

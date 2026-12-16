@@ -38,7 +38,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.59"
+	Version = "0.1.60"
 	Commit  = "dev"
 )
 
@@ -78,12 +78,15 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
+	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
+	s.mux.HandleFunc("PUT /api/profile/self", s.handleMyProfile)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)

@@ -302,6 +302,19 @@ const AR = {
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
+  'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
+  'Always ask where to save': 'اسألني دائمًا عن مكان الحفظ',
+  'Off saves videos to the folder below. On opens the Windows file picker each time.': 'عند الإيقاف تُحفظ المقاطع في المجلد أدناه. وعند التفعيل تظهر نافذة اختيار الملف في ويندوز كل مرة.',
+  'Download folder': 'مجلد التنزيلات', 'Choose folder': 'اختر مجلدًا', 'Use default': 'استخدم المجلد الافتراضي',
+  'Downloads / Telegram Desktop': 'التنزيلات / Telegram Desktop', 'Custom folder': 'مجلد مخصص',
+  'This video already has a file in the download folder. Uno did not replace it.': 'يوجد ملف لهذا الفيديو في مجلد التنزيل. لم يستبدله Uno.',
+  'Could not load the desktop download settings. Try reopening this section.': 'تعذّر تحميل إعدادات التنزيل. حاول إعادة فتح هذا القسم.',
+  'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
+  'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
+  'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
+  'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
+  'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
@@ -6084,7 +6097,7 @@ function revealSettingsTab(list, tab) {
 function selectSettingsTab(id, focus = false) {
   const tabs = $$('.settings-tab', $('#settings'));
   const selected = tabs.find(tab => tab.id === id);
-  if (!selected) return;
+  if (!selected || selected.hidden) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
@@ -6094,11 +6107,13 @@ function selectSettingsTab(id, focus = false) {
   $('#settings .settings-body').scrollTop = 0;
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
+  if (id === 'settings-tab-downloads') void loadDownloadPreferences();
 }
 
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  const tabs = $$('.settings-tab', list);
+  $('#settings-tab-downloads').hidden = !useBridge();
+  const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
@@ -6141,6 +6156,81 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
+}
+
+const downloadPreferences = { value: null, busy: false };
+
+function paintDownloadPreferences() {
+  const { value, busy } = downloadPreferences;
+  const block = $('#download-preferences');
+  block.hidden = !value;
+  block.setAttribute('aria-busy', String(busy));
+  const ask = $('#download-always-ask');
+  const choose = $('#download-choose-folder');
+  const reset = $('#download-reset-folder');
+  ask.disabled = choose.disabled = !value;
+  reset.disabled = !value?.custom && !(busy && document.activeElement === reset);
+  for (const control of [ask, choose, reset]) {
+    if (busy) control.setAttribute('aria-disabled', 'true');
+    else control.removeAttribute('aria-disabled');
+  }
+  if (!value) return;
+  ask.checked = value.always_ask;
+  $('#download-folder-name').textContent = value.custom
+    ? value.folder_name || t('Custom folder') : t('Downloads / Telegram Desktop');
+}
+
+function acceptDownloadPreferences(data) {
+  if (data?.supported !== true || typeof data.always_ask !== 'boolean' || typeof data.custom !== 'boolean') return false;
+  downloadPreferences.value = data;
+  return true;
+}
+
+async function loadDownloadPreferences() {
+  if (!useBridge() || downloadPreferences.busy) return;
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = t('Loading…');
+  try {
+    // Its native route is read only after the user selects Downloads, not
+    // while opening unrelated settings or preparing a support report.
+    const data = await bridge.request('/__shell/download-preferences', 'GET', null, undefined, 5000);
+    if (acceptDownloadPreferences(data)) status.textContent = '';
+    else if (data?.supported === false) status.textContent = t('Download folder settings are available in the Windows app.');
+    else throw new Error('missing download settings');
+  } catch (_) {
+    status.textContent = t('Could not load the desktop download settings. Try reopening this section.');
+  } finally {
+    downloadPreferences.busy = false;
+    paintDownloadPreferences();
+  }
+}
+
+async function setDownloadPreference(action, alwaysAsk) {
+  if (!downloadPreferences.value || downloadPreferences.busy) {
+    paintDownloadPreferences();
+    return;
+  }
+  downloadPreferences.busy = true;
+  paintDownloadPreferences();
+  const status = $('#download-preferences-status');
+  status.textContent = '';
+  const focus = document.activeElement;
+  try {
+    const body = action === 'ask' ? {action, always_ask: alwaysAsk} : {action};
+    const data = await bridge.request('/__shell/download-preferences', 'POST', body);
+    if (!acceptDownloadPreferences(data)) throw new Error('Uno could not save the download settings.');
+  } catch (err) {
+    status.textContent = t(err.message || 'Uno could not save the download settings.');
+  } finally {
+    downloadPreferences.busy = false;
+    const reset = $('#download-reset-folder');
+    if ($('#settings').open && focus === reset && document.activeElement === reset && !downloadPreferences.value?.custom) {
+      $('#download-choose-folder').focus({ preventScroll: true });
+    }
+    paintDownloadPreferences();
+  }
 }
 
 async function loadReadTimePrivacy() {
@@ -8537,6 +8627,9 @@ function bindApp() {
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
   $('#settings-close').addEventListener('click', closeOverlays);
   bindSettingsTabs();
+  $('#download-always-ask').addEventListener('change', event => setDownloadPreference('ask', event.target.checked));
+  $('#download-choose-folder').addEventListener('click', () => setDownloadPreference('choose'));
+  $('#download-reset-folder').addEventListener('click', () => setDownloadPreference('reset'));
   bindMyProfile();
   $('#tmdb-save').addEventListener('click', () => changeTMDBSettings(false));
   $('#tmdb-remove').addEventListener('click', () => changeTMDBSettings(true));

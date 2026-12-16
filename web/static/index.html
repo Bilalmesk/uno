@@ -319,6 +319,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
       </div>
@@ -434,6 +435,25 @@
               <em>Uno does not send the typing action. Nothing else about sending changes.</em></span>
           </label>
         </section>
+        </section>
+        <section class="settings-card" id="settings-panel-downloads" role="tabpanel" aria-labelledby="settings-tab-downloads" tabindex="0" hidden>
+          <h4 class="settings-card-title">Downloads</h4>
+          <p>Applies when you click Download video in a chat. Nothing downloads in the background.</p>
+          <div id="download-preferences" hidden>
+            <div class="setting-row">
+              <div><label for="download-always-ask"><strong>Always ask where to save</strong></label>
+                <p id="download-always-ask-note">Off saves videos to the folder below. On opens the Windows file picker each time.</p></div>
+              <input type="checkbox" id="download-always-ask" aria-describedby="download-always-ask-note" checked disabled />
+            </div>
+            <div class="setting-row download-folder-row">
+              <div><strong>Download folder</strong><p><bdi id="download-folder-name" dir="auto"></bdi></p></div>
+              <div class="download-folder-actions">
+                <button type="button" class="ghost" id="download-choose-folder" disabled>Choose folder</button>
+                <button type="button" class="ghost" id="download-reset-folder" disabled>Use default</button>
+              </div>
+            </div>
+          </div>
+          <p id="download-preferences-status" role="status"></p>
         </section>
         <section class="settings-card" id="settings-panel-vault" role="tabpanel" aria-labelledby="settings-tab-vault" tabindex="0" hidden>
           <h4 class="settings-card-title" id="tmdb-heading">Media Vault metadata (optional)</h4>

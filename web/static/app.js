@@ -258,6 +258,8 @@ const AR = {
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
+  'Linked Telegram post': 'منشور تيليجرام مرتبط',
+  'Could not open this Telegram post.': 'تعذّر فتح منشور تيليجرام هذا.',
   'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
   'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
   'Drop a file to review': 'أفلِت ملفًا لمراجعته',
@@ -3298,7 +3300,7 @@ function renderMessages(forceFrom) {
     // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
     const message = failed
-      ? t('Could not load this chat.')
+      ? chatHistoryFailure()
       : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
     const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
@@ -3536,11 +3538,35 @@ function scrollToLatest() {
   box.scrollTop = box.scrollHeight;
 }
 
-function setSearchContext(id) {
+let linkedPostView = null;
+
+function setSearchContext(id, linkedPost = null) {
   closeMessageMenu();
   state.searchTarget = id;
+  linkedPostView = linkedPost;
   $('#chat-pane').classList.toggle('search-context', id > 0);
   $('#search-context').hidden = !id;
+  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' : 'Cached search result');
+  $('#search-latest').hidden = linkedPost?.verifyAccess === true;
+}
+
+function linkedPostCurrent(view) {
+  return view === linkedPostView && !accountView.changing && signedInAccount() === view.account &&
+    chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer &&
+    state.searchTarget === view.post;
+}
+
+function reloadCurrentHistory() {
+  const view = linkedPostView;
+  if (view) {
+    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    return;
+  }
+  if (state.active) void openPeer(state.active);
+}
+
+function chatHistoryFailure() {
+  return t(linkedPostView ? 'Could not open this Telegram post.' : 'Could not load this chat.');
 }
 
 function resetConversation() {
@@ -3617,12 +3643,18 @@ async function openPeer(key, around = 0, linked = null) {
   // composer or its local storage key can belong to the next chat.
   flushDraftSave();
   clearBotLink();
+  const openingPost = around > 0 && linked !== null;
+  const account = openingPost ? signedInAccount() : '';
+  if (openingPost && (!account || accountView.changing)) return false;
   discardAttachment();
-  setSearchContext(around);
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
+  const linkView = openingPost ? {
+    peer: key, post: around, load, account, scope: chatMenuScope(), verifyAccess: linked.verifyAccess === true,
+  } : null;
+  setSearchContext(around, linkView);
   closePeerProfile();
-  const current = () => load === state.chatLoad;
+  const current = () => load === state.chatLoad && (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.active = key;
@@ -3661,9 +3693,9 @@ async function openPeer(key, around = 0, linked = null) {
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   if (around) params.set('around', String(around));
-  if (around && linked) {
+  if (linkView) {
     params.set('linked', '1');
-    if (linked.verifyAccess) params.set('verify_access', '1');
+    if (linkView.verifyAccess) params.set('verify_access', '1');
   }
   const preview = around ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
@@ -3676,6 +3708,9 @@ async function openPeer(key, around = 0, linked = null) {
     const data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
+    if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
+      throw new Error(chatHistoryFailure());
+    }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     state.hasMore = !around && data.messages?.length >= 50;
@@ -3685,7 +3720,10 @@ async function openPeer(key, around = 0, linked = null) {
         hit.scrollIntoView({ block: 'center' });
         hit.tabIndex = -1;
         hit.focus({ preventScroll: true });
-        if (linked) {
+        if (linkView) {
+          // A private link stays in its verified history path until the
+          // exact post is available. Latest history is a separate choice.
+          $('#search-latest').hidden = false;
           hit.classList.add('linked');
           setTimeout(() => hit.classList.remove('linked'), 2400);
         }
@@ -3730,7 +3768,7 @@ async function openPeer(key, around = 0, linked = null) {
       // as the element's title instead of being spliced into an Arabic sentence.
       state.chatDetail = String(err.message || '').trim();
       const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
-      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(t('Could not load this chat.'))} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(chatHistoryFailure())} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {
@@ -5473,8 +5511,10 @@ async function openLink(raw) {
   if (!url) return;
   const attempt = ++linkNavigation;
   const sourceLoad = state.chatLoad;
-  const sourceAccount = state.status?.self?.id;
-  const sameAccount = () => state.status?.self?.id === sourceAccount;
+  const sourceAccount = signedInAccount();
+  const sourceScope = chatMenuScope();
+  if (!sourceAccount || accountView.changing) return;
+  const sameAccount = () => !accountView.changing && signedInAccount() === sourceAccount && chatMenuScope() === sourceScope;
   const current = () => attempt === linkNavigation && sourceLoad === state.chatLoad && sameAccount();
   const route = (confirmed = false) => withTimeout(api('/api/open-link', {
     method: 'POST', body: JSON.stringify({ url, confirmed }),
@@ -6139,7 +6179,7 @@ function bindApp() {
     e.preventDefault();
     sendAttachment();
   });
-  $('#btn-refresh').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -6195,7 +6235,7 @@ function bindApp() {
   $('#messages').addEventListener('click', (e) => {
     // A chat that could not load offers the retry where the failure is shown.
     if (e.target.closest('#chat-retry')) {
-      if (state.active) void openPeer(state.active);
+      reloadCurrentHistory();
       return;
     }
     const inline = e.target.closest('.inline-key');
@@ -6265,7 +6305,10 @@ function bindApp() {
   });
   $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
-  $('#search-latest').addEventListener('click', () => { if (state.active) openPeer(state.active); });
+  $('#search-latest').addEventListener('click', () => {
+    if (!state.active || $('#search-latest').hidden || (linkedPostView && !linkedPostCurrent(linkedPostView))) return;
+    void openPeer(state.active);
+  });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
   $('#settings').addEventListener('cancel', (e) => {
     e.preventDefault();

@@ -24,7 +24,7 @@ const server = http.createServer((req, res) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.evaluateOnNewDocument(() => {
-      const stat = window.linkNav = {requests: [], prompts: [], allow: false, botHasHistory: true};
+      const stat = window.linkNav = {requests: [], prompts: [], allow: false, botHasHistory: true, privateAvailable: true};
       window.confirm = (question) => { stat.prompts.push(question); return stat.allow; };
       const source = { key:'channel:41', title:'Source channel', id:41, kind:'channel' };
       const channel = { key:'channel:51', title:'Resolved channel', id:51, kind:'channel' };
@@ -80,9 +80,12 @@ const server = http.createServer((req, res) => {
             if (key === source.key) return reply({peers:{[key]:source},messages:linkTargets.map(([text,url],i) =>
               message(source, 901 + i, text, [{t:'texturl',o:0,l:text.length,u:url}]))});
             if (key === channel.key && around === '73') return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
-            if (key === privateChat.key && around === '316' && u.searchParams.get('verify_access') === '1') return reply({
-              peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')],
-            });
+            if (key === privateChat.key && around === '316' && u.searchParams.get('linked') === '1' &&
+                u.searchParams.get('verify_access') === '1') {
+              if (!stat.privateAvailable) return reply({error:'Fixture account needs to reconnect'}, 503);
+              if (stat.wrongPost) return reply({messages:[message(privateChat,317,'Not the linked post')]});
+              return reply({peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')]});
+            }
             if (key === bot.key) return reply({peers:{[key]:bot},messages:stat.botHasHistory ? [message(bot,61,'Earlier conversation')] : []});
             return reply({error:'Latest history cannot locate the fixture post'}, 404);
           }
@@ -135,6 +138,56 @@ const server = http.createServer((req, res) => {
     await page.click(link(903));
     await page.waitForSelector('.msg[data-id="316"].linked');
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Private fixture group');
+
+    await source();
+    await page.evaluate(() => { window.linkNav.privateAvailable = false; });
+    await page.click(link(903));
+    await page.waitForSelector('#chat-retry', {visible:true});
+    const privateRequests = () => page.evaluate(() => window.linkNav.requests
+      .filter(({path}) => new URL(path, location.origin).searchParams.get('peer') === 'channel:71' &&
+        path.startsWith('/api/messages?')).map(({path}) => path));
+    const original = (await privateRequests()).at(-1);
+    const requestCount = (await privateRequests()).length;
+    await page.click('#btn-refresh');
+    await page.waitForFunction(n => window.linkNav.requests.filter(({path}) =>
+      path.startsWith('/api/messages?peer=channel%3A71')).length > n, {}, requestCount);
+    assert.deepEqual((await privateRequests()).slice(requestCount), [original],
+      'reloading a failed private post must retry that exact post and verify access again');
+    await page.waitForSelector('#chat-retry', {visible:true});
+    assert.match(await page.$eval('#messages', el => el.textContent), /Could not open this Telegram post/);
+    assert.match(await page.$eval('#search-context', el => el.textContent), /Linked Telegram post/);
+    assert.equal(await page.$eval('#search-latest', el => el.hidden), true,
+      'a failed private link cannot open unverified latest history from the link panel');
+
+    const blockedCount = (await privateRequests()).length;
+    await page.$eval('#search-latest', el => el.click());
+    await page.evaluate(() => { accountView.changing = true; });
+    await page.click('#chat-retry');
+    assert.equal((await privateRequests()).length, blockedCount, 'navigation during account changes issues no history request');
+    await page.evaluate(() => {
+      accountView.changing = false;
+      window.originalLinkScope = accountView.snapshot;
+      accountView.snapshot = {scope:'b'.repeat(32)};
+    });
+    await page.click('#btn-refresh');
+    assert.equal((await privateRequests()).length, blockedCount, 'a retired scope issues no history request even for the same user');
+    await page.evaluate(() => {
+      accountView.snapshot = window.originalLinkScope;
+      window.linkNav.privateAvailable = true;
+      window.linkNav.wrongPost = true;
+    });
+    await page.click('#chat-retry');
+    await page.waitForSelector('#chat-retry', {visible:true});
+    assert.equal(await page.$('.msg[data-id="317"]'), null, 'nearby history cannot substitute for the target post');
+    await page.evaluate(() => { window.linkNav.wrongPost = false; });
+    await page.click('#chat-retry');
+    await page.waitForSelector('.msg[data-id="316"].linked');
+    assert.deepEqual((await privateRequests()).slice(blockedCount), [original, original],
+      'the inline retry recovers the same post without any requests for latest history');
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path,body}) =>
+      path === '/api/read' && body?.peer === 'channel:71')), false, 'opening a post does not mark its chat read');
+    assert.equal(await page.$eval('#search-latest', el => el.hidden), false,
+      'the account may explicitly open latest after the exact private post was verified');
 
     await source();
     await page.click(link(904));

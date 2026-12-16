@@ -625,6 +625,7 @@ EXPECTED_CASES = (
     "08-external-with-native-fallback-open",
     "09-baseline-external-with-native-open",
     "10-title-close-quit-no-escape",
+    "11-slow-paint-title-quit",
 )
 
 
@@ -753,6 +754,33 @@ def main():
             app.cdp.click("#window-close-quit")
             app.exited()
 
+        def slow_paint_quit(app):
+            """Quit from the dialog when the renderer is slow to present.
+
+            The page announces `presented` after two animation frames, and the
+            shell used to stop accepting anything 1.1 seconds after it asked, so
+            a slow paint left a dialog on screen whose buttons did nothing. Each
+            frame is held back here, which puts the presentation past that
+            deadline on purpose instead of hoping a runner is slow enough.
+            """
+            app.cdp.call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                source=(
+                    "(()=>{const raf=window.requestAnimationFrame.bind(window);"
+                    "window.requestAnimationFrame=(cb)=>setTimeout(()=>raf(cb),900);})()"
+                ),
+            )
+            app.cdp.call("Page.reload", ignoreCache=True)
+            await_(lambda: app.cdp.js("document.readyState==='complete'"),
+                   "renderer did not reload with the slow paint")
+            app.cdp.click("#tb-close")
+            app.exact_themed()
+            # Two held frames are 1.8 seconds; the page refuses a choice until it
+            # has presented, so the click has to land after them, not on them.
+            time.sleep(2.6)
+            app.cdp.click("#window-close-quit")
+            app.exited()
+
         def themed_yes(app):
             app.wm_close()
             app.exact_themed()
@@ -821,6 +849,7 @@ def main():
         # MessageBoxW. If both fail, the blocking behavior predates design.
         case("09-baseline-external-with-native-open", base, baseline_native_external)
         case("10-title-close-quit-no-escape", candidate, title_close_quit)
+        case("11-slow-paint-title-quit", candidate, slow_paint_quit)
 
     return verdict(results["cases"])
 

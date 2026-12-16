@@ -48,6 +48,10 @@ type PublicChannelResult struct {
 	// Telegram sets Left on a public channel the account is not in, and that is
 	// the only membership signal a read can see: reading never changes it.
 	Joined bool
+	// JoinRequest says the channel only lets people in with an admin's
+	// approval. It is Telegram's own flag on the channel, so the button can say
+	// "Request to join" instead of promising a join that will not happen.
+	JoinRequest bool
 	// channel is the resolved channel itself, so the caller can cache its
 	// access hash without this function writing peer rows: the read stays a
 	// read, and the caller decides what to keep.
@@ -108,7 +112,13 @@ func (m *Manager) readPublicChannel(ctx context.Context, rpc publicChannelRPC, u
 	if err := check(); err != nil {
 		return PublicChannelResult{}, err
 	}
-	result := PublicChannelResult{Peer: key, Title: channel.Title, Joined: !channel.Left, channel: channel}
+	result := PublicChannelResult{
+		Peer:        key,
+		Title:       channel.Title,
+		Joined:      !channel.Left,
+		JoinRequest: channel.JoinRequest,
+		channel:     channel,
+	}
 	switch v := history.(type) {
 	case *tg.MessagesChannelMessages:
 		if v == nil {

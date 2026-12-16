@@ -25,6 +25,8 @@ const state = {
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
+  searchFilter: 'all',
+  searchSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -33,6 +35,8 @@ const state = {
   chatFocus: null,
   replyTo: null,
   about: null,
+  // New messages from chats you are not reading, newest first.
+  notifications: [],
   selectMode: false,
   selection: new Set(),
   forwardIDs: [],
@@ -232,6 +236,15 @@ const AR = {
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Send message': 'إرسال الرسالة',
+  /* Cached search filters. 'All' and 'Audio' are already in this table. */
+  'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Filter results by attachment': 'تصفية النتائج حسب المرفق',
+  'Search results': 'نتائج البحث',
+  'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
+  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
+  'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
   'Manage your Uno experience': 'خصّص تجربة Uno',
   'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
@@ -350,6 +363,19 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* New messages from the chats you are not looking at. */
+  'Notifications': 'الإشعارات', 'Close notifications': 'إغلاق الإشعارات',
+  'Clear all': 'مسح الكل', 'No new notifications.': 'لا إشعارات جديدة.',
+  '{count} new messages': '{count} رسالة جديدة',
+  /* Clearing the tab you are reading. */
+  'Mark all as read': 'تعليم الكل كمقروء',
+  'Marking {done} of {total}': 'تعليم {done} من {total}',
+  'Marked 1 chat as read.': 'تم تعليم محادثة واحدة كمقروءة.',
+  'Marked {n} chats as read.': 'تم تعليم {n} محادثات كمقروءة.',
+  'No unread chats in this tab.': 'لا محادثات غير مقروءة في هذا التبويب.',
+  'Could not mark all chats as read.': 'تعذّر تعليم كل المحادثات كمقروءة.',
+  /* An album is one post, and it says how many pieces it has. */
+  '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
@@ -638,6 +664,19 @@ function avatarStyle(key) {
 function timeOf(ts) {
   if (!ts) return '';
   return new Date(ts * 1000).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+}
+
+/* A chat row has to say when, not just what time. A row whose last message is
+   from three days ago showing "07:51 PM" reads as if it happened today, so a
+   clock is only used for today and the label carries the distance from there. */
+function rowTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return timeOf(ts);
+  const days = Math.floor((today.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000);
+  if (days >= 2 && days <= 6) return d.toLocaleDateString(dateLocale(), { weekday: 'long' });
+  return dayOf(ts);
 }
 
 function dayOf(ts) {
@@ -1450,7 +1489,11 @@ function renderFolderChips() {
   }
   // Use the same membership rules as the list and count each unread chat
   // once. The count describes local synced chats, including while offline.
-  const unread = hasCustom ? state.dialogs.filter((d) => dialogUnread(d.dialog)) : [];
+  // Every filter tab shows how many unread chats it holds, not only the custom
+  // Telegram ones. An account with no custom folders still has All, Unread,
+  // Groups and Channels, and those tabs were counted as if they did not exist:
+  // the list carried unread badges on rows while the tab above it stayed silent.
+  const unread = state.dialogs.filter((d) => dialogUnread(d.dialog));
   const byTab = new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f]));
   const now = Date.now() / 1000;
   const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en');
@@ -1824,6 +1867,51 @@ function previewOf(d) {
 
 // Skeleton rows stand in for the chat list while it loads, so the window never
 // shows an empty page that looks broken.
+/* Marks every chat the tab you are looking at currently shows as read. A tab is
+   a filter you are reading, so the action follows it: All clears All, a Telegram
+   folder clears that folder, and Archive only clears archived chats when you are
+   standing in Archive. The core already has no batch route, so each chat is
+   marked through the same call one chat has always used, and the whole action
+   stops at the first failure rather than half-marking the list. */
+async function markAllReadInTab() {
+  const folder = activeTelegramFolder();
+  const now = Date.now() / 1000;
+  const targets = state.dialogs.filter((d) => matchesFolder(d, folder, now) &&
+    (d.dialog.unread > 0 || d.dialog.unread_mark || d.dialog.unread_mentions > 0));
+  if (!targets.length) { toast(t('No unread chats in this tab.')); return; }
+  const scope = chatMenuScope();
+  const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+  const button = $('#btn-mark-all-read');
+  const label = button?.getAttribute('aria-label');
+  let done = 0;
+  try {
+    for (const d of targets) {
+      // The scope is re-checked before every call, not only at the end: an
+      // account switch mid-run would otherwise post the old account's peer
+      // keys at the new one.
+      if (!current()) return;
+      try {
+        await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: d.peer.key, max_id: d.dialog.top_message }) });
+      } catch (err) {
+        // Half-marked and quietly continuing is worse than saying it failed.
+        toast(t('Could not mark all chats as read.'), true);
+        return;
+      }
+      done += 1;
+      // One request per chat is fine at ten and not at two hundred, so the
+      // window keeps painting and the control says where the run is.
+      if (button) button.setAttribute('aria-label', t('Marking {done} of {total}').replace('{done}', String(done)).replace('{total}', String(targets.length)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } finally {
+    if (button && label !== null) button.setAttribute('aria-label', label);
+  }
+  if (done === targets.length) {
+    toast(targets.length === 1 ? t('Marked 1 chat as read.') : t('Marked {n} chats as read.').replace('{n}', String(targets.length)));
+  }
+  await fetchDialogSnapshot(current);
+}
+
 function renderSkeletons(count = 9) {
   const list = $('#chatlist');
   list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
@@ -1870,7 +1958,7 @@ function renderDialogs() {
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? timeOf(d.last.ts) : ''}</span>${badge}</div>
+      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts) : ''}</span>${badge}</div>
     </div>`;
   }).join('');
   hydrateAvatars(list);
@@ -1963,6 +2051,97 @@ function closeChatRowMenu(restore = false) {
 function chatMenuMuted(dialog, now = Date.now() / 1000) {
   const until = dialog.dialog.mute_until;
   return typeof until === 'number' && until > now;
+}
+
+/* Messages arriving in a chat you are not reading. Everything here is a decision
+   with a reason: an edited message is not new news, a message you sent is not
+   news at all, and a muted chat has already been told not to tell you. The list
+   is capped, because a notification centre that never ends is just another
+   inbox. */
+const MAX_NOTIFICATIONS = 30;
+
+function chatIsMuted(peerKey) {
+  const entry = state.dialogs.find((d) => d.peer.key === peerKey);
+  return entry ? chatMenuMuted(entry) : false;
+}
+
+function notifyOfMessage(msg) {
+  if (!msg || msg.out || msg.peer_key === state.active) return false;
+  if (chatIsMuted(msg.peer_key)) return false;
+  const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
+  const preview = previewOf({ peer: entry?.peer || {}, last: msg });
+  state.notifications.unshift({
+    peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
+    title: peerTitle(entry?.peer, t('Unnamed')),
+    preview,
+  });
+  if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
+  renderNotificationBadge();
+  return true;
+}
+
+function renderNotificationBadge() {
+  const button = $('#btn-notifications');
+  const badge = $('#notif-count');
+  if (!button || !badge) return;
+  const count = state.notifications.length;
+  badge.hidden = count === 0;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  button.setAttribute('aria-label', count
+    ? t('{count} new messages').replace('{count}', count)
+    : t('Notifications'));
+}
+
+function openNotifications() {
+  const list = $('#notifications-list');
+  list.innerHTML = state.notifications.length
+    ? state.notifications.map((n, i) => `<button type="button" class="notification-row" data-index="${i}" data-peer="${esc(n.peer_key)}" data-msg-id="${esc(String(n.msg_id))}">
+        <span class="notification-title">${esc(n.title)}</span>
+        <span class="notification-preview">${esc(n.preview)}</span>
+        <bdi class="notification-time">${esc(timeOf(n.ts))}</bdi>
+      </button>`).join('')
+    : `<div class="hit-empty">${esc(t('No new notifications.'))}</div>`;
+  $('#notifications-clear').hidden = state.notifications.length === 0;
+  const dialog = $('#notifications');
+  if (!dialog.open) dialog.showModal();
+  $('#notifications-close').focus({ preventScroll: true });
+}
+
+function closeNotifications(restore = false) {
+  const dialog = $('#notifications');
+  if (!dialog.open) return;
+  dialog.close();
+  if (restore) $('#btn-notifications').focus({ preventScroll: true });
+}
+
+// Opening a chat is the end of needing to be told about it.
+function dropNotificationsFor(peerKey) {
+  const before = state.notifications.length;
+  state.notifications = state.notifications.filter((n) => n.peer_key !== peerKey);
+  if (state.notifications.length !== before) renderNotificationBadge();
+}
+
+function bindNotifications() {
+  $('#btn-notifications').addEventListener('click', openNotifications);
+  $('#notifications-close').addEventListener('click', () => closeNotifications(true));
+  $('#notifications-clear').addEventListener('click', () => {
+    state.notifications = [];
+    renderNotificationBadge();
+    // An emptied list still says what it is: a blank panel reads as a panel that
+    // lost its contents rather than one with nothing in it.
+    $('#notifications-list').innerHTML = `<div class="hit-empty">${esc(t('No new notifications.'))}</div>`;
+    $('#notifications-clear').hidden = true;
+  });
+  $('#notifications-list').addEventListener('click', (event) => {
+    const row = event.target.closest('.notification-row[data-peer]');
+    if (!row) return;
+    closeNotifications(true);
+    openPeer(row.dataset.peer);
+  });
+  $('#notifications').addEventListener('close', () => {
+    if (document.activeElement && !$('#notifications').contains(document.activeElement)) return;
+    $('#btn-notifications').focus({ preventScroll: true });
+  });
 }
 
 function chatMenuLeaveLabel(peer) {
@@ -4026,6 +4205,10 @@ function startForward(msgID) {
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = 'Forward to which chat?';
+  // A chat picker has no attachment filters and no message count.
+  state.searchSnapshot = null;
+  renderSearchFilters();
+  $('#palette-count').textContent = '';
   const rows = state.dialogs
     .filter((d) => d.peer.key !== state.active)
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
@@ -4311,6 +4494,26 @@ async function activateInlineButton(btn) {
   }
 }
 
+/* Telegram posts an album as several messages sharing one grouped id. Reading
+   that id is what makes an album look like one post rather than a stack of
+   unrelated photos, each with its own timestamp. Members are consecutive, so
+   walking outwards from this message finds the run it belongs to. */
+function albumInfo(m) {
+  const gid = Number(mediaInfoOf(m).grouped_id) || 0;
+  if (!gid) return null;
+  const list = state.messages;
+  const at = list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
+  if (at < 0) return null;
+  let start = at;
+  while (start > 0 && (Number(mediaInfoOf(list[start - 1]).grouped_id) || 0) === gid) start--;
+  let end = at;
+  while (end + 1 < list.length && (Number(mediaInfoOf(list[end + 1]).grouped_id) || 0) === gid) end++;
+  const members = list.slice(start, end + 1);
+  // A mixed album must not be labelled as photos it does not contain.
+  const allPhotos = members.every((x) => x.media_kind === 'photo');
+  return { gid, first: start === at, last: end === at, count: members.length, allPhotos };
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -4329,19 +4532,21 @@ function messageMarkup(m, ctx) {
   // bubble, the actions and the keyboard the message arrived with.
   const media = Boolean(m.media_kind) && m.media_kind !== 'page';
   const keyboard = inlineKeyboardHTML(m);
+  const album = albumInfo(m);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
+        ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
@@ -4782,6 +4987,8 @@ function applyHistory(key, data, changes) {
 
 async function openPeer(key, around = 0, linked = null) {
   if (accountView.changing) return false;
+  // Reading a chat is the end of needing to be told about it.
+  dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
@@ -4838,7 +5045,10 @@ async function openPeer(key, around = 0, linked = null) {
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
   $('#app').classList.add('reading');
-  const channelPreview = mayJoin ? { peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false, pending: pendingJoin } : null;
+  const channelPreview = mayJoin ? {
+    peer: key, account: linkAccount, scope, load, status: null, busy: false, joined: false,
+    pending: pendingJoin, joinRequest: linked?.joinRequest === true || (retainPreview && channelJoin.joinRequest === true),
+  } : null;
   if (channelPreview) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
@@ -5717,6 +5927,120 @@ async function sendAttachment() {
 let searchReturn = null;
 let restoringSearchLauncher = false;
 
+/* Cached-search filters. `SearchHit` already carries media_kind, sender_key and
+   title, so every filter here narrows rows the palette already has: no new
+   endpoint, no extra request. The core caps a search at 40 rows, so a filter
+   can only narrow the newest 40 matches — and the palette says that out loud
+   instead of presenting a narrowed list as the whole answer. */
+const SEARCH_FILTERS = [['all', 'All'], ['photo', 'Photos'], ['video', 'Videos'],
+  ['audio', 'Audio'], ['file', 'Files'], ['link', 'Links']];
+const SEARCH_MEDIA = {
+  photo: ['photo'],
+  video: ['video', 'round', 'gif'],
+  audio: ['voice', 'audio'],
+  file: ['file'],
+  link: ['page'],
+};
+function searchFilterMatches(hit, filter) {
+  const kinds = SEARCH_MEDIA[filter];
+  return !kinds || kinds.includes(hit.media_kind);
+}
+function searchFilterLabel() {
+  const found = SEARCH_FILTERS.find(([id]) => id === state.searchFilter);
+  return found ? t(found[1]) : t('All');
+}
+function renderSearchFilters() {
+  const bar = $('#palette-filters');
+  if (!bar) return;
+  // The forward picker reuses this overlay to choose a chat. An attachment
+  // filter means nothing there, so the control leaves rather than sitting
+  // above a list it cannot apply.
+  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
+    `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
+    `${esc(t(label))}</button>`).join('');
+  $$('.palette-chip', bar).forEach((chip) => chip.addEventListener('click', () => {
+    const id = chip.dataset.filter;
+    if (id === state.searchFilter) return;
+    state.searchFilter = id;
+    // Re-rendering replaces the bar, so the keyboard has to be handed to the
+    // chip that took over this one rather than to the node that just left.
+    renderSearchFilters();
+    renderSearchResults();
+    bar.querySelector(`[data-filter="${id}"]`)?.focus({ preventScroll: true });
+  }));
+}
+function searchSnapshotCurrent(view) {
+  return !!view && state.searchSnapshot === view && state.searchRequest === view.request &&
+    !$('#overlay').hidden && !state.forwardID && !accountView.changing &&
+    view.query === $('#palette-input').value && view.peer === state.searchPeer &&
+    view.account === signedInAccount() && view.scope === chatMenuScope() &&
+    (!view.peer || (view.peer === state.active && view.chatLoad === state.chatLoad));
+}
+
+function beginSearch(query) {
+  // Retire the previous snapshot immediately, including during the debounce.
+  // A media chip can re-filter a completed snapshot, never give old hits a
+  // new request identity or read data while their replacement is pending.
+  const view = {
+    request: ++state.searchRequest, query, peer: state.searchPeer,
+    account: signedInAccount(), scope: chatMenuScope(), chatLoad: state.chatLoad,
+    phase: 'pending', hits: [], full: false,
+  };
+  state.searchSnapshot = view;
+  renderSearchResults();
+  return view;
+}
+
+function renderSearchResults() {
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.searchSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!searchSnapshotCurrent(view) || !view.query.trim()) return;
+  const status = (label) => {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t(label))}</div>`;
+  };
+  if (view.phase === 'pending') {
+    status('Searching cached messages…');
+    return;
+  }
+  if (view.phase === 'failed') {
+    status('Could not search cached messages. Try again.');
+    return;
+  }
+  if (!view.hits.length) {
+    status('Nothing cached matches that.');
+    return;
+  }
+  const filter = state.searchFilter;
+  const hits = view.hits.filter((h) => searchFilterMatches(h, filter));
+  const narrowedWindow = filter !== 'all' && view.full;
+  if (!hits.length) {
+    status('No cached message of that kind in these matches.');
+    if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
+    return;
+  }
+  box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
+      <div class="hit-text">${esc(h.text)}</div>
+    </button>`).join('');
+  $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
+    // Keyboard activation uses the same button handler. A detached row or a
+    // row restored from a replaced filter/query cannot open a different chat.
+    if (!searchSnapshotCurrent(view) || view.phase !== 'ready' ||
+        state.searchFilter !== filter || !box.contains(button)) return;
+    const hit = hits[index];
+    closeOverlays();
+    openPeer(hit.peer_key, hit.msg_id);
+  }));
+  const parts = [String(hits.length), searchFilterLabel()];
+  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
+  count.textContent = parts.join(' · ');
+}
+
 function openSearch(peer = null) {
   if (restoringSearchLauncher) return;
   const overlay = $('#overlay');
@@ -5728,44 +6052,42 @@ function openSearch(peer = null) {
   }
   state.searchPeer = peer;
   state.forwardID = null;
+  state.searchFilter = 'all';
+  state.searchSnapshot = null;
   overlay.hidden = false;
   const input = $('#palette-input');
+  renderSearchFilters();
+  renderSearchResults();
   const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   input.focus();
   input.select();
-  runSearch(input.value);
+  void runSearch(beginSearch(input.value));
 }
 
-async function runSearch(q) {
-  const request = ++state.searchRequest;
-  const current = () => request === state.searchRequest && !$('#overlay').hidden && !state.forwardID;
-  const box = $('#palette-results');
-  // A newly opened scope has no results until its own request answers.
-  box.replaceChildren();
-  if (!q.trim()) return;
-  const params = new URLSearchParams({ q });
-  if (state.searchPeer) params.set('peer', state.searchPeer);
+async function runSearch(view) {
+  if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
+  const params = new URLSearchParams({ q: view.query });
+  if (view.peer) params.set('peer', view.peer);
   try {
     const data = await api('/api/search?' + params);
-    if (!current()) return;
-    const hits = data.hits || [];
-    if (!hits.length) { box.innerHTML = `<div class="hit-empty">${esc(t('Nothing cached matches that.'))}</div>`; return; }
-    box.innerHTML = hits.map((h) => `<button class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
-      <div class="hit-text">${esc(h.text)}</div>
-    </button>`).join('');
-    $$('.hit', box).forEach((b) => b.addEventListener('click', () => {
-      if (!current()) return;
-      const id = Number(b.dataset.message);
-      if (!Number.isSafeInteger(id) || id <= 0) return;
-      closeOverlays();
-      openPeer(b.dataset.peer, id);
-    }));
-  } catch (err) {
-    if (current()) box.innerHTML = `<div class="hit-empty">${esc(err.message)}</div>`;
+    if (!searchSnapshotCurrent(view)) return;
+    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
+      view.phase = 'failed';
+    } else {
+      const hits = data.hits || [];
+      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+      view.full = hits.length >= 40;
+      view.phase = 'ready';
+    }
+  } catch {
+    if (!searchSnapshotCurrent(view)) return;
+    view.phase = 'failed';
   }
+  renderSearchResults();
 }
 
 function dismissSearch() {
@@ -5816,6 +6138,7 @@ function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
   state.searchRequest++;
+  state.searchSnapshot = null;
   searchReturn = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
@@ -6643,6 +6966,9 @@ function handleEvent(name, payload) {
         appendMessage(msg, edited);
       }
       const change = { msg, edited, unread: !msg.out && msg.peer_key !== state.active };
+      // Told once, and only for a chat that is not already on screen in
+      // front of the person.
+      if (!edited) notifyOfMessage(msg);
       if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
       if (applyDialogMessage(change)) {
         sortDialogActivity();
@@ -7032,6 +7358,21 @@ function showChatInvite(preview, route, current, origin) {
   const dialog = $('#chat-invite');
   chatInvite = { preview, route, current, origin, sent: false };
   const kind = t(preview.type === 'channel' ? 'Telegram channel' : 'Telegram group');
+  // A scam or fake badge is the reason this screen exists: an invite for one
+  // must never look like an invite for the other.
+  const badge = (id, on, text) => {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = !on;
+    el.textContent = on ? t(text) : '';
+  };
+  badge('#chat-invite-verified', preview.verified === true, 'Verified');
+  badge('#chat-invite-scam', preview.scam === true, 'Scam');
+  badge('#chat-invite-fake', preview.fake === true, 'Fake');
+  const people = Number(preview.participants) || 0;
+  badge('#chat-invite-participants', people > 0,
+    people === 1 ? '1 member' : '{count} members'.replace('{count}', String(people)));
+  $('#chat-invite').classList.toggle('warned', preview.scam === true || preview.fake === true);
   $('#chat-invite-title').textContent = t('Telegram invite');
   $('#chat-invite-name').textContent = preview.title || kind;
   $('#chat-invite-kind').textContent = kind;
@@ -7128,7 +7469,7 @@ function showChannelJoin(view, title) {
     'You are previewing this channel. Join to post and to keep it in your chats.');
   view.status = status;
   const button = $('#channel-join-btn');
-  button.textContent = t('Join');
+  button.textContent = t(view.joinRequest ? 'Request to join' : 'Join');
   button.disabled = view.pending;
   button.hidden = view.pending;
   bar.hidden = false;
@@ -7352,6 +7693,7 @@ async function openTelegramLinkPeer(result) {
   const post = Number.isSafeInteger(result.post) && result.post > 0 ? result.post : 0;
   return openPeer(result.peer, post, {
     verifyAccess: result.verify_link_access === true, botAttempt: result.bot_attempt, canJoin: result.can_join === true,
+    joinRequest: result.join_request === true,
     joinPending: result.join_pending === true,
   });
 }
@@ -8642,13 +8984,36 @@ function bindApp() {
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
     clearTimeout(searchTimer);
-    const q = e.target.value;
-    const inputRequest = ++state.searchRequest;
-    // Clear old clickable results during the debounce, not after the reply.
-    $('#palette-results').replaceChildren();
-    searchTimer = setTimeout(() => {
-      if (inputRequest === state.searchRequest) runSearch(q);
-    }, 180);
+    const view = beginSearch(e.target.value);
+    if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
+  });
+
+  /* ArrowDown enters from the query. Home, End and modified keys keep
+     their usual text-editing behavior there, and only result focus enables
+     plain result navigation. */
+  $('#overlay').addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    const view = state.searchSnapshot;
+    if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
+    const hits = $$('#palette-results .hit');
+    if (!hits.length) return;
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = hits.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return;
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = Math.min(index + 1, hits.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
+      case 'Home': target = 0; break;
+      case 'End': target = hits.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (target === 'field') { field.focus({ preventScroll: true }); return; }
+    const hit = hits[target];
+    hit.focus({ preventScroll: true });
+    hit.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
   $('#btn-settings').addEventListener('click', () => openSettingsAndExtras());
@@ -9128,6 +9493,8 @@ async function boot() {
         bindLogin();
         bindApp();
         bindChatList();
+        bindNotifications();
+        $('#btn-mark-all-read').addEventListener('click', () => void markAllReadInTab());
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();

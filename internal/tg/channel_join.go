@@ -31,6 +31,26 @@ type channelJoinSession struct {
 	peers  map[string]bool
 }
 
+// updatesAskForApproval reports whether a join answer says the account is
+// waiting for an admin. Telegram sends UpdatePendingJoinRequests in that case,
+// which is the only signal that a join has not taken effect yet.
+func updatesAskForApproval(result tg.MessagesChatInviteJoinResultClass) bool {
+	joined, ok := result.(*tg.MessagesChatInviteJoinResultOk)
+	if !ok || joined == nil || joined.Updates == nil {
+		return false
+	}
+	updates, ok := joined.Updates.(*tg.Updates)
+	if !ok || updates == nil {
+		return false
+	}
+	for _, update := range updates.Updates {
+		if _, waiting := update.(*tg.UpdatePendingJoinRequests); waiting {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) channelJoinCurrent(s *channelJoinSession) bool {
 	return s != nil && m.client == s.client && m.self != nil && m.self.ID == s.selfID &&
 		m.state == StateReady && m.logoutCleanup == 0
@@ -42,6 +62,19 @@ func (m *Manager) ChannelJoinPending(peer string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.channelJoinCurrent(m.channelJoin) && m.channelJoin.peers[peer]
+}
+
+// settleChannelJoinPending drops a remembered request once a fresh read of the
+// channel shows this account is in it. The reservation only exists to stop a
+// second click resending the same request; once the server says the account is
+// a member it has done its job, and keeping it would leave the window locked
+// for the rest of the run.
+func (m *Manager) settleChannelJoinPending(peer string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.channelJoinCurrent(m.channelJoin) {
+		delete(m.channelJoin.peers, peer)
+	}
 }
 
 // JoinChannel is called only by the explicit Join button. Read-only channel
@@ -81,6 +114,12 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 	})
 	rpcErr, typed := tgerr.As(err)
 	pending := typed && rpcErr != nil && rpcErr.Code == 400 && rpcErr.Message == "INVITE_REQUEST_SENT"
+	// A channel that only admits people with an admin's approval answers the
+	// join with a pending-join update rather than an error. Reading it is what
+	// keeps "joined" from being said about an account that is only waiting.
+	if !pending {
+		pending = updatesAskForApproval(result)
+	}
 	joined, supported := result.(*tg.MessagesChatInviteJoinResultOk)
 	confirmed := err == nil && supported && joined != nil && joined.Updates != nil
 	m.mu.Lock()
@@ -95,7 +134,10 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 		delete(session.peers, peerKey)
 	}
 	m.mu.Unlock()
-	if current && confirmed {
+	// A pending answer can also arrive as an Ok result, so confirmed alone is
+	// not enough: deleting the reservation here for a request that is only
+	// waiting would unlock the window on the way out of the call that locked it.
+	if current && confirmed && !pending {
 		defer func() {
 			m.mu.Lock()
 			defer m.mu.Unlock()

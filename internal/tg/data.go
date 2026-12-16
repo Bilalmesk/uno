@@ -59,6 +59,10 @@ type MediaInfo struct {
 	// URL is a link preview's own address, kept so a preview that carries no
 	// site name and no title can still name where it points.
 	URL string `json:"url,omitempty"`
+	// GroupedID is Telegram's own album id: photos and documents posted together
+	// share it. It was never read, so an album of twelve arrived as twelve
+	// unrelated messages, each with its own time and its own actions.
+	GroupedID int64 `json:"grouped_id,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -129,15 +133,16 @@ func peerFromChat(c *tg.Chat) store.Peer {
 
 func peerFromChannel(c *tg.Channel) store.Peer {
 	p := store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
-		Username:   c.Username,
-		Verified:   c.Verified,
-		Group:      c.Megagroup,
-		Creator:    c.Creator,
+		Key:         fmt.Sprintf("channel:%d", c.ID),
+		Kind:        store.KindChannel,
+		ID:          c.ID,
+		AccessHash:  c.AccessHash,
+		Title:       c.Title,
+		Username:    c.Username,
+		Verified:    c.Verified,
+		Group:       c.Megagroup,
+		Creator:     c.Creator,
+		JoinRequest: c.JoinRequest,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -583,6 +588,9 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
+	// The album id sits beside the media on a message, not inside it, so this
+	// is the one place that can see it.
+	info.GroupedID = msg.GroupedID
 	sm.MediaKind = kind
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {

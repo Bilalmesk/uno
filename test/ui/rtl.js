@@ -83,13 +83,17 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
     composer: document.querySelector('#composer').placeholder,
     heading: document.querySelector('.list-title h2').textContent.trim(),
     search: document.querySelector('#search').placeholder,
-    chips: Array.from(document.querySelectorAll('#folders .chip')).map((c) => c.textContent.trim()),
+    // The chip carries a count in its own element, so the label is read from
+    // the label span rather than from the chip's whole text.
+    chips: Array.from(document.querySelectorAll('#folders .chip .folder-label')).map((c) => c.textContent.trim()),
+    chipBadgesHidden: Array.from(document.querySelectorAll('#folders .chip .folder-badge')).every((b) => b.getAttribute('aria-hidden') === 'true'),
     langSelect: document.querySelector('#lang').value,
     time: (document.querySelector('.meta') || {}).textContent || '',
   }));
   check('choosing Arabic makes the window right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
   check('the static interface is in Arabic', ar.composer === 'اكتب رسالة' && ar.heading === 'المحادثات' && ar.search === 'ابحث في المحادثات والرسائل', JSON.stringify(ar));
   check('the folder chips are in Arabic', ar.chips.join('|') === 'الكل|غير المقروءة|المجموعات|القنوات', ar.chips.join('|'));
+  check('a chip count is decoration, not part of the chip name', ar.chipBadgesHidden === true, String(ar.chipBadgesHidden));
   check('the language setting shows Arabic', ar.langSelect === 'ar', ar.langSelect);
   check('times keep Latin digits, which is how Moroccan Arabic writes them', /\d/.test(ar.time) && !/[\u0660-\u0669]/.test(ar.time), ar.time);
   await page.screenshot({ path: `${SHOT_DIR}/rtl-arabic-interface.png` });

@@ -134,14 +134,29 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="rail-settings-label">Settings</span>
       </button>
-      <button class="rail-avatar" id="btn-me" title="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
+      <button class="rail-avatar" id="btn-me" title="Account" aria-label="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
     <aside class="list">
       <header class="list-head">
         <div class="list-title">
           <h2>Chats</h2>
-          <span class="sync" id="sync-dot" title="Connected"></span>
+          <div class="list-title-tools">
+            <!-- Messages arriving in a chat you are not reading. Muted chats are
+                 never listed here: muting a chat is a decision not to be told. -->
+            <button type="button" class="icon-btn notif-btn" id="btn-notifications" title="Notifications"
+              aria-label="Notifications" aria-haspopup="dialog" aria-controls="notifications">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+              <bdi class="notif-badge" id="notif-count" hidden></bdi>
+            </button>
+            <!-- Clears the unread count for the tab you are looking at, which is
+                 what a tab means: a filter you are reading, not the whole account.
+                 Archived chats are only cleared when you are in Archive. -->
+            <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+            </button>
+            <span class="sync" id="sync-dot" title="Connected"></span>
+          </div>
         </div>
         <div class="search-field">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -184,8 +199,8 @@
             <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
               <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/></svg>
             </button>
-            <button class="icon-btn" id="btn-refresh" title="Reload history">
-              <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+            <button class="icon-btn" id="btn-refresh" title="Reload history" aria-label="Reload history">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
             </button>
           </div>
         </header>
@@ -196,8 +211,8 @@
         <div class="messages" id="messages" tabindex="0" aria-label="Message history">
           <div class="load-more" id="load-more" hidden>Loading older messages…</div>
         </div>
-        <button class="jump" id="jump" hidden title="Jump to latest">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+        <button class="jump" id="jump" hidden title="Jump to latest" aria-label="Jump to latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
         </button>
 
         <section id="bot-link-start" class="bot-link-start" aria-labelledby="bot-link-label" hidden>
@@ -239,8 +254,8 @@
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
-          <button class="send" id="btn-send" title="Send (Enter)">
-            <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
+          <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
         </footer>
         <footer class="sel-bar" id="sel-bar" aria-label="Selected message actions" hidden>
@@ -293,7 +308,15 @@
         <input dir="auto" id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
         <kbd>Esc</kbd>
       </div>
-      <div class="palette-results" id="palette-results"></div>
+      <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
+      <div class="palette-results" id="palette-results" aria-label="Search results"></div>
+      <!-- Filters are for message search only. The forward picker shares this
+           overlay to choose a chat, where an attachment filter means nothing.
+           This row is painted above the results it narrows (see the `order`
+           rules in app.css) but written after them, so Tab from the field
+           enters the first result and the chips are still a tab stop after
+           them. Tab order follows the markup, not the paint. -->
+      <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
     </div>
   </div>
 
@@ -496,6 +519,19 @@
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
     </div>
   </dialog>
+  <!-- New messages from the chats you are not looking at. The list is the app's
+       own; a desktop notification would be the shell's job, and this is the part
+       the interface can own, show, and test. -->
+  <dialog id="notifications" class="modal notifications" aria-labelledby="notifications-title">
+    <header>
+      <h3 id="notifications-title">Notifications</h3>
+      <button type="button" class="icon-btn" id="notifications-close" aria-label="Close notifications" autofocus>×</button>
+    </header>
+    <div class="modal-body">
+      <div class="notifications-list" id="notifications-list"></div>
+      <button type="button" class="ghost" id="notifications-clear">Clear all</button>
+    </div>
+  </dialog>
   <!-- A message Telegram asked to be shown as a dialog. Centered over a dimmed
        backdrop with one button, and nothing closes it on a timer: it waits for
        a person, the way Telegram's own dialog does. -->
@@ -536,6 +572,12 @@
       <h3 id="chat-invite-title">Telegram invite</h3>
       <p class="chat-invite-kind" id="chat-invite-kind"></p>
       <p class="chat-invite-name" id="chat-invite-name" dir="auto"></p>
+      <p class="chat-invite-badges" id="chat-invite-badges">
+        <span class="invite-badge" id="chat-invite-verified" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-scam" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-fake" hidden></span>
+        <span class="invite-badge muted" id="chat-invite-participants" hidden></span>
+      </p>
       <p class="chat-invite-description" id="chat-invite-description"></p>
       <p class="chat-invite-status" id="chat-invite-status" role="status" aria-atomic="true"></p>
       <div class="chat-invite-actions">

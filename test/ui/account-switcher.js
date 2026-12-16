@@ -196,8 +196,27 @@ const puppeteer = require('puppeteer-core');
         window.fixtureHistories.some(x => x.peer === peer && x.scope === scope), {}, peer, scope);
     };
     await openSaved('user:30', 'a'.repeat(32));
+
+    // An ignored chat click during account selection must not acknowledge an alert.
+    await page.evaluate(() => {
+      const message = { peer_key: 'user:7', msg_id: 2, ts: 20, text: 'New in first account', out: false };
+      window.__unoEvent('message', {peer_key: message.peer_key, message}, 'a'.repeat(32));
+      window.fixtureSwitch.holdSwitch = true;
+    });
+    const hasAlert = () => page.$eval('#notif-count', el => !el.hidden && el.textContent === '1');
+    assert.ok(await hasAlert(), 'incoming alert is visible before selecting another account');
+    await page.click('#btn-me');
+    await page.click('[data-profile="' + extra + '"]');
+    await page.waitForFunction(() => window.fixtureSwitch.switches.length === 1);
+    await page.click('#account-switch-close');
+    await page.click('#chatlist [data-peer="user:7"]');
+    assert.equal(await page.$eval('#chat-title', el => el.textContent), 'Saved Messages');
+    assert.ok(await hasAlert(), 'denied navigation preserves the unread alert');
+    await page.evaluate(() => window.fixtureSwitch.switches.shift()(500, {error:'Selection declined'}));
+    await page.waitForFunction(() => document.querySelector('#btn-me').getAttribute('aria-busy') !== 'true');
     await page.click('#chatlist [data-peer="user:7"]');
     await page.waitForFunction(() => document.querySelector('#composer').value === 'Draft only for first account');
+    assert.equal(await page.$eval('#notif-count', el => el.hidden), true, 'opening the chat retires its alert');
     await page.click('#btn-me');
     assert.equal(await page.$eval('[data-profile="' + extra + '"] .account-switch-label', (el) => el.textContent), 'Second <Account>');
     await page.evaluate(() => {window.fixtureSwitch.holdSwitch = true;});

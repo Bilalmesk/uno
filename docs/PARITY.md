@@ -5,7 +5,16 @@ the extras on top. This file is the scoreboard, kept honest. `done` means it
 works in v0.1.0 and has been exercised; `part` means it exists but is
 incomplete; `missing` means it is not there yet.
 
-Last updated: 14 December 2026, v0.1.0.
+Last updated: 16 December 2026.
+
+This table had drifted behind the code. Several rows marked `missing` are in
+fact built and exercised — reactions, the in-app photo viewer, inline video and
+audio playback, the unread divider, multi-select, the typing indicator, pinning
+and archiving, multiple accounts, online and last-seen status. Each row below
+was re-read against the source it names, and the rows that changed say which
+harness exercises them. Two rows that looked done were not: albums (`grouped_id`
+is not stored at all) and the pinned **message** banner (pinned *chats* exist,
+pinned messages do not).
 
 ## 1. Account and sign-in
 
@@ -16,9 +25,9 @@ Last updated: 14 December 2026, v0.1.0.
 | Two-step password (SRP) | done | `auth.checkPassword` through gotd's SRP helper |
 | Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
 | QR-code login | missing | `auth.exportLoginToken`; faster than typing a code |
-| Multiple accounts side by side | missing | The manager is single-account today |
+| Multiple accounts side by side | done | Separate session, drafts, settings, cache and download queue per profile; only the selected account connects. `internal/accountset`, the switcher on the account portrait, and `test/ui/account-switcher.js` and `test/ui/send-scope.js` |
 | Active sessions list / terminate others | missing | `account.getAuthorizations` |
-| Profile editing (name, bio, username) | missing | `account.updateProfile` |
+| Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |
 | Change phone number | missing | `account.changePhone` |
 | Delete account | missing | `account.deleteAccount` |
 | Log out | done | `auth.logOut`, then the local cache is kept |
@@ -29,16 +38,16 @@ Last updated: 14 December 2026, v0.1.0.
 | --- | --- | --- |
 | Chat list with last message and time | done | Sorted by activity, pinned first |
 | Unread counters | done | Server counts on sync, incremented by live updates |
-| Folders (All / Unread / Groups / Channels) | part | Local filters; Telegram's custom folders not read yet |
-| Pinned chats | part | Displayed and ordered; pin/unpin from the UI is missing |
+| Folders (All / Unread / Groups / Channels) | done | Telegram's own folders are read through `channels.getDialogFilters` (`internal/tg/folders.go`), kept current by folder updates, drawn either above the chat list or in the side rail, with folder links and the Add Folder dialog (`internal/server/folder_link.go`, `test/ui/chat-folders.js`, `test/ui/folder-presentation.js`) |
+| Pinned chats | done | Displayed, ordered, and pinned or unpinned from the chat menu through `messages.toggleDialogPin` (`internal/tg/dialog_actions.go`, `test/ui/folder-context-menu.js`) |
 | Avatars | done | Downloaded once, cached, initials as fallback |
-| Mute / unmute | missing | `account.updateNotifySettings` |
-| Archive | missing | Folder id 1 and the archived view |
+| Mute / unmute | part | A muted chat is read and shown (`muteUntil` in `internal/tg/folders.go`); there is no mute or unmute action yet (`account.updateNotifySettings` is only ever read) |
+| Archive | done | Archive and unarchive from the chat menu, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`) |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
-| Chat-list right-click menu | partial | Open, mark read/unread, archive/unarchive, and pin/unpin outside custom folders; keyboard access. Mute and clear history are not offered here. |
+| Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, and pin/unpin outside custom folders, with full keyboard access. Mute and clear history are not offered here. |
 | Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
 | Chat preview on hover | missing | Desktop-only nicety |
-| Online / last-seen status | missing | `updateUserStatus` is not handled yet |
+| Online / last-seen status | done | Online, last seen recently, within a week, within a month, and an absolute last-seen time, in the chat header and the list; live `status` events from `internal/tg/data.go` |
 
 ## 3. Messages
 
@@ -52,36 +61,36 @@ Last updated: 14 December 2026, v0.1.0.
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
 | Copy text | done | Hover action copies the message text to the clipboard |
-| Select multiple | missing | Selection mode |
+| Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
-| Link previews | part | Detected as a `page` attachment, not rendered |
-| Emoji and sticker picker | missing | Stickers received are shown, sending needs the picker |
-| GIFs | part | Received and downloadable; no picker, no autoplay |
-| Voice messages | part | Received, downloadable; no recorder, no waveform player |
-| Round video messages | part | Received; no recorder |
+| Link previews | part | Rendered inside the bubble as a quiet block with the site name and the page title. The preview image is not drawn |
+| Emoji and sticker picker | part | The composer has an emoji picker. Sending a sticker needs the sticker picker |
+| GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker |
+| Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length; no recorder |
+| Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
-| Albums | missing | `grouped_id` is stored, not rendered as a grid |
-| Polls, quizzes | missing | Received as a placeholder |
-| Location and contact sharing | missing | Received as a placeholder |
+| Albums | missing | `grouped_id` is not stored at all: a post carrying twelve photos arrives as twelve separate bubbles, each with its own time and its own actions |
+| Polls, quizzes | missing | Received as a placeholder that names what it was |
+| Location and contact sharing | missing | Received as a placeholder that names what it was |
 | Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
 | Silent messages | missing | Flag exists on the request |
 | Message effects | missing | `setEffect` |
-| Reactions | missing | `messages.sendReaction`, reaction display |
-| Pinned message banner | missing | |
-| Jump to message / message links | missing | `t.me` deep links |
-| Unread divider and "new messages" jump | missing | |
-| Typing indicator | missing | `updateUserTyping` |
+| Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
+| Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |
+| Jump to message / message links | part | A cached search result and a quoted message both jump to the exact message and hold it highlighted (`test/ui/quote-jump.js`). `t.me` links are opened externally, not resolved into an in-app jump |
+| Unread divider and "new messages" jump | done | A divider above the first unread message, and a jump button back to the newest one (`test/ui/unread-boundary.js`) |
+| Typing indicator | done | `typing`, recording, uploading and sticker updates draw in the chat header and expire |
 | Read receipts and ticks | done | Outgoing messages carry a tick: one for sent, two for read, updated live by `updateReadHistoryOutbox` |
 
 ## 4. Media
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Photo viewer with zoom | missing | Photos open in a browser tab today |
-| Inline video playback | missing | Download only |
-| Audio playback | missing | Download only |
+| Photo viewer with zoom | part | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. There is no zoom control |
+| Inline video playback | done | A video is a poster card until you press it, then plays in the bubble with seeking and volume |
+| Audio playback | done | Plays in the bubble; nothing is downloaded until it is pressed |
 | Streaming while downloading | missing | Files download whole, then play |
-| Save as / open with | part | Browser download from the media endpoint |
+| Save as / open with | part | Video, photo and sticker save through the shell's native save (`internal/nativeexport`, `test/ui/video-save.js`). There is no open-with |
 | Media cache with dedupe | done | One row per message, path reuse on repeat views |
 | Thumbnail-first loading | done | Small size fetched for bubbles |
 | Auto-download rules | missing | Data-and-storage settings |
@@ -111,7 +120,7 @@ Last updated: 14 December 2026, v0.1.0.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Themes | done | Midnight, Graphite, Daylight; stored locally |
+| Themes | done | Seven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern. Chosen in Settings and remembered per profile on this device. `test/ui/chat-contrast.js` and `test/ui/theme-state-contrast.js` hold text to 4.5:1 in all seven |
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | missing | |
 | Keyboard shortcut editor | missing | |
@@ -126,7 +135,8 @@ Last updated: 14 December 2026, v0.1.0.
 | Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
 | Search inside one chat | done | Ctrl/Cmd+F or chat search button filters the local cache |
 | Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
-| Search filters (from, media type, date) | missing | |
+| Search filters (from, media type, date) | part | Attachment filters in the palette: All, Photos, Videos, Audio, Files, Links (`test/ui/search-filters.js`). They narrow the newest 40 cached matches, which the palette says rather than hides. Filtering by sender or date, and pushing the filter into the SQL, are not there |
+| Search results navigation | done | Arrow keys, Home and End walk the results and Enter opens the focused one; the rows stay real buttons, so Tab still works |
 | Jump to the matched message | done | Opens a bounded cached window and highlights the exact result |
 
 ## 9. AyuGram's feature set

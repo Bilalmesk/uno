@@ -27,6 +27,7 @@ run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/search-generation.js http://127.0.0.1:8901/
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
@@ -40,6 +41,10 @@ run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null
+
+pent=$(python3 test/ui/stub.py 8922 app-entities >/tmp/stub-8922.log 2>&1 & echo $!); sleep 1
+run node test/ui/entity-offsets.js http://127.0.0.1:8922/
+kill $pent 2>/dev/null
 
 pentall=$(python3 test/ui/stub.py 8923 app-entities-all >/tmp/stub-8923.log 2>&1 & echo $!); sleep 1
 run node test/ui/entity-types.js http://127.0.0.1:8923/
@@ -196,5 +201,25 @@ run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 kill $p13 2>/dev/null
 
 run node test/ui/contract.js
+# Three self-contained harnesses: each serves web/static itself, so they need
+# no stub and no fixed port. They hold the states a theme can break to the same
+# 4.5:1 bar the chat already holds its timestamps to, keep the message action
+# row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
+run node test/ui/theme-state-contrast.js
+run node test/ui/message-actions-keyboard.js
+run node test/ui/search-filters.js
+# Self-contained: new messages from the chats you are not reading, checked
+# against mute, against the chat already on screen, and against opening a chat.
+run node test/ui/notifications.js
+# Self-contained: clearing the tab you are reading, and proving an archived
+# chat is out of reach until you stand in Archive.
+run node test/ui/mark-all-read.js
+# Self-contained: a chat row says when it was last used, not just what time
+# it was, in English and in Arabic.
+run node test/ui/chat-row-times.js
+run node test/ui/tab-unread-counts.js
+# Self-contained: an album read as one post, timed once, sized, and a mixed
+# album labelled as what it actually contains.
+run node test/ui/albums.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

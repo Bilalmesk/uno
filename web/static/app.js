@@ -458,12 +458,11 @@ window.__unoReply = (id, status, body, scope = '') => {
   const pending = bridge.pending.get(id);
   if (!pending) return;
   if (pending.scope !== scope) {
-    // A reply for another account session used to be dropped, which left the
-    // request pending for ever with nothing said anywhere.
-    bridge.pending.delete(id);
-    if (pending.timer) clearTimeout(pending.timer);
-    console.warn(`uno: ${describeRequest(pending.path)} came back for another session`);
-    pending.reject(requestError('That answer belonged to another account session.', null, 409));
+    // A reply that belongs to another account session is ignored, never fatal.
+    // The request keeps waiting for its own answer: rejecting here threw the
+    // genuine reply away with the stale one and left the window waiting for a
+    // core that had already answered. The deadline is what ends a real hang.
+    console.warn(`uno: ${describeRequest(pending.path)} came back for another session; still waiting for its own answer`);
     return;
   }
   bridge.pending.delete(id);

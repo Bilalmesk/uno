@@ -49,6 +49,10 @@ pmedia=$(python3 test/ui/stub.py 8920 app-media >/tmp/stub-8920.log 2>&1 & echo 
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
 kill $pmedia 2>/dev/null
 
+plive=$(python3 test/ui/stub.py 8921 app-live >/tmp/stub-8921.log 2>&1 & echo $!); sleep 1
+run node test/ui/live-message.js http://127.0.0.1:8921/
+kill $plive 2>/dev/null
+
 p2=$(ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/stub-8902.log 2>&1 & echo $!); sleep 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1

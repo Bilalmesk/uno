@@ -195,6 +195,7 @@ const AR = {
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
@@ -420,19 +421,46 @@ function applyLocale() {
 // back so the shell can tell the page apart from anything else in the webview.
 const BRIDGE_TOKEN = new URLSearchParams(location.search).get('t') || '';
 
+// A request named the way a person would look it up: the route, and for a
+// media fetch the chat and the message, so a log line identifies the preview.
+function describeRequest(path) {
+  try {
+    const url = new URL(path, location.origin);
+    const peer = url.searchParams.get('peer');
+    const id = url.searchParams.get('id');
+    const thumb = url.searchParams.get('thumb') === '1' ? ' thumbnail' : '';
+    return peer && id ? `${url.pathname} ${peer}/${id}${thumb}` : url.pathname;
+  } catch (err) {
+    return path;
+  }
+}
+
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body, onUploadProgress) {
+  request(path, method, body, onUploadProgress, deadlineMs = 0) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
         ? accountView.snapshot?.scope || '' : '';
-      this.pending.set(id, { resolve, reject, scope, path, onUploadProgress });
+      const entry = { resolve, reject, scope, path, onUploadProgress, timer: 0 };
+      this.pending.set(id, entry);
+      if (deadlineMs > 0) {
+        // A request with no reply used to wait for ever, and a preview that
+        // waited for ever looked like a picture that was still loading. The
+        // deadline turns that into the failure state the card already has.
+        entry.timer = setTimeout(() => {
+          if (this.pending.get(id) !== entry) return;
+          this.pending.delete(id);
+          console.warn(`uno: ${describeRequest(path)} did not answer within ${Math.round(deadlineMs / 1000)}s`);
+          reject(requestError(`That request did not answer within ${Math.round(deadlineMs / 1000)} seconds.`, null, 504));
+        }, deadlineMs);
+      }
       try {
         window.ipc.postMessage(JSON.stringify({ id, path, method, account_scope: scope, body, token: BRIDGE_TOKEN }));
       } catch (err) {
         this.pending.delete(id);
+        if (entry.timer) clearTimeout(entry.timer);
         reject(new Error('the app shell is not reachable'));
       }
     });
@@ -445,8 +473,17 @@ function useBridge() {
 
 window.__unoReply = (id, status, body, scope = '') => {
   const pending = bridge.pending.get(id);
-  if (!pending || pending.scope !== scope) return;
+  if (!pending) return;
+  if (pending.scope !== scope) {
+    // A reply that belongs to another account session is ignored, never fatal.
+    // The request keeps waiting for its own answer: rejecting here threw the
+    // genuine reply away with the stale one and left the window waiting for a
+    // core that had already answered. The deadline is what ends a real hang.
+    console.warn(`uno: ${describeRequest(pending.path)} came back for another session; still waiting for its own answer`);
+    return;
+  }
   bridge.pending.delete(id);
+  if (pending.timer) clearTimeout(pending.timer);
   if (pending.scope && accountView.changing && pending.path !== '/api/accounts/select') {
     pending.reject(requestError('Uno is switching accounts.', null, 409));
     return;
@@ -504,7 +541,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
     }
-    return bridge.request(path, method, body);
+    return bridge.request(path, method, body, undefined, options.deadlineMs || 0);
   }
 
   if (options.body instanceof FormData) beforeUpload?.();
@@ -603,6 +640,16 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
+// download on a bad connection still finishes. This is the backstop for a reply
+// that never comes at all, not a download timeout.
+// The harness sets these before the page loads so the two timeouts can be
+// exercised without a test that sits for two minutes. Nothing sets them in the
+// packaged app.
+const MEDIA_DEADLINE_MS = Number(globalThis.__unoMediaDeadlineMs) > 0 ? Number(globalThis.__unoMediaDeadlineMs) : 130000;
+// Decoding a data URL is local work and should take milliseconds; a decode that
+// never settles must not hold one of the two media slots for ever.
+const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globalThis.__unoMediaDecodeMs) : 15000;
 
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
@@ -615,15 +662,18 @@ function drainMediaQueue() {
     entry.startAllowed = null;
     mediaRequests++;
     (async () => {
-      const reply = await api(path);
+      const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       if (!reply?.data || !/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) return '';
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
       probe.src = src;
-      await probe.decode();
+      await withTimeout(probe.decode(), MEDIA_DECODE_MS, 'decode did not finish');
       return src;
-    })().catch(() => '').then((src) => {
+    })().catch((err) => {
+      console.warn(`uno: ${describeRequest(path)} failed: ${err?.message || err}`);
+      return '';
+    }).then((src) => {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;
@@ -4940,7 +4990,7 @@ async function sendAttachment() {
     setAttachmentBusy(false);
     // Only an explicit pre-send failure proves non-delivery. A gateway
     // error can arrive after Telegram accepted a message. Never auto-retry.
-    const message = err?.status === 503 && err.code === 'upload_busy'
+    const named = err?.status === 503 && err.code === 'upload_busy'
       ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
       : err?.status === 503 && err.code === 'upload_offline'
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
@@ -4948,7 +4998,21 @@ async function sendAttachment() {
           ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
           : err?.code === 'file_read_failed'
             ? 'Uno couldn’t read this file. Select it again.'
-            : 'Could not confirm the upload. Check the chat before trying again.';
+            : '';
+    // Anything else used to become one sentence that named nothing, which threw
+    // away the only part that says what went wrong. Keep the sentence, and put
+    // the code in it so the next occurrence identifies itself.
+    const reason = err?.code || (err?.status ? `status ${err.status}` : '');
+    // The code is a machine token, so it stays as it is in every language and
+    // the sentence around it is a template: an Arabic reader must not be handed
+    // the one English sentence in the interface that says their file failed.
+    const message = named || (reason
+      ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
+      : t('Could not confirm the upload. Check the chat before trying again.'));
+    console.warn('uno: upload failed', {
+      peer: draft.target, status: err?.status, code: err?.code,
+      file: draft.file?.name, bytes: draft.file?.size,
+    });
     $('#attachment-error').textContent = t(message);
   }
 }

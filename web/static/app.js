@@ -2146,6 +2146,9 @@ function showDeletedPeer(key, redrawDialogs = true) {
   if (!/^user:[1-9]\d*$/.test(key) || state.status?.state !== 'ready' ||
       accountView.changing || isDeletedPeer(state.peers[key])) return;
   const peer = rememberPeer({ key, kind: 'user', deleted: true });
+  // A dialog or history snapshot can confirm deletion before the live event.
+  // Close and scrub an already-open profile so its pending reply cannot repaint it.
+  if (peerProfileView?.peer === key) closePeerProfile();
   const title = peerTitle(peer);
   const row = state.dialogs.find(d => d.peer.key === key);
   if (row) {
@@ -4547,7 +4550,10 @@ async function loadMyProfile(target) {
   if (!myProfileCurrent(target) || target.loading || target.before) return;
   target.loading = true;
   const status = $('#my-profile-status');
+  const retry = $('#my-profile-retry');
   status.textContent = t('Loading your Telegram profile…');
+  // Retry disappears during loading. Keep keyboard focus inside the dialog.
+  if (document.activeElement === retry) status.focus();
   myProfilePaint(target);
   try {
     const data = await withTimeout(api('/api/profile/self'), 14000);
@@ -4559,14 +4565,20 @@ async function loadMyProfile(target) {
       control.value = data[field];
       if (field !== 'bio') control.maxLength = data.name_limit;
     }
-    status.textContent = '';
   } catch (_) {
     if (myProfileCurrent(target)) status.textContent = t('Could not load your Telegram profile.');
   } finally {
     if (myProfileCurrent(target)) {
       target.loading = false;
       myProfilePaint(target);
-      if (target.before && document.activeElement === $('#my-profile-title')) $('#my-profile-first').focus();
+      const focus = document.activeElement;
+      if (target.before) {
+        // Hand off focus before clearing the status, which hides it.
+        if (focus === status || focus === $('#my-profile-title')) $('#my-profile-first').focus();
+        status.textContent = '';
+      } else if (focus === status) {
+        retry.focus();
+      }
     }
   }
 }
@@ -5121,7 +5133,6 @@ async function savePremium() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
-  if (name === 'peer_deleted' && peerProfileView && payload?.peer_key === peerProfileView.peer) closePeerProfile();
   switch (name) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';

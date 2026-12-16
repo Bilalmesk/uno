@@ -27,6 +27,7 @@ run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
+run node test/ui/folder-presentation.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
@@ -68,6 +69,16 @@ kill $p6 2>/dev/null
 pinline=$(start_stub 8940 app-inline); sleep 1
 run node test/ui/inline-keyboard.js http://127.0.0.1:8940/#peer=user:1
 kill $pinline 2>/dev/null
+
+# Two guards that were written and then never scheduled: links inside a
+# conversation, and the login screens including the two-step password step.
+plinks=$(start_stub 8916); sleep 1
+run node test/ui/links.js http://127.0.0.1:8916/
+kill $plinks 2>/dev/null
+
+plogin=$(start_stub 8917 2fa); sleep 1
+run node test/ui/login.js http://127.0.0.1:8917/
+kill $plogin 2>/dev/null
 
 p7=$(start_stub 8907); sleep 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1

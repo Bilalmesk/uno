@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/gotd/td/telegram/downloader"
@@ -16,7 +17,19 @@ import (
 // 1 MB, and a read past the end returns nothing rather than an error.
 type memoryFile struct {
 	data []byte
+
+	// mu guards read. The downloader asks for parts concurrently, so two
+	// goroutines reach UploadGetFile at once; the counter is the only shared
+	// state here and it is what the -race run caught.
+	mu   sync.Mutex
 	read int
+}
+
+// reads reports how many part requests the file has answered.
+func (f *memoryFile) reads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.read
 }
 
 func (f *memoryFile) UploadGetFile(ctx context.Context, req *tg.UploadGetFileRequest) (tg.UploadFileClass, error) {
@@ -27,7 +40,9 @@ func (f *memoryFile) UploadGetFile(ctx context.Context, req *tg.UploadGetFileReq
 	if end > int64(len(f.data)) {
 		end = int64(len(f.data))
 	}
+	f.mu.Lock()
 	f.read++
+	f.mu.Unlock()
 	return &tg.UploadFile{Type: &tg.StorageFileUnknown{}, Bytes: f.data[req.Offset:end]}, nil
 }
 
@@ -79,11 +94,11 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 	if err := os.Truncate(target, 512*1024); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	before := client.read
+	before := client.reads()
 	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 512*1024, 2, nil); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	if client.read == before {
+	if client.reads() == before {
 		t.Fatal("the resume fetched nothing")
 	}
 	got, err = os.ReadFile(target)

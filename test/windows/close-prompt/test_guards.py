@@ -29,6 +29,34 @@ class HarnessSafety(unittest.TestCase):
         ]:
             self.assertFalse(m.is_fixture_page(address), address)
 
+    def test_uploaded_log_keeps_only_launch_evidence(self):
+        import tempfile
+        from pathlib import Path
+
+        log = "\n".join([
+            "shell: started pid=12 core=C:\\temp\\uno.exe",
+            "shell: core spawned pid=13",
+            f"page: first request /index.html",
+            "navigation: handed to the browser: https://example.test/a?t=" + TOKEN + "#x",
+            "asset: nothing is served at /missing.js",
+            "bridge: page token accepted",
+            "icon: 32px taken from the exe's own resource",
+            "some unrelated line that must not be published",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "uno.log"
+            path.write_text(log, encoding="utf-8")
+            kept = m.filtered_log(path)
+        self.assertIn("shell: started pid=12 core=C:\\temp\\uno.exe", kept)
+        self.assertIn("page: first request /index.html", kept)
+        self.assertIn("navigation: handed to the browser: https://example.test/a", kept)
+        self.assertIn("asset: nothing is served at /missing.js", kept)
+        self.assertIn("bridge: page token accepted", kept)
+        joined = "\n".join(kept)
+        self.assertNotIn(TOKEN, joined)
+        self.assertNotIn("unrelated", joined)
+        self.assertNotIn("icon:", joined)
+
     def test_only_loopback_cdp(self):
         self.assertTrue(m.is_fixture_socket("ws://127.0.0.1:19011/devtools/page/A-1", 19011))
         for address in [

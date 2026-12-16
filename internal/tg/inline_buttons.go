@@ -208,10 +208,14 @@ func (m *Manager) cachedInlineCallback(p InlineButtonPress) bool {
 // PressInlineButton performs one explicit, password-free callback using the
 // current profile and the exact current Telegram message, not cached bytes.
 // The answer is text only; Telegram's optional URL is never acted on here.
-func (m *Manager) PressInlineButton(ctx context.Context, p InlineButtonPress) (string, error) {
+// PressInlineButton returns what the bot answered. The second value is
+// Telegram's own alert flag: a bot that asked for a dialog gets one, and a bot
+// that did not gets a passing notice. Guessing from the text would put a dialog
+// over a window for a message Telegram meant as a line in the corner.
+func (m *Manager) PressInlineButton(ctx context.Context, p InlineButtonPress) (string, bool, error) {
 	before, ok := m.currentInlineSession()
 	if !ok || !m.cachedInlineCallback(p) {
-		return "", ErrStaleInlineButton
+		return "", false, ErrStaleInlineButton
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -220,7 +224,7 @@ func (m *Manager) PressInlineButton(ctx context.Context, p InlineButtonPress) (s
 
 	peer, err := m.inputPeer(p.Peer)
 	if err != nil {
-		return "", ErrStaleInlineButton
+		return "", false, ErrStaleInlineButton
 	}
 	return pressCurrentInlineButton(ctx, before.client.API(), before, peer, p, func() bool {
 		after, ok := m.currentInlineSession()
@@ -234,7 +238,7 @@ type inlineButtonAPI interface {
 	MessagesGetBotCallbackAnswer(context.Context, *tg.MessagesGetBotCallbackAnswerRequest) (*tg.MessagesBotCallbackAnswer, error)
 }
 
-func pressCurrentInlineButton(ctx context.Context, api inlineButtonAPI, before inlineSession, peer tg.InputPeerClass, p InlineButtonPress, stillCurrent func() bool) (string, error) {
+func pressCurrentInlineButton(ctx context.Context, api inlineButtonAPI, before inlineSession, peer tg.InputPeerClass, p InlineButtonPress, stillCurrent func() bool) (string, bool, error) {
 	ids := []tg.InputMessageClass{&tg.InputMessageID{ID: p.MsgID}}
 	var messages tg.MessagesMessagesClass
 	var err error
@@ -247,7 +251,7 @@ func pressCurrentInlineButton(ctx context.Context, api inlineButtonAPI, before i
 		messages, err = api.MessagesGetMessages(ctx, ids)
 	}
 	if err != nil {
-		return "", humanError(err)
+		return "", false, humanError(err)
 	}
 	msgs, _, _ := unpackMessages(messages)
 	for _, msg := range msgs {
@@ -256,18 +260,18 @@ func pressCurrentInlineButton(ctx context.Context, api inlineButtonAPI, before i
 			continue
 		}
 		if ctx.Err() != nil || !stillCurrent() {
-			return "", ErrStaleInlineButton
+			return "", false, ErrStaleInlineButton
 		}
 		req := &tg.MessagesGetBotCallbackAnswerRequest{Peer: peer, MsgID: p.MsgID}
 		req.SetData(data)
 		answer, err := api.MessagesGetBotCallbackAnswer(ctx, req)
 		if err != nil {
-			return "", humanError(err)
+			return "", false, humanError(err)
 		}
 		if answer != nil {
-			return answer.Message, nil
+			return answer.Message, answer.Alert, nil
 		}
-		return "", nil
+		return "", false, nil
 	}
-	return "", ErrStaleInlineButton
+	return "", false, ErrStaleInlineButton
 }

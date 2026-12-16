@@ -75,6 +75,7 @@ func TestInlineKeyboardSafeSubsetAndProofScope(t *testing.T) {
 }
 
 type fixtureInlineAPI struct {
+	alert bool
 	found []*tg.Message
 	press *tg.MessagesGetBotCallbackAnswerRequest
 }
@@ -97,7 +98,7 @@ func (f *fixtureInlineAPI) MessagesGetMessages(context.Context, []tg.InputMessag
 
 func (f *fixtureInlineAPI) MessagesGetBotCallbackAnswer(_ context.Context, req *tg.MessagesGetBotCallbackAnswerRequest) (*tg.MessagesBotCallbackAnswer, error) {
 	f.press = req
-	return &tg.MessagesBotCallbackAnswer{Message: "Selection changed", URL: "https://example.invalid/ignored"}, nil
+	return &tg.MessagesBotCallbackAnswer{Message: "Selection changed", Alert: f.alert, URL: "https://example.invalid/ignored"}, nil
 }
 
 func TestPressInlineCallbackChecksCurrentRemoteMessage(t *testing.T) {
@@ -107,18 +108,31 @@ func TestPressInlineCallbackChecksCurrentRemoteMessage(t *testing.T) {
 		Proof: callbackProof(session, "channel:9", m, 0, 1, "<Next>", []byte("fixture-opaque"))}
 	peer := &tg.InputPeerChannel{ChannelID: 9}
 	api := &fixtureInlineAPI{found: []*tg.Message{m}}
-	text, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return true })
-	if err != nil || text != "Selection changed" || api.press == nil || api.press.MsgID != 18 ||
+	text, alert, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return true })
+	if err != nil || text != "Selection changed" || alert || api.press == nil || api.press.MsgID != 18 ||
 		api.press.Game || api.press.Password != nil || string(api.press.Data) != "fixture-opaque" {
 		t.Fatalf("unexpected callback result: %q %v %+v", text, err, api.press)
 	}
 	api.press = nil
-	if _, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return false }); !errors.Is(err, ErrStaleInlineButton) || api.press != nil {
+	if _, _, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return false }); !errors.Is(err, ErrStaleInlineButton) || api.press != nil {
 		t.Fatal("a session/cache change still sent a callback")
 	}
 	api.found = nil
-	if _, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return true }); !errors.Is(err, ErrStaleInlineButton) || api.press != nil {
+	if _, _, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return true }); !errors.Is(err, ErrStaleInlineButton) || api.press != nil {
 		t.Fatal("missing source still sent a callback")
+	}
+}
+
+func TestPressInlineCallbackCarriesTelegramsAlertFlag(t *testing.T) {
+	m := testInlineMessage()
+	session := inlineSession{key: [32]byte{2}, account: 77}
+	press := InlineButtonPress{Peer: "channel:9", MsgID: 18, Row: 0, Col: 1,
+		Proof: callbackProof(session, "channel:9", m, 0, 1, "<Next>", []byte("fixture-opaque"))}
+	peer := &tg.InputPeerChannel{ChannelID: 9}
+	api := &fixtureInlineAPI{found: []*tg.Message{m}, alert: true}
+	text, alert, err := pressCurrentInlineButton(context.Background(), api, session, peer, press, func() bool { return true })
+	if err != nil || text != "Selection changed" || !alert {
+		t.Fatalf("the alert flag was lost: %q alert=%v err=%v", text, alert, err)
 	}
 }
 

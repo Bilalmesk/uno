@@ -751,6 +751,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .modal header h3 { margin: 0; font-size: 16px; }
 .modal-body { padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 6px; max-height: 70vh; overflow-y: auto; }
 .chat-invite { inline-size: min(410px, calc(100% - 24px)); max-inline-size: none; padding: 0; color: var(--text); }
+.alert-modal { width: min(420px, 88vw); padding: 0; }
+.alert-modal::backdrop { background: rgb(0 0 0 / 55%); }
+.alert-modal-body { display: flex; gap: 14px; align-items: flex-start; padding: 20px 20px 6px; }
+.alert-modal-icon { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgb(226 74 74 / 16%); color: #ef5b5b; }
+.alert-modal-body p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.alert-modal-ok { display: block; margin: 8px 20px 18px auto; padding: 7px 22px; }
 .chat-invite::backdrop { background: rgb(0 0 0 / 58%); }
 .chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }
 .chat-invite-mark { display: grid; place-items: center; inline-size: 42px; block-size: 42px; margin-block-end: 4px; border: 1px solid var(--line); border-radius: 13px; color: var(--accent); background: var(--panel-2); }

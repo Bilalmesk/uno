@@ -705,7 +705,7 @@ func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	text, err := s.mgr.PressInlineButton(ctx, req)
+	text, alert, err := s.mgr.PressInlineButton(ctx, req)
 	if err != nil {
 		code := http.StatusBadGateway
 		if errors.Is(err, tg.ErrStaleInlineButton) {
@@ -714,7 +714,7 @@ func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {
 		fail(w, code, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"message": text})
+	writeJSON(w, http.StatusOK, map[string]any{"message": text, "alert": alert})
 }
 
 // docID reads a custom emoji document id written either as a string, which is

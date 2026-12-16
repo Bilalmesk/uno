@@ -123,6 +123,9 @@ STATS = {"typing": 0}
 GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
+# What /api/bot-button answers. alert is Telegram's own flag, not a guess from
+# the text.
+BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
@@ -274,6 +277,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/bot-answer':
+            # Test-only: what the next bot answer says, and whether Telegram
+            # marked it as a dialog. Set per press so the shared keyboard
+            # fixture keeps the exact buttons the other harnesses assert.
+            BOT_ANSWER.update({k: v for k, v in json.loads(raw or b'{}').items() if k in BOT_ANSWER})
+            return self._json(BOT_ANSWER)
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the
             # page gates custom reactions on.
@@ -334,8 +343,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "reply_to": body.get("reply_to", 0), "edit_ts": 0, "reactions": ""}})
             return
         if route == '/api/bot-button' and MODE == 'app-inline':
-            STATS.setdefault("bot_buttons", []).append(json.loads(raw or b'{}'))
-            return self._json({"message": "Choice saved <b>details</b>", "url": "https://example.invalid/ignored"})
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("bot_buttons", []).append(body)
+            # Telegram says which answers are dialogs. One button here answers
+            # with the alert flag and one without, so a harness can see both
+            # shapes from the same page.
+            return self._json(dict(BOT_ANSWER, url="https://example.invalid/ignored"))
         if route == '/api/open-link':
             try:
                 STATS.setdefault("links", []).append(json.loads(raw or b'{}').get("url", ""))

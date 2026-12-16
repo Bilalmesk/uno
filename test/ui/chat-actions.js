@@ -125,14 +125,29 @@ async function runLanguage(context, width, height, lang) {
   };
   const label = action => page.$eval(item(action), el => el.textContent.trim());
   const activate = async action => { await page.focus(item(action)); await page.keyboard.press('Enter'); };
+  // A confirmation that never arrives would otherwise wait out the runner's
+  // whole timeout. Capped, it names the missing gate and says whether the
+  // request went out behind it.
+  const within = (promise, ms, what) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('confirmation gate missing: no confirmation appeared for ' + what)), ms)),
+  ]);
+  const gateMissing = (before, what) => new Error('confirmation gate missing: ' +
+    (actions.length > before ? 'request sent without a confirmation' : 'no confirmation appeared') + ' for ' + what);
   const acceptedConfirm = async (needle, click) => {
+    const before = actions.length;
     const seen = new Promise(resolve => page.once('dialog', async d => {
       const text = d.message();
       await d.accept();
       resolve(text);
     }));
     await click();
-    const text = await seen;
+    let text;
+    try {
+      text = await within(seen, 3000, needle);
+    } catch (err) {
+      throw gateMissing(before, needle);
+    }
     assert.match(text, needle);
   };
   const toast = expected => page.waitForFunction(value =>
@@ -160,7 +175,24 @@ async function runLanguage(context, width, height, lang) {
     return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
   }), true, 'menu fits the viewport');
 
+  // A scripted click is not a person. element.click() on a destructive menu
+  // item must send nothing and must not even reach the confirmation, which is
+  // what the trusted-click guard is for; removing that guard turns this red.
+  let scriptedDialog = null;
+  const scriptedHandler = async d => { scriptedDialog = d.message(); await d.dismiss(); };
+  page.on('dialog', scriptedHandler);
+  const beforeScripted = actions.length;
+  await page.evaluate(sel => document.querySelector(sel).click(), item('delete'));
+  await page.evaluate(() => new Promise(r => setTimeout(r, 250)));
+  page.off('dialog', scriptedHandler);
+  assert.equal(scriptedDialog, null, 'a scripted click must not reach the delete confirmation');
+  assert.equal(actions.length, beforeScripted, 'a scripted click must send no request');
+  assert.ok(await page.$(item('delete')), 'the menu stays open after a scripted click');
+  await page.keyboard.press('Escape');
+  await hidden();
+
   // Copy username writes @username and never changes the chat.
+  await open('user:1');
   await page.evaluate(() => navigator.clipboard.writeText('before'));
   await activate('copy_username');
   await hidden();
@@ -199,8 +231,13 @@ async function runLanguage(context, width, height, lang) {
   await open('user:1');
   const prompt = new Promise(resolve => page.once('dialog', async d => { await d.dismiss(); resolve(d.message()); }));
   await activate('clear_history');
+  let clearQuestion;
+  try {
+    clearQuestion = await within(prompt, 3000, 'clear history');
+  } catch (err) {
+    throw gateMissing(beforeMissed, 'clear history');
+  }
   await hidden();
-  const clearQuestion = await prompt;
   assert.match(clearQuestion, /Bilal Meskine/);
   await page.waitForFunction(() => ![...document.querySelectorAll('#toasts .toast')].some(el => /cleared|مسح السجل/.test(el.textContent)));
   assert.equal(actions.length, beforeMissed, 'dismissing the clear confirmation sends nothing');

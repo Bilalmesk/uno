@@ -1,4 +1,4 @@
-﻿package tg
+package tg
 
 import (
 	"context"
@@ -184,13 +184,13 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 func (m *Manager) setDialogMuteOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, mute bool) error {
 	target := &tg.InputNotifyPeer{Peer: peer}
 	settings := &tg.InputPeerNotifySettings{}
+	// Previews are the person's own choice and are left exactly as they are:
+	// muting a chat must not switch something on as a side effect.
 	if mute {
-		settings.SetShowPreviews(true)
 		settings.SetSilent(true)
 		settings.SetMuteUntil(2147483647)
 		settings.SetSound(&tg.NotificationSoundDefault{})
 	} else {
-		settings.SetShowPreviews(true)
 		settings.SetSilent(false)
 		settings.SetMuteUntil(0)
 		settings.SetSound(&tg.NotificationSoundDefault{})
@@ -245,8 +245,9 @@ func (m *Manager) clearHistoryOnServer(ctx context.Context, api dialogActionRPC,
 // removeDialogOnServer removes the conversation from this account. Saved
 // Messages has no server conversation to remove, so it is refused instead of
 // pretending the chat was deleted. Channels and supergroups are left through
-// channels.leaveChannel; a private chat is deleted with messages.deleteHistory
-// and revoke; a basic group first removes this account with
+// channels.leaveChannel; a private chat is cleared without revoke, because
+// deleting a chat from the list is a change to this account and must not
+// remove the other person's copy; a basic group first removes this account with
 // messages.deleteChatUser and then clears the history as Telegram's own clients
 // do. Nothing is removed from the cache unless the server confirmed the call.
 func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, action DialogAction) error {
@@ -261,8 +262,11 @@ func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC,
 		if action == DialogLeave {
 			return errors.New("this chat cannot be left")
 		}
+		// Clear, never revoke: this row is "delete chat", which removes the
+		// conversation from this account. Revoking would delete the other
+		// person's copy under a label that does not say so.
 		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
-			Peer: peer, Revoke: true,
+			Peer: peer, JustClear: true,
 		}); err != nil {
 			return humanError(err)
 		}
@@ -415,4 +419,3 @@ func dialogActionAccepted(ok bool, err error) error {
 	}
 	return nil
 }
-

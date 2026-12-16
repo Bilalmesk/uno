@@ -293,11 +293,15 @@
         <input dir="auto" id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
         <kbd>Esc</kbd>
       </div>
-      <!-- Filters are for message search only. The forward picker shares this
-           overlay to choose a chat, where an attachment filter means nothing. -->
-      <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
       <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
       <div class="palette-results" id="palette-results" aria-label="Search results"></div>
+      <!-- Filters are for message search only. The forward picker shares this
+           overlay to choose a chat, where an attachment filter means nothing.
+           This row is painted above the results it narrows (see the `order`
+           rules in app.css) but written after them, so Tab from the field
+           enters the first result and the chips are still a tab stop after
+           them. Tab order follows the markup, not the paint. -->
+      <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
     </div>
   </div>
 

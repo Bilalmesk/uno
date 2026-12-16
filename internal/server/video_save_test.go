@@ -19,9 +19,17 @@ func TestVideoSaveCannotAcceptAWebDestination(t *testing.T) {
 		status  int
 	}{
 		{false, `{}`, http.StatusNotFound},
-		{false, `{"peer":"user:5","msg_id":1,"destination":"C:\\fake.mp4","picked_video":true}`, http.StatusNotFound},
+		{false, `{"peer":"user:5","msg_id":1,"destination":"C:\fake.mp4","picked_video":true}`, http.StatusNotFound},
+		{false, `{"peer":"user:5","msg_id":1,"directory":"/forged","automatic_video":true}`, http.StatusNotFound},
+		{false, `{"peer":"user:5","msg_id":1,"directory":"","picked_video":true}`, http.StatusNotFound},
 		{true, `{"peer":"user:5","msg_id":-1,"destination":"never"}`, http.StatusBadRequest},
 		{true, `{"peer":"user:5","msg_id":1,"destination":"relative.mp4"}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1,"directory":null}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1,"directory":false}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1,"directory":"","destination":""}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1,"directory":"","destination":"x.mp4"}`, http.StatusBadRequest},
+		{true, `{"peer":"user:5","msg_id":1,"directory":"","automatic_video":true}`, http.StatusBadRequest},
 	} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, nativeexport.Path, strings.NewReader(tc.body))

@@ -29,6 +29,45 @@ class HarnessSafety(unittest.TestCase):
         ]:
             self.assertFalse(m.is_fixture_page(address), address)
 
+    def test_baseline_patch_adds_only_the_probe_flag(self):
+        """The baseline carries the debugger and nothing else.
+
+        A future edit that widened this patch would quietly change what the
+        before half of a before-and-after measures, which is the one thing the
+        nine cases exist to prevent.
+        """
+        from pathlib import Path
+
+        patch = (Path(__file__).resolve().parent / "baseline-probe-port.patch").read_text(
+            encoding="utf-8"
+        )
+        files = [line for line in patch.splitlines() if line.startswith("+++ ")]
+        self.assertEqual(files, ["+++ b/shell/src/main.rs"], "the patch touches more than one file")
+        added = [l[1:] for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        removed = [l[1:] for l in patch.splitlines() if l.startswith("-") and not l.startswith("---")]
+        joined = "\n".join(added)
+        # The two functions and the builder prologue are the whole change.
+        self.assertIn("fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {", joined)
+        self.assertIn("fn developer_probe_args() -> Option<String> {", joined)
+        self.assertIn("let mut webview_builder = WebViewBuilder::new();", joined)
+        self.assertIn("webview_builder = webview_builder.with_additional_browser_args(args);", joined)
+        self.assertIn('std::env::var("UNO_DEV_PROBE")', joined)
+        self.assertIn('std::env::var("UNO_DEV_PROBE_PORT")', joined)
+        self.assertIn("--remote-debugging-address=127.0.0.1", joined)
+        # The only line replaced is the one that opened the builder chain.
+        self.assertEqual(removed, ["    let webview = WebViewBuilder::new()"])
+        # And nothing of the close path travels with it.
+        for forbidden in (
+            "UNO_CLOSE_ANSWER",
+            "native_close_dialog",
+            "MessageDialog",
+            "ClosePlan",
+            "set_pref",
+            "with_window_icon",
+            "fn close",
+        ):
+            self.assertNotIn(forbidden, joined, forbidden)
+
     def test_uploaded_log_keeps_only_launch_evidence(self):
         import tempfile
         from pathlib import Path

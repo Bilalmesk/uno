@@ -84,6 +84,9 @@ type Message struct {
 	// TTL is the self-destruct timer in seconds that Telegram attached to the
 	// media, or 0 for a normal message. A message with a TTL is never kept.
 	TTL int `json:"ttl,omitempty"`
+	// AutoDelete is the writer's message-level timer marker, separate from
+	// ephemeral media TTL. It affects local deletion retention, not rendering.
+	AutoDelete bool `json:"-"`
 	// PrevText and PrevTS hold the version of the text before the last edit,
 	// so an edit the server overwrote can still be read.
 	PrevText string `json:"prev_text,omitempty"`
@@ -283,6 +286,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "messages", "auto_delete", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "messages", "prev_text", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
@@ -463,8 +470,8 @@ func (s *Store) UpsertMessage(m Message) error {
 	defer tx.Rollback()
 	var text string
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   text = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text ELSE excluded.text END,
   media_kind = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.media_kind ELSE excluded.media_kind END,
@@ -474,9 +481,12 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   reactions = excluded.reactions,
   inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons ELSE excluded.inline_buttons END,
   -- A message that came back without media keeps the timer it already had.
-  ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END
+  ttl = CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END,
+  -- Missing timer data in a partial/offline snapshot cannot make a known
+  -- auto-delete message eligible for Keep Deleted.
+  auto_delete = MAX(messages.auto_delete, excluded.auto_delete)
 RETURNING text`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons).Scan(&text)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text)
 	if err != nil {
 		return err
 	}

@@ -118,9 +118,50 @@ impl Prompt {
     }
 }
 
+/// One native dialog may be outstanding. Only the worker which was asked to
+/// display it can return its decision; renderer IPC has no native-result route.
+#[derive(Default)]
+pub(crate) struct NativePrompt(Option<String>);
+impl NativePrompt {
+    pub(crate) fn pending(&self) -> bool {
+        self.0.is_some()
+    }
+    pub(crate) fn begin(&mut self, mint: impl FnOnce() -> Option<String>) -> Option<String> {
+        if self.pending() {
+            return None;
+        }
+        let id = mint()?;
+        self.0 = Some(id.clone());
+        Some(id)
+    }
+    pub(crate) fn finish(&mut self, id: &str) -> bool {
+        if self.0.as_deref() != Some(id) {
+            return false;
+        }
+        self.0.take();
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_owned_native_fallback_can_resolve() {
+        let mut p = NativePrompt::default();
+        assert!(!p.pending());
+        assert_eq!(p.begin(|| None), None);
+        assert_eq!(p.begin(|| Some("first".into())), Some("first".into()));
+        assert_eq!(p.begin(|| panic!()), None);
+        assert!(!p.finish("unrelated"));
+        assert!(p.pending());
+        assert!(p.finish("first"));
+        assert!(!p.finish("first"));
+        assert_eq!(p.begin(|| Some("second".into())), Some("second".into()));
+        assert!(!p.finish("first"));
+        assert!(p.finish("second"));
+    }
 
     #[test]
     fn prompt_only_accepts_exact_presented_unexpired_session() {

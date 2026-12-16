@@ -149,6 +149,12 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
               <bdi class="notif-badge" id="notif-count" hidden></bdi>
             </button>
+            <!-- Clears the unread count for the tab you are looking at, which is
+                 what a tab means: a filter you are reading, not the whole account.
+                 Archived chats are only cleared when you are in Archive. -->
+            <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+            </button>
             <span class="sync" id="sync-dot" title="Connected"></span>
           </div>
         </div>

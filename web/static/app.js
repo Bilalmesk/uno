@@ -1458,7 +1458,11 @@ function renderFolderChips() {
   }
   // Use the same membership rules as the list and count each unread chat
   // once. The count describes local synced chats, including while offline.
-  const unread = hasCustom ? state.dialogs.filter((d) => dialogUnread(d.dialog)) : [];
+  // Every filter tab shows how many unread chats it holds, not only the custom
+  // Telegram ones. An account with no custom folders still has All, Unread,
+  // Groups and Channels, and those tabs were counted as if they did not exist:
+  // the list carried unread badges on rows while the tab above it stayed silent.
+  const unread = state.dialogs.filter((d) => dialogUnread(d.dialog));
   const byTab = new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f]));
   const now = Date.now() / 1000;
   const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en');

@@ -209,4 +209,5 @@ run node test/ui/theme-state-contrast.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
+run node test/ui/tab-unread-counts.js
 exit $fail

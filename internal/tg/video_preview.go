@@ -97,27 +97,6 @@ func writeVideoPreview(ctx context.Context, prior MediaInfo, path string, curren
 		return errVideoPreviewCache
 	}
 	err = download(loc, out)
-	if tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID") {
-		if err := check(); err != nil {
-			return err
-		}
-		fresh, refreshErr := refresh()
-		if refreshErr != nil {
-			return refreshErr
-		}
-		if fresh.DocID != prior.DocID || fresh.ThumbType != prior.ThumbType ||
-			fresh.FileRef == "" || fresh.FileRef == prior.FileRef {
-			return errVideoPreviewUnavailable
-		}
-		freshLoc, locErr := videoPreviewLocation(fresh)
-		if locErr != nil {
-			return locErr
-		}
-		if err := check(); err != nil {
-			return err
-		}
-		err = download(freshLoc, out)
-	}
 	if err != nil {
 		// A local I/O error must not send the private cache path through
 		// the preview response or support diagnostics.

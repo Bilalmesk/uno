@@ -119,7 +119,7 @@ function Invoke-Control($Control, [IntPtr] $Owner) {
     }
     [void][AttachmentProbeWin32]::SetForegroundWindow($Owner)
     if ([AttachmentProbeWin32]::GetForegroundWindow() -ne $Owner) { throw 'Refused to click outside the expected test window' }
-    $point = [System.Windows.Point]::new()
+    $point = [System.Windows.Point]::new(0.0, 0.0)
     if (-not $Control.TryGetClickablePoint([ref] $point)) { throw 'UI Automation could not locate a clickable point' }
     [void][AttachmentProbeWin32]::SetCursorPos([int]$point.X, [int]$point.Y)
     [AttachmentProbeWin32]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)

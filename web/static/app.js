@@ -2794,11 +2794,6 @@ function bubbleContent(m) {
     const size = Number.isFinite(info.size) && info.size > 0 ? bytes(info.size) : '';
     const facts = [[extension || (name !== label ? label : ''), extension ? 'ltr' : 'auto'],
       [size, 'ltr'], [mediaDuration(info.duration), 'ltr']].filter(([value]) => value);
-    // Each fact is isolated so a number and its unit cannot be split by the
-    // surrounding text, but the line itself reads left to right whatever the
-    // chat's direction: facts in separate runs inside an RTL paragraph come out
-    // in the reverse order, and the order Telegram gave them is not ours to
-    // change.
     // Each fact is isolated so a number cannot be split from its unit, and the
     // group is isolated as a whole with an explicit LTR direction so the facts
     // keep Telegram's order. The group is inline, not a block with dir: the

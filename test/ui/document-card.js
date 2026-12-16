@@ -78,6 +78,18 @@ const docs = [
             name:m.querySelector('.file-name').textContent,
             sizeDir:m.querySelector('.file-sub bdi:last-child')?.dir,
             facts:m.querySelector('.file-sub').textContent.trim(),
+            // The facts line starts where the name starts: under the right edge
+            // of an Arabic name in an RTL card, under the left edge of a Latin
+            // one. A line given its own left-to-right direction would start at
+            // the other side of the card, which is the misalignment this keeps.
+            factOffset:(()=>{
+              const sub=m.querySelector('.file-sub'), nameEl=m.querySelector('.file-name');
+              const box=nameEl.getBoundingClientRect();
+              const subRange=document.createRange(); subRange.selectNodeContents(sub);
+              const facts=subRange.getBoundingClientRect();
+              const rtl=getComputedStyle(m.querySelector('.file')).direction==='rtl';
+              return Math.round(rtl?box.right-facts.right:facts.left-box.left);
+            })(),
             passive:!file.querySelector('a,button,img,video,audio,[tabindex]'),
             timestamp:m.querySelectorAll('.meta').length,
           };
@@ -88,6 +100,8 @@ const docs = [
         assert.equal(files.caption,doc.caption);
         assert.equal(files.name,doc.name||(lang==='ar'?'ملف':'File'));
         assert.equal(files.sizeDir,'ltr','size and its unit remain paired in an RTL conversation');
+        assert.ok(Math.abs(files.factOffset)<=1,
+          `${lang} at ${width}px: document ${doc.id} facts start ${files.factOffset}px off the name's start edge`);
         assert.match(files.facts,doc.id===41?/APK\s*·\s*9\.0 MB/:doc.id===42?/PDF\s*·\s*960 B/:doc.id===43?/12 KB/:/9\.0 MB/);
         assert.equal(files.passive,true,'showing a document card must not add an open or download action');
         assert.equal(files.timestamp,1);

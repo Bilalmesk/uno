@@ -1111,11 +1111,11 @@ func contains(s, sub string) bool {
 }
 
 // catchUp pulls the newest page of the most recent chats after a connect. It is
-// what makes messages that arrived while Uno was closed show up at all: nothing
-// else asks for them, because the app only ever loads history for a chat that
-// is open. It is a bounded catch-up over the top chats, not Telegram's own
-// update difference - that needs the pts counter, which this build does not
-// keep yet.
+// the bounded re-fetch that fills in what the update difference does not carry:
+// a chat the difference skipped, or history that moved on without an update the
+// client kept. The difference itself runs through gotd's updates.Manager with
+// the pts counter this build does keep (see updatestate.go), so the two can
+// overlap on the same message and must agree on what lands.
 func (m *Manager) catchUp(ctx context.Context) {
 	dialogs, err := m.st.Dialogs()
 	if err != nil || len(dialogs) == 0 {

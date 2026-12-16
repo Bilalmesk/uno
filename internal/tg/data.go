@@ -492,6 +492,13 @@ func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	// delete can tell a recall from a timer running out: a timed message is
 	// never kept (see Store.MarkDeleted).
 	sm.TTL = ttlOf(msg.Media)
+	// A message-level auto-delete timer is independent of media TTL. Learn
+	// only the retention restriction here; do not change rendering or storage
+	// duration for an otherwise ordinary message.
+	if msg.TTLPeriod > 0 && msg.ID > 0 {
+		actualPeer, ok := PeerKey(msg.PeerID)
+		sm.AutoDelete = ok && actualPeer == peerKey
+	}
 	if sm.TTL == 0 {
 		sm.InlineButtons = m.messageInlineMarkup(peerKey, msg)
 	}

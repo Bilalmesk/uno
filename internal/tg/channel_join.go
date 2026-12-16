@@ -210,7 +210,12 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 		return "", errChannelJoin
 	}
 
-	member, checked := ctx.Err() == nil && joinedSelf(ctx, session, channel)
+	// Go will not take a two-value call as an operand, so the call stands on
+	// its own and the context check happens before it.
+	member, checked := false, false
+	if ctx.Err() == nil {
+		member, checked = joinedSelf(ctx, session, channel)
+	}
 	verified := ctx.Err() == nil && member
 	m.mu.Lock()
 	current = m.channelJoin == session && m.channelJoinCurrent(session)

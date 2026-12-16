@@ -21,6 +21,7 @@ const state = {
   active: null,
   chatLoad: 0,
   pendingHistory: null,
+  pendingOlderHistory: null,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -260,6 +261,7 @@ const AR = {
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
   'Linked Telegram post': 'منشور تيليجرام مرتبط',
   'Could not open this Telegram post.': 'تعذّر فتح منشور تيليجرام هذا.',
+  'The chat changed while opening this post. Try again.': 'تغيّرت المحادثة أثناء فتح هذا المنشور. حاول مجددًا.',
   'Attach a file or paste a screenshot (Ctrl+V)': 'أرفق ملفًا أو الصق لقطة شاشة (Ctrl+V)',
   'Paste one image at a time.': 'الصق صورة واحدة في كل مرة.',
   'Drop a file to review': 'أفلِت ملفًا لمراجعته',
@@ -3660,6 +3662,7 @@ function resetConversation() {
   setSearchContext(0);
   state.chatLoad++;
   state.pendingHistory = null;
+  state.pendingOlderHistory = null;
   state.active = null;
   state.messages = [];
   state.loadingOlder = false;
@@ -3736,6 +3739,7 @@ async function openPeer(key, around = 0, linked = null) {
   const current = () => load === state.chatLoad && (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
+  state.pendingOlderHistory = null;
   state.active = key;
   state.loadingOlder = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
@@ -3793,7 +3797,7 @@ async function openPeer(key, around = 0, linked = null) {
     }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
-    state.hasMore = !around && data.messages?.length >= 50;
+    state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
     if (around) {
       const hit = box.querySelector(`.msg[data-id="${around}"]`);
       if (hit) {
@@ -3848,12 +3852,30 @@ async function openPeer(key, around = 0, linked = null) {
       // as the element's title instead of being spliced into an Arabic sentence.
       state.chatDetail = String(err.message || '').trim();
       const detail = state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
-      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(chatHistoryFailure())} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      const failure = linkView && err.code === 'history_refill_stale'
+        ? t('The chat changed while opening this post. Try again.') : chatHistoryFailure();
+      box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(failure)} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
     }
     return false;
   } finally {
     clearTimeout(loading);
     if (current()) state.pendingHistory = null;
+  }
+}
+
+function noteOlderDeletion(ids, kept) {
+  const pending = state.pendingOlderHistory;
+  if (!pending?.current() || pending.overflow || !Array.isArray(ids)) return;
+  for (const id of ids) {
+    if (!Number.isSafeInteger(id) || id <= 0 || id >= pending.before) continue;
+    if (pending.deleted.get(id) === false) continue;
+    if (!pending.deleted.has(id) && pending.deleted.size >= 256) {
+      // Discard this response rather than forgetting just one deletion.
+      pending.overflow = true;
+      pending.deleted.clear();
+      return;
+    }
+    pending.deleted.set(id, kept === true);
   }
 }
 
@@ -3866,31 +3888,42 @@ async function loadOlder() {
     return;
   }
   if (!state.hasMore) return;
-  const load = state.chatLoad;
-  const key = state.active;
-  state.loadingOlder = true;
+  const load = state.chatLoad, key = state.active, scope = chatMenuScope();
   const before = state.messages[0].msg_id;
+  const pending = {
+    before, deleted: new Map(), overflow: false,
+    current: () => state.pendingOlderHistory === pending && state.chatLoad === load &&
+      state.active === key && chatMenuScope() === scope && !accountView.changing,
+  };
+  state.pendingOlderHistory = pending;
+  state.loadingOlder = true;
   const marker = $('#load-more');
   if (marker) marker.hidden = false;
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
-    if (load !== state.chatLoad) return;
-    const older = (data.messages || []).slice().sort((a, b) => a.msg_id - b.msg_id);
+    if (!pending.current() || pending.overflow) return;
+    const snapshot = Array.isArray(data.messages) ? data.messages : [];
+    const older = snapshot
+      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
+        m.msg_id < before && pending.deleted.get(m.msg_id) !== false)
+      .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
+      .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
     for (const [key, peer] of Object.entries(peers)) {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
     }
     rememberPeers(peers);
     if (!older.length) {
-      state.hasMore = false;
+      if (!data.refresh_failed && !snapshot.length) state.hasMore = false;
     } else {
       state.messages = older.concat(state.messages);
       prependWindow(0, older.length);
     }
   } catch (err) {
-    if (load === state.chatLoad) toast(err.message, true);
+    if (pending.current()) toast(err.message, true);
   } finally {
-    if (load === state.chatLoad) {
+    if (state.pendingOlderHistory === pending) {
+      state.pendingOlderHistory = null;
       state.loadingOlder = false;
       const m2 = $('#load-more');
       if (m2) m2.hidden = true;
@@ -5400,6 +5433,7 @@ function handleEvent(name, payload) {
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
       state.pendingHistory?.push({ ids, kept: payload.kept });
+      noteOlderDeletion(ids, payload.kept);
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.

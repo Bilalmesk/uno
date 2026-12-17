@@ -169,6 +169,7 @@ const AR = {
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
   'All': 'الكل', 'Unread': 'غير المقروءة', 'Groups': 'المجموعات', 'Channels': 'القنوات',
   'Chat folders': 'مجلدات المحادثات', 'Unread chats': 'المحادثات غير المقروءة', 'Telegram folder': 'مجلد تيليجرام', 'Archive': 'الأرشيف', 'Retry': 'إعادة المحاولة',
+  'Back to chats': 'العودة إلى المحادثات', 'Chat archived.': 'أُرشفت المحادثة.', 'Chat unarchived.': 'أُخرجت المحادثة من الأرشيف.',
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
@@ -1458,9 +1459,9 @@ function renderFolderChips() {
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
   }
-  if (state.folder === 'archive' || state.dialogs.some((d) => d.dialog.folder === 1)) {
-    tabs.push(['archive', t('Archive')]);
-  }
+  // The archive is always reachable: a section you cannot see is a section
+  // you cannot tidy chats into.
+  tabs.push(['archive', t('Archive')]);
   if (!tabs.some(([id]) => id === state.folder)) state.folder = 'all';
 
   const layout = JSON.stringify(tabs);
@@ -1946,6 +1947,16 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
+  // The archive is a place you visit and leave: the header names where you
+  // are and the back button returns to the main list.
+  const inArchive = state.folder === 'archive';
+  const titleEl = $('#list-title-text');
+  if (titleEl) titleEl.textContent = inArchive ? t('Archive') : t('Chats');
+  const back = $('#archive-back');
+  if (back) {
+    back.hidden = !inArchive;
+    back.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  }
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
@@ -1970,13 +1981,24 @@ function renderDialogs({ selectionOnly = false } = {}) {
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
+    // A one-click way to tidy a chat into or out of the archive, beside the
+    // context menu action. Hover-only on pointers, always visible on touch.
+    const archived = d.dialog.folder === 1;
+    const archiveAction = archived ? 'unarchive' : 'archive';
+    // The button carries no peer of its own: the row it lives in is the one
+    // peer-bearing element, so a selector for a chat still finds one element.
+    const archiveBtn = `<button type="button" class="row-archive" data-row-archive="${archiveAction}"
+      title="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}" aria-label="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}"
+      aria-pressed="${archived}">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
+    </button>`;
     return `<div class="row" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}</span>${badge}</div>
+      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;
   }).join('');
   const account = signedInAccount();
@@ -2010,6 +2032,14 @@ function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
   list.addEventListener('click', (event) => {
+    // The archive button is a row action, not a way into the chat.
+    const archive = event.target.closest('[data-row-archive]');
+    if (archive) {
+      event.preventDefault();
+      event.stopPropagation();
+      void runRowArchive(archive);
+      return;
+    }
     const row = rowOf(event.target);
     if (row) openPeer(row.dataset.peer);
   });
@@ -2023,6 +2053,10 @@ function bindChatList() {
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
     if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // A row action is a control of its own: Enter or Space on the archive
+    // button belongs to the button, not to the row it sits in. Without this the
+    // row's own activation swallowed it and opened the chat instead.
+    if (event.target.closest('[data-row-archive]')) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (!event.repeat) openPeer(row.dataset.peer);
@@ -2333,10 +2367,17 @@ function showChatRowMenu(row, point) {
   return true;
 }
 
+// One predicate for both ways into a dialog action, the chat menu and the row's
+// quick button. They differ only in where the scope came from, and two copies of
+// the same guard is how one gets fixed and the other is missed.
+function dialogActionCurrent(scope) {
+  return !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+}
+
 async function runChatMenuAction(action) {
   const target = chatMenuTarget;
   const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
-  const current = () => target && !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === target.scope;
+  const current = () => !!target && dialogActionCurrent(target.scope);
   closeChatRowMenu(true);
   if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
   if (action === 'open') {
@@ -2411,6 +2452,55 @@ async function runChatMenuAction(action) {
     if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
   } finally {
     pendingChatMenuActions.delete(actionKey);
+  }
+}
+
+// The row's one-click archive button shares the chat menu's round-trip and
+// guards, but keeps its own pending set so the two cannot block each other.
+const pendingRowArchives = new Set();
+
+async function runRowArchive(button) {
+  const peer = button.closest('.row[data-peer]')?.dataset.peer || '';
+  const action = button.dataset.rowArchive === 'unarchive' ? 'unarchive' : 'archive';
+  const scope = chatMenuScope();
+  const dialog = state.dialogs.find((entry) => entry.peer.key === peer);
+  const current = () => dialogActionCurrent(scope) && state.dialogs.some((entry) => entry.peer.key === peer);
+  if (!dialog || !current() || pendingRowArchives.has(scope + '|' + peer)) return;
+  if (!chatMenuActions(dialog).includes(action)) return;
+  pendingRowArchives.add(scope + '|' + peer);
+  button.setAttribute('aria-busy', 'true');
+  // Optimistic placement: the list reacts at once, and the snapshot after the
+  // round-trip corrects anything Telegram decided differently.
+  const before = dialog.dialog.folder;
+  dialog.dialog.folder = action === 'archive' ? 1 : 0;
+  renderDialogs();
+  try {
+    const result = await api('/api/dialog/action', {
+      method: 'POST',
+      body: JSON.stringify({ peer, action }),
+    });
+    // A refusal is corrected whoever is signed in when it lands, so it is
+    // checked before the session guard: the session decides whether the result
+    // can be shown, not whether a refused move may be left on screen.
+    if (result?.ok !== true) throw new Error('action not confirmed');
+    if (!current()) return;
+    toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
+    // Leaving the archive view when its last chat leaves it reads as breakage;
+    // refetch first so the empty state renders with fresh data.
+    await fetchDialogSnapshot(current);
+  } catch (err) {
+    // Revert by identity, not by key. A scope change can leave a different
+    // object under the same peer key in the list, and that one belongs to
+    // another account: only the object this click started with may be
+    // corrected, and a reply from one session must never rewrite the next
+    // session's data. If that object is gone there is nothing to correct.
+    if (state.dialogs.includes(dialog)) {
+      dialog.dialog.folder = before;
+      renderDialogs();
+      toast(t('Could not confirm the update. Check the chat list before trying again.'), true);
+    }
+  } finally {
+    pendingRowArchives.delete(scope + '|' + peer);
   }
 }
 
@@ -8804,6 +8894,15 @@ function bindApp() {
     state.folder = chip.dataset.folder;
     renderDialogs();
     revealFolderChip(folders);
+  });
+
+  // Leaving the archive is one click away from inside it.
+  $('#archive-back')?.addEventListener('click', () => {
+    if (state.folder !== 'archive') return;
+    state.folder = 'all';
+    renderDialogs();
+    const chip = $$('.chip', $('#folders')).find((element) => element.dataset.folder === 'all');
+    if (chip) chip.focus({ preventScroll: true });
   });
 
   $('#messages').addEventListener('click', (event) => {

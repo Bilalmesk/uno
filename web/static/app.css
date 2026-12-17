@@ -572,8 +572,25 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-name { font-weight: 600; font-size: 14px; line-height: 19px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.row-time { font-size: 11.5px; color: var(--muted); }
+.row-time { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
+/* One-click way to move a chat into or out of the archive. Hidden until the
+   row is hovered or focused on pointer devices, always reachable on touch. */
+.row-archive {
+  inline-size: 26px; block-size: 26px; padding: 0; border: 0; border-radius: 8px;
+  display: inline-grid; place-items: center; color: var(--muted); background: transparent;
+  cursor: pointer; opacity: 0; transition: opacity .14s ease, background .14s ease, color .14s ease;
+}
+.row-archive svg { inline-size: 15px; block-size: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.row:hover .row-archive, .row:focus-within .row-archive, .row-archive:focus-visible { opacity: 1; }
+.row-archive:hover { background: var(--fill-2, var(--panel-2)); color: var(--text); }
+.row-archive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.row-archive[aria-pressed="true"] { color: var(--accent); }
+.row-archive[aria-busy="true"] { opacity: 1; cursor: wait; }
+@media (hover: none) { .row-archive { opacity: .85; } }
+/* Back out of the archive section from its header. */
+.archive-back { flex: none; }
+html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .pin { color: var(--muted); width: 13px; height: 13px; }
 .muted-icon { color: var(--muted); width: 13px; height: 13px; flex: none; }
 .verified { width: 13px; height: 13px; color: var(--accent); }

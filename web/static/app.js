@@ -9715,6 +9715,22 @@ function bindAccounts() {
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();
   });
+  // Arrow keys walk the account list the way they walk a menu: the rows are
+  // buttons in a grid, so Up and Down move between them and Home/End jump to
+  // the ends. Tab already reaches the actions below the list.
+  $('#account-switch-rows').addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const rows = $$('.account-switch-row', dialog);
+    if (!rows.length) return;
+    const current = rows.indexOf(document.activeElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : Math.min(current + 1, rows.length - 1);
+    else if (event.key === 'ArrowUp') next = current < 0 ? rows.length - 1 : Math.max(current - 1, 0);
+    else if (event.key === 'Home') next = 0;
+    else next = rows.length - 1;
+    event.preventDefault();
+    rows[next].focus();
+  });
   $('#account-switch-rows').addEventListener('click', (event) => {
     const row = event.target.closest('[data-profile]');
     if (row) chooseAccount(row.dataset.profile);

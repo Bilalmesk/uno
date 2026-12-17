@@ -47,6 +47,27 @@ class Preflight(unittest.TestCase):
         self.assertEqual(check(run, sleep=lambda seconds: None).returncode, 19)
         self.assertEqual(len(run.timeouts), 1)
 
+    def test_a_process_that_survives_a_slow_first_attempt_is_still_refused(self):
+        # A slow launch is tolerated, but a process that really is still there
+        # once the check answers must end the probe, not be retried away.
+        run = Stub(subprocess.TimeoutExpired("powershell", 8), Completed(19))
+        self.assertEqual(check(run, sleep=lambda seconds: None).returncode, 19)
+        self.assertEqual(len(run.timeouts), 2)
+
+    def test_two_slow_attempts_still_leave_room_to_succeed(self):
+        run = Stub(subprocess.TimeoutExpired("powershell", 8),
+                   subprocess.TimeoutExpired("powershell", 8), Completed(0))
+        self.assertEqual(check(run, sleep=lambda seconds: None).returncode, 0)
+        self.assertEqual(len(run.timeouts), 3)
+
+    def test_a_broken_launch_is_not_retried(self):
+        # Only a check that did not answer is retried. A launch that cannot
+        # start PowerShell at all is a broken session, not a slow runner.
+        run = Stub(OSError("powershell not found"))
+        with self.assertRaises(OSError):
+            check(run, sleep=lambda seconds: None)
+        self.assertEqual(len(run.timeouts), 1)
+
     def test_exhausting_the_attempts_fails_closed_with_a_message(self):
         run = Stub(*[subprocess.TimeoutExpired("powershell", 8)] * 3)
         with self.assertRaises(AssertionError) as caught:

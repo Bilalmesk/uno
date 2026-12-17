@@ -139,3 +139,142 @@ func TestVotePollDoesNotSendWhenTheAccountChanged(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, fake.calls)
 	}
 }
+
+// voteFakeUpdate answers a vote the way Telegram does: with the authoritative
+// poll for this account, peer and message.
+type voteFakeUpdate struct {
+	voteFake
+	updates []tg.UpdateClass
+}
+
+func (f *voteFakeUpdate) MessagesSendVote(_ context.Context, r *tg.MessagesSendVoteRequest) (tg.UpdatesClass, error) {
+	f.calls++
+	f.options = r.Options
+	return &tg.Updates{Updates: f.updates}, f.err
+}
+
+func pollUpdate(pollID int64, chosen int, voters []int) *tg.UpdateMessagePoll {
+	poll := tg.Poll{
+		ID:       pollID,
+		Question: tg.TextWithEntities{Text: "Where do we eat?"},
+		Answers: []tg.PollAnswerClass{
+			&tg.PollAnswer{Text: tg.TextWithEntities{Text: "Café"}, Option: []byte{0x01, 0x02}},
+			&tg.PollAnswer{Text: tg.TextWithEntities{Text: "Home"}, Option: []byte{0x03}},
+		},
+	}
+	results := tg.PollResults{TotalVoters: voters[0] + voters[1]}
+	for i, option := range [][]byte{{0x01, 0x02}, {0x03}} {
+		results.Results = append(results.Results, tg.PollAnswerVoters{Option: option, Voters: voters[i], Chosen: i == chosen})
+	}
+	return &tg.UpdateMessagePoll{PollID: pollID, Poll: poll, Results: results}
+}
+
+func TestVotePollStoresWhatTelegramAnswered(t *testing.T) {
+	poll := testPoll()
+	m, _ := pollVoteFixture(t, poll)
+	fake := &voteFakeUpdate{updates: []tg.UpdateClass{pollUpdate(poll.ID, 1, []int{1, 3})}}
+	if err := m.votePoll(t.Context(), fake, func() bool { return true }, "user:4", 11, []string{poll.Answers[1].Option}, time.Now()); err != nil {
+		t.Fatalf("vote: %v", err)
+	}
+	stored, err := m.st.GetMessage("user:4", 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := pollFromMediaJSON(stored.MediaJSON)
+	if after == nil {
+		t.Fatal("the stored message lost its poll")
+	}
+	if after.Results == nil || after.Results.Total != 4 {
+		t.Fatalf("results = %+v", after.Results)
+	}
+	chosen, known := after.ChosenOption()
+	if !known || chosen != poll.Answers[1].Option {
+		t.Fatalf("chosen = %q known=%v, want the option just voted for", chosen, known)
+	}
+}
+
+// An update that names another poll, another message or another peer is not
+// this account's answer to store.
+func TestVotePollIgnoresAnUpdateForSomethingElse(t *testing.T) {
+	cases := map[string]*tg.UpdateMessagePoll{
+		"another poll":    pollUpdate(9999, 1, []int{1, 3}),
+		"another message": func() *tg.UpdateMessagePoll { u := pollUpdate(9001, 1, []int{1, 3}); u.SetMsgID(12); return u }(),
+		"another peer": func() *tg.UpdateMessagePoll {
+			u := pollUpdate(9001, 1, []int{1, 3})
+			u.SetPeer(&tg.PeerUser{UserID: 99})
+			return u
+		}(),
+	}
+	for name, update := range cases {
+		t.Run(name, func(t *testing.T) {
+			poll := testPoll()
+			m, _ := pollVoteFixture(t, poll)
+			fake := &voteFakeUpdate{updates: []tg.UpdateClass{update}}
+			if err := m.votePoll(t.Context(), fake, func() bool { return true }, "user:4", 11, []string{poll.Answers[0].Option}, time.Now()); err != nil {
+				t.Fatalf("vote: %v", err)
+			}
+			stored, err := m.st.GetMessage("user:4", 11)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after := pollFromMediaJSON(stored.MediaJSON)
+			if after == nil {
+				t.Fatal("the stored message lost its poll")
+			}
+			if _, known := after.ChosenOption(); known {
+				chosen, _ := after.ChosenOption()
+				if chosen != "" {
+					t.Fatalf("an update for something else was applied: chosen=%q", chosen)
+				}
+			}
+		})
+	}
+}
+
+// A partial result omits the account's own answer, so the choice is unknown
+// rather than "no vote", and the card must not offer a retract on a guess.
+func TestPollPartialResultLeavesTheChoiceUnknown(t *testing.T) {
+	poll := testPoll()
+	poll.Results = &PollResultsInfo{Total: 6, Min: true, Answers: []PollAnswerResult{{Option: poll.Answers[0].Option, Voters: 4}}}
+	m, fake := pollVoteFixture(t, poll)
+	if err := m.votePoll(t.Context(), fake, func() bool { return true }, "user:4", 11, nil, time.Now()); !errors.Is(err, ErrMessageActionStale) || fake.calls != 0 {
+		t.Fatalf("retract on an unknown choice: err=%v calls=%d", err, fake.calls)
+	}
+}
+
+func TestPollUnsupportedKindsAreRefusedAtTheBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		set  func(*PollInfo)
+	}{
+		{name: "quiz", set: func(p *PollInfo) { p.Quiz = true }},
+		{name: "multiple choice", set: func(p *PollInfo) { p.MultipleChoice = true }},
+		{name: "revoting disabled after a vote", set: func(p *PollInfo) {
+			p.RevotingDisabled = true
+			p.Results = &PollResultsInfo{Total: 1, Answers: []PollAnswerResult{{Option: p.Answers[0].Option, Voters: 1, Chosen: true}}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			poll := testPoll()
+			test.set(&poll)
+			m, fake := pollVoteFixture(t, poll)
+			err := m.votePoll(t.Context(), fake, func() bool { return true }, "user:4", 11, []string{poll.Answers[1].Option}, time.Now())
+			if !errors.Is(err, ErrPollUnsupported) && !errors.Is(err, ErrPollVoteRejected) {
+				t.Fatalf("err=%v", err)
+			}
+			if fake.calls != 0 {
+				t.Fatalf("a refused poll still called Telegram: %d", fake.calls)
+			}
+		})
+	}
+}
+
+func TestVotePollRefusesAnOptionFromAnotherPoll(t *testing.T) {
+	poll := testPoll()
+	m, fake := pollVoteFixture(t, poll)
+	// Bytes that decode but belong to no answer of this poll.
+	err := m.votePoll(t.Context(), fake, func() bool { return true }, "user:4", 11, []string{base64.StdEncoding.EncodeToString([]byte{0x7f})}, time.Now())
+	if !errors.Is(err, ErrMessageActionStale) || fake.calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, fake.calls)
+	}
+}

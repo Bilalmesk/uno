@@ -159,7 +159,12 @@ fn keep_alive(
     toast: windows::UI::Notifications::ToastNotification,
 ) {
     let evicted = match LIVE.lock() {
-        Ok(mut live) => place(&mut live, (tag, owner, msg_id, toast), LIVE_LIMIT),
+        Ok(mut live) => {
+            // Spelled out rather than relying on the guard's deref in the
+            // argument position: the generic place() needs the Vec's type.
+            let entries: &mut Vec<LiveToast> = &mut live;
+            place(entries, (tag, owner, msg_id, toast), LIVE_LIMIT)
+        }
         Err(_) => None,
     };
     // Outside the lock: a WinRT call under a lock is a place to deadlock, and

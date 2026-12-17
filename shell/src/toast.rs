@@ -25,16 +25,23 @@ pub const GROUP: &str = "uno-chat";
 #[cfg(windows)]
 const LIVE_LIMIT: usize = 16;
 
-/// The toasts this process still holds, each with the tag it was shown under.
+/// What one live toast is: the tag it was shown under, the account that
+/// received it, the message it names, and the object that keeps its activation
+/// handler registered.
 ///
-/// The tag is kept beside the object because letting go of the object is not
-/// the same as taking the toast off the screen: Windows keeps it in
-/// Notification Center, where it can be clicked later, under whatever account
-/// is signed in by then. Anything that ends this process's interest in a toast
-/// therefore has to remove it from that history by tag.
+/// The account and the message are kept because a withdrawal has to be about
+/// this toast and not merely about this chat: a read cursor that has moved past
+/// message 40 must not take a toast for message 41 off the screen, and a
+/// withdrawal from another account must not touch this one at all.
+///
+/// There is exactly one entry per tag. Windows replaces the visible toast for a
+/// tag, so a second entry for the same tag would be a toast the reader can no
+/// longer see, and evicting it would remove the newer one that replaced it.
 #[cfg(windows)]
-static LIVE: std::sync::Mutex<Vec<(String, windows::UI::Notifications::ToastNotification)>> =
-    std::sync::Mutex::new(Vec::new());
+type LiveToast = (String, String, i64, windows::UI::Notifications::ToastNotification);
+
+#[cfg(windows)]
+static LIVE: std::sync::Mutex<Vec<LiveToast>> = std::sync::Mutex::new(Vec::new());
 
 /// Show a toast. `launch` is the string Windows hands back on activation; the
 /// caller builds it and the page parses it, so this module never interprets it.
@@ -82,7 +89,7 @@ pub fn show(
     });
     toast.Activated(&handler).map_err(|e| e.to_string())?;
 
-    keep_alive(tag, toast.clone());
+    keep_alive(tag, owner_of(launch), message_of(launch), toast.clone());
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
         .map_err(|e| e.to_string())?;
     notifier.Show(&toast).map_err(|e| e.to_string())?;
@@ -91,7 +98,7 @@ pub fn show(
 
 /// Toasts are Windows only, so there is no history to withdraw anywhere else.
 #[cfg(not(windows))]
-pub fn dismiss(_peer: &str) -> Result<(), String> {
+pub fn withdraw(_peer: &str, _owner: &str, _upto: i64) -> Result<(), String> {
     Ok(())
 }
 
@@ -142,38 +149,79 @@ fn xml_escape(text: &str) -> String {
 }
 
 /// Keeping the object alive keeps its activation handler registered. The oldest
-/// one is removed from the notification history as it is dropped here: an
-/// evicted toast that stays on screen is one this process can no longer route.
+/// tag is removed from the notification history as it falls out here: an evicted
+/// toast that stays on screen is one this process can no longer route.
 #[cfg(windows)]
-fn keep_alive(tag: String, toast: windows::UI::Notifications::ToastNotification) {
+fn keep_alive(
+    tag: String,
+    owner: String,
+    msg_id: i64,
+    toast: windows::UI::Notifications::ToastNotification,
+) {
     let evicted = match LIVE.lock() {
-        Ok(mut live) => {
-            let evicted = if live.len() >= LIVE_LIMIT {
-                Some(live.remove(0).0)
-            } else {
-                None
-            };
-            live.push((tag, toast));
-            evicted
-        }
+        Ok(mut live) => place(&mut live, (tag, owner, msg_id, toast), LIVE_LIMIT),
         Err(_) => None,
     };
     // Outside the lock: a WinRT call under a lock is a place to deadlock, and
     // the eviction has to leave Notification Center, not only this process.
     if let Some(tag) = evicted {
-        remove_from_history(&tag);
+        let _ = remove_from_history(&tag);
     }
 }
 
-/// Withdraw one chat's toast from the Windows notification history.
+/// Keep one entry per tag, newest last, and return the tag that fell out.
+///
+/// A replacement is not a second entry: Windows shows one toast per tag, so
+/// keeping the old one would let an eviction remove the newer, visible toast
+/// while the stale object stayed behind. Recency is refreshed on replacement for
+/// the same reason.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn place<T>(entries: &mut Vec<(String, T)>, entry: (String, T), limit: usize) -> Option<String> {
+    let tag = entry.0.clone();
+    entries.retain(|(held, _)| held != &tag);
+    entries.push(entry);
+    if entries.len() > limit {
+        Some(entries.remove(0).0)
+    } else {
+        None
+    }
+}
+
+/// Withdraw one chat's toast from the Windows notification history, if it is
+/// still a toast about a message at or below the confirmed read cursor.
 ///
 /// Reading a message on one device should not leave an unread notification on
 /// the lock screen of another, and the object being gone is not enough: the
-/// toast outlives it until the history is told.
+/// toast outlives it until the history is told. Two things are checked first.
+/// The toast has to belong to the account that is signed in now, and its message
+/// has to be one the read cursor has passed: a newer arrival in the same chat is
+/// still news and keeps its toast.
+///
+/// The object is forgotten only after Windows accepts the removal, so a failed
+/// removal leaves the activation handler registered for a toast that is still
+/// on screen, and the failure is returned rather than swallowed.
 #[cfg(windows)]
-pub fn dismiss(peer: &str) -> Result<(), String> {
+pub fn withdraw(peer: &str, owner: &str, upto: i64) -> Result<(), String> {
+    let held = match LIVE.lock() {
+        Ok(live) => live
+            .iter()
+            .find(|(tag, _, _, _)| tag == peer)
+            .map(|(_, held_owner, msg_id, _)| (held_owner.clone(), *msg_id)),
+        Err(_) => return Err("the live toast list is poisoned".to_string()),
+    };
+    let Some((held_owner, msg_id)) = held else {
+        // Nothing this process showed for that chat. The notification may still
+        // be in the history from an earlier session, but its message cannot be
+        // compared with the read cursor, and guessing is what this guard exists
+        // to stop.
+        return Ok(());
+    };
+    if held_owner != owner || msg_id > upto {
+        // Not this account's toast, or a newer message than the cursor covers.
+        return Ok(());
+    }
+    remove_from_history(peer)?;
     forget(peer);
-    remove_from_history(peer);
     Ok(())
 }
 
@@ -189,27 +237,56 @@ pub fn clear() -> Result<(), String> {
     use windows::core::HSTRING;
     use windows::UI::Notifications::ToastNotificationManager;
 
-    forget_all();
     let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
-    history.ClearWithId(&HSTRING::from(APP_ID)).map_err(|e| e.to_string())
+    history.ClearWithId(&HSTRING::from(APP_ID)).map_err(|e| e.to_string())?;
+    // Only once Windows has let go: a failed clear leaves the toasts on screen
+    // and their handlers with them.
+    forget_all();
+    Ok(())
 }
 
-/// Remove one tag from the notification history. Best effort: a toast Windows
-/// has already dropped is not an error the page could act on.
+/// Remove one tag from the notification history, returning what Windows said
+/// when it refuses: a toast that stays on screen after being withdrawn is a
+/// click the page will refuse, and that is worth reporting rather than hiding.
 #[cfg(windows)]
-fn remove_from_history(tag: &str) {
+fn remove_from_history(tag: &str) -> Result<(), String> {
     use windows::core::HSTRING;
     use windows::UI::Notifications::ToastNotificationManager;
 
-    if let Ok(history) = ToastNotificationManager::History() {
-        let _ = history.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(GROUP), &HSTRING::from(APP_ID));
-    }
+    let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
+    history
+        .RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(GROUP), &HSTRING::from(APP_ID))
+        .map_err(|e| e.to_string())
+}
+
+/// The account a launch names, for the withdrawal guard. An unreadable launch
+/// gives an empty owner, which matches no account.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn owner_of(launch: &str) -> String {
+    launch_field(launch, "owner")
+}
+
+/// The message a launch names, or 0, which no read cursor can have passed.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn message_of(launch: &str) -> i64 {
+    serde_json::from_str::<serde_json::Value>(launch)
+        .ok()
+        .and_then(|value| value.get("msg_id").and_then(|m| m.as_i64()))
+        .unwrap_or(0)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn launch_field(launch: &str, name: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(launch)
+        .ok()
+        .and_then(|value| value.get(name).and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
 fn forget(tag: &str) {
     if let Ok(mut live) = LIVE.lock() {
-        live.retain(|(held, _)| held != tag);
+        live.retain(|(held, _, _, _)| held != tag);
     }
 }
 
@@ -231,6 +308,40 @@ mod tests {
         // A peer with a pipe in it is still one field, because the launch is JSON.
         assert_eq!(chat_tag(r#"{"peer":"user:2|x","msg_id":1,"owner":"7"}"#), "user:2|x");
         assert_eq!(chat_tag("not json"), "not json");
+    }
+
+    #[test]
+    fn one_entry_per_tag_with_the_newest_last() {
+        let mut entries: Vec<(String, u32)> = Vec::new();
+        // The same chat three times is one entry, because Windows shows one
+        // toast per tag; a second entry would be an invisible stale copy.
+        place(&mut entries, ("user:2".to_string(), 1), 4);
+        place(&mut entries, ("user:3".to_string(), 2), 4);
+        place(&mut entries, ("user:2".to_string(), 3), 4);
+        assert_eq!(entries, vec![("user:3".to_string(), 2), ("user:2".to_string(), 3)]);
+    }
+
+    #[test]
+    fn eviction_takes_the_oldest_tag_and_never_the_one_just_replaced() {
+        let mut entries: Vec<(String, u32)> = Vec::new();
+        place(&mut entries, ("a".to_string(), 1), 2);
+        place(&mut entries, ("b".to_string(), 2), 2);
+        // Replacing a refreshes it, so b is the oldest and is the one evicted.
+        assert_eq!(place(&mut entries, ("a".to_string(), 3), 2), Some("b".to_string()));
+        assert_eq!(entries, vec![("a".to_string(), 3)]);
+        // Nothing is evicted while there is room.
+        assert_eq!(place(&mut entries, ("c".to_string(), 4), 2), None);
+        assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn a_launch_carries_the_account_and_the_message_the_guard_compares() {
+        let launch = r#"{"peer":"user:2","msg_id":1401,"owner":"7"}"#;
+        assert_eq!(owner_of(launch), "7");
+        assert_eq!(message_of(launch), 1401);
+        // An unreadable launch matches no account and no cursor.
+        assert_eq!(owner_of("not json"), "");
+        assert_eq!(message_of("not json"), 0);
     }
 
     #[test]

@@ -416,7 +416,11 @@ async function open(browser, port, lang) {
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
-        if (req.path === '/__shell/unnotify') { window.__unnotify.push(req.body); return; }
+        if (req.path === '/__shell/unnotify') {
+          window.__unnotify.push(req.body);
+          window.__unoReply(req.id, window.__unnotifyFails ? 500 : 200, { ok: !window.__unnotifyFails }, '');
+          return;
+        }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
         if (req.body != null) init.body = JSON.stringify(req.body);
         fetch(req.path, init).then(async (r) => {
@@ -443,14 +447,40 @@ async function open(browser, port, lang) {
     const quiet = await page.evaluate(() => window.__toasts.length);
     check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
 
-    // Dropping the object is not the same as taking the toast off the screen.
-    // Reading a chat, and leaving the account, both have to say so.
+    // Dropping the object is not the same as taking the toast off the screen,
+    // and navigation is not the same as reading. Opening a chat changes
+    // nothing; the confirmed read cursor is what withdraws the toast, with the
+    // account and the message it belongs to.
     await page.evaluate(() => { window.__unnotify = []; });
     await page.evaluate(() => dropNotificationsFor('user:2'));
     await sleep(200);
-    const withdrawn = await page.evaluate(() => window.__unnotify.slice());
-    check('reading a chat withdraws its toast from the Windows history',
-      withdrawn.length === 1 && withdrawn[0].peer === 'user:2', JSON.stringify(withdrawn));
+    const onNavigation = await page.evaluate(() => window.__unnotify.slice());
+    check('opening a chat withdraws nothing on its own',
+      onNavigation.length === 0, JSON.stringify(onNavigation));
+
+    const readWithdrawal = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unoEvent('dialog_meta', { peer_key: 'user:2', read_inbox: 901 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { sent: window.__unnotify.slice(), owner: signedInAccount() };
+    });
+    check('a confirmed read cursor withdraws that chat toast, with its account and message',
+      readWithdrawal.sent.length === 1 && readWithdrawal.sent[0].peer === 'user:2' &&
+      readWithdrawal.sent[0].owner === readWithdrawal.owner && readWithdrawal.sent[0].msg_id === 901,
+      JSON.stringify(readWithdrawal));
+
+    const refused = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unnotifyFails = true;
+      window.__unoEvent('dialog_meta', { peer_key: 'user:1', read_inbox: 950 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const shown = [...document.querySelectorAll('.toast, #toast')].map((n) => n.textContent).join(' ');
+      window.__unnotifyFails = false;
+      return { sent: window.__unnotify.length, shown };
+    });
+    check('a withdrawal the shell refuses is said, not swallowed',
+      refused.sent === 1 && /Could not remove that notification/.test(refused.shown), JSON.stringify(refused));
+
     await page.evaluate(() => retireNotifications());
     await sleep(200);
     const withdrewAll = await page.evaluate(() => window.__unnotify.slice());

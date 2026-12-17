@@ -1087,12 +1087,23 @@ fn main() {
                                 .and_then(|b| b.get("peer"))
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
+                            let owner = body
+                                .and_then(|b| b.get("owner"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let msg_id = body
+                                .and_then(|b| b.get("msg_id"))
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0);
                             let result = if all {
                                 toast::clear()
-                            } else if peer.is_empty() {
-                                Err("a peer is required to withdraw one toast".to_string())
+                            } else if peer.is_empty() || owner.is_empty() || msg_id <= 0 {
+                                // The account, the chat and the read cursor are
+                                // what make a withdrawal about one toast rather
+                                // than about whatever is in the history now.
+                                Err("a withdrawal needs the peer, the owning account and the read cursor".to_string())
                             } else {
-                                toast::dismiss(peer)
+                                toast::withdraw(peer, owner, msg_id)
                             };
                             match result {
                                 Ok(()) => serde_json::json!({ "ok": true }),

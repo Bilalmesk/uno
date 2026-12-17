@@ -37,6 +37,9 @@ const state = {
   about: null,
   // New messages from chats you are not reading, newest first.
   notifications: [],
+  // Withdrawals the shell refused, by account and chat, so the same failure is
+  // said once instead of on every read.
+  toastWithdrawFailures: new Set(),
   hiddenTimedServices: new Set(),
   selectMode: false,
   selection: new Set(),
@@ -2383,8 +2386,21 @@ function notifyShell(notification) {
 // Windows keeps a toast in Notification Center after this process drops the
 // object, so the two ends of a toast's life are told to the shell explicitly:
 // one chat when its message is read, every chat when the account goes away.
-function withdrawShellToast(peerKey) {
-  postShellNotice('/__shell/unnotify', { peer: peerKey });
+function withdrawShellToast(peerKey, msgID) {
+  if (!useBridge() || !peerKey) return;
+  const owner = signedInAccount();
+  if (!owner || !Number.isSafeInteger(msgID) || msgID <= 0) return;
+  // A withdrawal the shell refuses leaves the notification on screen, where it
+  // can be clicked later, so the refusal is said once instead of being dropped
+  // on the floor. The shell only removes a toast whose own message is at or
+  // below this cursor and whose account is this one.
+  bridge.request('/__shell/unnotify', 'POST', { peer: peerKey, owner, msg_id: msgID }, undefined, 5000)
+    .catch(() => {
+      const key = `${owner}/${peerKey}`;
+      if (state.toastWithdrawFailures.has(key)) return;
+      state.toastWithdrawFailures.add(key);
+      toast(t('Could not remove that notification from Windows.'), true);
+    });
 }
 
 function withdrawShellToasts() {
@@ -2466,9 +2482,10 @@ function closeNotifications(restore = false) {
 
 // Opening a chat is the end of needing to be told about it.
 function dropNotificationsFor(peerKey) {
-  // The row leaving the panel is not the toast leaving Windows: that one
-  // outlives this process's object and has to be withdrawn by tag.
-  withdrawShellToast(peerKey);
+  // Only the panel row goes here. Opening a chat is navigation, not proof that
+  // anything was read: a failed load or a cached-link visit would otherwise
+  // withdraw the toast for a message nobody has seen. The toast follows the
+  // confirmed read cursor in the dialog_meta path.
   const before = state.notifications.length;
   state.notifications = state.notifications.filter((n) => n.peer_key !== peerKey);
   if (state.notifications.length !== before) renderNotificationBadge();
@@ -2478,8 +2495,9 @@ function bindNotifications() {
   $('#btn-notifications').addEventListener('click', openNotifications);
   $('#notifications-close').addEventListener('click', () => closeNotifications(true));
   $('#notifications-clear').addEventListener('click', () => {
-    // Emptying the panel means the same thing for the ones Windows is holding.
-    withdrawShellToasts();
+    // Emptying the panel means the same thing for the ones Windows is holding,
+    // one message at a time: a newer arrival in the same chat keeps its toast.
+    for (const n of state.notifications.slice()) withdrawShellToast(n.peer_key, n.msg_id);
     state.notifications = [];
     renderNotificationBadge();
     // An emptied list still says what it is: a blank panel reads as a panel that
@@ -7514,9 +7532,13 @@ function handleEvent(name, payload) {
         if (d.read_inbox > 2147483647) d.read_inbox = 0;
       }
       if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
+      const readBefore = d.read_inbox || 0;
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
         if (Object.hasOwn(payload, name)) d[name] = payload[name];
       }
+      // The core has confirmed the read cursor, which is the only thing that
+      // makes the toast stale. A navigation that never loaded changes nothing.
+      if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
       renderDialogs();
       break;
     }

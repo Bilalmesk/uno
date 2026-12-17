@@ -211,6 +211,8 @@ const AR = {
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
+  'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
@@ -2011,6 +2013,10 @@ function previewOf(d) {
   const m = d.last;
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
+  if (m.media_kind === 'dice') {
+    const { game, result } = dicePresentation(m);
+    return prefix + `${t(game.label)} · ${result}`;
+  }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
     const label = map[m.media_kind] || 'Attachment';
@@ -3917,8 +3923,40 @@ function bubbleTime(m) {
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
+// Telegram's dice games, keyed by the emoji that arrives with each roll.
+// Telegram sends MessageMediaDice.Emoticon as the emoji character itself, not a
+// name, so the table is keyed by what actually arrives. Keyed by a name, every
+// real message missed and fell through to the die: the number was right and the
+// game was wrong, which is the part a person notices.
+const DICE_GAMES = {
+  '🎲': { label: 'Dice roll', faces: () => '🎲' },
+  '🎯': { label: 'Dart throw', faces: () => '🎯' },
+  '🏀': { label: 'Basketball shot', faces: () => '🏀' },
+  '⚽': { label: 'Football kick', faces: () => '⚽' },
+  '🎳': { label: 'Bowling throw', faces: () => '🎳' },
+  // A slot machine's value is opaque: Telegram packs three 2-bit slot numbers
+  // into it and uses each to index a frame of the animated stickerset that
+  // draws the reels (core.telegram.org/api/dice#slot-machine). Uno has no such
+  // stickerset, so the card draws the slot icon and the number as returned.
+  '🎰': { label: 'Slot machine', faces: () => '🎰' },
+};
+
+// A dice message with no emoticon at all falls back to the die, which is what
+// every client shows for a game it cannot name.
+function diceGame(emoticon) {
+  return DICE_GAMES[emoticon] || DICE_GAMES['🎲'];
+}
+
+function dicePresentation(m) {
+  const info = mediaInfoOf(m);
+  const game = diceGame(info.emoticon);
+  const value = Number.isInteger(info.value) && info.value > 0 ? info.value : 0;
+  const rolling = value === 0 && (info.pending === true || info.value === 0);
+  return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
+}
+
 function unsupportedMediaHTML(kind) {
-  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll', dice: 'Dice' };
+  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
   const name = names[kind] ? `${t(names[kind])}: ` : '';
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
 }
@@ -4058,8 +4096,14 @@ function bubbleContent(m) {
         after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
+  } else if (m.media_kind === 'dice') {
+    const { game, value, rolling, result } = dicePresentation(m);
+    html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
+      <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
+      <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
+    </div>`;
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
-    m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
+    m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
     html += unsupportedMediaHTML(m.media_kind);

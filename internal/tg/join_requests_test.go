@@ -26,7 +26,7 @@ func (f *joinRequestFake) ChannelsGetParticipant(context.Context, *tg.ChannelsGe
 	return f.participant, f.participantErr
 }
 
-func (f *joinRequestFake) MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (tg.MessagesChatInviteImportersClass, error) {
+func (f *joinRequestFake) MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error) {
 	f.importerCalls++
 	if f.importersErr != nil {
 		return nil, f.importersErr

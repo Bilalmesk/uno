@@ -38,7 +38,7 @@ var (
 // session.
 type joinRequestRPC interface {
 	ChannelsGetParticipant(context.Context, *tg.ChannelsGetParticipantRequest) (*tg.ChannelsChannelParticipant, error)
-	MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (tg.MessagesChatInviteImportersClass, error)
+	MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error)
 	MessagesHideChatJoinRequest(context.Context, *tg.MessagesHideChatJoinRequestRequest) (tg.UpdatesClass, error)
 }
 
@@ -115,7 +115,7 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 	if !admin {
 		return nil, ErrJoinRequestsNotAdmin
 	}
-	result, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
+	importers, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
 		Requested: true,
 		Peer:      peer,
 		Limit:     100,
@@ -123,8 +123,7 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 	if err != nil {
 		return nil, joinRequestError(err)
 	}
-	importers, ok := result.(*tg.MessagesChatInviteImporters)
-	if !ok || importers == nil {
+	if importers == nil {
 		return nil, ErrJoinRequestsUnavailable
 	}
 	return joinRequestsFromTL(importers), nil

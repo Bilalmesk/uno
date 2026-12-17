@@ -326,12 +326,13 @@ mod tests {
         let mut entries: Vec<(String, u32)> = Vec::new();
         place(&mut entries, ("a".to_string(), 1), 2);
         place(&mut entries, ("b".to_string(), 2), 2);
-        // Replacing a refreshes it, so b is the oldest and is the one evicted.
-        assert_eq!(place(&mut entries, ("a".to_string(), 3), 2), Some("b".to_string()));
-        assert_eq!(entries, vec![("a".to_string(), 3)]);
-        // Nothing is evicted while there is room.
-        assert_eq!(place(&mut entries, ("c".to_string(), 4), 2), None);
-        assert_eq!(entries.len(), 2);
+        // Replacing a is a replacement, not a new entry: it refreshes a's
+        // recency and evicts nothing.
+        assert_eq!(place(&mut entries, ("a".to_string(), 3), 2), None);
+        assert_eq!(entries, vec![("b".to_string(), 2), ("a".to_string(), 3)]);
+        // The next new chat takes b, the oldest tag, and leaves the replaced a.
+        assert_eq!(place(&mut entries, ("c".to_string(), 4), 2), Some("b".to_string()));
+        assert_eq!(entries, vec![("a".to_string(), 3), ("c".to_string(), 4)]);
     }
 
     #[test]

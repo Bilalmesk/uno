@@ -78,6 +78,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
+	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)

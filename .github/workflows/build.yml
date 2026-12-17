@@ -137,6 +137,7 @@ jobs:
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
+    needs: shell
     timeout-minutes: 30
     outputs:
       executed: ${{ steps.probe.outputs.executed }}
@@ -155,13 +156,19 @@ jobs:
           UNO_CLOSE_PR_BASE: ${{ github.event.pull_request.base.sha }}
           UNO_CLOSE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python test/windows/close-prompt/gate.py
+      # Same current-run artifact as Windows packaging, not a second shell build.
+      - uses: actions/download-artifact@v4
+        if: steps.changed.outputs.changed == 'true'
+        with:
+          name: uno-shell
+          path: ${{ runner.temp }}/uno-close-production-shell
       - uses: actions/setup-go@v5
         if: steps.changed.outputs.changed == 'true'
         with:
           go-version: '1.26.12'
       - uses: dtolnay/rust-toolchain@1.100.1
         if: steps.changed.outputs.changed == 'true'
-      - name: Build both exact shell revisions and check exit behavior
+      - name: Exercise the production shell with the pinned baseline
         id: probe
         if: steps.changed.outputs.changed == 'true'
         shell: pwsh
@@ -190,6 +197,8 @@ jobs:
           $baseDir = Join-Path $proof 'base'
           $target = Join-Path $proof 'target'
           $out = Join-Path $proof 'result'
+          $candidate = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
+          if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Production shell artifact is missing' }
           New-Item -ItemType Directory -Path $proof | Out-Null
           git worktree add --detach $baseDir $base
           if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
@@ -214,11 +223,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Baseline shell failed to build' }
           $built = Join-Path $target 'release/uno-shell.exe'
           $baseline = Join-Path $proof 'baseline-shell.exe'
-          $candidate = Join-Path $proof 'candidate-shell.exe'
           Copy-Item $built $baseline
-          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
-          Copy-Item $built $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
           $code = $LASTEXITCODE
           $result = Join-Path $out 'close-results.json'
@@ -234,7 +239,12 @@ jobs:
           } elseif ($code -eq 0) {
             throw 'The Windows close probe exited cleanly but did not write its result'
           }
-          if ($code -eq 0) { 'executed=true' >> $env:GITHUB_OUTPUT }
+          if ($code -eq 0) {
+            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $candidate --baseline-source $base --candidate-source $head
+            if ($LASTEXITCODE -ne 0) { throw 'No complete native close proof for the current-run production shell' }
+            Write-Host "Verified uno-shell artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT)"
+            'executed=true' >> $env:GITHUB_OUTPUT
+          }
           exit $code
       - name: Keep the probe's evidence
         if: always() && steps.changed.outputs.changed == 'true'

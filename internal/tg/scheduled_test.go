@@ -101,6 +101,13 @@ func TestScheduledPreviewBoundaries(t *testing.T) {
 	if got := scheduledPreview(&tg.Message{Message: strings.Repeat("😀", 182)}); utf8.RuneCountInString(got) != 180 || !strings.HasSuffix(got, "…") {
 		t.Fatal(got)
 	}
+	// A URL in the text makes Telegram attach a web page as the message's
+	// media. That is still a text message: its words are the preview, and only
+	// the attachment is hidden.
+	link := &tg.Message{Message: "read this https://example.com/x", Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPageEmpty{}}}
+	if got := scheduledPreview(link); got != "read this https://example.com/x" {
+		t.Fatalf("a scheduled link lost its text: %q", got)
+	}
 }
 
 func TestScheduledKeepsEarliestAndMarksTruncation(t *testing.T) {

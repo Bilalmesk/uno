@@ -2902,6 +2902,8 @@ async function refreshScheduled(view) {
     if (!scheduledCurrent(view)) return;
     if (data?.peer !== view.target.peer || typeof data.partial !== 'boolean' ||
         !Array.isArray(data.items) || data.items.length > 200) throw new Error();
+    // No timeZone is passed on purpose: the queue is shown in the zone the
+    // person is in, which is what docs/PARITY.md promises.
     const dates = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
     const rows = data.items.map(item => {
       if (!Number.isInteger(item?.date) || item.date <= 0 || item.date > 0x7fffffff ||

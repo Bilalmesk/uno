@@ -141,6 +141,10 @@ func scheduledPreview(m *tg.Message) string {
 	}
 	switch m.Media.(type) {
 	case nil, *tg.MessageMediaEmpty:
+	case *tg.MessageMediaWebPage:
+		// A link preview is carried as the message's own media, so a scheduled
+		// text message with a URL in it is not an attachment. Hiding its text
+		// hid the message; only the attachment is hidden.
 	default:
 		return ""
 	}

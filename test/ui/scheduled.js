@@ -13,6 +13,9 @@ const puppeteer = require('puppeteer-core');
       await page.setViewport({ width, height });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
+      // The queue is promised in local time. Pin the zone, or a UTC runner
+      // cannot tell a local formatter from a hard-coded UTC one.
+      await page.emulateTimezone('Asia/Tokyo');
       await page.evaluateOnNewDocument(language => {
         localStorage.setItem('uno-lang', language);
         const original = window.fetch;
@@ -95,6 +98,49 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await read('#scheduled-items'), '');
       assert.equal(await read('#scheduled-peer'), '');
       for (const call of await page.evaluate(() => window.calls)) assert.deepEqual(call, ['?peer=user%3A1', 'GET', 'no-store']);
+
+      // The previous rows left the app mid account switch, which hides every
+      // header action; put it back before opening the menu again.
+      await page.evaluate(() => setAccountSwitchBusy(false));
+      // The time is the local zone's, not UTC's. 1900000000 is 17 Mar 2030
+      // 17:46 in UTC and 18 Mar 02:46 in Tokyo, so a UTC formatter cannot
+      // produce this string.
+      await open();
+      await page.click('#scheduled-refresh');
+      await finish({ ...reply, items: [item] });
+      const when = await read('#scheduled-items li:first-child strong');
+      assert.match(when, /18/, `the queue shows the local day: ${when}`);
+      assert.match(when, /(?:0?2:46)/, `the queue shows the local time: ${when}`);
+      assert.ok(!/\b17\b/.test(when), `the queue does not show the UTC day: ${when}`);
+
+      // An open dialog owns the keyboard: Ctrl+K must not open search over it,
+      // and Escape must close it rather than fall through to the page.
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      assert.ok(await page.evaluate(() => document.querySelector('#overlay').hidden),
+        'Ctrl+K over an open scheduled dialog does not open search');
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'search',
+        'focus stays in the dialog, not in a search box behind it');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#scheduled:not([open])');
+      assert.ok(await page.evaluate(() => document.querySelector('#overlay').hidden),
+        'Escape closed the dialog without opening search');
+
+      // Saved Messages: the entry is offered for the account's own chat, and
+      // the request asks for the account's own peer, not the chat that was
+      // open before it.
+      await page.evaluate(() => openPeer('user:5012345678'));
+      await page.waitForSelector('.msg');
+      await open();
+      await page.click('#scheduled-refresh');
+      await finish({ ...reply, peer: 'user:5012345678', items: [item] });
+      const saved = await page.evaluate(() => window.calls[window.calls.length - 1]);
+      assert.deepEqual(saved, ['?peer=user%3A5012345678', 'GET', 'no-store'],
+        'Saved Messages asks for the account\'s own peer key');
+      assert.equal(await read('#scheduled-peer'), lang === 'ar' ? 'الرسائل المحفوظة' : 'Saved Messages');
+      await page.evaluate(() => document.querySelector('#scheduled').close());
+
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -244,7 +244,7 @@ async function contrasts(page) {
       };
       const body = () => document.querySelector('#messages .msg[data-id="483"] .service-label')?.textContent;
       const readPreview = () => document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview')?.textContent;
-      const send = (message, edited) => handleEvent(edited ? 'service_updated' : 'message', { peer_key: active, message });
+      const send = (message, edited) => handleEvent(edited ? 'service_updated' : 'service_added', { peer_key: active, message });
       const before = state.notifications.length;
       state.active = 'user:2'; // The first arrival may notify when viewed from another chat.
       send(incoming, false);

@@ -226,7 +226,7 @@ func TestLiveCallEnrichmentIsSilentAndPreservesEditTime(t *testing.T) {
 		case event := <-events:
 			data, _ := event.Data.(map[string]any)
 			row, ok := data["message"].(store.Message)
-			wantEvent := "message"
+			wantEvent := "service_added"
 			if i == 1 {
 				wantEvent = "service_updated"
 			}

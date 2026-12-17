@@ -2345,7 +2345,9 @@ function notifyOfMessage(msg) {
   state.notifications.unshift(notification);
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
   renderNotificationBadge();
-  notifyShell(notification);
+  // A service action can prove it was timed only on a later copy. Keep
+  // this reversible in-app; a Windows toast cannot be taken back reliably.
+  if (!notification.service) notifyShell(notification);
   return true;
 }
 
@@ -4578,11 +4580,11 @@ async function jumpToQuote(msgID) {
   const load = state.chatLoad, key = state.active, scope = chatMenuScope();
   const current = () => state.chatLoad === load && state.active === key &&
     chatMenuScope() === scope && !accountView.changing;
-  if (state.messages.some((m) => m.msg_id === msgID)) return landOnMessage(msgID);
+  if (state.messages.some((m) => m.msg_id === msgID && !hiddenTimedService(m))) return landOnMessage(msgID);
   const collected = [];
   let cursor = state.messages[0]?.msg_id || 0;
   let found = false;
-  let exhausted = false;
+  let exhausted = false, hiddenTarget = false;
   let pages = 0;
   while (current() && !found && cursor && state.hasMore && pages < 40) {
     pages++;
@@ -4595,32 +4597,39 @@ async function jumpToQuote(msgID) {
     }
     if (!current()) return;
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const older = snapshot
+    const pageRows = snapshot
       .filter((m) => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < cursor)
       .sort((a, b) => a.msg_id - b.msg_id);
-    if (!older.length) {
+    if (!pageRows.length) {
       // History ends here, but that is only written down if the pages are kept
       // below: a failed jump must leave the chat exactly as it was, including
       // whether it can still load history.
       exhausted = !data.refresh_failed && !snapshot.length;
       break;
     }
+    const older = pageRows.filter((m) => !hiddenTimedService(m));
+    found = older.some((m) => m.msg_id === msgID);
+    hiddenTarget = !found && pageRows.some((m) => m.msg_id === msgID && hiddenTimedService(m));
+    if (hiddenTarget) break;
     rememberPeers(data.peers || {});
     collected.unshift(...older);
-    found = older.some((m) => m.msg_id === msgID);
-    cursor = older[0].msg_id;
+    // Even when every valid row on a page is hidden, its cursor can advance.
+    cursor = pageRows[0].msg_id;
   }
   if (!current()) return;
-  if (!found) {
+  // A timer can be learned while a later page is pending. Check previously
+  // staged rows again instead of rolling that privacy decision back.
+  const retained = collected.filter((m) => !hiddenTimedService(m));
+  if (!found || !retained.some((m) => m.msg_id === msgID)) {
     // Nothing is written: no rows, no window, and state.hasMore is left alone.
     // A message older than the page cap is not a message that is gone, and
     // saying it is gone is a lie the reader cannot check.
-    toast(pages >= 40
+    toast(!found && !hiddenTarget && pages >= 40
       ? t('That message is further back than this build can scroll. Open the chat and scroll up.')
       : t('That message is not in this chat any more.'), true);
     return;
   }
-  state.messages = collected.concat(state.messages);
+  state.messages = retained.concat(state.messages);
   // The pages are in memory now, so knowing that history ends here is true.
   if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
@@ -7476,12 +7485,13 @@ function handleEvent(name, payload) {
       renderDialogs();
       break;
     }
+    case 'service_added':
     case 'service_updated':
     case 'message': {
       const msg = payload?.message;
       if (!msg || !payload.peer_key || msg.peer_key !== payload.peer_key ||
           !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0 || hiddenTimedService(msg)) break;
-      if (name === 'service_updated' && msg.media_kind !== 'service') break;
+      if (name !== 'message' && msg.media_kind !== 'service') break;
       const edited = name === 'service_updated' || payload.edited === true;
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
@@ -7675,7 +7685,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

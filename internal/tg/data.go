@@ -1988,11 +1988,12 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		}
 		event := "service_updated"
 		if change == store.ServiceInserted {
-			event = "message"
+			event = "service_added"
 			_ = m.st.TouchDialog(key, saved.MsgID, saved.TS, 0)
 		}
-		// The shell only asks for attention for new messages. Enriched facts
-		// update the existing card silently without a Telegram edit timestamp.
+		// Service arrivals stay in-app: the native shell need not ask for
+		// attention for a service action that might later prove to be timed.
+		// Enrichment quietly updates the same card, not its edit timestamp.
 		m.hub.Publish(Event{Type: event, Data: map[string]any{"peer_key": key, "message": saved}})
 		return nil
 	}

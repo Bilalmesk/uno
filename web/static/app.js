@@ -5714,7 +5714,7 @@ async function openPeer(key, around = 0, linked = null) {
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
-    state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
+    state.hasMore = (!around || unreadJumpView) && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
     if (aroundID) {
       const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
@@ -5820,7 +5820,7 @@ function noteOlderDeletion(ids, kept) {
 }
 
 async function loadOlder() {
-  if (state.searchTarget || state.loadingOlder || !state.active || !state.messages.length) return;
+  if (state.searchTarget && !unreadJumpView || state.loadingOlder || !state.active || !state.messages.length) return;
   // Rows the window dropped while the reader was at the bottom are still in
   // memory: they come back before the core is asked for anything.
   if (state.memFrom > 0) {
@@ -9611,8 +9611,14 @@ function bindApp() {
   });
 
   $('#messages').addEventListener('scroll', () => {
-    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); return; }
+    // An unread jump sits in real contiguous history, not a search result:
+    // walking up asks for older messages like any other chat, and the bar
+    // stays until the bottom is reached or Back to latest is chosen.
+    if (state.searchTarget && !(unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
+      $('#jump').hidden = true; scanVisibleUnread(); return;
+    }
     const box = $('#messages');
+    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
     if (box.scrollTop < 120) loadOlder();
     // Coming back down into rows the window had dropped: they are drawn again
     // from memory, so the reader never sees a hole.

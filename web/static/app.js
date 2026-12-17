@@ -211,6 +211,8 @@ const AR = {
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
+  'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
@@ -367,6 +369,16 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Folder preview: the rules behind a Telegram folder, read back in words. */
+  'Preview folder': 'معاينة المجلد', 'Close folder preview': 'إغلاق معاينة المجلد',
+  'Contacts': 'جهات الاتصال', 'Non-contacts': 'غير جهات الاتصال', 'Bots': 'بوتات',
+  'Only the chats Telegram puts in this folder': 'فقط المحادثات التي يضعها تيليجرام في هذا المجلد',
+  'excluding': 'باستثناء', 'muted': 'المكتومة', 'read': 'المقروءة', 'archived': 'المؤرشفة',
+  '1 chat Telegram adds by name': 'يضيف تيليجرام محادثة واحدة بالاسم',
+  '1 chat now': 'محادثة واحدة الآن',
+  '{count} chats Telegram adds by name': 'يضيف تيليجرام {count} محادثة بالاسم',
+  '{count} chats now': '{count} محادثة الآن',
+  'Nothing matches these rules yet.': 'لا شيء يطابق هذه القواعد بعد.',
   /* New messages from the chats you are not looking at. */
   'Notifications': 'الإشعارات', 'Close notifications': 'إغلاق الإشعارات',
   'Clear all': 'مسح الكل', 'No new notifications.': 'لا إشعارات جديدة.',
@@ -1532,6 +1544,7 @@ let folderMenuTarget = null;
 let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
+  preview: ['Preview folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="m10 13 2 2 4-4"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
 };
 
@@ -1551,6 +1564,99 @@ function closeFolderMenu(restore = false) {
   }
 }
 
+/* A Telegram folder is a set of rules applied on Telegram's side. Until now the
+   only way to learn what those rules matched was to apply the filter and count
+   the rows that arrived. This reads the rules back in words and lists the chats
+   they currently match, without changing which tab the person is on. */
+function folderRuleSummary(folder) {
+  const kinds = [];
+  if (folder.contacts) kinds.push(t('Contacts'));
+  if (folder.non_contacts) kinds.push(t('Non-contacts'));
+  if (folder.groups) kinds.push(t('Groups'));
+  if (folder.broadcasts) kinds.push(t('Channels'));
+  if (folder.bots) kinds.push(t('Bots'));
+  const parts = [kinds.length ? kinds.join(', ') : t('Only the chats Telegram puts in this folder')];
+  const excludes = [];
+  if (folder.exclude_muted) excludes.push(t('muted'));
+  if (folder.exclude_read) excludes.push(t('read'));
+  if (folder.exclude_archived) excludes.push(t('archived'));
+  if (excludes.length) parts.push(`${t('excluding')} ${excludes.join(', ')}`);
+  const added = new Set([...(folder.include || []), ...(folder.pinned || [])]).size;
+  if (added) {
+    parts.push(added === 1 ? t('1 chat Telegram adds by name') : t('{count} chats Telegram adds by name')
+      .replace('{count}', new Intl.NumberFormat(dateLocale()).format(added)));
+  }
+  return parts.join(' · ');
+}
+
+// Previews use the same filters, exceptions and pin order as the applied tab.
+function folderRows(folder, now, tab) {
+  const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
+  const rows = state.dialogs.filter((d) => matchesFolder(d, folder, now, tab));
+  if (folder) {
+    const rank = (d) => pins.get(d.peer.key) ?? Infinity;
+    // Folder pin order comes from Telegram; pins in All don't carry over.
+    rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
+  }
+  return { rows, pins };
+}
+
+let folderPreview = null;
+
+function currentPreviewFolder() {
+  if (!folderPreview || accountView.changing || $('#app').hidden ||
+      !folderPreview.account || signedInAccount() !== folderPreview.account ||
+      chatMenuScope() !== folderPreview.scope) return null;
+  return state.chatFolders.filters.find(f => 'telegram:' + f.id === folderPreview.id);
+}
+
+function openFolderPreview(id) {
+  folderPreview = { id, scope: chatMenuScope(), account: signedInAccount() };
+  refreshFolderPreview();
+  if (!folderPreview) return;
+  $('#folder-preview').hidden = false;
+  $('#folder-preview-close').focus({ preventScroll: true });
+}
+
+function refreshFolderPreview() {
+  if (!folderPreview) return;
+  const folder = currentPreviewFolder();
+  if (!folder) return closeFolderPreview(true);
+  const { rows } = folderRows(folder, Date.now() / 1000, folderPreview.id);
+  $('#folder-preview-title').textContent = folder.title || t('Telegram folder');
+  $('#folder-preview-rules').textContent = folderRuleSummary(folder);
+  const count = rows.length === 1 ? t('1 chat now')
+    : rows.length ? t('{count} chats now').replace('{count}', new Intl.NumberFormat(dateLocale()).format(rows.length))
+    : t('Nothing matches these rules yet.');
+  const status = $('#folder-preview-count');
+  if (status.textContent !== count) status.textContent = count;
+  const list = $('#folder-preview-list');
+  const html = rows.map(d => `<button type="button" class="folder-preview-row" data-peer="${esc(d.peer.key)}">
+      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
+      <span class="folder-preview-name" dir="auto">${esc(peerTitle(d.peer, t('Unnamed')))}</span>
+      ${d.dialog.unread > 0 ? `<bdi class="folder-preview-badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</bdi>` : ''}
+    </button>`).join('');
+  if (html === folderPreview.html) return;
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.peer;
+  folderPreview.html = html;
+  list.innerHTML = html;
+  hydrateAvatars(list);
+  if (focused) {
+    const row = $$('.folder-preview-row', list).find(el => el.dataset.peer === focused);
+    (row || $('#folder-preview-close')).focus({ preventScroll: true });
+  }
+}
+
+function closeFolderPreview(restore = false) {
+  if (!folderPreview) return;
+  $('#folder-preview').hidden = true;
+  $('#folder-preview-list').replaceChildren();
+  for (const id of ['title', 'count', 'rules']) $('#folder-preview-' + id).textContent = '';
+  const back = folderPreview;
+  folderPreview = null;
+  if (restore) restoreFolderSettingsFocus(back);
+}
+
 function showFolderMenu(chip, point) {
   const target = { chip, scope: chatMenuScope() };
   if (!validFolderMenuTarget(target) || !target.scope) return false;
@@ -1560,7 +1666,13 @@ function showFolderMenu(chip, point) {
   const menu = $('#folder-menu');
   menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
   $('#folder-menu-title').textContent = chip.title;
-  const actions = chip.dataset.folder === state.folder ? ['settings'] : ['open', 'settings'];
+  // Preview is only offered for a Telegram folder. Previewing "All" or
+  // "Unread" would describe a tab the person is already looking at. "settings"
+  // stays last so the End/ArrowDown path through this menu does not move.
+  const telegram = /^telegram:\d+$/.test(chip.dataset.folder);
+  const actions = chip.dataset.folder === state.folder
+    ? (telegram ? ['preview', 'settings'] : ['settings'])
+    : (telegram ? ['open', 'preview', 'settings'] : ['open', 'settings']);
   $('#folder-menu-actions').innerHTML = actions.map(action => {
     const [label, icon] = folderMenuActions[action];
     return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
@@ -1607,6 +1719,8 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
+    } else if (button.dataset.folderAction === 'preview') {
+      openFolderPreview(target.chip.dataset.folder);
     } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
       // Folder sync can replace the invoking button while Settings is open.
       // Use its identity, not its DOM node, to return to the same folder.
@@ -1648,6 +1762,33 @@ function bindFolderMenu() {
   });
   bar.addEventListener('scroll', () => closeFolderMenu(true), { passive: true });
   window.addEventListener('resize', () => closeFolderMenu(true));
+
+  // The preview panel. Escape and the close button both return the keyboard to
+  // the chip the preview started from, which may have been rebuilt while it was
+  // open.
+  const panel = $('#folder-preview');
+  $('#folder-preview-close').addEventListener('click', () => closeFolderPreview(true));
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeFolderPreview(true);
+  });
+  $('#folder-preview-list').addEventListener('click', event => {
+    const row = event.target.closest('.folder-preview-row[data-peer]');
+    if (!row || !event.isTrusted) return;
+    const folder = currentPreviewFolder();
+    const key = row.dataset.peer;
+    const entry = state.dialogs.find(d => d.peer.key === key);
+    const valid = folder && entry && matchesFolder(entry, folder, Date.now() / 1000, folderPreview.id);
+    closeFolderPreview(true);
+    if (valid) openPeer(key);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (panel.hidden || panel.contains(event.target)) return;
+    if (event.target.closest('#folder-menu') || event.target.closest('#folders')) return;
+    closeFolderPreview(false);
+  });
 }
 
 function applyChatFolders(snapshot) {
@@ -1873,6 +2014,10 @@ function previewOf(d) {
   const m = d.last;
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
+  if (m.media_kind === 'dice') {
+    const { game, result } = dicePresentation(m);
+    return prefix + `${t(game.label)} · ${result}`;
+  }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
     const label = map[m.media_kind] || 'Attachment';
@@ -1949,6 +2094,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
+  refreshFolderPreview();
   // The archive is a place you visit and leave: the header names where you
   // are and the back button returns to the main list.
   const inArchive = state.folder === 'archive';
@@ -1961,13 +2107,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
   }
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
-  const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
-  const rows = state.dialogs.filter((d) => matchesFolder(d, folder, now));
-  if (folder) {
-    const rank = (d) => pins.get(d.peer.key) ?? Infinity;
-    // Folder pin order comes from Telegram; pins in All don't carry over.
-    rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
-  }
+  const { rows, pins } = folderRows(folder, now, state.folder);
   if (!rows.length) {
     closeChatRowMenu();
     list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
@@ -3785,8 +3925,40 @@ function bubbleTime(m) {
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
+// Telegram's dice games, keyed by the emoji that arrives with each roll.
+// Telegram sends MessageMediaDice.Emoticon as the emoji character itself, not a
+// name, so the table is keyed by what actually arrives. Keyed by a name, every
+// real message missed and fell through to the die: the number was right and the
+// game was wrong, which is the part a person notices.
+const DICE_GAMES = {
+  '🎲': { label: 'Dice roll', faces: () => '🎲' },
+  '🎯': { label: 'Dart throw', faces: () => '🎯' },
+  '🏀': { label: 'Basketball shot', faces: () => '🏀' },
+  '⚽': { label: 'Football kick', faces: () => '⚽' },
+  '🎳': { label: 'Bowling throw', faces: () => '🎳' },
+  // A slot machine's value is opaque: Telegram packs three 2-bit slot numbers
+  // into it and uses each to index a frame of the animated stickerset that
+  // draws the reels (core.telegram.org/api/dice#slot-machine). Uno has no such
+  // stickerset, so the card draws the slot icon and the number as returned.
+  '🎰': { label: 'Slot machine', faces: () => '🎰' },
+};
+
+// A dice message with no emoticon at all falls back to the die, which is what
+// every client shows for a game it cannot name.
+function diceGame(emoticon) {
+  return DICE_GAMES[emoticon] || DICE_GAMES['🎲'];
+}
+
+function dicePresentation(m) {
+  const info = mediaInfoOf(m);
+  const game = diceGame(info.emoticon);
+  const value = Number.isInteger(info.value) && info.value > 0 ? info.value : 0;
+  const rolling = value === 0 && (info.pending === true || info.value === 0);
+  return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
+}
+
 function unsupportedMediaHTML(kind) {
-  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll', dice: 'Dice' };
+  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
   const name = names[kind] ? `${t(names[kind])}: ` : '';
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
 }
@@ -3926,8 +4098,14 @@ function bubbleContent(m) {
         after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
+  } else if (m.media_kind === 'dice') {
+    const { game, value, rolling, result } = dicePresentation(m);
+    html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
+      <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
+      <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
+    </div>`;
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
-    m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
+    m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
     html += unsupportedMediaHTML(m.media_kind);
@@ -6419,6 +6597,7 @@ function restoreFolderSettingsFocus(target) {
 function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
+  closeFolderPreview();
   state.searchRequest++;
   state.searchSnapshot = null;
   searchReturn = null;
@@ -7170,6 +7349,7 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) {
         closeViewer(false);
         invalidateSupportView();
+        closeFolderPreview();
         retireNotifications();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -8980,6 +9160,7 @@ function bindApp() {
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
+    closeFolderPreview();
     state.folder = chip.dataset.folder;
     renderDialogs();
     revealFolderChip(folders);
@@ -9572,6 +9753,22 @@ function bindAccounts() {
   });
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();
+  });
+  // Arrow keys walk the account list the way they walk a menu: the rows are
+  // buttons in a grid, so Up and Down move between them and Home/End jump to
+  // the ends. Tab already reaches the actions below the list.
+  $('#account-switch-rows').addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const rows = $$('.account-switch-row', dialog);
+    if (!rows.length) return;
+    const current = rows.indexOf(document.activeElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : Math.min(current + 1, rows.length - 1);
+    else if (event.key === 'ArrowUp') next = current < 0 ? rows.length - 1 : Math.max(current - 1, 0);
+    else if (event.key === 'Home') next = 0;
+    else next = rows.length - 1;
+    event.preventDefault();
+    rows[next].focus();
   });
   $('#account-switch-rows').addEventListener('click', (event) => {
     const row = event.target.closest('[data-profile]');

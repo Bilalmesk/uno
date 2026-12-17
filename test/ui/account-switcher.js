@@ -79,6 +79,22 @@ const puppeteer = require('puppeteer-core');
     await page.click('#btn-me');
     await page.waitForSelector('#account-switcher[open]');
     assert.equal(await page.$eval('#account-switch-rows [aria-current="true"]', (el) => el.dataset.profile), 'primary');
+    // The account rows are a menu, not just a list of buttons: the arrow keys
+    // walk them and stop at both ends instead of wrapping into nothing.
+    const focused = () => page.evaluate(() => document.activeElement?.dataset?.profile || '');
+    await page.focus('[data-profile="primary"]');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(), extra, 'Down walks to the next account');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(), extra, 'Down stops at the last account');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await focused(), 'primary', 'Up walks back to the first account');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await focused(), 'primary', 'Up stops at the first account');
+    await page.keyboard.press('End');
+    assert.equal(await focused(), extra, 'End jumps to the last account');
+    await page.keyboard.press('Home');
+    assert.equal(await focused(), 'primary', 'Home jumps to the first account');
     await page.keyboard.press('Escape');
     assert.equal(await page.$$('#account-switcher[open]').then((els) => els.length), 0);
     assert.equal(await page.$eval('#btn-settings', (el) => el.textContent.trim()), 'Settings');

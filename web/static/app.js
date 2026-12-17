@@ -2299,6 +2299,9 @@ function chatMenuMuted(dialog, now = Date.now() / 1000) {
    is capped, because a notification centre that never ends is just another
    inbox. */
 const MAX_NOTIFICATIONS = 30;
+// Keep new message previews inside Uno until Windows notification cleanup and
+// preview controls are verified. This does not withdraw previously shown toasts.
+const NATIVE_NOTIFICATION_PREVIEWS_ENABLED = false;
 
 function chatIsMuted(peerKey) {
   const entry = state.dialogs.find((d) => d.peer.key === peerKey);
@@ -2361,7 +2364,7 @@ function notifyOfMessage(msg) {
 // Nothing here decides anything, and the payload carries the owning account so
 // an activation can be checked exactly like a click in the panel.
 function notifyShell(notification) {
-  if (!useBridge()) return;
+  if (!NATIVE_NOTIFICATION_PREVIEWS_ENABLED || !useBridge()) return;
   try {
     window.ipc.postMessage(JSON.stringify({
       id: 0,

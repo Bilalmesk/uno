@@ -1646,8 +1646,10 @@ body { padding-top: 34px; }
 .settings-tab:hover { background: var(--panel-2); border-color: var(--line); }
 .settings-tab[aria-selected="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--control-focus, var(--accent)) 42%, transparent); font-weight: 650; }
 /* The selected tab carries its own marker, so the active section reads at a
-   glance even without colour. */
-.settings-tab::before { content: ""; position: absolute; inset-inline-start: -10px; inset-block: 8px; inline-size: 3px; border-radius: 999px; background: transparent; }
+   glance even without colour. It sits just outside the tab's own edge: at
+   -10px it landed on the dialog's edge, ten pixels from the tab it marks, and
+   read as a tick on the window rather than a marker on the row. */
+.settings-tab::before { content: ""; position: absolute; inset-inline-start: -4px; inset-block: 8px; inline-size: 3px; border-radius: 999px; background: transparent; }
 .settings-tab[aria-selected="true"]::before { background: var(--accent, currentColor); }
 .settings-nav-icon {
   display: grid;

@@ -1407,7 +1407,12 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .tb-name { font-size: 12px; font-weight: 600; color: var(--text-dim, var(--text-2)); }
 .tb-controls { display: flex; align-self: stretch; -webkit-app-region: no-drag; }
 .tb-controls button { width: 44px; border: 0; border-radius: 0; background: transparent; color: var(--text-dim, var(--text-2)); cursor: pointer; display: grid; place-items: center; }
-.tb-controls button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+.tb-controls button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round;
+  /* The glyph is decoration inside the button: it must not be the element a
+     click lands on. A hit test at the button's centre used to find the button
+     itself when the glyph was a text node; an inline SVG child took that place
+     and the close-prompt probe rightly rejected the click target. */
+  pointer-events: none; }
 .tb-controls button:hover { background: var(--fill-2); color: var(--text); }
 .tb-controls button:active { background: var(--fill-3, var(--fill-2)); }
 .tb-controls .tb-close:hover { background: var(--danger, #d64545); color: #fff; }

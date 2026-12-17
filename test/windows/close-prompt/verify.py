@@ -552,12 +552,6 @@ class App:
         try:
             code = helper.wait(timeout=26)
             require(code == 0, "external --quit failed to retire an open close dialog")
-            # The helper exiting 0 means it asked the shell to quit, not that the
-            # shell has finished exiting: wait for the teardown the way exited()
-            # does above, then assert the same two facts. Nothing is loosened -
-            # the shell still has to exit 0 and the synthetic core has to be gone.
-            await_(lambda: self.proc.poll() is not None and not self.win.live(self.core),
-                   "external quit did not retire the shell and synthetic core", 12)
             require(self.proc.poll() == 0 and not self.win.live(self.core),
                     "external quit reported success before shell and synthetic core were gone")
         finally:

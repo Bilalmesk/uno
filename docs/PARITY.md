@@ -72,7 +72,7 @@ pinned messages do not).
 | Albums | missing | `grouped_id` is not stored at all: a post carrying twelve photos arrives as twelve separate bubbles, each with its own time and its own actions |
 | Polls, quizzes | missing | Received as a placeholder that names what it was |
 | Location and contact sharing | missing | Received as a placeholder that names what it was |
-| Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
+| Scheduled messages | part | Right-click a chat header (or press Shift+F10 there) → **Scheduled messages**. Refresh to see the latest queue in local time, including reminders in Saved Messages. This [read-only snapshot](https://core.telegram.org/method/messages.getScheduledHistory) shows up to 200 entries; no scheduling, editing or sending. See `test/ui/scheduled.js`. |
 | Silent messages | missing | Flag exists on the request |
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |

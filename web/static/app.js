@@ -445,6 +445,14 @@ Object.assign(AR, {
 
 // Context menus for the chat header, photo viewer, and series episodes.
 Object.assign(AR, {
+  'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
+  'Read only · Local time': 'للقراءة فقط · التوقيت المحلي',
+  'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
+  'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
+  'Repeats': 'متكررة',
+  'Some scheduled messages could not be shown.': 'تعذّر عرض بعض الرسائل المجدولة.',
+  'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
+  'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
   'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
   'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
   'Close sticker': 'إغلاق الملصق',
@@ -2849,7 +2857,94 @@ function menuItemMarkup(attr, action, label, icon) {
 
 /* ---------- chat header context menu ---------- */
 
+// Only a fresh, explicitly requested snapshot. Never decorate scheduled
+// previews with regular message actions: their IDs are a different namespace.
+let scheduledView = null;
+function closeScheduled() {
+  const view = scheduledView;
+  if (!view) return;
+  scheduledView = null;
+  view.request?.abort();
+  const box = $('#scheduled');
+  if (box.open) box.close();
+  $('#scheduled-status').textContent = '';
+  $('#scheduled-peer').textContent = '';
+  $('#scheduled-items').replaceChildren();
+  $('#scheduled-items').hidden = true;
+}
+
+function scheduledCurrent(view) {
+  return view && view === scheduledView && $('#scheduled').open && chatHeaderMenuCurrent(view.target) &&
+    chatHeaderMenuModel().actions.includes('scheduled');
+}
+
+function openScheduled(target) {
+  if (!chatHeaderMenuCurrent(target) || scheduledView) return;
+  scheduledView = { target };
+  $('#scheduled-peer').textContent = target.title;
+  $('#scheduled').showModal();
+  void refreshScheduled(scheduledView);
+}
+
+async function refreshScheduled(view) {
+  if (!scheduledCurrent(view) || view.request) return;
+  const status = $('#scheduled-status');
+  const list = $('#scheduled-items');
+  const button = $('#scheduled-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading scheduled messages…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/scheduled?peer=' + encodeURIComponent(view.target.peer),
+      { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
+    if (!scheduledCurrent(view)) return;
+    if (data?.peer !== view.target.peer || typeof data.partial !== 'boolean' ||
+        !Array.isArray(data.items) || data.items.length > 200) throw new Error();
+    const dates = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const rows = data.items.map(item => {
+      if (!Number.isInteger(item?.date) || item.date <= 0 || item.date > 0x7fffffff ||
+          typeof item.preview !== 'string' || [...item.preview].length > 180 ||
+          typeof item.processing !== 'boolean' || typeof item.repeats !== 'boolean') throw new Error();
+      const row = document.createElement('li');
+      const when = document.createElement('strong');
+      const text = document.createElement('p');
+      const date = item.date === 0x7ffffffe ? t('When online') : dates.format(item.date * 1000);
+      when.textContent = item.processing ? t('Processing video') : date;
+      if (item.repeats) when.textContent += ' · ' + t('Repeats');
+      text.dir = 'auto';
+      text.textContent = item.preview || t('Preview unavailable');
+      row.append(when, text);
+      return row;
+    });
+    list.replaceChildren(...rows);
+    list.hidden = !rows.length;
+    status.textContent = data.partial ? t('Some scheduled messages could not be shown.') :
+      rows.length ? '' : t('No scheduled messages in this chat.');
+  } catch {
+    if (scheduledCurrent(view)) status.textContent = t('Could not load scheduled messages. Try refreshing.');
+  } finally {
+    request.abort();
+    if (view === scheduledView) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+      if (!scheduledCurrent(view)) closeScheduled();
+    }
+  }
+}
+
+function bindScheduled() {
+  const box = $('#scheduled');
+  box.addEventListener('close', () => { if (!box.open) closeScheduled(); });
+  $('#scheduled-close').addEventListener('click', closeScheduled);
+  $('#scheduled-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshScheduled(scheduledView);
+  });
+}
+
 const chatHeaderMenuItems = {
+  scheduled: ['Scheduled messages', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
@@ -2867,7 +2962,9 @@ function chatHeaderMenuModel() {
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   const actions = [];
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
-  actions.push('profile', 'search', 'vault', 'reload');
+  actions.push('profile', 'search');
+  if (!isDeletedPeer(peer) && (saved || state.dialogs.some(d => d.peer.key === state.active))) actions.push('scheduled');
+  actions.push('vault', 'reload');
   return { title, actions };
 }
 
@@ -2946,6 +3043,7 @@ function bindChatHeaderMenu() {
     }
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
+    if (action === 'scheduled') { openScheduled(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'reload') reloadCurrentHistory();
   });
@@ -3172,6 +3270,7 @@ function peerSubtitle(peer) {
 function renderChatHead(peer) {
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   if (chatHeaderMenuTarget && (chatHeaderMenuTarget.peer !== peer.key || chatHeaderMenuTarget.title !== title)) {
     closeChatHeaderMenu(false);
   }
@@ -5146,6 +5245,7 @@ function chatHistoryFailure() {
 function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
+  closeScheduled();
   closeViewer(false);
   closeChannelJoin();
   if (state.selectMode) stopSelect();
@@ -5242,6 +5342,7 @@ async function openPeer(key, around = 0, linked = null) {
   if (openingPost && (!account || accountView.changing)) return false;
   discardAttachment();
   if (state.selectMode) stopSelect();
+  closeScheduled();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -7130,6 +7231,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        closeScheduled();
         closeViewer(false);
         invalidateSupportView();
         retireNotifications();
@@ -7432,6 +7534,7 @@ function applyDialogs(data, changes = []) {
     if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
   }
   state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
@@ -9327,7 +9430,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -9458,6 +9561,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) closeViewer(false);
+  if (busy) closeScheduled();
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;
@@ -9605,6 +9709,7 @@ async function boot() {
         bindChatRowMenu();
   bindMessageMenu();
         bindChatHeaderMenu();
+        bindScheduled();
         bindLinks();
         bindAccounts();
         bound = true;

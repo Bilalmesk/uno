@@ -23,7 +23,10 @@ WATCHDOG.unref();
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new',
-    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-prefers-reduced-motion'],
+    // This is the only harness that plays video: the decoders' shared memory
+    // has to go to /tmp or the runner's small /dev/shm kills Chrome mid-play,
+    // and the job dies with it before any verdict is printed.
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-prefers-reduced-motion', '--disable-dev-shm-usage'],
     defaultViewport: { width: 1200, height: 800 },
   });
   const page = await browser.newPage();

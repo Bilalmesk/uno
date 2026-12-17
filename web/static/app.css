@@ -55,6 +55,9 @@
 
 [data-theme="telegram-light"],
 [data-theme="daylight"] {
+  /* --danger is 4.2:1 on this palette's white bubble; a call line that wants
+     attention has to clear 4.5:1. */
+  --call-attention: #d32f2f;
   color-scheme: light;
   --bg: #ffffff;
   --bg-2: #f4f4f5;
@@ -125,7 +128,7 @@
   --ok: #3ecf8e;
   --bubble-in: #161b25;
   --chat-bg: #0a0c11;
-  --bubble-out: linear-gradient(135deg, #3f6ff0, #5a54ee);
+  --bubble-out: linear-gradient(135deg, #3b69e4, #554fe2);
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
   --bubble-in-time: #aab3c4;
@@ -163,7 +166,9 @@
   --bubble-in: #161b25;
   --chat-bg: #101012;
   --bubble-out: linear-gradient(135deg, #f08a3c, #e4643f);
-  --bubble-out-text: #ffffff;
+  /* A bright orange bubble cannot carry white text: it lands at 2.5:1. The
+     palette's other light outgoing bubbles already use dark ink. */
+  --bubble-out-text: #2a1403;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
   --bubble-in-time: #aab3c4;
   --bubble-out-time: #251108;
@@ -770,7 +775,25 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A card that only carries one line should not leave a half-empty bubble. */
 .msg:has(> .bubble > .service-card) > .bubble,
 .msg:has(> .bubble > .missing-media) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
-.msg.out .bubble .service-card { color: rgba(255, 255, 255, .8); }
+/* An outgoing bubble's own text colour, not a fixed white: the light and
+   parchment palettes draw outgoing bubbles pale, and white at 80% on a pale
+   green bubble is 1.1:1, which is invisible rather than dim. */
+.msg.out .bubble .service-card { color: var(--bubble-out-text, #fff); }
+/* A call card says what happened in words, so the words have to be readable
+   first. The muted grey it inherited sat between 2.3:1 and 4.0:1 on the
+   incoming bubbles; --text-2 clears 4.5:1 on every palette. */
+/* The card asks for the width its sentence needs and only wraps when the
+   bubble truly cannot give it: without this a narrow window squeezed the words
+   into a column two characters wide and stacked four lines inside a bubble
+   that had room for two. */
+.bubble .call-card { color: var(--text-2); min-inline-size: 0; inline-size: max-content; max-inline-size: 100%; }
+.bubble .call-card .service-label { min-inline-size: 0; }
+/* Attention is a colour on the incoming bubble only. On an outgoing bubble
+   every palette's red lands under 4.5:1 against the bubble it sits on (1.2:1
+   on graphite), so there the crossed-out icon and the sentence carry it. */
+.bubble .call-card.call-attention { color: var(--call-attention, var(--danger)); }
+.msg.out .bubble .call-card.call-attention { color: var(--bubble-out-text, #fff); }
+.bubble .call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A media Telegram named but did not send: it still says what it was, so a
    blank line is never the only thing the person sees. */
 .bubble .missing-media { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }

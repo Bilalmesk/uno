@@ -51,7 +51,7 @@ const FOLDER = {
   id: 12, title: 'Projects', emoticon: '',
   contacts: false, non_contacts: false, groups: true, broadcasts: false, bots: false,
   exclude_muted: true, exclude_read: true, exclude_archived: false,
-  include: ['user:9'], pinned: [], exclude: [],
+  include: ['user:9'], pinned: ['user:9'], exclude: [],
 };
 
 const EXPECTED = ['chat:3', 'user:9'];
@@ -199,7 +199,7 @@ async function open(browser, port, lang) {
     check('the preview says which chats the folder throws away',
       /excluding/.test(shown.rules) && /muted/.test(shown.rules) && /read/.test(shown.rules), shown.rules);
     check('the preview says a folder can also name chats directly',
-      /1 chats Telegram adds by name/.test(shown.rules), shown.rules);
+      /1 chat Telegram adds by name/.test(shown.rules), shown.rules);
     check('the preview counts what matches', shown.count === '2 chats now', shown.count);
 
     // 5. The strong one: the preview and the applied filter must agree.
@@ -212,7 +212,8 @@ async function open(browser, port, lang) {
     await sleep(600);
     const applied = await chatlistRows(page);
     check('the applied folder and its preview agree',
-      applied.slice().sort().join(',') === EXPECTED.join(','),
+      applied.slice().sort().join(',') === EXPECTED.join(',') &&
+      applied.join(',') === previewed.join(',') && previewed[0] === 'user:9',
       `applied=${applied.join(',')} preview=${previewed.join(',')}`);
 
     // 6. A preview row opens the chat and closes the panel.
@@ -220,7 +221,11 @@ async function open(browser, port, lang) {
     await page.waitForFunction(() => !document.querySelector('#folder-menu').hidden, { timeout: 5000 });
     await page.click('#folder-menu [data-folder-action="preview"]');
     await page.waitForFunction(() => !document.querySelector('#folder-preview').hidden, { timeout: 5000 });
-    await page.click('#folder-preview .folder-preview-row[data-peer="user:9"]');
+    const previewRow = '#folder-preview .folder-preview-row[data-peer="user:9"]';
+    const beforeSynthetic = await page.evaluate(() => state.active);
+    await page.$eval(previewRow, el => el.click());
+    check('a synthetic click cannot open a conversation', await page.evaluate(() => state.active) === beforeSynthetic);
+    await page.click(previewRow);
     await sleep(500);
     const opened = await page.evaluate(() => ({
       closed: document.querySelector('#folder-preview').hidden,
@@ -238,7 +243,8 @@ async function open(browser, port, lang) {
     await page.waitForFunction(() => !document.querySelector('#folder-preview').hidden, { timeout: 5000 });
     await page.evaluate(async () => { await fetch('/test/refresh'); });
     await page.evaluate(() => handleEvent('folders', null));
-    await sleep(700);
+    await page.waitForFunction(() => document.querySelector('#folder-preview-title').textContent === 'Projects renamed');
+    check('renaming a folder refreshes the open panel', await page.$eval(CHIP, el => el.title) === 'Projects renamed');
     await page.keyboard.press('Escape');
     await sleep(300);
     const restored = await page.evaluate(() => ({
@@ -363,6 +369,12 @@ async function open(browser, port, lang) {
       /محادثة الآن/.test(arText.count) && arText.close === 'إغلاق معاينة المجلد',
       `${arText.count} | ${arText.close}`);
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
+    const retired = await ar.page.evaluate(() => {
+      handleEvent('state', { ...state.status, self: { id: 99231 } });
+      const panel = document.querySelector('#folder-preview');
+      return panel.hidden && !panel.querySelector('[data-peer]') && !document.querySelector('#folder-preview-title').textContent;
+    });
+    check('an account change closes and clears the old preview', retired);
     await ar.page.close();
   } catch (err) {
     check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));

@@ -11,6 +11,7 @@
 
 mod download_preferences;
 mod toast;
+mod toast_activation;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -726,6 +727,23 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    // A toast clicked while this app was not running reaches the process through
+    // COM, not through the page: Windows starts this executable and calls the
+    // class object registered here. Registering before the window exists is the
+    // point, because a cold start is exactly when the page is not ready yet, and
+    // the script waits for it rather than assuming it.
+    #[cfg(windows)]
+    {
+        let activation_proxy = proxy.clone();
+        match toast_activation::start(move |launch| {
+            let script = toast_activation::activation_script(&launch);
+            let _ = activation_proxy.send_event(UserEvent::Eval(script));
+        }) {
+            Ok(()) => log_line("toast: activator registered"),
+            Err(err) => log_line(&format!("toast: activator not registered: {err}")),
+        }
+    }
 
     // An upgrade asks a running Uno to leave before it touches the files. The
     // request arrives as an event so the exit happens on the event loop, in the

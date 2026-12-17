@@ -71,6 +71,7 @@
         <Shortcut Id="UnoDesktopShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="Bilal.Uno.Client" />
+          <ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91}" />
         </Shortcut>
         <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
@@ -101,11 +102,23 @@
         <ComponentRef Id="DesktopShortcut" />
       </Feature>
       <ComponentRef Id="UnoSession" />
+      <ComponentRef Id="ToastActivator" />
     </Feature>
 
     <!-- The shell is the program a user runs: it opens the window and starts
          the core beside it. Both files must be installed, and every shortcut
          must point at the shell. -->
+    <!-- A toast clicked after the app has exited is started by COM, so the
+         class id has to be registered per user before the first toast is ever
+         shown. The shell registers the class object at run time; this is the
+         half that lets Windows start the shell when nothing is running. The id
+         is the same value as toast_activation::CLSID_TEXT. -->
+    <Component Id="ToastActivator" Directory="INSTALLFOLDER" Guid="8c3e5d21-4b7a-4f19-9e2c-1a6d3f8b5c40">
+      <RegistryKey Root="HKCU" Key="Software\Classes\CLSID\{7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91}\LocalServer32">
+        <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]uno-shell.exe&quot;" KeyPath="yes" />
+      </RegistryKey>
+    </Component>
+
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <Component Id="UnoShellExe">
         <File Id="UnoShellExeFile" Source="dist\uno-shell.exe" KeyPath="yes" />
@@ -118,6 +131,7 @@
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder">
       <Shortcut Id="UnoShortcut" Name="Uno" Target="[INSTALLFOLDER]uno-shell.exe" WorkingDirectory="INSTALLFOLDER" Icon="UnoIcon">
         <ShortcutProperty Key="System.AppUserModel.ID" Value="Bilal.Uno.Client" />
+        <ShortcutProperty Key="System.AppUserModel.ToastActivatorCLSID" Value="{7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91}" />
       </Shortcut>
       <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Bilal\Uno" Name="installed" Type="integer" Value="1" KeyPath="yes" />

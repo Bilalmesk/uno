@@ -355,8 +355,33 @@ POLL_LINK = {
               {"text": "No", "option": _option(19)}],
   "results": {"total": 1, "answers": [{"option": _option(18), "voters": 1}, {"option": _option(19), "voters": 0}]},
 }
+# One answer and no changes. A full, empty result knows there is no vote yet, so
+# the first answer is allowed; the same poll with a partial result is not.
+POLL_NOREVOTE_EMPTY = {
+  "id": 9009,
+  "question": "One answer only",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(20)}, {"text": "No", "option": _option(21)}],
+  "results": {"total": 2, "answers": [{"option": _option(20), "voters": 1}, {"option": _option(21), "voters": 1}]},
+}
+POLL_NOREVOTE_PARTIAL = {
+  "id": 9010,
+  "question": "One answer, unknown state",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(22)}, {"text": "No", "option": _option(23)}],
+  "results": {"total": 4, "min": True, "answers": [{"option": _option(22), "voters": 2}, {"option": _option(23), "voters": 2}]},
+}
+# A subscribers-only poll is drawn and left alone.
+POLL_RESTRICTED = {
+  "id": 9011,
+  "question": "Members only",
+  "subscribers_only": True,
+  "answers": [{"text": "In", "option": _option(24)}, {"text": "Out", "option": _option(25)}],
+  "results": {"total": 2, "answers": [{"option": _option(24), "voters": 1}, {"option": _option(25), "voters": 1}]},
+}
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
-                 _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK)]
+                 _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
+                 _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED)]
 VOTES = []
 
 DICE_MESSAGES = [

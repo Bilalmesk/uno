@@ -4564,13 +4564,26 @@ function pollChoice(poll) {
   return [chosen ? String(chosen.option || '') : '', true];
 }
 
+// A poll whose rules this build does not implement is drawn and left alone:
+// open answers, a subscribers-only audience and a country list have no control
+// here, and the core refuses them too.
+function pollRestricted(poll) {
+  if (!poll) return true;
+  if (poll.open_answers === true || poll.subscribers_only === true) return true;
+  return Array.isArray(poll.countries_iso2) && poll.countries_iso2.length > 0;
+}
+
 // Only the single-choice, open, unclosed poll can be answered in this build.
 // Everything else is drawn and left alone, here and at the core boundary.
 function pollVotable(poll) {
   if (!poll || pollClosed(poll)) return false;
-  if (poll.multiple_choice === true || poll.quiz === true) return false;
-  const [, choiceKnown] = pollChoice(poll);
-  if (poll.revoting_disabled === true && choiceKnown) return false;
+  if (poll.multiple_choice === true || poll.quiz === true || pollRestricted(poll)) return false;
+  const [chosen, choiceKnown] = pollChoice(poll);
+  // "A vote is cast" is not "the choice is known": a full, empty result knows
+  // there is no vote and still allows the first one. An unknown result
+  // authorizes nothing, because the next click cannot be taken back.
+  const voted = choiceKnown && chosen !== '';
+  if (poll.revoting_disabled === true && (voted || !choiceKnown)) return false;
   return true;
 }
 
@@ -4590,7 +4603,7 @@ function pollCardHTML(m, peer) {
   if (closed) meta.push(t('Closed'));
   if (poll.quiz === true) meta.push(t('Quiz'));
   if (poll.multiple_choice === true) meta.push(t('Multiple answers'));
-  if (!closed && (poll.quiz === true || poll.multiple_choice === true)) meta.push(t('Display only'));
+  if (!closed && (poll.quiz === true || poll.multiple_choice === true || pollRestricted(poll))) meta.push(t('Display only'));
   if (poll.results && poll.results.min === true) meta.push(t('Partial results'));
   const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
   const answers = rows.map((row, i) => {

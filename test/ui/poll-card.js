@@ -157,6 +157,22 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('clicking a link inside an answer does not vote',
       (await votes(page)).length === beforeLink, `${clicked} :: ${(await votes(page)).length - beforeLink}`);
 
+    const noRevote = await cardAt(page, 8);
+    check('a no-revote poll with a full empty result still offers its first vote',
+      noRevote && noRevote.answers.every((a) => a.control !== ''),
+      noRevote && JSON.stringify(noRevote.answers.map((a) => a.control)));
+    const noRevotePartial = await cardAt(page, 9);
+    check('a no-revote poll whose result is partial offers no control',
+      noRevotePartial && noRevotePartial.answers.every((a) => a.control === ''),
+      noRevotePartial && JSON.stringify(noRevotePartial.answers.map((a) => a.control)));
+    check('a partial no-revote poll says the results are partial',
+      noRevotePartial && /Partial/i.test(noRevotePartial.meta), noRevotePartial && noRevotePartial.meta);
+    const restricted = await cardAt(page, 10);
+    check('a subscribers-only poll is drawn but has no vote control',
+      restricted && restricted.answers.length === 2 && restricted.answers.every((a) => a.control === ''),
+      restricted && JSON.stringify(restricted.answers.map((a) => a.control)));
+    check('a subscribers-only poll says it is display only',
+      restricted && /Display only/i.test(restricted.meta), restricted && restricted.meta);
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

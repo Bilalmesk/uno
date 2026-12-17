@@ -10,6 +10,8 @@ import (
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"uno/internal/store"
 )
 
 // PollInfo is the poll a message carries, in the shape the page draws.
@@ -28,6 +30,8 @@ type PollInfo struct {
 	Quiz             bool             `json:"quiz,omitempty"`
 	RevotingDisabled bool             `json:"revoting_disabled,omitempty"`
 	SubscribersOnly  bool             `json:"subscribers_only,omitempty"`
+	OpenAnswers      bool             `json:"open_answers,omitempty"`
+	CountriesISO2    []string         `json:"countries_iso2,omitempty"`
 	Question         string           `json:"question"`
 	QuestionEntities string           `json:"question_entities,omitempty"`
 	CloseDate        int              `json:"close_date,omitempty"`
@@ -78,6 +82,8 @@ func pollInfoFromTG(media *tg.MessageMediaPoll) *PollInfo {
 		Quiz:             poll.Quiz,
 		RevotingDisabled: poll.RevotingDisabled,
 		SubscribersOnly:  poll.SubscribersOnly,
+		OpenAnswers:      poll.OpenAnswers,
+		CountriesISO2:    append([]string(nil), poll.CountriesISO2...),
 		Question:         poll.Question.Text,
 		QuestionEntities: entitiesToJSON(poll.Question.Entities),
 		CloseDate:        poll.CloseDate,
@@ -122,9 +128,25 @@ var ErrPollClosed = errors.New("This poll is closed.")
 // refused for a reason of its own.
 var ErrPollVoteRejected = errors.New("Telegram refused this vote.")
 
-// ErrPollUnsupported is a poll this build cannot answer yet: multiple choice
-// and quizzes are display-only until their controls exist.
+// ErrPollUnsupported is a poll this build cannot answer yet: multiple choice,
+// quizzes, open answers and the restricted audiences are display-only until
+// their controls exist.
 var ErrPollUnsupported = errors.New("This kind of poll cannot be answered in Uno yet.")
+
+// ErrPollVoteUnconfirmed is a vote Uno would not send because the cached result
+// did not say whether an answer is already cast. On a poll that cannot take a
+// second answer, an unknown state is not permission to spend the only one.
+var ErrPollVoteUnconfirmed = errors.New("Uno could not confirm whether you already answered this poll.")
+
+// Unanswerable reports a poll this build can draw but not answer. The control
+// is hidden on the page and the boundary refuses the call, so a kind whose
+// rules this build does not implement cannot be voted in by accident.
+func (p *PollInfo) Unanswerable() bool {
+	if p == nil {
+		return true
+	}
+	return p.MultipleChoice || p.Quiz || p.OpenAnswers || p.SubscribersOnly || len(p.CountriesISO2) > 0
+}
 
 // HasOption reports whether bytes are one of this poll's own answer tokens.
 func (p *PollInfo) HasOption(option []byte) bool {
@@ -138,6 +160,21 @@ func (p *PollInfo) HasOption(option []byte) bool {
 		}
 	}
 	return false
+}
+
+// ResultsKnown reports whether the cached results are the full ones. A partial
+// result omits the account's own answer, so "nothing is marked" cannot be read
+// as "no answer was cast".
+func (p *PollInfo) ResultsKnown() bool {
+	return p != nil && p.Results != nil && !p.Results.Min
+}
+
+// Voted reports an answer already cast. It is not the same question as "is the
+// choice known": a full, empty result knows there is no vote, which is what a
+// poll that forbids revoting needs before it allows the first one.
+func (p *PollInfo) Voted() bool {
+	option, known := p.ChosenOption()
+	return known && option != ""
 }
 
 // ChosenOption returns the answer this account picked. A partial result omits
@@ -223,13 +260,23 @@ func (m *Manager) votePoll(ctx context.Context, api pollVoteRPC, current func() 
 	}
 	// A poll this build cannot answer stays display-only here too: the page hides
 	// the control, and the boundary refuses the call rather than trusting it.
-	if poll.MultipleChoice || poll.Quiz {
+	if poll.Unanswerable() {
 		return ErrPollUnsupported
 	}
-	_, choiceKnown := poll.ChosenOption()
-	if poll.RevotingDisabled && choiceKnown {
-		// One answer, and it cannot be changed or taken back.
-		return ErrPollVoteRejected
+	// "A vote is already cast" is the question a no-revote poll asks, and it is
+	// not the same as "the choice is known": a full, empty result knows there is
+	// no vote and must allow the first one. A partial result knows neither, and
+	// an irreversible answer is not spent on a guess.
+	option, choiceKnown := poll.ChosenOption()
+	voted := choiceKnown && option != ""
+	if poll.RevotingDisabled {
+		if voted {
+			// One answer, and it cannot be changed or taken back.
+			return ErrPollVoteRejected
+		}
+		if !choiceKnown {
+			return ErrPollVoteUnconfirmed
+		}
 	}
 	// Every option has to be one of this poll's own tokens, not merely bytes
 	// that decode: anything else is a page that made one up.
@@ -244,7 +291,7 @@ func (m *Manager) votePoll(ctx context.Context, api pollVoteRPC, current func() 
 		}
 		raw = append(raw, decoded)
 	}
-	if len(raw) == 0 && !choiceKnown {
+	if len(raw) == 0 && !voted {
 		// Retracting a vote this account never cast would be a silent no-op on
 		// Telegram's side and a lie on the page's.
 		return ErrMessageActionStale
@@ -268,26 +315,37 @@ func (m *Manager) votePoll(ctx context.Context, api pollVoteRPC, current func() 
 	// Telegram answers a vote with the authoritative poll, and that is the state
 	// the next click has to be based on. Discarding it left the page showing a
 	// guess until something else refreshed the message.
-	if updated := pollUpdateFromUpdates(result, poll.ID, key, id); updated != nil {
-		if err := m.storePollResults(key, id, updated); err != nil {
-			return ErrMessageActionUnconfirmed
-		}
+	updated := pollUpdateFromUpdates(result, poll, key, id)
+	if updated == nil {
+		// The vote may well have landed, but nothing Telegram sent proves it.
+		// Reporting the outcome as unconfirmed is the honest state; keeping the
+		// optimistic answer would present a guess as fact.
+		return ErrMessageActionUnconfirmed
 	}
+	published, err := m.storePollResults(key, id, updated)
+	if err != nil {
+		return ErrMessageActionUnconfirmed
+	}
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": published, "edited": true}})
 	return nil
 }
 
 // pollUpdateFromUpdates picks the poll Telegram sent back for this exact
 // account, peer and message. An update naming another peer or message is not
 // ours to apply.
-func pollUpdateFromUpdates(result tg.UpdatesClass, pollID int64, peerKey string, msgID int) *PollInfo {
+//
+// The poll definition in the update is optional in the protocol: Telegram also
+// answers with results alone. Those results are merged into the definition this
+// build already verified from the cached message rather than being dropped,
+// because dropping them left the page with nothing to show for the vote.
+func pollUpdateFromUpdates(result tg.UpdatesClass, cached *PollInfo, peerKey string, msgID int) *PollInfo {
+	if cached == nil {
+		return nil
+	}
 	updates, _, _ := actionUpdates(result)
 	for _, update := range updates {
 		u, ok := update.(*tg.UpdateMessagePoll)
-		if !ok || u == nil || u.PollID != pollID {
-			continue
-		}
-		poll, ok := u.GetPoll()
-		if !ok {
+		if !ok || u == nil || u.PollID != cached.ID {
 			continue
 		}
 		// The flags are positional: 0 is the poll, 1 the peer, 2 the message id.
@@ -302,35 +360,89 @@ func pollUpdateFromUpdates(result tg.UpdatesClass, pollID int64, peerKey string,
 		if id, ok := u.GetMsgID(); ok && id != msgID {
 			continue
 		}
-		media := &tg.MessageMediaPoll{Poll: poll, Results: u.GetResults()}
-		return pollInfoFromTG(media)
+		if poll, ok := u.GetPoll(); ok {
+			media := &tg.MessageMediaPoll{Poll: poll, Results: u.GetResults()}
+			return pollInfoFromTG(media)
+		}
+		return mergePollResults(cached, u.GetResults())
 	}
 	return nil
 }
 
-// storePollResults rewrites the cached message's poll and tells the page, so a
-// reopened chat shows what Telegram said rather than what the click guessed.
-func (m *Manager) storePollResults(key string, id int, poll *PollInfo) error {
-	stored, err := m.st.GetMessage(key, id)
-	if err != nil {
-		return err
-	}
-	info := map[string]any{}
-	if raw := stored.MediaJSON; raw != "" {
-		if err := json.Unmarshal([]byte(raw), &info); err != nil {
-			info = map[string]any{}
+// mergePollResults applies a results-only update to the definition already in
+// the cache. A partial result may omit the account's own answer entirely; the
+// choice known before the update is kept, with the count it had, so the page
+// still knows a vote was cast instead of offering a second one.
+func mergePollResults(cached *PollInfo, results tg.PollResults) *PollInfo {
+	merged := *cached
+	merged.Answers = append([]PollAnswerInfo(nil), cached.Answers...)
+	previous := map[string]PollAnswerResult{}
+	if cached.Results != nil {
+		for _, answer := range cached.Results.Answers {
+			if answer.Chosen {
+				previous[answer.Option] = answer
+			}
 		}
 	}
-	info["kind"] = "poll"
-	info["poll"] = poll
-	encoded, err := json.Marshal(info)
+	next := &PollResultsInfo{
+		Total:            results.TotalVoters,
+		Min:              results.Min,
+		Solution:         results.Solution,
+		SolutionEntities: entitiesToJSON(results.SolutionEntities),
+		Answers:          make([]PollAnswerResult, 0, len(results.Results)),
+	}
+	kept := false
+	for _, r := range results.Results {
+		option := base64.StdEncoding.EncodeToString(r.Option)
+		chosen := r.Chosen
+		if !chosen && results.Min {
+			// A partial result is not evidence that the vote went away.
+			_, chosen = previous[option]
+		}
+		kept = kept || chosen
+		next.Answers = append(next.Answers, PollAnswerResult{Option: option, Voters: r.Voters, Chosen: chosen, Correct: r.Correct})
+	}
+	if results.Min && !kept {
+		for _, answer := range previous {
+			answer.Chosen = true
+			next.Answers = append(next.Answers, answer)
+		}
+	}
+	merged.Results = next
+	return &merged
+}
+
+// storePollResults rewrites the cached message's poll and returns the message to
+// publish, so a reopened chat shows what Telegram said rather than what the
+// click guessed.
+//
+// The write is an update, not an upsert: a message deleted while the vote was in
+// flight stays deleted, and results only land while the row still holds the
+// media they were merged from. When the row moved on, the vote's outcome is
+// reported as unconfirmed rather than repaired behind the reader's back.
+func (m *Manager) storePollResults(key string, id int, poll *PollInfo) (store.Message, error) {
+	merged, ok, err := m.st.UpdateMessagePoll(key, id, func(existing string) (string, error) {
+		info := map[string]any{}
+		if existing != "" {
+			if err := json.Unmarshal([]byte(existing), &info); err != nil {
+				info = map[string]any{}
+			}
+		}
+		info["kind"] = "poll"
+		info["poll"] = poll
+		encoded, err := json.Marshal(info)
+		return string(encoded), err
+	})
 	if err != nil {
-		return err
+		return store.Message{}, err
 	}
-	stored.MediaJSON = string(encoded)
-	if err := m.st.UpsertMessage(stored); err != nil {
-		return err
+	if !ok {
+		return store.Message{}, ErrMessageActionStale
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": stored, "edited": true}})
-	return nil
+	stored, err := m.st.GetMessage(key, id)
+	if err != nil {
+		return store.Message{}, err
+	}
+	stored.MediaJSON = merged
+	return stored, nil
 }

@@ -96,9 +96,12 @@ const puppeteer = require('puppeteer-core');
       const beforePicker = await page.$eval('#composer', el => [el.value, el.selectionStart]);
       await page.focus('#btn-emoji');
       await page.keyboard.press('Space');
+      await page.waitForSelector('#emoji-pop button[data-emoji]', {visible:true});
       await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      assert.deepEqual(await page.$eval('#composer', el => [el.value, el.selectionStart]), beforePicker,
+        'closing the picker keeps the unfinished edit and caret');
       assert.equal(await page.evaluate(() => state.editing), 406, 'closing emoji keeps the edit open');
-      assert.deepEqual(await page.$eval('#composer', el => [el.value, el.selectionStart]), beforePicker);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
       assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-expanded')), 'false');
       await page.keyboard.press('Enter');

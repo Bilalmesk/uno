@@ -64,7 +64,7 @@ pinned messages do not).
 | Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
 | Link previews | part | Rendered inside the bubble as a quiet block with the site name and the page title. The preview image is not drawn |
-| Emoji and sticker picker | part | In the composer’s emoji picker, arrows move, Home/End jump to the first/last emoji, and Enter or Space inserts at the cursor. Esc closes the picker without canceling an edit. Sending stickers is not implemented. |
+| Emoji and sticker picker | part | v0.1.68 has a composer emoji picker but no sticker picker. **After v0.1.68:** arrow keys move between emoji, Home/End jump to the first/last one, and Enter or Space inserts it. Escape closes the picker without canceling an edit. |
 | GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker |
 | Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length; no recorder |
 | Round video messages | part | Received and playable; no recorder |

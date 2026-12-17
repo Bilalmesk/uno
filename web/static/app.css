@@ -811,6 +811,30 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg:has(> .bubble > .dice-surface) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
 .msg.out .bubble .dice-value { color: #cde7ff; }
 .msg.out .bubble .dice-value:not([dir="ltr"]) { color: rgba(255, 255, 255, .75); }
+/* A poll: the question, then one bar per answer. The bar is a width on a track
+   behind the label, so the reading order stays text-first and the percentage is
+   still legible when an answer is long. */
+.bubble .poll-card { display: flex; flex-direction: column; gap: 8px; min-inline-size: 220px; max-inline-size: 100%; padding: 2px 0; }
+.bubble .poll-question { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.bubble .poll-answers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.bubble .poll-answer { position: relative; display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--fill-2); cursor: pointer; overflow: hidden; }
+.bubble .poll-answer.locked { cursor: default; }
+.bubble .poll-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bubble .poll-bar { position: absolute; inset-block: 0; inset-inline-start: 0; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
+.bubble .poll-answer.chosen .poll-bar { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+.bubble .poll-label { position: relative; font-size: 13px; overflow-wrap: anywhere; }
+.bubble .poll-answer.chosen .poll-label { font-weight: 600; }
+.bubble .poll-pct { position: relative; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.bubble .poll-voters { position: relative; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); min-inline-size: 1.4em; text-align: end; }
+.bubble .poll-mark { position: relative; font-size: 12px; font-weight: 700; color: var(--accent); }
+.bubble .poll-mark.wrong { color: #e2564a; }
+.bubble .poll-meta { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11.5px; color: var(--muted); }
+.bubble .poll-card.closed .poll-answer { opacity: .85; }
+.msg.out .bubble .poll-bar { background: rgba(255, 255, 255, .16); }
+.msg.out .bubble .poll-answer.chosen .poll-bar { background: rgba(255, 255, 255, .3); }
+.msg.out .bubble .poll-pct, .msg.out .bubble .poll-voters, .msg.out .bubble .poll-meta { color: rgba(255, 255, 255, .75); }
+.msg.out .bubble .poll-mark { color: #cde7ff; }
+.msg:has(> .bubble > .poll-card) > .bubble { inline-size: fit-content; max-inline-size: min(420px, 100%); }
 /* A link preview inside a text message: a quiet block under the text, not a
    media card, so the bubble and the message's own buttons stay. */
 .bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }

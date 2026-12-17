@@ -56,6 +56,10 @@ kill $pblank 2>/dev/null
 
 # A call arrives as a service message. The card must name the call: direction,
 # whether anyone picked up, how long it ran.
+ppolls=$(start_stub 8946 app-polls); sleep 1
+run node test/ui/poll-card.js http://127.0.0.1:8946/#peer=user:1
+kill $ppolls 2>/dev/null
+
 pcalls=$(start_stub 8945 app-calls); sleep 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
 kill $pcalls 2>/dev/null

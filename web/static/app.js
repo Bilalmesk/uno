@@ -35,6 +35,9 @@ const state = {
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
   typingPeers: new Map(),
+  // "peer:msg_id" -> the option a vote in flight is for, so a double click
+  // cannot send twice. Cleared when the answer arrives either way.
+  pollVotes: new Map(),
   replyTo: null,
   about: null,
   // New messages from chats you are not reading, newest first.
@@ -4359,6 +4362,8 @@ function bubbleContent(m) {
       <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
+  } else if (m.media_kind === 'poll' && pollInfoOf(m)) {
+    html += pollCardHTML(m, m.peer_key);
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
@@ -4488,6 +4493,149 @@ function tagFor(e) {
 // renderText applies Telegram's entity spans to a message body. Offsets are
 // UTF-16 code units, which is exactly how JavaScript indexes strings, so the
 // spans can be applied directly. Everything is escaped as it is emitted.
+/* A poll card has to be readable and votable. The poll itself travels in
+   media_json: the question with its entities, every answer with the vote token
+   to send back, and the results keyed by the same tokens. The bars are rounded
+   by largest remainder, so four equal answers read 25/25/25/25 rather than
+   24/25/25/26, and a vote is one in flight per message so a double click cannot
+   send twice. */
+function pollInfoOf(m) {
+  const info = mediaInfoOf(m);
+  const poll = info && typeof info.poll === 'object' && info.poll ? info.poll : null;
+  return poll && Array.isArray(poll.answers) && poll.answers.length ? poll : null;
+}
+
+function pollRows(poll) {
+  const results = poll && poll.results && Array.isArray(poll.results.answers) ? poll.results.answers : [];
+  const byOption = new Map(results.map((r) => [String(r.option || ''), r]));
+  return (poll.answers || []).map((a) => {
+    const option = String(a.option || '');
+    const row = byOption.get(option) || {};
+    return {
+      option,
+      text: String(a.text || ''),
+      entities: String(a.entities || ''),
+      voters: Math.max(0, Number(row.voters) || 0),
+      chosen: row.chosen === true,
+      correct: row.correct === true,
+    };
+  });
+}
+
+// Largest remainder: floor every share, then hand the missing points to the
+// answers with the biggest fractions, in answer order on a tie.
+function pollPercents(rows) {
+  const voters = rows.map((r) => Math.max(0, Number(r.voters) || 0));
+  const total = voters.reduce((a, b) => a + b, 0);
+  if (!total) return rows.map(() => 0);
+  const exact = voters.map((v) => (v * 100) / total);
+  const out = exact.map((v) => Math.floor(v));
+  let left = 100 - out.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((v, i) => ({ i, rem: v - Math.floor(v) }))
+    .sort((a, b) => (b.rem - a.rem) || (a.i - b.i));
+  for (let k = 0; k < order.length && left > 0; k += 1, left -= 1) out[order[k].i] += 1;
+  return out;
+}
+
+function pollClosed(poll, now = Date.now()) {
+  if (!poll) return true;
+  if (poll.closed === true) return true;
+  const close = Number(poll.close_date) || 0;
+  return close > 0 && close * 1000 <= now;
+}
+
+function pollKeyOf(peer, msgID) {
+  return `${peer}:${msgID}`;
+}
+
+function pollCardHTML(m, peer) {
+  const poll = pollInfoOf(m);
+  if (!poll) return '';
+  const rows = pollRows(poll);
+  const percents = pollPercents(rows);
+  const closed = pollClosed(poll);
+  const sending = state.pollVotes.get(pollKeyOf(peer, m.msg_id)) || null;
+  const total = Number(poll.results && poll.results.total) || rows.reduce((n, r) => n + r.voters, 0);
+  const voted = rows.some((r) => r.chosen);
+  // Every control is dead when the poll is closed, when a vote is already in
+  // flight, or when this account may not change its answer.
+  const locked = closed || !!sending || poll.revoting_disabled === true && voted;
+  const meta = [];
+  meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
+  meta.push(poll.public_voters === true ? t('Public') : t('Anonymous'));
+  if (closed) meta.push(t('Closed'));
+  const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
+  const answers = rows.map((row, i) => {
+    const marks = [];
+    if (row.chosen) marks.push(`<span class="poll-mark" aria-label="${esc(t('Your answer'))}">✓</span>`);
+    if (poll.quiz === true && row.correct && voted) marks.push(`<span class="poll-mark correct" aria-label="${esc(t('Correct answer'))}">✓</span>`);
+    if (poll.quiz === true && row.chosen && !row.correct && voted) marks.push(`<span class="poll-mark wrong" aria-label="${esc(t('Wrong answer'))}">✗</span>`);
+    const label = { text: row.text, entities: row.entities };
+    return `<li class="poll-answer${row.chosen ? ' chosen' : ''}${locked ? ' locked' : ''}"`
+      + ` data-poll-option="${esc(row.option)}"${locked ? ' aria-disabled="true"' : ' role="button" tabindex="0"'}>`
+      + `<span class="poll-bar" style="width:${percents[i]}%"></span>`
+      + `<span class="poll-label">${renderText(label)}</span>`
+      + `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
+      + `<span class="poll-voters" dir="ltr">${row.voters}</span>`
+      + `${marks.join('')}</li>`;
+  }).join('');
+  return `<div class="poll-card${closed ? ' closed' : ''}" data-poll-id="${esc(String(poll.id || ''))}">`
+    + `<div class="poll-question">${renderText(question)}</div>`
+    + `<ul class="poll-answers">${answers}</ul>`
+    + `<div class="poll-meta">${meta.map((x) => `<span>${esc(x)}</span>`).join(' · ')}</div>`
+    + `</div>`;
+}
+
+// One vote in flight per message, painted before the request so a double click
+// cannot send twice, and cleared when the answer arrives. An empty list
+// retracts, which is what Telegram's sendVote means by no options.
+async function sendPollVote(peer, msgID, option) {
+  const key = pollKeyOf(peer, msgID);
+  if (state.pollVotes.has(key)) return;
+  const m = state.messages.find((x) => x.msg_id === msgID && x.peer_key === peer);
+  const poll = m && pollInfoOf(m);
+  if (!poll || pollClosed(poll)) return;
+  const rows = pollRows(poll);
+  const already = rows.find((r) => r.chosen);
+  const retract = already && already.option === option;
+  const options = retract ? [] : [option];
+  const before = m.media_json;
+  // Optimistic paint: the chosen answer moves now, and comes back if the vote
+  // is refused.
+  const painted = { ...poll, results: { ...(poll.results || { total: 0 }), answers: rows.map((r) => ({
+    option: r.option, voters: Math.max(0, r.voters + (retract ? (r.chosen ? -1 : 0) : (r.option === option ? 1 : (r.chosen ? -1 : 0)))),
+    chosen: retract ? false : r.option === option,
+    correct: r.correct,
+  })) } };
+  painted.results.total = Math.max(0, (Number(poll.results && poll.results.total) || 0) + (retract ? -1 : (already ? 0 : 1)));
+  m.media_json = JSON.stringify({ ...mediaInfoOf(m), poll: painted });
+  state.pollVotes.set(key, option);
+  renderMessages();
+  try {
+    await api('/api/vote', { method: 'POST', body: JSON.stringify({ peer, msg_id: msgID, options }) });
+  } catch (err) {
+    m.media_json = before;
+    toast(err && err.message ? err.message : t('Could not vote'));
+  } finally {
+    state.pollVotes.delete(key);
+    renderMessages();
+  }
+}
+
+function bindPollVotes() {
+  $('#messages').addEventListener('click', (event) => {
+    const row = event.target.closest('.poll-answer[data-poll-option]');
+    if (!row || row.getAttribute('aria-disabled') === 'true') return;
+    const card = row.closest('.poll-card');
+    const message = row.closest('.msg');
+    if (!card || !message || !state.active) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sendPollVote(state.active, Number(message.dataset.id), row.dataset.pollOption);
+  });
+}
+
 function renderText(m) {
   const text = m.text || '';
   let ents = [];
@@ -9365,6 +9513,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindPollVotes();
   const playBox = $('#messages');
   if (playBox) {
     // A receipt or newly cached message may redraw a row while Telegram is

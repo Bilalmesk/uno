@@ -163,7 +163,7 @@ fn keep_alive(
             // Spelled out rather than relying on the guard's deref in the
             // argument position: the generic place() needs the Vec's type.
             let entries: &mut Vec<LiveToast> = &mut live;
-            place(entries, (tag, owner, msg_id, toast), LIVE_LIMIT)
+            place(entries, (tag, owner, msg_id, toast), LIVE_LIMIT, |held| held.0.as_str())
         }
         Err(_) => None,
     };
@@ -181,12 +181,12 @@ fn keep_alive(
 /// while the stale object stayed behind. Recency is refreshed on replacement for
 /// the same reason.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn place<T>(entries: &mut Vec<(String, T)>, entry: (String, T), limit: usize) -> Option<String> {
-    let tag = entry.0.clone();
-    entries.retain(|(held, _)| held != &tag);
+fn place<T>(entries: &mut Vec<T>, entry: T, limit: usize, tag_of: impl Fn(&T) -> &str) -> Option<String> {
+    let tag = tag_of(&entry).to_string();
+    entries.retain(|held| tag_of(held) != tag);
     entries.push(entry);
     if entries.len() > limit {
-        Some(entries.remove(0).0)
+        Some(tag_of(&entries.remove(0)).to_string())
     } else {
         None
     }
@@ -320,23 +320,23 @@ mod tests {
         let mut entries: Vec<(String, u32)> = Vec::new();
         // The same chat three times is one entry, because Windows shows one
         // toast per tag; a second entry would be an invisible stale copy.
-        place(&mut entries, ("user:2".to_string(), 1), 4);
-        place(&mut entries, ("user:3".to_string(), 2), 4);
-        place(&mut entries, ("user:2".to_string(), 3), 4);
+        place(&mut entries, ("user:2".to_string(), 1), 4, |held| held.0.as_str());
+        place(&mut entries, ("user:3".to_string(), 2), 4, |held| held.0.as_str());
+        place(&mut entries, ("user:2".to_string(), 3), 4, |held| held.0.as_str());
         assert_eq!(entries, vec![("user:3".to_string(), 2), ("user:2".to_string(), 3)]);
     }
 
     #[test]
     fn eviction_takes_the_oldest_tag_and_never_the_one_just_replaced() {
         let mut entries: Vec<(String, u32)> = Vec::new();
-        place(&mut entries, ("a".to_string(), 1), 2);
-        place(&mut entries, ("b".to_string(), 2), 2);
+        place(&mut entries, ("a".to_string(), 1), 2, |held| held.0.as_str());
+        place(&mut entries, ("b".to_string(), 2), 2, |held| held.0.as_str());
         // Replacing a is a replacement, not a new entry: it refreshes a's
         // recency and evicts nothing.
-        assert_eq!(place(&mut entries, ("a".to_string(), 3), 2), None);
+        assert_eq!(place(&mut entries, ("a".to_string(), 3), 2, |held| held.0.as_str()), None);
         assert_eq!(entries, vec![("b".to_string(), 2), ("a".to_string(), 3)]);
         // The next new chat takes b, the oldest tag, and leaves the replaced a.
-        assert_eq!(place(&mut entries, ("c".to_string(), 4), 2), Some("b".to_string()));
+        assert_eq!(place(&mut entries, ("c".to_string(), 4), 2, |held| held.0.as_str()), Some("b".to_string()));
         assert_eq!(entries, vec![("a".to_string(), 3), ("c".to_string(), 4)]);
     }
 

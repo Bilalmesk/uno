@@ -5628,7 +5628,7 @@ async function openPeer(key, around = 0, linked = null) {
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
-  const aroundTarget = openingPost ? around : (jumpView ? jumpView.post : 0);
+  const aroundTarget = openingPost ? around : (jumpView ? jumpView.post : around);
   setSearchContext(aroundTarget, linkView, jumpView);
   closePeerProfile();
   const current = () => load === state.chatLoad &&

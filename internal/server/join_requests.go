@@ -31,7 +31,12 @@ func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// A channel this account does not administer is refused by Telegram, and
 		// the cache is not a substitute for the right: nothing is served for it.
-		if cached, cacheErr := s.st.ListJoinRequests(account, peer); cacheErr == nil && len(cached) > 0 && errors.Is(err, tg.ErrJoinRequestsUnavailable) {
+		// Being offline is not that refusal. The manager reports it as
+		// ErrMessageActionOffline, and serving the cache is the whole point of
+		// keeping one: a channel opened without a connection still says who is
+		// waiting instead of telling the user they are on the wrong account.
+		if cached, cacheErr := s.st.ListJoinRequests(account, peer); cacheErr == nil && len(cached) > 0 &&
+			(errors.Is(err, tg.ErrJoinRequestsUnavailable) || errors.Is(err, tg.ErrMessageActionOffline)) {
 			writeJSON(w, http.StatusOK, map[string]any{"peer": peer, "requests": cached, "cached": true})
 			return
 		}
@@ -115,8 +120,11 @@ func failJoinRequests(w http.ResponseWriter, err error) {
 		fail(w, http.StatusConflict, err)
 	case errors.Is(err, tg.ErrJoinRequestsUnavailable):
 		fail(w, http.StatusNotFound, err)
-	case errors.Is(err, tg.ErrMessageActionOffline), errors.Is(err, tg.ErrMessageActionStale):
+	case errors.Is(err, tg.ErrMessageActionStale):
 		fail(w, http.StatusConflict, errors.New("This account is not the one that asked."))
+	case errors.Is(err, tg.ErrMessageActionOffline):
+		// Not an account problem: say what it is rather than blaming the login.
+		fail(w, http.StatusServiceUnavailable, err)
 	default:
 		fail(w, http.StatusBadGateway, err)
 	}

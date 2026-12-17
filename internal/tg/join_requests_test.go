@@ -20,18 +20,31 @@ type joinRequestFake struct {
 	hideCalls      int
 	hideRequest    *tg.MessagesHideChatJoinRequestRequest
 	importerCalls  int
+	// pages answers the listing one answer at a time, so paging can be driven;
+	// the last page repeats once the answers run out, which is what a server
+	// that ignores the offset would do.
+	pages  []*tg.MessagesChatInviteImporters
+	offset []*tg.MessagesGetChatInviteImportersRequest
 }
 
 func (f *joinRequestFake) ChannelsGetParticipant(context.Context, *tg.ChannelsGetParticipantRequest) (*tg.ChannelsChannelParticipant, error) {
 	return f.participant, f.participantErr
 }
 
-func (f *joinRequestFake) MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error) {
+func (f *joinRequestFake) MessagesGetChatInviteImporters(_ context.Context, request *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error) {
 	f.importerCalls++
+	f.offset = append(f.offset, request)
 	if f.importersErr != nil {
 		return nil, f.importersErr
 	}
-	return f.importers, nil
+	if len(f.pages) == 0 {
+		return f.importers, nil
+	}
+	page := f.pages[0]
+	if len(f.pages) > 1 {
+		f.pages = f.pages[1:]
+	}
+	return page, nil
 }
 
 func (f *joinRequestFake) MessagesHideChatJoinRequest(_ context.Context, request *tg.MessagesHideChatJoinRequestRequest) (tg.UpdatesClass, error) {
@@ -119,5 +132,64 @@ func TestARefusalIsTheAnswerAndIsNotRetried(t *testing.T) {
 	// that the call path returns on the first error, which the fake counts.
 	if fake.hideCalls != 0 {
 		t.Fatalf("the fake was called %d times for a mapping test", fake.hideCalls)
+	}
+}
+
+// A channel can have more people waiting than one answer holds, and the cache is
+// replaced from this list: a listing that stopped at the first page would write a
+// partial set as if it were the set.
+func TestTheListPagesUntilTelegramRunsOut(t *testing.T) {
+	page := func(from, to int64, count int) *tg.MessagesChatInviteImporters {
+		out := &tg.MessagesChatInviteImporters{Count: count}
+		for id := from; id <= to; id++ {
+			out.Importers = append(out.Importers, tg.ChatInviteImporter{UserID: id, Date: int(id), Requested: true})
+			out.Users = append(out.Users, &tg.User{ID: id, AccessHash: id * 10})
+		}
+		return out
+	}
+	fake := &joinRequestFake{pages: []*tg.MessagesChatInviteImporters{
+		page(1, joinRequestPageSize, 120),
+		page(joinRequestPageSize+1, 120, 120),
+	}}
+	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
+	got, err := listJoinRequests(context.Background(), fake, peer)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(got) != 120 {
+		t.Fatalf("a listing of 120 waiting people returned %d", len(got))
+	}
+	if fake.importerCalls != 2 {
+		t.Fatalf("the listing made %d calls, want 2 pages", fake.importerCalls)
+	}
+	// The second call has to carry the cursor: without it Telegram answers the
+	// first page again and the set never grows past one page.
+	if second := fake.offset[1]; second.OffsetDate != joinRequestPageSize || second.OffsetUser == nil {
+		t.Fatalf("the second page asked for %+v, want the first page's last importer", second)
+	}
+	if last := got[len(got)-1]; last.UserID != 120 {
+		t.Fatalf("the listing ends at user %d, want the last person on the second page", last.UserID)
+	}
+}
+
+// A server that repeats a page must not loop: the listing stops when an answer
+// adds nobody new.
+func TestARepeatedPageEndsTheListing(t *testing.T) {
+	page := &tg.MessagesChatInviteImporters{Count: 500}
+	for id := int64(1); id <= joinRequestPageSize; id++ {
+		page.Importers = append(page.Importers, tg.ChatInviteImporter{UserID: id, Date: int(id), Requested: true})
+		page.Users = append(page.Users, &tg.User{ID: id, AccessHash: id * 10})
+	}
+	fake := &joinRequestFake{pages: []*tg.MessagesChatInviteImporters{page}}
+	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
+	got, err := listJoinRequests(context.Background(), fake, peer)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(got) != joinRequestPageSize {
+		t.Fatalf("a repeated page produced %d rows, want %d", len(got), joinRequestPageSize)
+	}
+	if fake.importerCalls != 2 {
+		t.Fatalf("a repeated page took %d calls, want 2 and then a stop", fake.importerCalls)
 	}
 }

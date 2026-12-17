@@ -115,10 +115,16 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 	if !admin {
 		return nil, ErrJoinRequestsNotAdmin
 	}
+	return listJoinRequests(ctx, api, peer)
+}
+
+// listJoinRequests reads every page of a channel's waiting requests. It is its
+// own function so the paging can be driven without a session.
+func listJoinRequests(ctx context.Context, api joinRequestRPC, peer tg.InputPeerClass) ([]JoinRequestInfo, error) {
 	importers, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
 		Requested: true,
 		Peer:      peer,
-		Limit:     100,
+		Limit:     joinRequestPageSize,
 	})
 	if err != nil {
 		return nil, joinRequestError(err)
@@ -126,7 +132,78 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 	if importers == nil {
 		return nil, ErrJoinRequestsUnavailable
 	}
-	return joinRequestsFromTL(importers), nil
+	// One answer holds at most a page, and a channel can have more people
+	// waiting than that. The cache replaces the whole set, so a partial read
+	// would rewrite it as if it were the set: page until Telegram runs out.
+	out := joinRequestsFromTL(importers)
+	seen := make(map[int64]bool, len(out))
+	for _, info := range out {
+		seen[info.UserID] = true
+	}
+	want := importers.Count
+	for page := 1; page < joinRequestMaxPages; page++ {
+		if len(importers.Importers) == 0 || len(importers.Importers) < joinRequestPageSize {
+			break
+		}
+		date, user, ok := joinRequestOffset(importers)
+		if !ok {
+			break
+		}
+		next, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
+			Requested:  true,
+			Peer:       peer,
+			Limit:      joinRequestPageSize,
+			OffsetDate: date,
+			OffsetUser: user,
+		})
+		if err != nil {
+			return nil, joinRequestError(err)
+		}
+		if next == nil {
+			break
+		}
+		importers = next
+		added := 0
+		for _, info := range joinRequestsFromTL(next) {
+			if seen[info.UserID] {
+				continue
+			}
+			seen[info.UserID] = true
+			out = append(out, info)
+			added++
+		}
+		// A page that adds nobody is Telegram repeating itself, which is the end.
+		if added == 0 || (want > 0 && len(out) >= want) {
+			break
+		}
+	}
+	return out, nil
+}
+
+// joinRequestPageSize is what Telegram returns in one answer, and the bound on
+// how many answers the listing will read: 20 pages is 2000 people waiting, and a
+// channel past that is not a case worth an unbounded loop in a request handler.
+const (
+	joinRequestPageSize = 100
+	joinRequestMaxPages = 20
+)
+
+// joinRequestOffset is the cursor for the next page: the date of the last
+// importer on this one, and the input form of that person, whose access hash
+// only this answer carries.
+func joinRequestOffset(importers *tg.MessagesChatInviteImporters) (int, tg.InputUserClass, bool) {
+	if importers == nil || len(importers.Importers) == 0 {
+		return 0, nil, false
+	}
+	last := importers.Importers[len(importers.Importers)-1]
+	var access int64
+	for _, class := range importers.Users {
+		if user, ok := class.(*tg.User); ok && user != nil && user.ID == last.UserID {
+			access = user.AccessHash
+			break
+		}
+	}
+	return last.Date, &tg.InputUser{UserID: last.UserID, AccessHash: access}, true
 }
 
 // DecideJoinRequest lets one person in or refuses them. The admin check runs

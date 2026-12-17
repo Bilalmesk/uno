@@ -31,6 +31,7 @@ const cardAt = (page, index) => page.evaluate((i) => {
       chosen: row.classList.contains('chosen'),
       locked: row.getAttribute('aria-disabled') === 'true',
       option: row.dataset.pollOption,
+      control: row.querySelector('[data-poll-vote]')?.dataset.pollVote || '',
       marks: [...row.querySelectorAll('.poll-mark')].map((m) => m.getAttribute('aria-label')),
     })),
   };
@@ -79,8 +80,8 @@ const cardAt = (page, index) => page.evaluate((i) => {
 
     // A click votes; a second click while that vote is in flight is refused.
     const option = open.answers[1].option;
-    await page.click(`.poll-card[data-poll-id="9001"] .poll-answer[data-poll-option="${option}"]`);
-    await page.click(`.poll-card[data-poll-id="9001"] .poll-answer[data-poll-option="${option}"]`).catch(() => {});
+    await page.click(`.poll-card[data-poll-id="9001"] .poll-vote[data-poll-vote="${option}"]`);
+    await page.click(`.poll-card[data-poll-id="9001"] .poll-vote[data-poll-vote="${option}"]`).catch(() => {});
     await sleep(700);
     const sent = await votes(page);
     check('a double click sends exactly one vote', sent.length === 1, JSON.stringify(sent));
@@ -99,7 +100,7 @@ const cardAt = (page, index) => page.evaluate((i) => {
       chosen && chosen.answers[0].chosen && chosen.answers.filter((a) => a.chosen).length === 1,
       chosen && JSON.stringify(chosen.answers.map((a) => a.chosen)));
     check('a public poll says so', chosen && /Public/i.test(chosen.meta), chosen && chosen.meta);
-    await page.click(`.poll-card[data-poll-id="9003"] .poll-answer[data-poll-option="${chosen.answers[0].option}"]`);
+    await page.click(`.poll-card[data-poll-id="9003"] .poll-vote[data-poll-vote="${chosen.answers[0].option}"]`);
     await sleep(700);
     const afterRetract = await votes(page);
     check('clicking the chosen answer retracts with an empty option list',
@@ -116,10 +117,45 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('a closed poll disables every answer',
       closed && closed.answers.every((a) => a.locked), closed && JSON.stringify(closed.answers.map((a) => a.locked)));
     const beforeClosed = (await votes(page)).length;
-    await page.click('.poll-card[data-poll-id="9002"] .poll-answer[data-poll-option]', { force: true }).catch(() => {});
+    await page.click('.poll-card[data-poll-id="9002"] .poll-vote[data-poll-option]', { force: true }).catch(() => {});
     await sleep(500);
     check('clicking a closed poll sends nothing', (await votes(page)).length === beforeClosed,
       String((await votes(page)).length - beforeClosed));
+
+    // A quiz and a multiple-choice poll are drawn and left alone: no control.
+    const quiz = await cardAt(page, 4);
+    check('a quiz is drawn but has no vote control',
+      quiz && /Quiz/i.test(quiz.meta) && /Display only/i.test(quiz.meta) && quiz.answers.every((a) => !a.control),
+      quiz && `${quiz.meta} :: ${JSON.stringify(quiz.answers.map((a) => a.control))}`);
+    const multi = await cardAt(page, 5);
+    check('a multiple-choice poll is drawn but has no vote control',
+      multi && /Multiple answers/i.test(multi.meta) && multi.answers.every((a) => !a.control),
+      multi && `${multi.meta} :: ${JSON.stringify(multi.answers.map((a) => a.control))}`);
+
+    // A partial result omits the account's own answer: nothing is marked, and
+    // the card does not claim the account has voted.
+    const partial = await cardAt(page, 6);
+    check('a partial result marks no answer as chosen',
+      partial && partial.answers.every((a) => !a.chosen && a.marks.length === 0),
+      partial && JSON.stringify(partial.answers.map((a) => a.chosen)));
+    check('a partial result says the results are partial and still allows a vote',
+      partial && /Partial results/i.test(partial.meta) && partial.answers.every((a) => a.control),
+      partial && `${partial.meta} :: ${JSON.stringify(partial.answers.map((a) => a.control))}`);
+
+    // A link inside an answer navigates; it must not vote.
+    const beforeLink = (await votes(page)).length;
+    const linkCard = await cardAt(page, 7);
+    check('an answer with a link is drawn with the link', linkCard && linkCard.answers[0].label === 'https://core.telegram.org/api/poll',
+      linkCard && linkCard.answers[0].label);
+    const clicked = await page.evaluate(() => {
+      const a = document.querySelector('.poll-card[data-poll-id="9008"] .poll-label a');
+      if (!a) return 'no link';
+      a.click();
+      return a.getAttribute('href') || 'no href';
+    });
+    await sleep(400);
+    check('clicking a link inside an answer does not vote',
+      (await votes(page)).length === beforeLink, `${clicked} :: ${(await votes(page)).length - beforeLink}`);
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

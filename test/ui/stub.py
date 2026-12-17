@@ -324,7 +324,39 @@ POLL_THIRDS = {
                                       {"option": _option(10), "voters": 1},
                                       {"option": _option(11), "voters": 1}]},
 }
-POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS)]
+POLL_QUIZ = {
+  "id": 9005,
+  "question": "Which one is a colour?",
+  "quiz": True,
+  "answers": [{"text": "Tuesday", "option": _option(12)}, {"text": "Green", "option": _option(13)}],
+  "results": {"total": 2, "answers": [{"option": _option(12), "voters": 1}, {"option": _option(13), "voters": 1}]},
+}
+POLL_MULTI = {
+  "id": 9006,
+  "question": "Pick any you like",
+  "multiple_choice": True,
+  "answers": [{"text": "One", "option": _option(14)}, {"text": "Two", "option": _option(15)}],
+  "results": {"total": 4, "answers": [{"option": _option(14), "voters": 2}, {"option": _option(15), "voters": 2}]},
+}
+# A partial result omits the account's own answer, so nothing may be marked
+# chosen and the card must not claim the account has not voted.
+POLL_PARTIAL = {
+  "id": 9007,
+  "question": "Lunch?",
+  "answers": [{"text": "Soup", "option": _option(16)}, {"text": "Salad", "option": _option(17)}],
+  "results": {"total": 6, "min": True, "answers": [{"option": _option(16), "voters": 4}, {"option": _option(17), "voters": 2}]},
+}
+# An answer whose text carries a link: clicking the link must navigate, not vote.
+POLL_LINK = {
+  "id": 9008,
+  "question": "Read more?",
+  "answers": [{"text": "https://core.telegram.org/api/poll", "option": _option(18),
+               "entities": json.dumps([{"t": "url", "o": 0, "l": 31}])},
+              {"text": "No", "option": _option(19)}],
+  "results": {"total": 1, "answers": [{"option": _option(18), "voters": 1}, {"option": _option(19), "voters": 0}]},
+}
+POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
+                 _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK)]
 VOTES = []
 
 DICE_MESSAGES = [

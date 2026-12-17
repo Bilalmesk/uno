@@ -1,6 +1,7 @@
 package tg
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -121,6 +122,39 @@ var ErrPollClosed = errors.New("This poll is closed.")
 // refused for a reason of its own.
 var ErrPollVoteRejected = errors.New("Telegram refused this vote.")
 
+// ErrPollUnsupported is a poll this build cannot answer yet: multiple choice
+// and quizzes are display-only until their controls exist.
+var ErrPollUnsupported = errors.New("This kind of poll cannot be answered in Uno yet.")
+
+// HasOption reports whether bytes are one of this poll's own answer tokens.
+func (p *PollInfo) HasOption(option []byte) bool {
+	if p == nil || len(option) == 0 {
+		return false
+	}
+	for _, answer := range p.Answers {
+		decoded, err := base64.StdEncoding.DecodeString(answer.Option)
+		if err == nil && bytes.Equal(decoded, option) {
+			return true
+		}
+	}
+	return false
+}
+
+// ChosenOption returns the answer this account picked. A partial result omits
+// the account's choice entirely, so the second return says whether the choice
+// is known at all rather than reading "no marks" as "no vote".
+func (p *PollInfo) ChosenOption() (string, bool) {
+	if p == nil || p.Results == nil || p.Results.Min {
+		return "", false
+	}
+	for _, answer := range p.Results.Answers {
+		if answer.Chosen {
+			return answer.Option, true
+		}
+	}
+	return "", true
+}
+
 // pollFromMediaJSON reads the poll back out of a stored message, so a vote is
 // checked against what Telegram sent rather than against what the page claims.
 func pollFromMediaJSON(raw string) *PollInfo {
@@ -187,18 +221,37 @@ func (m *Manager) votePoll(ctx context.Context, api pollVoteRPC, current func() 
 	if pollIsClosed(poll, now) {
 		return ErrPollClosed
 	}
-	// The tokens are opaque bytes that travelled base64'd. Anything else is a
-	// page that made one up, and Telegram would only refuse it.
+	// A poll this build cannot answer stays display-only here too: the page hides
+	// the control, and the boundary refuses the call rather than trusting it.
+	if poll.MultipleChoice || poll.Quiz {
+		return ErrPollUnsupported
+	}
+	_, choiceKnown := poll.ChosenOption()
+	if poll.RevotingDisabled && choiceKnown {
+		// One answer, and it cannot be changed or taken back.
+		return ErrPollVoteRejected
+	}
+	// Every option has to be one of this poll's own tokens, not merely bytes
+	// that decode: anything else is a page that made one up.
 	raw := make([][]byte, 0, len(options))
 	for _, option := range options {
 		decoded, err := base64.StdEncoding.DecodeString(option)
 		if err != nil || len(decoded) == 0 {
 			return ErrMessageActionStale
 		}
+		if !poll.HasOption(decoded) {
+			return ErrMessageActionStale
+		}
 		raw = append(raw, decoded)
 	}
+	if len(raw) == 0 && !choiceKnown {
+		// Retracting a vote this account never cast would be a silent no-op on
+		// Telegram's side and a lie on the page's.
+		return ErrMessageActionStale
+	}
 	request := &tg.MessagesSendVoteRequest{Peer: peer, MsgID: id, Options: raw}
-	if _, err := api.MessagesSendVote(ctx, request); err != nil {
+	result, err := api.MessagesSendVote(ctx, request)
+	if err != nil {
 		switch {
 		case tgerr.Is(err, "MESSAGE_POLL_CLOSED"):
 			return ErrPollClosed
@@ -212,5 +265,69 @@ func (m *Manager) votePoll(ctx context.Context, api pollVoteRPC, current func() 
 	if !current() || ctx.Err() != nil {
 		return ErrMessageActionUnconfirmed
 	}
+	// Telegram answers a vote with the authoritative poll, and that is the state
+	// the next click has to be based on. Discarding it left the page showing a
+	// guess until something else refreshed the message.
+	if updated := pollUpdateFromUpdates(result, poll.ID, key, id); updated != nil {
+		if err := m.storePollResults(key, id, updated); err != nil {
+			return ErrMessageActionUnconfirmed
+		}
+	}
+	return nil
+}
+
+// pollUpdateFromUpdates picks the poll Telegram sent back for this exact
+// account, peer and message. An update naming another peer or message is not
+// ours to apply.
+func pollUpdateFromUpdates(result tg.UpdatesClass, pollID int64, peerKey string, msgID int) *PollInfo {
+	updates, _, _ := actionUpdates(result)
+	for _, update := range updates {
+		u, ok := update.(*tg.UpdateMessagePoll)
+		if !ok || u == nil || u.PollID != pollID {
+			continue
+		}
+		poll, ok := u.GetPoll()
+		if !ok {
+			continue
+		}
+		if u.Flags.Has(0) {
+			key, ok := PeerKey(u.Peer)
+			if !ok || key != peerKey {
+				continue
+			}
+		}
+		if u.Flags.Has(1) && u.MsgID != msgID {
+			continue
+		}
+		media := &tg.MessageMediaPoll{Poll: poll, Results: u.GetResults()}
+		return pollInfoFromTG(media)
+	}
+	return nil
+}
+
+// storePollResults rewrites the cached message's poll and tells the page, so a
+// reopened chat shows what Telegram said rather than what the click guessed.
+func (m *Manager) storePollResults(key string, id int, poll *PollInfo) error {
+	stored, err := m.st.GetMessage(key, id)
+	if err != nil {
+		return err
+	}
+	info := map[string]any{}
+	if raw := stored.MediaJSON; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &info); err != nil {
+			info = map[string]any{}
+		}
+	}
+	info["kind"] = "poll"
+	info["poll"] = poll
+	encoded, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	stored.MediaJSON = string(encoded)
+	if err := m.st.UpsertMessage(stored); err != nil {
+		return err
+	}
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": stored, "edited": true}})
 	return nil
 }

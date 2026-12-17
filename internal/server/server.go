@@ -838,9 +838,11 @@ func messageActionFailure(w http.ResponseWriter, err error) {
 // core handed it, never an index: Telegram identifies an answer by those bytes.
 func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Peer    string   `json:"peer"`
-		MsgID   int      `json:"msg_id"`
-		Options []string `json:"options"`
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		// A pointer, so a body that never mentions options is refused: a missing
+		// field must not read as an empty list, which would retract a vote.
+		Options *[]string `json:"options"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -850,13 +852,17 @@ func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
 		return
 	}
+	if req.Options == nil {
+		fail(w, http.StatusBadRequest, errors.New("options is required; send an empty list to retract"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, req.Options); err != nil {
+	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, *req.Options); err != nil {
 		switch {
 		case errors.Is(err, tg.ErrPollClosed):
 			fail(w, http.StatusConflict, err)
-		case errors.Is(err, tg.ErrPollVoteRejected):
+		case errors.Is(err, tg.ErrPollVoteRejected), errors.Is(err, tg.ErrPollUnsupported):
 			fail(w, http.StatusForbidden, err)
 		case errors.Is(err, tg.ErrMessageActionStale):
 			fail(w, http.StatusConflict, err)

@@ -286,6 +286,11 @@ const AR = {
   'last seen {n} h ago': 'آخر ظهور قبل {n} ساعة',
   'last seen': 'آخر ظهور',
   'typing…': 'يكتب…', 'several people are typing…': 'عدة أشخاص يكتبون…',
+  'Your answer': 'إجابتك', 'Correct answer': 'الإجابة الصحيحة', 'Wrong answer': 'إجابة خاطئة',
+  'Vote for': 'صوّت لـ', 'Retract your vote': 'اسحب صوتك', 'Quiz': 'اختبار',
+  'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
+  'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
+  'Closed': 'مغلق', 'votes': 'أصوات', '1 vote': 'صوت واحد',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -4549,36 +4554,73 @@ function pollKeyOf(peer, msgID) {
   return `${peer}:${msgID}`;
 }
 
+// A partial result omits the account's own answer, so "no marks" there means
+// unknown, not "you have not voted". Reading it as no vote is what makes the
+// next click do the wrong thing.
+function pollChoice(poll) {
+  const results = poll && poll.results;
+  if (!results || results.min === true) return ['', false];
+  const chosen = (results.answers || []).find((a) => a.chosen === true);
+  return [chosen ? String(chosen.option || '') : '', true];
+}
+
+// Only the single-choice, open, unclosed poll can be answered in this build.
+// Everything else is drawn and left alone, here and at the core boundary.
+function pollVotable(poll) {
+  if (!poll || pollClosed(poll)) return false;
+  if (poll.multiple_choice === true || poll.quiz === true) return false;
+  const [, choiceKnown] = pollChoice(poll);
+  if (poll.revoting_disabled === true && choiceKnown) return false;
+  return true;
+}
+
 function pollCardHTML(m, peer) {
   const poll = pollInfoOf(m);
   if (!poll) return '';
   const rows = pollRows(poll);
   const percents = pollPercents(rows);
   const closed = pollClosed(poll);
-  const sending = state.pollVotes.get(pollKeyOf(peer, m.msg_id)) || null;
+  const sending = state.pollVotes.has(pollKeyOf(peer, m.msg_id));
   const total = Number(poll.results && poll.results.total) || rows.reduce((n, r) => n + r.voters, 0);
-  const voted = rows.some((r) => r.chosen);
-  // Every control is dead when the poll is closed, when a vote is already in
-  // flight, or when this account may not change its answer.
-  const locked = closed || !!sending || poll.revoting_disabled === true && voted;
+  const [chosen, choiceKnown] = pollChoice(poll);
+  const votable = pollVotable(poll) && !sending;
   const meta = [];
   meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
   meta.push(poll.public_voters === true ? t('Public') : t('Anonymous'));
   if (closed) meta.push(t('Closed'));
+  if (poll.quiz === true) meta.push(t('Quiz'));
+  if (poll.multiple_choice === true) meta.push(t('Multiple answers'));
+  if (!closed && (poll.quiz === true || poll.multiple_choice === true)) meta.push(t('Display only'));
+  if (poll.results && poll.results.min === true) meta.push(t('Partial results'));
   const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
   const answers = rows.map((row, i) => {
     const marks = [];
-    if (row.chosen) marks.push(`<span class="poll-mark" aria-label="${esc(t('Your answer'))}">✓</span>`);
-    if (poll.quiz === true && row.correct && voted) marks.push(`<span class="poll-mark correct" aria-label="${esc(t('Correct answer'))}">✓</span>`);
-    if (poll.quiz === true && row.chosen && !row.correct && voted) marks.push(`<span class="poll-mark wrong" aria-label="${esc(t('Wrong answer'))}">✗</span>`);
+    if (choiceKnown && row.option === chosen) {
+      marks.push(`<span class="poll-mark" aria-label="${esc(t('Your answer'))}">✓</span>`);
+    }
+    if (poll.quiz === true && row.correct && choiceKnown) {
+      marks.push(`<span class="poll-mark correct" aria-label="${esc(t('Correct answer'))}">✓</span>`);
+    }
+    if (poll.quiz === true && row.option === chosen && !row.correct && choiceKnown) {
+      marks.push(`<span class="poll-mark wrong" aria-label="${esc(t('Wrong answer'))}">✗</span>`);
+    }
+    // The row is not the control. The text keeps its links and its own clicks,
+    // and the vote is its own button, reachable by keyboard.
+    const picked = choiceKnown && row.option === chosen;
+    const control = votable
+      ? `<button type="button" class="poll-vote${picked ? ' picked' : ''}" data-poll-vote="${esc(row.option)}"`
+        + ` aria-pressed="${picked ? 'true' : 'false'}"`
+        + ` aria-label="${esc(picked ? t('Retract your vote') : `${t('Vote for')} ${row.text}`)}">`
+        + `${picked ? '✓' : '○'}</button>`
+      : '';
     const label = { text: row.text, entities: row.entities };
-    return `<li class="poll-answer${row.chosen ? ' chosen' : ''}${locked ? ' locked' : ''}"`
-      + ` data-poll-option="${esc(row.option)}"${locked ? ' aria-disabled="true"' : ' role="button" tabindex="0"'}>`
+    return `<li class="poll-answer${picked ? ' chosen' : ''}${votable ? '' : ' locked'}" data-poll-option="${esc(row.option)}"`
+      + `${votable ? '' : ' aria-disabled="true"'}>`
       + `<span class="poll-bar" style="width:${percents[i]}%"></span>`
       + `<span class="poll-label">${renderText(label)}</span>`
       + `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
       + `<span class="poll-voters" dir="ltr">${row.voters}</span>`
-      + `${marks.join('')}</li>`;
+      + `${marks.join('')}${control}</li>`;
   }).join('');
   return `<div class="poll-card${closed ? ' closed' : ''}" data-poll-id="${esc(String(poll.id || ''))}">`
     + `<div class="poll-question">${renderText(question)}</div>`
@@ -4595,10 +4637,14 @@ async function sendPollVote(peer, msgID, option) {
   if (state.pollVotes.has(key)) return;
   const m = state.messages.find((x) => x.msg_id === msgID && x.peer_key === peer);
   const poll = m && pollInfoOf(m);
-  if (!poll || pollClosed(poll)) return;
+  if (!poll || !pollVotable(poll)) return;
   const rows = pollRows(poll);
-  const already = rows.find((r) => r.chosen);
-  const retract = already && already.option === option;
+  // The option has to be one of this poll's own answers, not merely a string
+  // that arrived in a click.
+  if (!rows.some((r) => r.option === option)) return;
+  const [chosenOption, choiceKnown] = pollChoice(poll);
+  const retract = choiceKnown && chosenOption === option;
+  const already = choiceKnown && chosenOption !== '' ? { option: chosenOption } : null;
   const options = retract ? [] : [option];
   const before = m.media_json;
   // Optimistic paint: the chosen answer moves now, and comes back if the vote
@@ -4624,15 +4670,16 @@ async function sendPollVote(peer, msgID, option) {
 }
 
 function bindPollVotes() {
+  // Only the vote control votes. A link inside an answer is a link, and it has
+  // to navigate rather than send a vote.
   $('#messages').addEventListener('click', (event) => {
-    const row = event.target.closest('.poll-answer[data-poll-option]');
-    if (!row || row.getAttribute('aria-disabled') === 'true') return;
-    const card = row.closest('.poll-card');
-    const message = row.closest('.msg');
-    if (!card || !message || !state.active) return;
+    const control = event.target.closest('[data-poll-vote]');
+    if (!control) return;
+    const message = control.closest('.msg');
+    if (!message || !state.active) return;
     event.preventDefault();
     event.stopPropagation();
-    sendPollVote(state.active, Number(message.dataset.id), row.dataset.pollOption);
+    sendPollVote(state.active, Number(message.dataset.id), control.dataset.pollVote);
   });
 }
 

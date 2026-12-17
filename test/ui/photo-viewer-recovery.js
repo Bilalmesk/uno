@@ -143,6 +143,13 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), 'The second image');
       await page.keyboard.press('Escape');
 
+      // Click the middle of the X, not just the padding around the icon.
+      await page.click(opener(904));
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
+      await page.click('#viewer-close');
+      assert.equal(await page.$eval('#viewer', el => el.hidden && !el.open), true, 'clicking the X closes the viewer');
+      assert.equal(await page.$eval(opener(904), el => el === document.activeElement), true);
+
       await scrollReady(905);
       await page.click(opener(905));
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed');

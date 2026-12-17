@@ -412,9 +412,11 @@ async function open(browser, port, lang) {
     //     to the stub, so the page behaves exactly as it does with a real one.
     await page.evaluate(() => {
       window.__toasts = [];
+      window.__unnotify = [];
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
+        if (req.path === '/__shell/unnotify') { window.__unnotify.push(req.body); return; }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
         if (req.body != null) init.body = JSON.stringify(req.body);
         fetch(req.path, init).then(async (r) => {
@@ -440,6 +442,20 @@ async function open(browser, port, lang) {
     await sleep(600);
     const quiet = await page.evaluate(() => window.__toasts.length);
     check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
+
+    // Dropping the object is not the same as taking the toast off the screen.
+    // Reading a chat, and leaving the account, both have to say so.
+    await page.evaluate(() => { window.__unnotify = []; });
+    await page.evaluate(() => dropNotificationsFor('user:2'));
+    await sleep(200);
+    const withdrawn = await page.evaluate(() => window.__unnotify.slice());
+    check('reading a chat withdraws its toast from the Windows history',
+      withdrawn.length === 1 && withdrawn[0].peer === 'user:2', JSON.stringify(withdrawn));
+    await page.evaluate(() => retireNotifications());
+    await sleep(200);
+    const withdrewAll = await page.evaluate(() => window.__unnotify.slice());
+    check('signing out withdraws every toast, not only the panel rows',
+      withdrewAll.some((b) => b && b.all === true), JSON.stringify(withdrewAll));
 
     const serviceArrival = await page.evaluate((message) => {
       window.__unoEvent('service_added', { peer_key: message.peer_key, message }, accountView.snapshot?.scope || '');

@@ -2305,6 +2305,9 @@ function chatIsMuted(peerKey) {
 // Telegram sign-out can return to login in this same document. The hidden
 // dialog also retains its old text until its children are removed.
 function retireNotifications() {
+  // Sign-out and an account switch take every toast with them: a click on one
+  // would otherwise open a chat under the account that signed in next.
+  withdrawShellToasts();
   state.notifications = [];
   state.hiddenTimedServices.clear();
   closeNotifications();
@@ -2377,6 +2380,33 @@ function notifyShell(notification) {
   }
 }
 
+// Windows keeps a toast in Notification Center after this process drops the
+// object, so the two ends of a toast's life are told to the shell explicitly:
+// one chat when its message is read, every chat when the account goes away.
+function withdrawShellToast(peerKey) {
+  postShellNotice('/__shell/unnotify', { peer: peerKey });
+}
+
+function withdrawShellToasts() {
+  postShellNotice('/__shell/unnotify', { all: true });
+}
+
+function postShellNotice(path, body) {
+  if (!useBridge()) return;
+  try {
+    window.ipc.postMessage(JSON.stringify({
+      id: 0,
+      path,
+      method: 'POST',
+      account_scope: '',
+      body,
+      token: BRIDGE_TOKEN,
+    }));
+  } catch (err) {
+    // A toast that cannot be withdrawn must never break the panel that asked.
+  }
+}
+
 // A toast belongs to the account that received it, the same rule the panel's
 // click path applies. The launch is JSON, so a peer key cannot be split into the
 // wrong fields, and it has to be a peer key before anything is opened: a wrong
@@ -2436,6 +2466,9 @@ function closeNotifications(restore = false) {
 
 // Opening a chat is the end of needing to be told about it.
 function dropNotificationsFor(peerKey) {
+  // The row leaving the panel is not the toast leaving Windows: that one
+  // outlives this process's object and has to be withdrawn by tag.
+  withdrawShellToast(peerKey);
   const before = state.notifications.length;
   state.notifications = state.notifications.filter((n) => n.peer_key !== peerKey);
   if (state.notifications.length !== before) renderNotificationBadge();
@@ -2445,6 +2478,8 @@ function bindNotifications() {
   $('#btn-notifications').addEventListener('click', openNotifications);
   $('#notifications-close').addEventListener('click', () => closeNotifications(true));
   $('#notifications-clear').addEventListener('click', () => {
+    // Emptying the panel means the same thing for the ones Windows is holding.
+    withdrawShellToasts();
     state.notifications = [];
     renderNotificationBadge();
     // An emptied list still says what it is: a blank panel reads as a panel that

@@ -25,6 +25,17 @@ pub const GROUP: &str = "uno-chat";
 #[cfg(windows)]
 const LIVE_LIMIT: usize = 16;
 
+/// The toasts this process still holds, each with the tag it was shown under.
+///
+/// The tag is kept beside the object because letting go of the object is not
+/// the same as taking the toast off the screen: Windows keeps it in
+/// Notification Center, where it can be clicked later, under whatever account
+/// is signed in by then. Anything that ends this process's interest in a toast
+/// therefore has to remove it from that history by tag.
+#[cfg(windows)]
+static LIVE: std::sync::Mutex<Vec<(String, windows::UI::Notifications::ToastNotification)>> =
+    std::sync::Mutex::new(Vec::new());
+
 /// Show a toast. `launch` is the string Windows hands back on activation; the
 /// caller builds it and the page parses it, so this module never interprets it.
 /// `activate` runs on the toast's own thread, so it must only post to the event
@@ -55,7 +66,8 @@ pub fn show(
     let toast = ToastNotification::CreateToastNotification(&document).map_err(|e| e.to_string())?;
     // Tag and group are what make the next toast for this chat replace this one
     // instead of stacking under it.
-    toast.SetTag(&HSTRING::from(chat_tag(launch))).map_err(|e| e.to_string())?;
+    let tag = chat_tag(launch);
+    toast.SetTag(&HSTRING::from(tag.clone())).map_err(|e| e.to_string())?;
     toast.SetGroup(&HSTRING::from(GROUP)).map_err(|e| e.to_string())?;
 
     let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_sender, args| {
@@ -70,11 +82,23 @@ pub fn show(
     });
     toast.Activated(&handler).map_err(|e| e.to_string())?;
 
-    keep_alive(toast.clone());
+    keep_alive(tag, toast.clone());
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
         .map_err(|e| e.to_string())?;
     notifier.Show(&toast).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Toasts are Windows only, so there is no history to withdraw anywhere else.
+#[cfg(not(windows))]
+pub fn dismiss(_peer: &str) -> Result<(), String> {
+    Ok(())
+}
+
+/// Toasts are Windows only, so there is no history to withdraw anywhere else.
+#[cfg(not(windows))]
+pub fn clear() -> Result<(), String> {
+    Ok(())
 }
 
 /// Toasts are Windows only. Every other platform keeps the behaviour it had,
@@ -117,16 +141,82 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
-/// Keeping the object alive keeps its activation handler registered.
+/// Keeping the object alive keeps its activation handler registered. The oldest
+/// one is removed from the notification history as it is dropped here: an
+/// evicted toast that stays on screen is one this process can no longer route.
 #[cfg(windows)]
-fn keep_alive(toast: windows::UI::Notifications::ToastNotification) {
-    use std::sync::Mutex;
-    static LIVE: Mutex<Vec<windows::UI::Notifications::ToastNotification>> = Mutex::new(Vec::new());
-    if let Ok(mut live) = LIVE.lock() {
-        if live.len() >= LIVE_LIMIT {
-            live.remove(0);
+fn keep_alive(tag: String, toast: windows::UI::Notifications::ToastNotification) {
+    let evicted = match LIVE.lock() {
+        Ok(mut live) => {
+            let evicted = if live.len() >= LIVE_LIMIT {
+                Some(live.remove(0).0)
+            } else {
+                None
+            };
+            live.push((tag, toast));
+            evicted
         }
-        live.push(toast);
+        Err(_) => None,
+    };
+    // Outside the lock: a WinRT call under a lock is a place to deadlock, and
+    // the eviction has to leave Notification Center, not only this process.
+    if let Some(tag) = evicted {
+        remove_from_history(&tag);
+    }
+}
+
+/// Withdraw one chat's toast from the Windows notification history.
+///
+/// Reading a message on one device should not leave an unread notification on
+/// the lock screen of another, and the object being gone is not enough: the
+/// toast outlives it until the history is told.
+#[cfg(windows)]
+pub fn dismiss(peer: &str) -> Result<(), String> {
+    forget(peer);
+    remove_from_history(peer);
+    Ok(())
+}
+
+/// Withdraw every toast this application showed.
+///
+/// An account switch and a sign-out are the same problem at full width: a toast
+/// belongs to the account that received it, and the history outlives the
+/// account, so a click would land in the next account's chat. The application
+/// id scopes the clear to this app, so no other application's notifications are
+/// touched.
+#[cfg(windows)]
+pub fn clear() -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    forget_all();
+    let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
+    history.ClearWithId(&HSTRING::from(APP_ID)).map_err(|e| e.to_string())
+}
+
+/// Remove one tag from the notification history. Best effort: a toast Windows
+/// has already dropped is not an error the page could act on.
+#[cfg(windows)]
+fn remove_from_history(tag: &str) {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    if let Ok(history) = ToastNotificationManager::History() {
+        let _ = history.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(GROUP), &HSTRING::from(APP_ID));
+    }
+}
+
+#[cfg(windows)]
+fn forget(tag: &str) {
+    if let Ok(mut live) = LIVE.lock() {
+        live.retain(|(held, _)| held != tag);
+    }
+}
+
+#[cfg(windows)]
+fn forget_all() {
+    if let Ok(mut live) = LIVE.lock() {
+        live.clear();
     }
 }
 

@@ -1071,6 +1071,37 @@ fn main() {
                                 }
                             }
                         }
+                        "/__shell/unnotify" => {
+                            // The page withdraws a toast the moment the chat is
+                            // read, or every toast when the account goes away.
+                            // Windows keeps the notification after this process
+                            // drops the object, so this is the only way the
+                            // history stops offering a click the page would
+                            // refuse.
+                            let body = value.get("body");
+                            let all = body
+                                .and_then(|b| b.get("all"))
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let peer = body
+                                .and_then(|b| b.get("peer"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let result = if all {
+                                toast::clear()
+                            } else if peer.is_empty() {
+                                Err("a peer is required to withdraw one toast".to_string())
+                            } else {
+                                toast::dismiss(peer)
+                            };
+                            match result {
+                                Ok(()) => serde_json::json!({ "ok": true }),
+                                Err(err) => {
+                                    log_line(&format!("toast: {err}"));
+                                    serde_json::json!({ "ok": false, "reason": err })
+                                }
+                            }
+                        }
                         "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({
                             "core_path": core_path().display().to_string(),

@@ -11,6 +11,7 @@ const unoUpdates = (() => {
   let activeVersion = '';
   let notice = null;
   let detail = null;
+  let detailReturn = null;
   const byID = (id) => document.getElementById(id);
   const read = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* local preference is optional */ } };
@@ -31,42 +32,70 @@ const unoUpdates = (() => {
     byID('update-notice').hidden = false;
   }
 
-  function showDetails(kind, release) {
+  function showDetails(kind, release, launcher) {
     if (!release || !valid(release.version)) return;
     detail = release;
     text('update-details-title', t(kind === 'installed' ? 'What’s new' : 'Uno update available') + ' · ' + release.version);
     text('update-details-notes', release.notes || t('Read the release notes on GitHub.'));
     const dlg = byID('update-details');
-    if (!dlg.open) dlg.showModal();
+    if (!dlg.open) {
+      detailReturn = { launcher, before: document.activeElement };
+      dlg.showModal();
+    }
   }
 
-  async function check(manual = false) {
+  function manualCheckView() {
+    const settings = byID('settings');
+    const panel = byID('settings-panel-updates');
+    let retired = false;
+    const note = records => {
+      // A close or a tab change retires the request even if Settings is
+      // reopened or the Updates tab is selected again before it finishes.
+      retired ||= records.some(({ target, oldValue }) => target === settings ? oldValue !== null : oldValue === null);
+    };
+    const watcher = new MutationObserver(note);
+    watcher.observe(settings, { attributeFilter: ['open'], attributeOldValue: true });
+    watcher.observe(panel, { attributeFilter: ['hidden'], attributeOldValue: true });
+    return {
+      current() {
+        note(watcher.takeRecords());
+        return !retired && settings.open && !panel.hidden;
+      },
+      stop() { watcher.disconnect(); },
+    };
+  }
+
+  async function check(launcher = null) {
     const current = activeVersion;
     if (!valid(current)) return;
     const button = byID('update-check');
     const status = byID('update-check-status');
+    const view = launcher ? manualCheckView() : null;
     button.disabled = true;
-    if (manual) text('update-check-status', t('Checking for Uno updates…'));
+    if (view) text('update-check-status', t('Checking for Uno updates…'));
     try {
       const result = await api('/api/updates/latest');
       if (current !== activeVersion) return;
       if (!result || result.current !== current) throw new Error('unexpected release result');
       write(keys.checked, current + ':' + Date.now());
       const latest = result.available;
+      if (view) status.textContent = '';
       if (!latest || !newer(latest.version, current)) {
-        if (manual) text('update-check-status', t('Uno is up to date.'));
+        if (view?.current()) text('update-check-status', t('Uno is up to date.'));
         return;
       }
-      if (manual) {
-        status.textContent = '';
-        showDetails('available', latest);
+      if (view?.current()) {
+        showDetails('available', latest, launcher);
       } else if (read(keys.dismissed) !== latest.version && notice?.kind !== 'installed') {
         showNotice('available', latest);
       }
     } catch {
-      if (manual && current === activeVersion) text('update-check-status', t('Could not check for Uno updates.'));
+      if (view && current === activeVersion) {
+        status.textContent = view.current() ? t('Could not check for Uno updates.') : '';
+      }
     } finally {
-      button.disabled = false;
+      view?.stop();
+      if (current === activeVersion) button.disabled = false;
     }
   }
 
@@ -94,7 +123,7 @@ const unoUpdates = (() => {
   }
 
   function bind() {
-    byID('update-check').addEventListener('click', () => { void check(true); });
+    byID('update-check').addEventListener('click', event => { void check(event.currentTarget); });
     const auto = byID('update-auto');
     if (auto) {
       auto.addEventListener('change', () => {
@@ -102,8 +131,8 @@ const unoUpdates = (() => {
         if (!auto.checked) text('update-check-status', t('Daily check off. The button still works.'));
       });
     }
-    byID('update-notice-open').addEventListener('click', () => {
-      if (notice) showDetails(notice.kind, notice.release);
+    byID('update-notice-open').addEventListener('click', event => {
+      if (notice) showDetails(notice.kind, notice.release, event.currentTarget);
     });
     byID('update-dismiss').addEventListener('click', () => {
       if (notice?.kind === 'available') write(keys.dismissed, notice.release.version);
@@ -116,7 +145,22 @@ const unoUpdates = (() => {
       // link, script, or command supplied by remote release notes.
       openExternal('https://github.com/Bilalmesk/uno/releases/tag/v' + detail.version);
     });
-    byID('update-close').addEventListener('click', () => byID('update-details').close());
+    const dlg = byID('update-details');
+    byID('update-close').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('close', () => {
+      if (dlg.open) return;
+      const returning = detailReturn;
+      detail = detailReturn = null;
+      const target = returning?.launcher;
+      if (!target?.isConnected || target.disabled || !target.getClientRects().length) return;
+      const active = document.activeElement;
+      // The manual check disabled its launcher before opening the dialog,
+      // so native restoration may return to the body or Settings instead.
+      // Do not steal focus if it has already moved elsewhere after closing.
+      if (active === document.body || active === returning.before || dlg.contains(active)) {
+        target.focus({ preventScroll: true });
+      }
+    });
   }
 
   return { bind, start };

@@ -665,7 +665,10 @@ func serviceName(a tg.MessageActionClass) string {
 	case *tg.MessageActionChatDeleteUser:
 		return "left"
 	case *tg.MessageActionPhoneCall:
-		if v, ok := a.(*tg.MessageActionPhoneCall); ok && v.Duration > 0 {
+		// A call is ended when it carries a reason, or when anyone talked on
+		// it. Duration alone missed the calls that never connected: a declined
+		// or cancelled call has no talk time and is still over.
+		if v, ok := a.(*tg.MessageActionPhoneCall); ok && (v.Duration > 0 || v.Reason != nil) {
 			return "callended"
 		}
 		return "callstarted"

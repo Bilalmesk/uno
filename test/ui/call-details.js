@@ -207,6 +207,21 @@ async function contrasts(page) {
       }));
       assert.ok(overflow.page <= 0, `${viewport.width}px: the page does not scroll sideways (${overflow.page}px)`);
       assert.deepEqual(overflow.clipped, [], `${viewport.width}px: no call sentence is clipped`);
+      // A card that collapses into a tall narrow column produces neither
+      // sideways scroll nor clipped text, so the size itself is the assertion:
+      // the card keeps the width its sentence needs instead of stacking it.
+      const sizes = await small.page.evaluate(() => [...document.querySelectorAll('#messages .call-card')]
+        .map((card) => ({
+          h: Math.round(card.getBoundingClientRect().height),
+          label: Math.round(card.querySelector('.service-label').getBoundingClientRect().height),
+        })));
+      // Two lines of 13px text and the card's padding: taller than this means
+      // the sentence was squeezed into a column instead of using the width
+      // the bubble has.
+      assert.deepEqual(sizes.filter((s) => s.label > 42), [],
+        `${viewport.width}px: no call sentence is stacked past two lines`);
+      assert.deepEqual(sizes.filter((s) => s.h > 70), [],
+        `${viewport.width}px: no call card collapses into a tall column`);
       await small.page.close();
     }
 

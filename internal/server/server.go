@@ -96,6 +96,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
+	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
 	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
@@ -831,6 +832,40 @@ func messageActionFailure(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	}
 	fail(w, status, err)
+}
+
+// handleVote casts or retracts one answer. The page sends the option tokens the
+// core handed it, never an index: Telegram identifies an answer by those bytes.
+func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer    string   `json:"peer"`
+		MsgID   int      `json:"msg_id"`
+		Options []string `json:"options"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.MsgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, req.Options); err != nil {
+		switch {
+		case errors.Is(err, tg.ErrPollClosed):
+			fail(w, http.StatusConflict, err)
+		case errors.Is(err, tg.ErrPollVoteRejected):
+			fail(w, http.StatusForbidden, err)
+		case errors.Is(err, tg.ErrMessageActionStale):
+			fail(w, http.StatusConflict, err)
+		default:
+			messageActionFailure(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {

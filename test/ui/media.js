@@ -11,6 +11,15 @@ const results = [];
 function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  [' + (detail || '') + ']' : ''}`); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A silent death inside this harness has to still say where it was. The
+// watchdog survives a blocked renderer (node's own timers keep running) and
+// exits nonzero, so the job fails with the step named instead of hanging.
+const WATCHDOG = setTimeout(() => {
+  console.error(`TIMEOUT: media.js made no progress for 120s; last verdict: "${results.length ? results[results.length - 1].name : 'none yet'}"`);
+  process.exit(42);
+}, 120000);
+WATCHDOG.unref();
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: 'new',
@@ -30,7 +39,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const el = document.querySelector('.bubble .shot img');
     return el && el.naturalWidth > 0;
   }, { timeout: 5000 }).catch(() => {});
-  const imgs = await page.$$eval('.bubble .shot img', (els) => els.map((e) => ({ src: e.getAttribute('src'), media: e.dataset.media || '', w: e.naturalWidth })));
+  const imgs = await Promise.race([
+    page.$$eval('.bubble .shot img', (els) => els.map((e) => ({ src: e.getAttribute('src'), media: e.dataset.media || '', w: e.naturalWidth }))),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('thumbnail listing did not answer in 15s')), 15000)),
+  ]).catch((err) => { check('the page answered the thumbnail listing', false, err.message); return []; });
   check('a photo renders as an image, not a file card', imgs.length === 1 && imgs[0].w > 0, JSON.stringify(imgs));
   check('the list loads the thumbnail', imgs.length === 1 && /thumb=1/.test(imgs[0].media || ''), imgs[0] && imgs[0].media);
   check('the picture arrives as bytes the page can draw', imgs.length === 1 && /^data:image\//.test(imgs[0].src || ''), imgs[0] && (imgs[0].src || '').slice(0, 30));
@@ -75,6 +87,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let failed = 0;
   for (const r of results) { if (!r.ok) failed++; }
   console.log(`${results.length - failed}/${results.length} passed (media)`);
+  clearTimeout(WATCHDOG);
   await page.evaluate(() => {
     document.querySelectorAll('video, audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
   }).catch(() => {});

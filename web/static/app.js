@@ -8814,7 +8814,7 @@ function currentViewerMessage(target) {
   if (!viewerContextCurrent(target)) return null;
   return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
     m.media_kind === target.kind && (target.revision ? photoRevision(m) === target.revision : m.media_json === target.media) &&
-    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+    mediaInfoOf(m).gallery_blocked === target.galleryBlocked && !!m.ttl === target.ttl && !!m.deleted === target.deleted);
 }
 
 function refreshOpenViewer() {
@@ -8829,23 +8829,32 @@ function viewerTargetFor(m) {
   return {
     id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
     revision: m.media_kind === 'photo' ? photoRevision(m) : '',
+    galleryBlocked: mediaInfoOf(m).gallery_blocked,
     scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted,
   };
 }
 
 // Only include still images that the full-size viewer can display. A video
 // sticker plays inline and a one-time or removed item needs its own opener.
-function viewerImage(m) {
+function viewerImage(m, info = mediaInfoOf(m)) {
   if (m.media_kind !== 'photo' && m.media_kind !== 'sticker') return false;
-  const info = mediaInfoOf(m);
   const mime = String(info.mime || '').split(';')[0].trim();
   return !info.missing && (!mime || /^image\/(?:jpeg|png|webp|gif|avif|bmp)$/i.test(mime));
 }
 
+// Only navigate through still images whose message restrictions were checked
+// by the core. Legacy cached rows with no decision remain direct-open only.
+function viewerCanNavigate(m) {
+  if (!m || m.ttl || m.deleted || m.noforwards || m.spoiler || m.pending || m.local || m.paid ||
+      !Number.isSafeInteger(m.msg_id) || m.msg_id <= 0 || m.msg_id > 2147483647 ||
+      (m.media_kind !== 'photo' && m.media_kind !== 'sticker')) return false;
+  const info = mediaInfoOf(m);
+  return info.gallery_blocked === false && !info.noforwards && !info.spoiler &&
+    !info.ephemeral && !info.paid && !info.pending && viewerImage(m, info);
+}
 function viewerGallery(target) {
-  if (!currentViewerMessage(target) || target.ttl || target.deleted) return [];
-  return state.messages.filter(m => m.peer_key === target.peer && !m.ttl && !m.deleted &&
-    Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && viewerImage(m));
+  if (!viewerCanNavigate(currentViewerMessage(target))) return [];
+  return state.messages.filter(m => m.peer_key === target.peer && viewerCanNavigate(m));
 }
 
 function updateViewerNav() {
@@ -8888,7 +8897,7 @@ function showViewerMessage(m) {
   if (!box.open) return false;
   const target = viewerTargetFor(m);
   if (!target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !viewerImage(m) || target.ttl || target.deleted || !currentViewerMessage(target)) return false;
+      !viewerCanNavigate(m) || !currentViewerMessage(target)) return false;
   closeViewerMenu(false);
   viewerTarget = target;
   paintViewerMessage(target, m);
@@ -8945,7 +8954,8 @@ async function loadViewerImage(target, retry = false) {
   retryButton.setAttribute('aria-disabled', 'true');
   const photo = target.kind === 'photo' && currentViewerMessage(target);
   const path = photo ? photoPath(photo) : `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
-  const key = photo ? JSON.stringify(['photo', target.scope, path, photoCacheIdentity(photo)]) : path;
+  const key = JSON.stringify([target.kind, target.scope, path,
+    photo ? photoCacheIdentity(photo) : [target.media, target.deleted, target.ttl]]);
   // The small media queue can outlive a closed viewer. Do not start a full
   // fetch after the person has left its photo, chat, or account.
   const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), key);
@@ -8982,7 +8992,7 @@ function viewerMenuModel() {
   const img = $('#viewer-img');
   const src = img.getAttribute('src') || '';
   // One-time and already-deleted media keep Telegram's protection.
-  const save = box.dataset.state === 'ready' && !img.hidden && !target.ttl && !target.deleted &&
+  const save = box.dataset.state === 'ready' && !img.hidden && !target.ttl && !target.deleted && target.galleryBlocked !== true &&
     /^data:image\/(?:jpeg|png|webp|gif|avif|bmp);base64,[a-z0-9+/=]+$/i.test(src);
   return { actions: save ? ['save', 'close'] : ['close'], kind: target.kind, src: save ? src : '' };
 }

@@ -156,6 +156,14 @@ GALLERY_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"w": 640, "h": 480})},
 ]
 
+# Model newly cached gallery messages. Other fixtures intentionally have no
+# policy decision for the older single-item viewer.
+GALLERY_MESSAGES = [
+    {**m, "media_json": json.dumps({**json.loads(m.get("media_json") or "{}"), "gallery_blocked": False})}
+    if m.get("media_kind") in ("photo", "sticker") else m
+    for m in GALLERY_MESSAGES
+]
+
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
 # them. These messages put an emoji before a span, inside a span, an Arabic word
 # with combining marks inside a link, and a custom emoji next to both, so a

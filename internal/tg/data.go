@@ -28,20 +28,23 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
-	Kind        string `json:"kind"`
-	PhotoID     int64  `json:"photo_id,omitempty"`
-	DocID       int64  `json:"doc_id,omitempty"`
-	AccessHash  int64  `json:"access_hash,omitempty"`
-	FileRef     string `json:"file_ref,omitempty"`
-	DC          int    `json:"dc,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Mime        string `json:"mime,omitempty"`
-	Name        string `json:"name,omitempty"`
-	W           int    `json:"w,omitempty"`
-	H           int    `json:"h,omitempty"`
-	Duration    int    `json:"duration,omitempty"`
-	ThumbType   string `json:"thumb_type,omitempty"`
-	PreviewType string `json:"preview_type,omitempty"`
+	// A nil decision means the message predates this check: it may be
+	// opened directly, but the viewer will not navigate to it.
+	GalleryBlocked *bool  `json:"gallery_blocked,omitempty"`
+	Kind           string `json:"kind"`
+	PhotoID        int64  `json:"photo_id,omitempty"`
+	DocID          int64  `json:"doc_id,omitempty"`
+	AccessHash     int64  `json:"access_hash,omitempty"`
+	FileRef        string `json:"file_ref,omitempty"`
+	DC             int    `json:"dc,omitempty"`
+	Size           int64  `json:"size,omitempty"`
+	Mime           string `json:"mime,omitempty"`
+	Name           string `json:"name,omitempty"`
+	W              int    `json:"w,omitempty"`
+	H              int    `json:"h,omitempty"`
+	Duration       int    `json:"duration,omitempty"`
+	ThumbType      string `json:"thumb_type,omitempty"`
+	PreviewType    string `json:"preview_type,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
@@ -591,6 +594,18 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	// The album id sits beside the media on a message, not inside it, so this
 	// is the one place that can see it.
 	info.GroupedID = msg.GroupedID
+	if kind == "photo" || kind == "sticker" {
+		blocked := msg.Noforwards || msg.TTLPeriod > 0 || sm.TTL != 0
+		switch media := msg.Media.(type) {
+		case *tg.MessageMediaPhoto:
+			blocked = blocked || media == nil || media.Spoiler
+		case *tg.MessageMediaDocument:
+			blocked = blocked || media == nil || media.Spoiler
+		default:
+			blocked = true
+		}
+		info.GalleryBlocked = &blocked
+	}
 	sm.MediaKind = kind
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {

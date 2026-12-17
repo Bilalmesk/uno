@@ -48,10 +48,12 @@ const opener = id => row(id) + ' [data-view-image]';
         const at = state.messages.findIndex(m => m.msg_id === 452);
         const base = state.messages[at];
         const extra = [
-          { media_kind: 'sticker', media_json: '{"mime":"video/webm"}' },
-          { media_kind: 'sticker', media_json: '{"mime":"application/x-tgsticker"}' },
-          { media_json: '{"missing":true}' }, { ttl: 30 }, { deleted: true },
-          { peer_key: 'user:2' },
+          { media_kind: 'sticker', media_json: '{"gallery_blocked":false,"mime":"video/webm"}' },
+          { media_kind: 'sticker', media_json: '{"gallery_blocked":false,"mime":"application/x-tgsticker"}' },
+          { media_json: '{"gallery_blocked":false,"missing":true}' }, { ttl: 30 }, { deleted: true },
+          { peer_key: 'user:2' }, { media_json: '{"gallery_blocked":true}' },
+          { spoiler: true }, { noforwards: true }, { media_json: '{"gallery_blocked":false,"ephemeral":true}' },
+          { media_json: '{}' },
         ];
         state.messages.splice(at + 1, 0, ...extra.map((item, i) => ({ ...base, msg_id: 700 + i, ...item })));
       });
@@ -178,12 +180,37 @@ const opener = id => row(id) + ' [data-view-image]';
       assert.equal(await page.$eval('#viewer', el => el.open), false, 'background click must dismiss');
       assert.deepEqual(unexpected, []);
 
+      // A policy change retires the open gallery immediately, even when the
+      // thumbnail and full image were already cached. A direct opener still
+      // shows the photo without navigation or a Save action.
+      await page.click(opener(452));
+      await ready();
+      await page.evaluate(() => {
+        const before = state.messages.find(m => m.msg_id === 452);
+        const message = { ...before, edit_ts: (before.edit_ts || 0) + 1,
+          media_json: JSON.stringify({ ...JSON.parse(before.media_json), gallery_blocked: true }) };
+        window.__unoEvent('message', { peer_key: message.peer_key, message, edited: true }, accountView.snapshot?.scope || '');
+      });
+      await page.waitForFunction(() => !document.querySelector('#viewer').open);
+      await page.$eval(row(452), el => el.scrollIntoView({ block: 'center' }));
+      await page.waitForSelector(opener(452), { visible: true });
+      await page.click(opener(452));
+      await ready();
+      assert.equal(await countText(), '');
+      await page.click('#viewer-img', { button: 'right' });
+      await page.waitForSelector('#viewer-menu', { visible: true });
+      assert.deepEqual(await page.$$eval('#viewer-menu [data-viewer-action]', items =>
+        items.map(item => item.dataset.viewerAction)), ['close']);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+
       // A single-photo chat hides the navigation and counter entirely.
       await page.evaluate(() => {
         state.messages = state.messages.filter(m => m.msg_id === 452);
         renderMessages();
       });
       await page.$eval(row(452), el => { state.pinBottom = false; el.scrollIntoView({ block: 'center' }); });
+      await page.waitForSelector(opener(452), { visible: true });
       await page.click(opener(452));
       await ready();
       assert.equal(await page.$eval('#viewer-prev', el => el.hidden), true);

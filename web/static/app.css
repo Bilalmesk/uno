@@ -752,6 +752,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .missing-media svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bubble .missing-label { font-size: 12.5px; }
 .msg.out .bubble .missing-media { color: rgba(255, 255, 255, .8); }
+/* A dice message is a number wearing an animation: a large game face with the
+   result beside it, sized like a sticker so the throw reads at a glance. The
+   fit-content rule keeps a one-line card from leaving a half-empty bubble. */
+.bubble .dice-surface { display: inline-flex; align-items: center; gap: 10px; padding: 6px 4px; }
+.bubble .dice-face { font-size: 44px; line-height: 1; letter-spacing: -.04em; }
+.bubble .dice-face[data-rolling="true"] { opacity: .55; }
+.bubble .dice-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+.bubble .dice-value:not([dir="ltr"]) { font-size: 13px; font-weight: 500; color: var(--muted); }
+.msg:has(> .bubble > .dice-surface) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
+.msg.out .bubble .dice-value { color: #cde7ff; }
+.msg.out .bubble .dice-value:not([dir="ltr"]) { color: rgba(255, 255, 255, .75); }
 /* A link preview inside a text message: a quiet block under the text, not a
    media card, so the bubble and the message's own buttons stay. */
 .bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }

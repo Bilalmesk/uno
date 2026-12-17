@@ -14,5 +14,12 @@ tray-icon = "0.19"
 rfd = "0.14"
 getrandom = "0.2"
 
+# A Windows toast needs WinRT, and neither tao nor wry exposes it: tao owns the
+# window and the event loop, wry owns the webview, and both stop there. The
+# crate is already in the tree through wry, so this is a direct dependency on
+# the same version rather than a new one.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+
 [build-dependencies]
 winresource = "0.1"

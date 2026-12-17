@@ -43,6 +43,8 @@ function msg(peerKey, id, text, extra = {}) {
 
 function serve() {
   const streams = [];
+  let heldSelect = null;
+  const emit = (name, data) => streams.forEach((s) => s.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -52,6 +54,25 @@ function serve() {
     const url = new URL(req.url, 'http://127.0.0.1');
     const p = url.pathname;
     if (p === '/api/state') return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 7, first_name: 'Bilal', last_name: '', username: 'bilalmesk', phone: '', photo_id: 0 } });
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      const status = { state: 'need_phone', configured: true, has_api_id: true };
+      emit('state', status);
+      emit('reset', null);
+      return json(res, status);
+    }
+    // Held until /test/select-release, so a harness can look at the window
+    // while an account switch is in flight instead of after it has landed.
+    if (p === '/api/accounts/select' && req.method === 'POST') {
+      req.on('data', () => {});
+      req.on('end', () => { heldSelect = () => json(res, { reload: false }); });
+      return;
+    }
+    if (p === '/test/select-release') {
+      const held = heldSelect;
+      heldSelect = null;
+      if (held) held();
+      return json(res, { released: !!held });
+    }
     if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
     if (p === '/api/messages') {
       const peerKey = url.searchParams.get('peer') || 'user:1';
@@ -84,7 +105,7 @@ function serve() {
   });
   const push = (params) => ({ peer: params.peer, id: params.id, edited: params.edited ? 1 : 0, out: params.out ? 1 : 0 });
   server.on('close', () => streams.forEach((s) => s.end()));
-  return { server, push };
+  return { server, push, emit };
 }
 
 const badge = (page) => page.evaluate(() => {
@@ -172,6 +193,18 @@ async function open(browser, port, lang) {
       rows[0].title === 'Hamza Amrani' && !!rows[0].time, JSON.stringify(rows));
 
     // 6. Clicking a notification opens that chat and stops telling you about it.
+    //    It lands on the message the row names, not just somewhere in the chat,
+    //    so the history request carries the message id as `around`.
+    await page.evaluate(() => {
+      window.__hist = [];
+      const real = window.fetch;
+      window.fetch = (...args) => {
+        const url = String(args[0]);
+        if (url.includes('/api/messages')) window.__hist.push(url);
+        return real(...args);
+      };
+    });
+    const rowMsgId = await page.$eval('#notifications-list .notification-row[data-peer="user:2"]', (el) => el.dataset.msgId);
     await page.click('#notifications-list .notification-row[data-peer="user:2"]');
     await sleep(700);
     const opened = await page.evaluate(() => ({
@@ -181,6 +214,9 @@ async function open(browser, port, lang) {
     }));
     const afterOpen = await badge(page);
     check('a notification opens its chat', opened.closed && opened.pane && opened.chat === 'Hamza Amrani', JSON.stringify(opened));
+    const hist = await page.evaluate(() => window.__hist || []);
+    check('a notification opens the message it names, not just the chat',
+      !!rowMsgId && hist.some((url) => url.includes('around=' + rowMsgId)), `${rowMsgId} ${JSON.stringify(hist.slice(0, 3))}`);
     check('opening a chat drops its notifications', afterOpen.hidden === true, JSON.stringify(afterOpen));
 
     // 7. Opening a chat from the list drops its notifications too. user:1 is not
@@ -214,7 +250,47 @@ async function open(browser, port, lang) {
     const focusBack = await page.evaluate(() => document.activeElement?.id);
     check('Escape returns the keyboard to the notifications control', focusBack === 'btn-notifications', focusBack);
 
-    // 9. The panel is capped, so it cannot grow without bound. Push more
+    // 9. With two accounts signed in, the title says which account the message
+    //    belongs to, because two chats can share a name.
+    await page.evaluate(() => {
+      accountView.snapshot = {
+        scope: 'a'.repeat(32), active: 'primary',
+        profiles: [{ id: 'primary', label: 'Work' }, { id: 'b'.repeat(32), label: 'Personal' }],
+      };
+    });
+    await pushArrival(page, app, { peer: 'user:2', id: 1401 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const account = await page.$eval('#notifications-list .notification-row[data-peer="user:2"] .notification-title', (el) => ({
+      title: (el.firstChild?.textContent || '').trim(), account: el.querySelector('.notification-account')?.textContent?.trim(),
+    }));
+    check('with two accounts the notification names the account',
+      account.title === 'Hamza Amrani' && !!account.account, JSON.stringify(account));
+    await page.evaluate(() => { accountView.snapshot = null; });
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    // With one profile the suffix must not appear at all. The row check above
+    // compares the title's own text node, so a stray suffix would not fail it.
+    await pushArrival(page, app, { peer: 'user:2', id: 1402 });
+    await sleep(600);
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true, { timeout: 5000 });
+    const single = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#notifications-list .notification-row')];
+      const fresh = rows.find((r) => r.dataset.msgId === '1402');
+      return {
+        rows: rows.map((r) => r.dataset.msgId),
+        has: !!fresh?.querySelector('.notification-account'),
+        title: (fresh?.querySelector('.notification-title')?.firstChild?.textContent || '').trim(),
+      };
+    });
+    check('with one account the notification carries no account suffix',
+      single.has === false && single.title.length > 0, JSON.stringify(single));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
+    // 10. The panel is capped, so it cannot grow without bound. Push more
     // arrivals than the cap allows and count what survived.
     for (let i = 0; i < 31; i += 1) {
       await pushArrival(page, app, { peer: 'user:2', id: 1500 + i });
@@ -231,7 +307,196 @@ async function open(browser, port, lang) {
     await page.keyboard.press('Escape');
     await sleep(300);
 
-    // 10. Arabic.
+    // A new login can reuse the document, including a previously opened list.
+    const emptyInbox = () => page.evaluate(() => !document.querySelector('#notifications').open &&
+      document.querySelector('#notif-count').hidden &&
+      !document.querySelector('#notifications-list').textContent.trim());
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-account');
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#btn-logout');
+    await page.waitForSelector('#form-phone', { visible: true });
+    check('sign-out scrubs the closed panel and badge', await emptyInbox());
+    await pushArrival(page, app, { peer: 'user:2', id: 1600 });
+    const ready = id => ({ state: 'ready', configured: true, self: { id, first_name: 'Fixture' } });
+    app.emit('state', ready(8));
+    await page.waitForSelector('#btn-notifications', { visible: true });
+    await page.click('#btn-notifications');
+    check('a different login sees no old or signed-out arrivals',
+      await page.$eval('#notifications-list', list => !!list.querySelector('.hit-empty')));
+    await page.click('#notifications-close');
+    await pushArrival(page, app, { peer: 'user:2', id: 1601 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1601));
+    await page.click('#btn-notifications');
+    app.emit('state', { ...ready(8), device_name: 'refreshed' });
+    await page.waitForFunction(() => state.status?.device_name === 'refreshed');
+    check('same-account refresh keeps a current notification',
+      !!await page.$('#notifications[open] [data-msg-id="1601"]'));
+    app.emit('state', ready(9));
+    await page.waitForFunction(() => state.status?.self?.id === 9);
+    check('a direct account change dismisses an open inbox', await emptyInbox());
+    await pushArrival(page, app, { peer: 'user:2', id: 1602 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1602));
+    app.emit('reset', null);
+    app.emit('state', { ...ready(9), device_name: 'after reset' });
+    await page.waitForFunction(() => state.status?.device_name === 'after reset');
+    check('reset retires notification contents', await emptyInbox());
+
+    // A profile switch is not a sign-out: the document survives, so anything
+    // the old account left in the bell would be read under the new one. Push a
+    // real arrival, leave the panel open across the switch, and let one arrive
+    // while the switch is in flight.
+    const second = 'a'.repeat(32);
+    await page.evaluate((id) => {
+      accountView.snapshot = { active: 'primary', scope: 'fixture', profiles: [{ id: 'primary', label: 'First' }, { id, label: 'Second' }] };
+    }, second);
+    await pushArrival(page, app, { peer: 'user:2', id: 1610 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1610));
+    await page.click('#btn-notifications');
+    await page.waitForFunction(() => document.querySelector('#notifications')?.open === true);
+    const switching = page.evaluate((id) => { void chooseAccount(id); }, second);
+    await page.waitForFunction(() => accountView.changing === true);
+    await pushArrival(page, app, { peer: 'user:2', id: 1611 });
+    await sleep(300);
+    const inflight = await page.evaluate(() => state.notifications.map(n => n.msg_id));
+    check('an arrival during a profile switch is not recorded', !inflight.includes(1611), JSON.stringify(inflight));
+    await page.evaluate(() => fetch('/test/select-release'));
+    await switching;
+    app.emit('state', ready(10));
+    await page.waitForFunction(() => state.status?.self?.id === 10);
+    const switched = await page.evaluate(() => ({
+      open: document.querySelector('#notifications').open,
+      ids: state.notifications.map(n => n.msg_id),
+      changing: accountView.changing,
+    }));
+    check('a mid-run profile switch leaves no entry from the old account',
+      switched.open === false && switched.changing === false && switched.ids.length === 0 && await emptyInbox(),
+      JSON.stringify(switched));
+
+    // An entry belongs to the account that received it. There is no path in the
+    // page that changes the session and leaves an entry behind: the status event
+    // that carries a new account retires the list. So this row reaches the guard
+    // directly, with an entry captured under the old account and the session
+    // already moved on, which is the state the guard exists for.
+    await pushArrival(page, app, { peer: 'user:2', id: 1620 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1620));
+    const owned = await page.evaluate(() => JSON.parse(JSON.stringify(state.notifications[0])));
+    app.emit('state', ready(11));
+    await page.waitForFunction(() => state.status?.self?.id === 11);
+    await page.evaluate((entry) => { state.notifications = [entry]; renderNotificationBadge(); openNotifications(); }, owned);
+    await page.evaluate(() => {
+      window.__hist = [];
+      const real = window.fetch;
+      window.fetch = (...args) => {
+        const url = String(args[0]);
+        if (url.includes('/api/messages')) window.__hist.push(url);
+        return real(...args);
+      };
+    });
+    const chatBefore = await page.$eval('#chat-title', (el) => el.textContent.trim());
+    await page.click('#notifications-list .notification-row[data-peer="user:2"]');
+    await sleep(700);
+    const foreign = await page.evaluate(() => ({
+      hist: window.__hist || [],
+      open: document.querySelector('#notifications')?.open,
+      chat: document.querySelector('#chat-title')?.textContent?.trim(),
+    }));
+    check('an entry from another account opens nothing under this one',
+      foreign.hist.length === 0 && foreign.open === true && foreign.chat === chatBefore,
+      `${JSON.stringify(foreign)} was ${chatBefore}`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+
+    // 12. The page decides, the shell displays. A fake bridge stands in for the
+    //     shell: it records the toast request and forwards every other request
+    //     to the stub, so the page behaves exactly as it does with a real one.
+    await page.evaluate(() => {
+      window.__toasts = [];
+      window.ipc = { postMessage(raw) {
+        const req = JSON.parse(raw);
+        if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
+        const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
+        if (req.body != null) init.body = JSON.stringify(req.body);
+        fetch(req.path, init).then(async (r) => {
+          const text = await r.text();
+          let parsed = {};
+          try { parsed = JSON.parse(text); } catch { parsed = {}; }
+          window.__unoReply(req.id, r.status, parsed, req.account_scope || '');
+        }).catch(() => window.__unoReply(req.id, 500, {}, req.account_scope || ''));
+      } };
+    });
+    // The reset row above emptied the dialog list, and mute and the chat name
+    // both come from it. Load it back through the same bridge the page uses.
+    await page.evaluate(async () => { state.dialogs = (await api('/api/dialogs')).dialogs; });
+    await pushArrival(page, app, { peer: 'user:2', id: 1640 });
+    await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1640));
+    const handed = await page.evaluate(() => ({ toasts: window.__toasts.slice(), owner: signedInAccount() }));
+    check('a message that is news hands the shell one toast, owned by this account',
+      handed.toasts.length === 1 && handed.toasts[0].peer === 'user:2' &&
+      handed.toasts[0].msg_id === 1640 && handed.toasts[0].owner === handed.owner &&
+      handed.toasts[0].title === 'Hamza Amrani', JSON.stringify(handed));
+    await pushArrival(page, app, { peer: 'user:3', id: 1641 });
+    await pushArrival(page, app, { peer: 'user:2', id: 1642, out: true });
+    await sleep(600);
+    const quiet = await page.evaluate(() => window.__toasts.length);
+    check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
+
+    const serviceArrival = await page.evaluate((message) => {
+      window.__unoEvent('service_added', { peer_key: message.peer_key, message }, accountView.snapshot?.scope || '');
+      return {
+        inApp: state.notifications.some(n => n.msg_id === message.msg_id),
+        native: window.__toasts.some(n => n.msg_id === message.msg_id),
+      };
+    }, msg('user:2', 1643, '', {
+      media_kind: 'service',
+      media_json: '{"kind":"service","name":"callended","call_direction":"in","call_reason":"ended"}',
+    }));
+    check('a service action with no known timer remains in-app and never reaches the native bridge',
+      serviceArrival.inApp && !serviceArrival.native, JSON.stringify(serviceArrival));
+
+    // The shell reports an activation back with the three facts it was given,
+    // and the page applies the same owning-account rule as the panel.
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '999999' })));
+    await sleep(600);
+    const foreignToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast from another account opens nothing', foreignToast === 0, String(foreignToast));
+
+    // The launch is JSON, so a peer key cannot be split into the wrong fields,
+    // and anything that is not a peer key is refused rather than opened. Both
+    // cases would be a wrong-chat open under the joined-string form.
+    const malformed = await page.evaluate(async () => {
+      window.__hist = [];
+      window.__unoToastActivated('user:2|1640|' + signedInAccount());
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2|x', msg_id: 1640, owner: signedInAccount() }));
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640 }));
+      window.__unoToastActivated('not json');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return (window.__hist || []).length;
+    });
+    check('a launch that is not a peer key opens nothing', malformed === 0, String(malformed));
+
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: signedInAccount() })));
+    await sleep(800);
+    const ownToast = await page.evaluate(() => (window.__hist || []).filter((url) => url.includes('around=1640')).length);
+    check('a toast from this account opens the message it names', ownToast > 0, String(ownToast));
+
+    // A toast that arrives while the session is moving must open nothing: the
+    // peer belongs to the account on the way out. Same held switch as above.
+    await page.evaluate(() => { window.__hist = []; });
+    const toastDuringSwitch = page.evaluate((id) => { void chooseAccount(id); }, second);
+    await page.waitForFunction(() => accountView.changing === true);
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({
+      peer: 'user:2', msg_id: 1640, owner: signedInAccount(),
+    })));
+    await sleep(300);
+    const midSwitchToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast activated during a profile switch opens nothing', midSwitchToast === 0, String(midSwitchToast));
+    await page.evaluate(() => fetch('/test/select-release'));
+    await toastDuringSwitch;
+
+    // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
     await pushArrival(ar.page, app, { peer: 'user:2', id: 1401 });

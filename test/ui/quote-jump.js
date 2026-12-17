@@ -115,6 +115,76 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     fetches.some((s) => /before=\d+/.test(s)) || afterScroll.rows > rowsNow,
     JSON.stringify({ fetches, rowsNow, rows: afterScroll.rows }));
 
+  const holdQuotedHistory = async () => {
+    const fixture = await browser.newPage();
+    await fixture.goto(TARGET, { waitUntil: 'networkidle2' });
+    await fixture.waitForSelector('#messages .msg[data-id="421"] .quote[data-quote="305"]');
+    await fixture.evaluate(() => {
+      const fetchNormally = window.fetch;
+      window.quotePages = [];
+      window.releaseQuotePage = (rows) => window.quotePages.shift().resolve(Response.json({
+        messages: rows.map(([msgID, service]) => ({
+          peer_key: 'user:1',
+          sender_key: 'user:1',
+          msg_id: msgID,
+          ts: 1765858000 + msgID,
+          text: service ? '' : 'ordinary reply context',
+          media_kind: service ? 'service' : '',
+          media_json: service
+            ? '{"kind":"service","name":"callended","call_direction":"in","call_reason":"ended"}' : '',
+        })),
+        peers: {},
+      }));
+      window.fetch = (url, options) => {
+        const u = new URL(url, location.href);
+        if (u.pathname === '/api/messages' && u.searchParams.get('peer') === 'user:1' && u.searchParams.has('before')) {
+          return new Promise((resolve) => window.quotePages.push({ before: Number(u.searchParams.get('before')), resolve }));
+        }
+        return fetchNormally(url, options);
+      };
+    });
+    await fixture.click('#messages .msg[data-id="421"] .quote[data-quote="305"]');
+    await fixture.waitForFunction(() => window.quotePages.length === 1);
+    return fixture;
+  };
+
+  // The quoted target itself becomes timed while the real reply click waits on
+  // a stale page. Its older, untimed copy must not be opened or staged.
+  const timedTarget = await holdQuotedHistory();
+  await timedTarget.evaluate(() => {
+    handleEvent('delete', { peer_key: 'user:1', ids: [305], service_only: true });
+    window.releaseQuotePage([[304, false], [305, true]]);
+  });
+  await timedTarget.waitForFunction(() => document.querySelector('#messages .msg[data-id="305"].linked') ||
+    [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('not in this chat any more')));
+  const unavailable = await timedTarget.evaluate(() => ({
+    cached: state.messages.some(m => m.msg_id === 305 || m.msg_id === 304),
+    landed: !!document.querySelector('#messages .msg[data-id="305"].linked'),
+  }));
+  check('a held reply to a newly timed service cannot land or save the page', !unavailable.cached && !unavailable.landed,
+    JSON.stringify(unavailable));
+  await timedTarget.close();
+
+  // A normal quoted target remains reachable even when a neighboring service
+  // was staged on a prior page, or a whole page contained hidden rows only.
+  const adjacent = await holdQuotedHistory();
+  await adjacent.evaluate(() => window.releaseQuotePage([[345, true]]));
+  await adjacent.waitForFunction(() => window.quotePages[0]?.before === 345);
+  await adjacent.evaluate(() => {
+    handleEvent('delete', { peer_key: 'user:1', ids: [345, 335, 304], service_only: true });
+    window.releaseQuotePage([[335, true]]);
+  });
+  await adjacent.waitForFunction(() => window.quotePages[0]?.before === 335);
+  await adjacent.evaluate(() => window.releaseQuotePage([[304, true], [305, false], [306, false]]));
+  await adjacent.waitForSelector('#messages .msg[data-id="305"].linked');
+  const retained = await adjacent.evaluate(() => ({
+    removed: !state.messages.some(m => [304, 335, 345].includes(m.msg_id)),
+    ordinary: state.messages.some(m => m.msg_id === 306),
+  }));
+  check('a scoped timer removes adjacent services, including a staged one, without blocking the ordinary target',
+    retained.removed && retained.ordinary, JSON.stringify(retained));
+  await adjacent.close();
+
   await browser.close();
   let failed = 0;
   for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }

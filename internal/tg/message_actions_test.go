@@ -1,0 +1,210 @@
+package tg
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/gotd/td/tg"
+	"uno/internal/store"
+)
+
+type actionReplyFake struct {
+	t        *testing.T
+	calls    int
+	after    func()
+	fail     bool
+	unlinked bool
+}
+
+func (f *actionReplyFake) MessagesForwardMessages(_ context.Context, r *tg.MessagesForwardMessagesRequest) (tg.UpdatesClass, error) {
+	f.calls++
+	if folderPeerKey(r.FromPeer, 0) != "user:4" || folderPeerKey(r.ToPeer, 0) != "channel:7" || !slices.Equal(r.ID, []int{11, 12}) || len(r.RandomID) != 2 || r.RandomID[0] == r.RandomID[1] || r.DropAuthor {
+		f.t.Fatalf("wrong forward request: %+v", r)
+	}
+	if f.fail {
+		return nil, errors.New("synthetic refusal")
+	}
+	f.after()
+	post := func(peer int64, id int) *tg.UpdateNewChannelMessage {
+		return &tg.UpdateNewChannelMessage{Message: &tg.Message{ID: id, Date: 500 + id, PeerID: &tg.PeerChannel{ChannelID: peer}, Message: "post", Post: true}}
+	}
+	if f.unlinked {
+		return &tg.Updates{Updates: []tg.UpdateClass{post(7, 43), post(7, 44), &tg.UpdateMessageID{RandomID: r.RandomID[0], ID: 43}}}, nil
+	}
+	return &tg.UpdatesCombined{Updates: []tg.UpdateClass{
+		&tg.UpdateNewMessage{Message: &tg.Message{ID: 99, PeerID: &tg.PeerUser{UserID: 4}, Message: "unrelated"}},
+		post(7, 44), post(7, 45), post(7, 43), post(8, 43),
+		&tg.UpdateMessageID{RandomID: r.RandomID[1], ID: 44}, &tg.UpdateMessageID{RandomID: r.RandomID[0], ID: 43},
+	}, Users: []tg.UserClass{&tg.User{ID: 75, FirstName: "Forward source"}}}, nil
+}
+
+func (f *actionReplyFake) MessagesEditMessage(_ context.Context, r *tg.MessagesEditMessageRequest) (tg.UpdatesClass, error) {
+	f.calls++
+	text, set := r.GetMessage()
+	if text != "new" || !set || r.ID != 11 {
+		f.t.Fatalf("edit=%+v", r)
+	}
+	if f.after != nil {
+		f.after()
+	}
+	updates := []tg.UpdateClass{&tg.UpdateNewMessage{Message: &tg.Message{ID: 81, PeerID: &tg.PeerUser{UserID: 4}, Message: "not an edit"}},
+		&tg.UpdateEditChannelMessage{Message: &tg.Message{ID: 11, PeerID: &tg.PeerChannel{ChannelID: 6}, Message: "not this channel"}}}
+	if !f.fail {
+		msg := &tg.Message{ID: 11, Out: true, Date: 20, EditDate: 40, Message: "new", Entities: []tg.MessageEntityClass{&tg.MessageEntityBold{Length: 3}}}
+		if folderPeerKey(r.Peer, 0) == "channel:7" {
+			msg.PeerID = &tg.PeerChannel{ChannelID: 7}
+			updates = append(updates, &tg.UpdateEditChannelMessage{Message: msg})
+		} else {
+			msg.PeerID = &tg.PeerUser{UserID: 4}
+			updates = append(updates, &tg.UpdateEditMessage{Message: msg})
+		}
+	}
+	return &tg.Updates{Updates: updates}, nil
+}
+
+func replyFixture(t *testing.T) (*Manager, *actionReplyFake) {
+	t.Helper()
+	m, _ := actionFixture(t, false)
+	if err := m.st.UpsertPeer(store.Peer{Key: "channel:7", ID: 7, Kind: store.KindChannel, AccessHash: 77}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"user:4", "channel:7"} {
+		for _, id := range []int{11, 12} {
+			if err := m.st.UpsertMessage(store.Message{PeerKey: key, MsgID: id, TS: 20, Out: true, Text: "original"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return m, &actionReplyFake{t: t, after: func() {}}
+}
+
+func TestForwardResponseIdentity(t *testing.T) {
+	m, f := replyFixture(t)
+	rows, err := m.forwardMessages(t.Context(), f, func() bool { return true }, "user:4", "channel:7", []int{11, 12})
+	if err != nil || len(rows) != 2 || rows[0].MsgID != 43 || rows[1].MsgID != 44 || f.calls != 1 {
+		t.Fatalf("forwarded: %+v %v", rows, err)
+	}
+	for _, id := range []int{45, 99} {
+		if _, err := m.st.GetMessage("channel:7", id); err == nil {
+			t.Fatal("unrelated update cached")
+		}
+	}
+	if p, err := m.st.GetPeer("user:75"); err != nil || p.Title != "Forward source" {
+		t.Fatalf("source: %+v %v", p, err)
+	}
+}
+
+func TestForwardResponseScope(t *testing.T) {
+	for _, test := range []string{"changed account", "removed", "refused", "partial", "timed", "duplicate", "synthetic"} {
+		t.Run(test, func(t *testing.T) {
+			m, f := replyFixture(t)
+			active := true
+			ids := []int{11, 12}
+			wantCalls := 0
+			switch test {
+			case "changed account":
+				f.after = func() { active = false }
+				wantCalls = 1
+			case "partial":
+				f.unlinked = true
+				wantCalls = 1
+			case "refused":
+				f.fail = true
+				wantCalls = 1
+			case "removed":
+				if err := m.st.DeleteMessage("user:4", 12); err != nil {
+					t.Fatal(err)
+				}
+			case "timed":
+				if err := m.st.UpsertMessage(store.Message{PeerKey: "user:4", MsgID: 12, TTL: 15}); err != nil {
+					t.Fatal(err)
+				}
+			case "duplicate":
+				ids[1] = 11
+			case "synthetic":
+				ids[1] = synthBase + 4
+			}
+			if _, err := m.forwardMessages(t.Context(), f, func() bool { return active }, "user:4", "channel:7", ids); err == nil || f.calls != wantCalls {
+				t.Fatalf("err=%v calls=%d", err, f.calls)
+			}
+			if _, err := m.st.GetMessage("channel:7", 43); err == nil {
+				t.Fatal("unconfirmed row cached")
+			}
+		})
+	}
+}
+
+func TestEditResponseIdentity(t *testing.T) {
+	for _, key := range []string{"user:4", "channel:7"} {
+		m, f := replyFixture(t)
+		saved, err := m.editMessage(t.Context(), f, func() bool { return true }, key, 11, "new")
+		if err != nil || saved.MsgID != 11 || saved.PeerKey != key || saved.Text != "new" || saved.EditTS != 40 || saved.Entities == "" {
+			t.Fatalf("saved=%+v err=%v", saved, err)
+		}
+		if _, err := m.st.GetMessage(key, 81); err == nil {
+			t.Fatal("cached an unrelated update as edit")
+		}
+	}
+}
+
+func TestEditResponseCannotInventOrRevive(t *testing.T) {
+	for _, test := range []string{"other update", "deleted", "newer", "changed account"} {
+		t.Run(test, func(t *testing.T) {
+			m, f := replyFixture(t)
+			active := true
+			f.fail = test == "other update"
+			f.after = func() {
+				switch test {
+				case "deleted":
+					if err := m.st.DeleteMessage("user:4", 11); err != nil {
+						t.Fatal(err)
+					}
+				case "newer":
+					if err := m.st.UpsertMessage(store.Message{PeerKey: "user:4", MsgID: 11, EditTS: 50, Text: "later"}); err != nil {
+						t.Fatal(err)
+					}
+				case "changed account":
+					active = false
+				}
+			}
+			if _, err := m.editMessage(t.Context(), f, func() bool { return active }, "user:4", 11, "new"); !errors.Is(err, ErrMessageActionUnconfirmed) {
+				t.Fatalf("unconfirmed edit: %v", err)
+			}
+			row, err := m.st.GetMessage("user:4", 11)
+			if test == "deleted" {
+				if err == nil {
+					t.Fatalf("revived: %+v", row)
+				}
+				return
+			}
+			want := "original"
+			if test == "newer" {
+				want = "later"
+			}
+			if err != nil || row.Text != want {
+				t.Fatalf("overwritten: %+v %v", row, err)
+			}
+		})
+	}
+}
+
+func TestForwardNeedsActionMapping(t *testing.T) {
+	msg := &tg.Message{ID: 22, Out: true, PeerID: &tg.PeerUser{UserID: 7}}
+	msg.SetFwdFrom(tg.MessageFwdHeader{Date: 1})
+	updates := []tg.UpdateClass{&tg.UpdateNewMessage{Message: msg}}
+	check := func(want int) {
+		t.Helper()
+		if got := forwardedMessages(updates, "user:7", []int64{44}); len(got) != want {
+			t.Fatalf("got %d mapped messages, want %d", len(got), want)
+		}
+	}
+	check(0)
+	updates = append(updates, &tg.UpdateMessageID{RandomID: 42, ID: 35})
+	check(0)
+	updates = append(updates, &tg.UpdateMessageID{RandomID: 44, ID: 22})
+	check(1)
+	updates = append(updates, &tg.UpdateMessageID{RandomID: 44, ID: 23})
+	check(0)
+}

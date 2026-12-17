@@ -87,6 +87,56 @@ const puppeteer = require('puppeteer-core');
       } finally { window.fetch = originalFetch; }
     });
     assert.equal(delayedReads, 0, 'chat history arriving after Back cannot send a read receipt');
+    // A plain selection should keep the list intact, including its avatars
+    // and focused row. Test node identity rather than timing on a busy runner.
+    await page.setViewport({ width: 1440, height: 900 });
+    const refresh = await page.evaluate(async () => {
+      const list = document.querySelector('#chatlist');
+      const originalFetch = window.fetch;
+      const reads = [];
+      window.fetch = (url, options) => {
+        const path = new URL(url, location.href);
+        if (path.pathname === '/api/avatar-b64') return Promise.resolve(Response.json({}));
+        if (path.pathname === '/api/read') {
+          reads.push(JSON.parse(options.body).peer);
+          return Promise.resolve(Response.json({}));
+        }
+        if (path.pathname !== '/api/messages') return originalFetch(url, options);
+        const peer = path.searchParams.get('peer');
+        return Promise.resolve(Response.json({ messages: [
+          { peer_key: peer, msg_id: 1, ts: 1700000000, text: 'Synthetic ' + peer },
+        ] }));
+      };
+      const dialogs = Array.from({ length: 80 }, (_, i) => {
+        const id = 1000 + i, key = 'user:' + id;
+        return { peer: { key, id, kind: 'user', title: 'Chat ' + id },
+          dialog: { peer_key: key, unread: 0, top_message: 1, folder: 0 },
+          last: { peer_key: key, msg_id: 1, ts: 1700000000, text: 'Hello' } };
+      });
+      applyDialogs({ dialogs });
+      const target = list.children[55];
+      const avatar = list.children[54].querySelector('.avatar');
+      target.focus();
+      const scroll = list.scrollTop;
+      await openPeer(target.dataset.peer);
+      const retained = document.activeElement === target && avatar.isConnected;
+      const stable = scroll > 0 && list.scrollTop === scroll;
+      const selected = [...list.querySelectorAll('.active[aria-current="true"]')].map(row => row.dataset.peer);
+      const tabs = [...list.querySelectorAll('[tabindex="0"]')].map(row => row.dataset.peer);
+      // A changed preview must not be skipped even if peer keys are equal.
+      dialogs[54].last.text = 'New preview';
+      await openPeer('user:1056');
+      const preview = list.children[54].querySelector('.row-preview').textContent;
+      const row = list.children[54];
+      accountView.snapshot = { ...accountView.snapshot, scope: 'second-profile' };
+      renderDialogs({ selectionOnly: true });
+      const isolated = !row.isConnected;
+      return { retained, stable, selected, tabs, preview, isolated, reads };
+    });
+    assert.deepEqual(refresh, {
+      retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
+      preview: 'New preview', isolated: true, reads: ['user:1055', 'user:1056'],
+    });
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');
   } finally {
     await browser.close();

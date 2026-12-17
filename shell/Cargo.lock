@@ -3261,6 +3261,7 @@ dependencies = [
  "serde_json",
  "tao",
  "tray-icon",
+ "windows",
  "winresource",
  "wry",
 ]

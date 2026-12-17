@@ -6,7 +6,9 @@ const puppeteer = require('puppeteer-core');
 const URL = process.argv[2] || 'http://127.0.0.1:8874/#peer=user:1';
 const SHOT_DIR = process.env.SHOT_DIR || '/downloads';
 const results = [];
-function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); }
+// Every verdict prints the moment it is made: a runner that dies mid-harness
+// leaves the last printed line as the place to look, not a silent end.
+function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  [' + (detail || '') + ']' : ''}`); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -16,8 +18,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     defaultViewport: { width: 1200, height: 800 },
   });
   const page = await browser.newPage();
-  await page.goto(URL, { waitUntil: 'networkidle2' });
-  await page.waitForSelector('.msg');
+  await page.goto(URL, { waitUntil: 'networkidle2', timeout: 20000 });
+  await page.waitForSelector('.msg', { timeout: 10000 });
   await sleep(700);
 
   // Pictures arrive encoded over the window's pipe, so the page turns them
@@ -33,7 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('the list loads the thumbnail', imgs.length === 1 && /thumb=1/.test(imgs[0].media || ''), imgs[0] && imgs[0].media);
   check('the picture arrives as bytes the page can draw', imgs.length === 1 && /^data:image\//.test(imgs[0].src || ''), imgs[0] && (imgs[0].src || '').slice(0, 30));
 
-  await page.click('.bubble .shot img');
+  await page.click('.bubble .shot img', { timeout: 10000 });
   await sleep(500);
   check('clicking a photo opens the viewer', await page.$eval('#viewer', (el) => !el.hidden));
   const full = await page.$eval('#viewer-img', (el) => el.getAttribute('src') || '');
@@ -51,7 +53,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a video and a voice note render as play cards', cards.length === 2, JSON.stringify(cards));
 
   const videoCard = await page.$('.play[data-kind="video"] .poster');
-  if (videoCard) await videoCard.click();
+  if (videoCard) await videoCard.click({ timeout: 10000 });
   await sleep(1200);
   const player = await page.$eval('.bubble video.player', (v) => ({ src: v.getAttribute('src') || '', dur: v.duration, ready: v.readyState })).catch(() => null);
   check('pressing play turns the card into a video player', !!player, JSON.stringify(player));
@@ -60,7 +62,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('clicking the video poster does not open the photo viewer', await page.$eval('#viewer', (el) => el.hidden));
 
   const voiceCard = await page.$('.play[data-kind="voice"]');
-  if (voiceCard) await voiceCard.click();
+  if (voiceCard) await voiceCard.click({ timeout: 10000 });
   await sleep(900);
   const audio = await page.$eval('.bubble audio.player', (a) => ({ src: a.getAttribute('src') || '', dur: a.duration })).catch(() => null);
   check('a voice note becomes an audio player', !!audio, JSON.stringify(audio));
@@ -71,7 +73,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // swallow the report. Unload the media, give close a deadline, and always
   // exit on purpose.
   let failed = 0;
-  for (const r of results) { if (!r.ok) failed++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`); }
+  for (const r of results) { if (!r.ok) failed++; }
   console.log(`${results.length - failed}/${results.length} passed (media)`);
   await page.evaluate(() => {
     document.querySelectorAll('video, audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });

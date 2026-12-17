@@ -199,6 +199,12 @@ const AR = {
   'A call started here.': 'بدأت مكالمة هنا.',
   'A call ended here.': 'انتهت مكالمة هنا.',
   'A video chat happened here.': 'جرت مكالمة فيديو هنا.',
+  /* A call card names the call, the way it went and how long it ran. */
+  'Incoming call': 'مكالمة واردة', 'Outgoing call': 'مكالمة صادرة',
+  'Incoming video call': 'مكالمة فيديو واردة', 'Outgoing video call': 'مكالمة فيديو صادرة',
+  'Missed call': 'مكالمة فائتة', 'Missed video call': 'مكالمة فيديو فائتة',
+  'Cancelled call': 'مكالمة ملغاة', 'Cancelled video call': 'مكالمة فيديو ملغاة',
+  'Line busy': 'الخط مشغول', 'Call disconnected': 'انقطعت المكالمة', 'Video call disconnected': 'انقطعت مكالمة الفيديو',
   'The chat title changed.': 'تغيّر عنوان المحادثة.',
   'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
@@ -1871,6 +1877,13 @@ function previewOf(d) {
   const m = d.last;
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
+  if (m.media_kind === 'service') {
+    // A call names itself in the list, the same words the bubble uses.
+    const info = mediaInfoOf(m);
+    if (info.call_direction || info.call_reason || info.video) {
+      return prefix + [callLabel(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+    }
+  }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
     const label = map[m.media_kind] || 'Attachment';
@@ -3839,6 +3852,41 @@ function serviceCardHTML(name) {
   return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
 }
 
+// A phone call is a service message whose facts are worth drawing: which way
+// it went, whether anyone picked up, how long it ran. The core keeps those in
+// the media info; a call without them (an older cached row, say) falls back to
+// the plain card. Telegram's own vocabulary names the shapes: a call nobody
+// picked up is missed, one the caller hung up is cancelled, one that rang out
+// into a busy line is busy.
+// The words a call card carries, shared by the bubble and the chat-list
+// preview so the two can never disagree.
+function callLabel(info) {
+  const dirOut = info.call_direction === 'out';
+  const video = info.video === true;
+  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
+  const noun = video ? 'video call' : 'call';
+  let label;
+  if (reason === 'missed') label = dirOut ? `Cancelled ${noun}` : `Missed ${noun}`;
+  else if (reason === 'busy') label = 'Line busy';
+  else if (reason === 'disconnected') label = `${video ? 'Video call' : 'Call'} disconnected`;
+  else label = `${dirOut ? 'Outgoing' : 'Incoming'} ${noun}`;
+  return t(label.charAt(0).toUpperCase() + label.slice(1));
+}
+
+function callCardHTML(info) {
+  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
+  // A call nobody picked up or a line that was busy wants attention, unlike
+  // the other service lines.
+  const attention = reason === 'missed' || reason === 'busy';
+  const text = [callLabel(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+  return `<div class="service-card call-card${attention ? ' call-missed' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${attention ? CALL_ICONS.missed : CALL_ICONS.phone}</svg><span class="service-label">${esc(text)}</span></div>`;
+}
+
+const CALL_ICONS = {
+  phone: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/>',
+  missed: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/><path d="M22 2l-6 6"/><path d="M16 2h6v6"/>',
+};
+
 function missingMediaHTML(kind) {
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(missingMediaLabel(kind))}</span></div>`;
 }
@@ -3902,7 +3950,12 @@ function bubbleContent(m) {
     }
   } else if (m.media_kind === 'service') {
     const info = mediaInfoOf(m);
-    html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
+    if (typeof info.name === 'string' && info.kind === 'service' &&
+        (info.call_direction || info.call_reason || info.video)) {
+      html += callCardHTML(info);
+    } else {
+      html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
+    }
   } else if (m.media_kind === 'page') {
     const info = mediaInfoOf(m);
     if (info.pending === true) {

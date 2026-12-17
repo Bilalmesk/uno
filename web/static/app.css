@@ -743,6 +743,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg:has(> .bubble > .service-card) > .bubble,
 .msg:has(> .bubble > .missing-media) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
 .msg.out .bubble .service-card { color: rgba(255, 255, 255, .8); }
+/* A call nobody picked up wears the danger tint: it wants attention, unlike
+   the other service lines. */
+.bubble .call-card.call-missed { color: var(--danger); }
+.msg.out .bubble .call-card.call-missed { color: var(--danger); }
 /* A media Telegram named but did not send: it still says what it was, so a
    blank line is never the only thing the person sees. */
 .bubble .missing-media { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }

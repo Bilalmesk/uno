@@ -207,6 +207,24 @@ BLANK_MESSAGES = [
   msg(466, now - 5, "\u200b\u200d\ufeff"),
 ]
 
+# A phone call rides in as a service message. One message per shape, so a
+# harness can assert each card names the call: the direction, whether anyone
+# picked up, how long it ran.
+CALL_MESSAGES = [
+  {**msg(470, now - 60, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callstarted", "call_direction": "in"})},
+  {**msg(471, now - 50, "", sender="user:1", out=True), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callended", "call_direction": "out", "duration": 75})},
+  {**msg(472, now - 40, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callstarted", "call_direction": "in", "call_reason": "missed"})},
+  {**msg(473, now - 30, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callstarted", "call_direction": "in", "call_reason": "busy"})},
+  {**msg(474, now - 20, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callended", "call_direction": "in", "call_reason": "disconnected"})},
+  {**msg(475, now - 10, "", sender="user:1", out=True), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "callended", "call_direction": "out", "duration": 90, "video": True})},
+]
+
 # One message per media class, so a harness can assert that each draws
 # something with a box rather than an empty bubble. A photo with no caption is
 # legitimately text-free, which is why text alone cannot be the assertion.
@@ -378,7 +396,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
-             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -419,6 +437,8 @@ class H(http.server.SimpleHTTPRequestHandler):
 
             if MODE == 'app-blanks':
                 msgs = list(BLANK_MESSAGES)
+            if MODE == 'app-calls':
+                msgs = list(CALL_MESSAGES)
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-live':

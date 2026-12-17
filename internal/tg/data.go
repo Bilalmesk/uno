@@ -63,6 +63,13 @@ type MediaInfo struct {
 	// share it. It was never read, so an album of twelve arrived as twelve
 	// unrelated messages, each with its own time and its own actions.
 	GroupedID int64 `json:"grouped_id,omitempty"`
+	// Call facts ride on a service message: which way the call went, why it
+	// ended (missed, busy, disconnected) and whether it was a video call. A
+	// call's whole point is who called whom and what came of it, so a card that
+	// only says "a call happened" says nothing.
+	CallDirection string `json:"call_direction,omitempty"`
+	CallReason    string `json:"call_reason,omitempty"`
+	Video         bool   `json:"video,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -674,6 +681,10 @@ func serviceName(a tg.MessageActionClass) string {
 
 // serviceForCache builds the row for a service message: a kind and a short name
 // and no text, so the page draws a card and the search index stays free of it.
+// A call carries its own facts in the action: which way it went, whether it
+// was picked up, why it ended and whether it was a video call. Flattening all
+// of that into "a call started here" throws away the only thing the message
+// has to say.
 func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	sm := store.Message{
 		PeerKey: peerKey,
@@ -685,12 +696,47 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 		sm.SenderKey = sk
 	}
 	name := serviceName(msg.Action)
+	info := MediaInfo{Kind: "service", Name: name}
+	if call, ok := msg.Action.(*tg.MessageActionPhoneCall); ok {
+		info.CallDirection = callDirection(msg.Out)
+		info.CallReason = callReason(call)
+		info.Video = call.Video
+		if call.Duration > 0 {
+			info.Duration = call.Duration
+		}
+	}
 	sm.MediaKind = "service"
-	if b, err := json.Marshal(MediaInfo{Kind: "service", Name: name}); err == nil {
+	if b, err := json.Marshal(info); err == nil {
 		sm.MediaJSON = string(b)
 	}
 	log.Printf("uno: service message %d in %s: action=%T name=%s", msg.ID, peerKey, msg.Action, name)
 	return sm
+}
+
+// callDirection names which way a call went. The flag lives on the service
+// message, not the action, and TDLib's own filter for missed calls matches
+// incoming call messages - so Out on the message is the direction, with no
+// inversion to invent.
+func callDirection(out bool) string {
+	if out {
+		return "out"
+	}
+	return "in"
+}
+
+// callReason names how a call ended. A call with no reason arrived and was
+// answered; missed, busy and disconnected are the shapes a person needs to
+// tell apart at a glance.
+func callReason(call *tg.MessageActionPhoneCall) string {
+	switch call.Reason.(type) {
+	case *tg.PhoneCallDiscardReasonMissed:
+		return "missed"
+	case *tg.PhoneCallDiscardReasonBusy:
+		return "busy"
+	case *tg.PhoneCallDiscardReasonDisconnect:
+		return "disconnected"
+	}
+	return ""
 }
 
 // unpackServices keeps the service messages a page carries. They used to be

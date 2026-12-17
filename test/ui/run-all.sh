@@ -230,5 +230,10 @@ run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.
 run node test/ui/albums.js
+# Dice messages: a number wearing an animation. The stub serves real dice
+# values, and the card must show the game's face and the number it landed on.
+pdice=$(start_stub 8943 app-dice); sleep 1
+run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
+kill $pdice 2>/dev/null
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

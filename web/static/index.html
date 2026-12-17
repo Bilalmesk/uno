@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en" data-theme="telegram-dark">
 <head>
 <meta charset="utf-8" />
@@ -18,9 +18,9 @@
   <div class="titlebar" id="titlebar">
     <div class="tb-brand"><span class="tb-mark"></span><span class="tb-name">Uno</span></div>
     <div class="tb-controls">
-      <button type="button" id="tb-min" aria-label="Minimize">&#8211;</button>
-      <button type="button" id="tb-max" aria-label="Maximize">&#9633;</button>
-      <button type="button" id="tb-close" class="tb-close" aria-label="Close">&#10005;</button>
+      <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+      <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></button>
+      <button type="button" id="tb-close" class="tb-close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
     </div>
   </div>
   <div id="boot" class="boot">
@@ -250,11 +250,11 @@
           <input type="file" id="audio-file" accept="audio/*" hidden />
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
-            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit">×</button>
+            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
           <div class="reply-bar" id="reply-bar" hidden>
             <span id="reply-text"></span>
-            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply">×</button>
+            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
@@ -331,7 +331,7 @@
         <img src="/mark-32.png" alt="" width="32" height="32" />
         <div><h3 id="settings-title">Settings</h3><p>Manage your Uno experience</p></div>
       </div>
-      <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="settings-layout">
       <div class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
@@ -516,7 +516,7 @@
   <dialog id="update-details" class="modal update-details" aria-labelledby="update-details-title">
     <header>
       <h3 id="update-details-title">What’s new</h3>
-      <button type="button" class="icon-btn" id="update-close" aria-label="Close">×</button>
+      <button type="button" class="icon-btn" id="update-close" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="modal-body">
       <div id="update-details-notes" dir="auto"></div>
@@ -529,7 +529,7 @@
   <dialog id="notifications" class="modal notifications" aria-labelledby="notifications-title">
     <header>
       <h3 id="notifications-title">Notifications</h3>
-      <button type="button" class="icon-btn" id="notifications-close" aria-label="Close notifications" autofocus>×</button>
+      <button type="button" class="icon-btn" id="notifications-close" aria-label="Close notifications" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="modal-body">
       <div class="notifications-list" id="notifications-list"></div>
@@ -593,7 +593,7 @@
   <dialog id="peer-profile" class="modal peer-profile" aria-labelledby="peer-profile-title">
     <header>
       <h3 id="peer-profile-title">Chat profile</h3>
-      <button type="button" class="icon-btn" id="peer-profile-close" aria-label="Close" autofocus>×</button>
+      <button type="button" class="icon-btn" id="peer-profile-close" aria-label="Close" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="modal-body">
       <div class="peer-profile-identity">
@@ -619,7 +619,7 @@
   <dialog id="account-switcher" class="account-switcher" aria-labelledby="account-switch-title">
     <header class="account-switch-head">
       <h2 id="account-switch-title">Telegram accounts</h2>
-      <button class="icon-btn" type="button" id="account-switch-close" title="Close" aria-label="Close">×</button>
+      <button class="icon-btn" type="button" id="account-switch-close" title="Close" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div id="account-switch-rows" class="account-switch-rows"></div>
     <button class="secondary account-switch-saved" type="button" id="account-switch-saved" hidden>
@@ -627,10 +627,12 @@
       <span>Saved Messages</span>
     </button>
     <button class="secondary account-switch-settings" type="button" id="account-switch-settings" aria-haspopup="dialog" aria-controls="settings" hidden>
-      <span aria-hidden="true">⚙</span> <span>Account settings</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg>
+      <span>Account settings</span>
     </button>
     <button class="secondary account-switch-add" type="button" id="account-switch-add">
-      <span aria-hidden="true">＋</span> <span>Add account</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Add account</span>
     </button>
     <p id="account-switch-status" class="account-switch-status" role="status" tabindex="-1"></p>
   </dialog>
@@ -658,7 +660,7 @@
       <h3 id="vault-title">Series</h3>
       <div class="vault-head-actions">
         <button class="ghost-btn" id="vault-scan">Scan channel</button>
-        <button class="icon-btn" id="vault-close" aria-label="Close the series view">&#10005;</button>
+        <button class="icon-btn" id="vault-close" aria-label="Close the series view"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
       </div>
     </div>
     <p class="vault-sub" id="vault-sub"></p>
@@ -742,7 +744,7 @@
   </dialog>
 
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
-    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
+    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <div id="viewer-stage" class="viewer-stage">
       <img id="viewer-img" alt="" hidden />
       <div id="viewer-feedback" class="viewer-feedback" hidden>

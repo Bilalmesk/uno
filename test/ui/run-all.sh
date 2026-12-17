@@ -228,6 +228,9 @@ run node test/ui/chat-row-times.js
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.
 run node test/ui/chat-row-legibility.js
+# Self-contained: the chat header shows live typing for a group or supergroup
+# that was already typing before it was opened, and Saved Messages never does.
+run node test/ui/typing-header.js
 run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.

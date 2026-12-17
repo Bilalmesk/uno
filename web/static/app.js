@@ -2108,6 +2108,9 @@ function noteTypingPeer(conversation, sender, action) {
   // conversation. That fallback is what the old keying relied on everywhere.
   const chat = conversation || sender;
   if (!chat || !sender) return;
+  // Saved Messages is the chat with yourself: no frame can describe anyone
+  // typing there, and a stray one must not relabel your own notes.
+  if (chat === savedMessagesKey()) return;
   // Even a pending switch that ultimately fails must let a previous timer expire.
   if (action !== 'cancel' && (!signedInAccount() || accountView.changing || draftSignOutPending)) return;
   const peer = state.peers[chat];
@@ -3445,8 +3448,14 @@ function statusLabel(peer) {
 
 function peerSubtitle(peer) {
   if (!peer || isDeletedPeer(peer)) return '';
+  // Typing outranks the kind for every ordinary chat, not just a private one:
+  // the row already shows it for a group, so a header that kept saying "group"
+  // until the next frame arrived contradicted the list beside it. Saved
+  // Messages is the one chat where nobody else can be typing.
+  const typing = peer.key === savedMessagesKey() ? '' : liveTyping(peer.key);
+  if (typing) return typing;
   if (peer.kind === 'user') {
-    const st = liveTyping(peer.key) || statusLabel(peer);
+    const st = statusLabel(peer);
     if (st) return st;
     return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
   }

@@ -561,6 +561,48 @@ async function open(browser, port, lang) {
       JSON.stringify(arText));
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
+    // Two rows, because there are two behaviours. A toast can land before the
+    // page knows which account is open, which is the stash, and after it, which
+    // is the ordinary path. Waiting for the account in both rows would buy
+    // determinism by never entering the stash at all.
+    const stash = await browser.newPage();
+    await stash.setRequestInterception(true);
+    let stashState;
+    const stashRequested = new Promise(resolve => { stashState = resolve; });
+    const stashHistory = [];
+    let stashSaw;
+    const stashSeen = new Promise(resolve => { stashSaw = resolve; });
+    stash.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') { stashHistory.push(url); stashSaw(); }
+      if (url.pathname === '/api/state') stashState(request);
+      else void request.continue();
+    });
+    await stash.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldStash = await stashRequested;
+    // The owner is the account the core is about to report, and the activation
+    // lands while /api/state is still held: this is the page that does not know
+    // its account yet, so the toast has to be held rather than dropped.
+    await stash.evaluate(() => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '7' }));
+    });
+    const stashed = await stash.evaluate(() => ({
+      pending: toastStartupPending === true,
+      held: !!startupToast,
+      owner: startupToast ? startupToast.owner : '',
+      history: 0,
+    }));
+    check('a toast that lands before the account is known is held, not dropped',
+      stashed.pending && stashed.held && stashed.owner === '7', JSON.stringify(stashed));
+    await heldStash.continue();
+    const stashOpened = await Promise.race([stashSeen.then(() => true), sleep(5000).then(() => false)]);
+    const stashActive = await stash.evaluate(() => state.active);
+    const stashCleared = await stash.evaluate(() => ({ pending: toastStartupPending, held: startupToast }));
+    check('the held toast is replayed once the account lands, opening the exact chat and message',
+      stashOpened && stashHistory.length > 0 && stashActive === 'user:2' && stashCleared.held === null,
+      `opened=${stashOpened} history=${stashHistory.length} active=${stashActive} held=${JSON.stringify(stashCleared.held)}`);
+    await stash.close();
+
     const cold = await browser.newPage();
     await cold.setRequestInterception(true);
     let stateRequest;
@@ -577,20 +619,18 @@ async function open(browser, port, lang) {
     await cold.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     const heldState = await requested;
     await heldState.continue();
-    // The owner is part of the page's own state, and the guard refuses an owner
-    // the page does not know yet. Pin it before the activation so the row tests
-    // the replay instead of racing the boot: a fixed '7' here meant whichever
-    // account the boot happened to report, and the row passed or failed on that.
+    // The other case: the page already knows its account, so the activation goes
+    // straight through the owner guard. The owner is read from the page rather
+    // than written as a literal, which is what made this row disagree with the
+    // stub's account in the first place.
     await cold.waitForFunction(() => String(signedInAccount()) !== '', { timeout: 5000 });
     const coldOwner = await cold.evaluate(() => String(signedInAccount()));
     await cold.evaluate(owner => {
       window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner }));
     }, coldOwner);
-    // Wait for what the row is about - the chat and the request for that exact
-    // message - rather than sleeping and hoping.
     const replayed = await Promise.race([historySeen.then(() => true), sleep(5000).then(() => false)]);
     const coldActive = await cold.evaluate(() => state.active);
-    check('a toast on a freshly booted page opens the exact chat and message',
+    check('a toast on a page that already knows its account opens the exact chat and message',
       replayed && coldHistory.length > 0 && coldActive === 'user:2',
       `opened=${replayed} history=${coldHistory.length} active=${coldActive}`);
     await cold.close();

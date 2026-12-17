@@ -66,6 +66,40 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 			video:     true,
 			kind:      "callended",
 		},
+		{
+			// Hung up with no talk time on the receiving side: the person
+			// declined it. Without a word of its own this used to read as a
+			// call that happened.
+			name:      "a call the person declined",
+			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonHangup{}},
+			direction: "in",
+			reason:    "declined",
+			kind:      "callended",
+		},
+		{
+			name:      "a call the person placed and cancelled",
+			out:       true,
+			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonHangup{}},
+			direction: "out",
+			reason:    "cancelled",
+			kind:      "callended",
+		},
+		{
+			// The same hangup after two minutes of talking is an ordinary
+			// answered call, not a declined one.
+			name:      "a call that ended by hangup after talking",
+			action:    &tg.MessageActionPhoneCall{CallID: 7, Duration: 120, Reason: &tg.PhoneCallDiscardReasonHangup{}},
+			direction: "in",
+			duration:  120,
+			kind:      "callended",
+		},
+		{
+			name:      "a call moved into a group call",
+			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonMigrateConferenceCall{Slug: "chat"}},
+			direction: "in",
+			reason:    "migrated",
+			kind:      "callended",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -2,32 +2,119 @@ const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
 // A phone call arrives as a service message whose only content is its facts:
-// which way it went, whether anyone picked up, how long it ran. This harness
-// renders one message per shape and asserts the card names the call instead of
-// a generic "a call started here", in English and in Arabic.
-const PORT = (process.argv[2] || 'http://127.0.0.1:8944/').match(/:(\d+)/)[1];
+// which way it went, whether anyone picked up, why it ended, whether it was
+// video and how long it ran. This harness renders one message per shape the
+// core can report and asserts the card says what happened to that call in a
+// sentence, in English and in Arabic, on every palette, at small sizes, and
+// identically when the same messages are fetched again.
+const PORT = (process.argv[2] || 'http://127.0.0.1:8945/').match(/:(\d+)/)[1];
 
-async function open(browser, lang) {
+// One row per fixture message: the sentence a person should read, whether the
+// call went wrong enough to want attention, and the same sentence in Arabic.
+const SHAPES = [
+  [470, 'You answered a call', false, 'أجبت على مكالمة'],
+  [471, 'You called · 1:15', false, 'اتصلت · 1:15'],
+  [472, 'You missed a call', true, 'فاتتك مكالمة'],
+  [473, 'You called, no answer', true, 'اتصلت، لا إجابة'],
+  [474, 'The line was busy', true, 'كان الخط مشغولًا'],
+  [475, 'You declined a call', true, 'رفضت مكالمة'],
+  [476, 'You cancelled the call', true, 'ألغيت المكالمة'],
+  [477, 'The call was cut off', true, 'انقطعت المكالمة'],
+  [478, 'You made a video call · 1:30', false, 'أجريت مكالمة فيديو · 1:30'],
+  [479, 'You missed a video call', true, 'فاتتك مكالمة فيديو'],
+  [480, 'You answered a call · 0:05', false, 'أجبت على مكالمة · 0:05'],
+  [481, 'The call moved to a group call', false, 'انتقلت المكالمة إلى مكالمة جماعية'],
+];
+
+const THEMES = ['telegram-dark', 'telegram-light', 'daylight', 'uno', 'midnight',
+  'graphite', 'parchment', 'tideline', 'fern'];
+
+async function open(browser, { lang, theme, viewport } = {}) {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1040, height: 800 });
+  await page.setViewport(viewport || { width: 1040, height: 800 });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   if (lang) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-lang', value), lang);
+  if (theme) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-theme', value), theme);
   await page.goto(`http://127.0.0.1:${PORT}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
-  await page.click('#chatlist .row[data-peer="user:1"]');
+  // A narrow window may show one pane at a time, so the list row is opened by
+  // the deep link rather than by a click that has nothing visible to hit.
+  const row = await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { timeout: 15000 });
+  if (await row.evaluate((el) => el.getBoundingClientRect().width > 0)) await row.click();
   await page.waitForSelector('#messages .msg[data-id="470"]', { visible: true, timeout: 15000 });
+  await page.waitForSelector('#messages .msg[data-id="482"]', { visible: true, timeout: 15000 });
   return { page, errors };
 }
 
 async function cards(page) {
-  return page.evaluate(() => [...document.querySelectorAll('#messages .msg')].filter((row) =>
-    row.querySelector('.call-card')).map((row) => ({
-    id: Number(row.dataset.id),
-    label: (row.querySelector('.service-label')?.textContent || '').trim(),
-    missed: Boolean(row.querySelector('.call-card.call-missed')),
-    icon: Boolean(row.querySelector('.call-card svg path')),
-  })));
+  return page.evaluate(() => [...document.querySelectorAll('#messages .msg')]
+    .filter((row) => row.querySelector('.call-card'))
+    .map((row) => {
+      const label = row.querySelector('.service-label');
+      const card = row.querySelector('.call-card');
+      const length = row.querySelector('.call-duration');
+      return {
+        id: Number(row.dataset.id),
+        label: (label?.textContent || '').trim(),
+        attention: card.classList.contains('call-attention'),
+        // The crossed-out icon carries the attention state where the palette
+        // leaves no readable red, so its presence is part of the claim.
+        paths: card.querySelectorAll('svg path').length,
+        lengthDir: length ? getComputedStyle(length).direction : '',
+        lengthText: length ? length.textContent.trim() : '',
+      };
+    }));
+}
+
+// Contrast as WCAG defines it, measured on the colours the page actually
+// painted rather than the ones the stylesheet meant to paint.
+const CONTRAST = `
+  function rgb(text) {
+    const m = String(text).match(/rgba?\\(([^)]+)\\)/);
+    if (!m) return null;
+    const parts = m[1].split(/[,\\s/]+/).filter(Boolean).map(Number);
+    if (parts.length > 3 && parts[3] === 0) return null;
+    return parts.slice(0, 3);
+  }
+  function lum(c) {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+  function ratio(a, b) {
+    const la = lum(a), lb = lum(b), hi = Math.max(la, lb), lo = Math.min(la, lb);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+  // Every colour a bubble actually paints: a gradient is several, and the
+  // worst of them is the one that decides whether the words can be read.
+  function bubbleColours(bubble) {
+    const style = getComputedStyle(bubble);
+    const found = [];
+    const flat = rgb(style.backgroundColor);
+    if (flat) found.push(flat);
+    for (const m of String(style.backgroundImage).matchAll(/rgba?\\(([^)]+)\\)/g)) {
+      const c = rgb('rgb(' + m[1] + ')');
+      if (c) found.push(c);
+    }
+    if (found.length) return found;
+    return bubble.parentElement ? bubbleColours(bubble.parentElement) : [[0, 0, 0]];
+  }
+`;
+
+async function contrasts(page) {
+  return page.evaluate(`(() => {
+    ${CONTRAST}
+    return [...document.querySelectorAll('#messages .msg')]
+      .filter((row) => row.querySelector('.call-card .service-label'))
+      .map((row) => {
+        const bubble = row.querySelector('.bubble');
+        const label = row.querySelector('.call-card .service-label');
+        const ink = rgb(getComputedStyle(label).color);
+        const worst = bubbleColours(bubble)
+          .map((bg) => ratio(ink, bg))
+          .reduce((a, b) => Math.min(a, b), Infinity);
+        return { id: Number(row.dataset.id), ratio: Math.round(worst * 100) / 100 };
+      });
+  })()`);
 }
 
 (async () => {
@@ -37,37 +124,93 @@ async function cards(page) {
     args: ['--no-sandbox'],
   });
   try {
+    // 1. Every shape says what happened, and only the calls that went wrong
+    //    ask for attention.
     const { page, errors } = await open(browser);
-    const byId = new Map((await cards(page)).map((c) => [c.id, c]));
-    const expected = {
-      470: ['Incoming call', false],
-      471: ['Outgoing call · 1:15', false],
-      472: ['Missed call', true],
-      473: ['Line busy', true],
-      474: ['Call disconnected', false],
-      475: ['Outgoing video call · 1:30', false],
-    };
-    for (const [id, [label, missed]] of Object.entries(expected)) {
-      const card = byId.get(Number(id));
-      assert.ok(card, `the ${label} card is missing entirely`);
-      assert.equal(card.label, label, `message ${id} names the call`);
-      assert.equal(card.missed, missed, `the ${label} card ${missed ? 'wears' : 'does not wear'} the missed tint`);
-      assert.ok(card.icon, `the ${label} card carries an icon`);
+    const drawn = await cards(page);
+    const byId = new Map(drawn.map((c) => [c.id, c]));
+    for (const [id, label, attention] of SHAPES) {
+      const card = byId.get(id);
+      assert.ok(card, `message ${id} drew no call card at all`);
+      assert.equal(card.label, label, `message ${id} says what happened to the call`);
+      assert.equal(card.attention, attention,
+        `message ${id} ${attention ? 'asks' : 'does not ask'} for attention`);
+      assert.equal(card.paths > 1, attention,
+        `message ${id} carries the ${attention ? 'crossed-out' : 'plain'} icon`);
     }
-    assert.equal(await page.$$eval('#messages .call-card', (els) => els.length), 6,
-      'every call message drew a call card, none fell back to the generic service card');
+    assert.equal(drawn.length, SHAPES.length,
+      'every call message drew a call card, and no other service line did');
+    assert.ok(await page.$('#messages .msg[data-id="482"] .service-card'),
+      'the pinned-message service line still draws a plain service card');
+    assert.ok(!(await page.$('#messages .msg[data-id="482"] .call-card')),
+      'a service line that is not a call never draws a call card');
     assert.deepEqual(errors, [], 'no page errors');
 
-    // The same shapes in Arabic: the labels are translated and read RTL.
-    const ar = await open(browser, 'ar');
-    const arLabels = (await cards(ar.page)).map((c) => c.label);
-    assert.ok(arLabels.some((l) => l.includes('مكالمة واردة')), 'the incoming call is named in Arabic');
-    assert.ok(arLabels.some((l) => l.includes('مكالمة فائتة')), 'the missed call is named in Arabic');
-    assert.ok(arLabels.some((l) => l.includes('مكالمة صادرة')), 'the outgoing call is named in Arabic');
-    assert.ok(arLabels.some((l) => l.includes('الخط مشغول')), 'the busy line is named in Arabic');
-    assert.ok(arLabels.some((l) => l.includes('مكالمة فيديو')), 'the video call is named in Arabic');
+    // 2. The chat list says the same sentence, without the "You:" prefix the
+    //    other previews carry: the sentence already names who called.
+    const preview = await page.$eval('#chatlist .row[data-peer="user:1"] .row-preview',
+      (el) => el.textContent.trim());
+    assert.equal(preview, 'You called, no answer',
+      'the chat-list preview says what happened, without repeating who called');
+
+    // 3. The same page fetched again draws the same cards: a call refetched
+    //    from the cache must not drift into a different sentence or lose its
+    //    length.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#messages .msg[data-id="470"]', { visible: true, timeout: 15000 });
+    const again = await cards(page);
+    assert.deepEqual(again.map((c) => [c.id, c.label, c.attention]),
+      drawn.map((c) => [c.id, c.label, c.attention]),
+      'a refetched call renders exactly as it did the first time');
+    await page.close();
+
+    // 4. Arabic: the same sentences, translated, with the length still
+    //    left-to-right inside a right-to-left line.
+    const ar = await open(browser, { lang: 'ar' });
+    const arCards = new Map((await cards(ar.page)).map((c) => [c.id, c]));
+    for (const [id, , , arabic] of SHAPES) {
+      const card = arCards.get(id);
+      assert.ok(card, `message ${id} drew no call card in Arabic`);
+      assert.equal(card.label, arabic, `message ${id} says what happened in Arabic`);
+    }
+    for (const id of [471, 478, 480]) {
+      const card = arCards.get(id);
+      assert.equal(card.lengthDir, 'ltr', `the length on message ${id} stays left-to-right`);
+      assert.match(card.lengthText, /^\d+:\d\d$/, `the length on message ${id} is digits and a colon`);
+    }
     assert.deepEqual(ar.errors, [], 'no page errors in Arabic');
-    console.log('Call cards: every call shape names its direction, outcome and length, in English and Arabic.');
+    await ar.page.close();
+
+    // 5. Every palette can be read. The attention line is the one that used to
+    //    disappear into the outgoing bubble, so this measures the worst colour
+    //    each bubble paints rather than trusting the variable name.
+    const { page: themed } = await open(browser);
+    const failures = [];
+    for (const theme of THEMES) {
+      await themed.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      for (const { id, ratio } of await contrasts(themed)) {
+        if (ratio < 4.5) failures.push(`${theme} message ${id}: ${ratio}:1`);
+      }
+    }
+    assert.deepEqual(failures, [], `every call sentence clears 4.5:1 on every palette: ${failures.join(', ')}`);
+    await themed.close();
+
+    // 6. Small windows: a long sentence wraps inside the bubble instead of
+    //    pushing the chat sideways or being clipped.
+    for (const viewport of [{ width: 360, height: 640 }, { width: 320, height: 568 }]) {
+      const small = await open(browser, { viewport });
+      const overflow = await small.page.evaluate(() => ({
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        clipped: [...document.querySelectorAll('#messages .call-card .service-label')]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.textContent.trim()),
+      }));
+      assert.ok(overflow.page <= 0, `${viewport.width}px: the page does not scroll sideways (${overflow.page}px)`);
+      assert.deepEqual(overflow.clipped, [], `${viewport.width}px: no call sentence is clipped`);
+      await small.page.close();
+    }
+
+    console.log('Call cards: every call shape says what happened, in English and Arabic, on every palette and at small sizes.');
   } finally {
     await browser.close();
   }

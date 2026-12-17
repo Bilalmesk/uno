@@ -199,12 +199,16 @@ const AR = {
   'A call started here.': 'بدأت مكالمة هنا.',
   'A call ended here.': 'انتهت مكالمة هنا.',
   'A video chat happened here.': 'جرت مكالمة فيديو هنا.',
-  /* A call card names the call, the way it went and how long it ran. */
-  'Incoming call': 'مكالمة واردة', 'Outgoing call': 'مكالمة صادرة',
-  'Incoming video call': 'مكالمة فيديو واردة', 'Outgoing video call': 'مكالمة فيديو صادرة',
-  'Missed call': 'مكالمة فائتة', 'Missed video call': 'مكالمة فيديو فائتة',
-  'Cancelled call': 'مكالمة ملغاة', 'Cancelled video call': 'مكالمة فيديو ملغاة',
-  'Line busy': 'الخط مشغول', 'Call disconnected': 'انقطعت المكالمة', 'Video call disconnected': 'انقطعت مكالمة الفيديو',
+  /* A call card says what happened in a sentence, not a code. */
+  'You answered a call': 'أجبت على مكالمة', 'You answered a video call': 'أجبت على مكالمة فيديو',
+  'You called': 'اتصلت', 'You made a video call': 'أجريت مكالمة فيديو',
+  'You missed a call': 'فاتتك مكالمة', 'You missed a video call': 'فاتتك مكالمة فيديو',
+  'You called, no answer': 'اتصلت، لا إجابة',
+  'You declined a call': 'رفضت مكالمة', 'You declined a video call': 'رفضت مكالمة فيديو',
+  'You cancelled the call': 'ألغيت المكالمة', 'You cancelled the video call': 'ألغيت مكالمة الفيديو',
+  'The line was busy': 'كان الخط مشغولًا',
+  'The call was cut off': 'انقطعت المكالمة', 'The video call was cut off': 'انقطعت مكالمة الفيديو',
+  'The call moved to a group call': 'انتقلت المكالمة إلى مكالمة جماعية',
   'The chat title changed.': 'تغيّر عنوان المحادثة.',
   'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
@@ -1879,10 +1883,12 @@ function previewOf(d) {
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
   if (m.media_kind === 'service') {
-    // A call names itself in the list, the same words the bubble uses.
+    // A call names itself in the list with the same sentence the bubble uses.
+    // The sentence already says who called whom, so the "You:" prefix the
+    // other previews carry would say it twice.
     const info = mediaInfoOf(m);
     if (info.call_direction || info.call_reason || info.video) {
-      return prefix + [callLabel(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+      return [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
     }
   }
   if (m.media_kind) {
@@ -3856,31 +3862,45 @@ function serviceCardHTML(name) {
 // A phone call is a service message whose facts are worth drawing: which way
 // it went, whether anyone picked up, how long it ran. The core keeps those in
 // the media info; a call without them (an older cached row, say) falls back to
-// the plain card. Telegram's own vocabulary names the shapes: a call nobody
-// picked up is missed, one the caller hung up is cancelled, one that rang out
-// into a busy line is busy.
-// The words a call card carries, shared by the bubble and the chat-list
-// preview so the two can never disagree.
-function callLabel(info) {
-  const dirOut = info.call_direction === 'out';
+// the plain card.
+//
+// The words are a sentence, not a code. "Incoming call" and "Line busy" name a
+// category and leave the person to work out what happened to them; "You
+// answered a call" and "The line was busy" say it. One function serves the
+// bubble and the chat-list preview, so the two can never disagree.
+function callSentence(info) {
+  const out = info.call_direction === 'out';
   const video = info.video === true;
   const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
-  const noun = video ? 'video call' : 'call';
-  let label;
-  if (reason === 'missed') label = dirOut ? `Cancelled ${noun}` : `Missed ${noun}`;
-  else if (reason === 'busy') label = 'Line busy';
-  else if (reason === 'disconnected') label = `${video ? 'Video call' : 'Call'} disconnected`;
-  else label = `${dirOut ? 'Outgoing' : 'Incoming'} ${noun}`;
-  return t(label.charAt(0).toUpperCase() + label.slice(1));
+  const call = video ? 'video call' : 'call';
+  switch (reason) {
+    case 'missed': return t(out ? 'You called, no answer' : `You missed a ${call}`);
+    case 'declined': return t(`You declined a ${call}`);
+    case 'cancelled': return t(`You cancelled the ${call}`);
+    case 'busy': return t('The line was busy');
+    case 'disconnected': return t(`The ${call} was cut off`);
+    case 'migrated': return t('The call moved to a group call');
+    default: return t(out ? (video ? 'You made a video call' : 'You called') : `You answered a ${call}`);
+  }
+}
+
+// A call that went wrong wants attention: nobody picked up, the line was busy,
+// the call was declined or cut off. The icon carries that on the outgoing
+// bubble, where the palette leaves no red with room to pass contrast, so the
+// state is never colour alone.
+function callAttention(info) {
+  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
+  return reason === 'missed' || reason === 'busy' || reason === 'declined' ||
+    reason === 'cancelled' || reason === 'disconnected';
 }
 
 function callCardHTML(info) {
-  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
-  // A call nobody picked up or a line that was busy wants attention, unlike
-  // the other service lines.
-  const attention = reason === 'missed' || reason === 'busy';
-  const text = [callLabel(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
-  return `<div class="service-card call-card${attention ? ' call-missed' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${attention ? CALL_ICONS.missed : CALL_ICONS.phone}</svg><span class="service-label">${esc(text)}</span></div>`;
+  const attention = callAttention(info);
+  const duration = mediaDuration(info.duration);
+  // The length is digits and a colon: left-to-right inside a right-to-left
+  // sentence, or the colon and the seconds swap places when it is drawn.
+  const length = duration ? ` · <span class="call-duration" dir="ltr">${esc(duration)}</span>` : '';
+  return `<div class="service-card call-card${attention ? ' call-attention' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${attention ? CALL_ICONS.missed : CALL_ICONS.phone}</svg><span class="service-label">${esc(callSentence(info))}${length}</span></div>`;
 }
 
 const CALL_ICONS = {

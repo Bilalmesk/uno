@@ -9,9 +9,41 @@ run() {
   echo "--- $*"
   if ! "$@"; then fail=1; echo "FAILED: $*"; fi
 }
+# Every port this script starts a stub on. A run that was killed leaves its stub
+# holding the port, and the next run's start_stub then fails to bind while the
+# port keeps answering: the failing process is what gets recorded as the stub, and
+# every harness talks to the leftover one with its state instead of a fresh one.
+# That failure looks exactly like a product regression in whichever harness
+# notices, so the run refuses to start rather than produce it.
+STUB_PORTS="8901 8906 8907 8908 8909 8910 8911 8913 8915 8916 8917 8918 8919 8920 8921 8922 8923 8940 8942 8943 8945"
+for port in $STUB_PORTS; do
+  if curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$port/api/state"; then
+    echo "port $port answers before any stub has started: a leftover stub from an earlier run is serving it." >&2
+    echo "Stop it (for example: pkill -f 'stub.py $port') and run this again." >&2
+    exit 1
+  fi
+done
+
 start_stub() {
-  python3 test/ui/stub.py "$1" "${2:-app}" >/tmp/stub-$1.log 2>&1 &
-  echo $!
+  local port=$1 pid
+  python3 test/ui/stub.py "$port" "${2:-app}" >/tmp/stub-$port.log 2>&1 &
+  pid=$!
+  # Wait for the stub to answer rather than sleeping a fixed second: a slow
+  # start used to make the first harness race the port. If it exits instead,
+  # say so with its log rather than letting a harness fail on a refused port.
+  for _ in $(seq 1 100); do
+    if curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$port/api/state"; then
+      echo "$pid"
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "the stub for port $port exited before answering; see /tmp/stub-$port.log" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+  echo "the stub for port $port did not answer within 10s; see /tmp/stub-$port.log" >&2
+  exit 1
 }
 p1=$(start_stub 8901); sleep 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1

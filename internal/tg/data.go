@@ -69,6 +69,13 @@ type MediaInfo struct {
 	// share it. It was never read, so an album of twelve arrived as twelve
 	// unrelated messages, each with its own time and its own actions.
 	GroupedID int64 `json:"grouped_id,omitempty"`
+	// Call facts ride on a service message: which way the call went, why it
+	// ended (missed, busy, disconnected) and whether it was a video call. A
+	// call's whole point is who called whom and what came of it, so a card that
+	// only says "a call happened" says nothing.
+	CallDirection string `json:"call_direction,omitempty"`
+	CallReason    string `json:"call_reason,omitempty"`
+	Video         bool   `json:"video,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -503,18 +510,50 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 
-	latest := map[string]*tg.Message{}
+	type dialogPreview struct {
+		id, date int
+		message  *tg.Message
+		call     *tg.MessageService
+	}
+	latest := map[string]dialogPreview{}
 	for _, mc := range messages {
-		msg, ok := mc.(*tg.Message)
+		var peer tg.PeerClass
+		var preview dialogPreview
+		switch msg := mc.(type) {
+		case *tg.Message:
+			if msg == nil {
+				continue
+			}
+			peer = msg.PeerID
+			preview = dialogPreview{id: msg.ID, date: msg.Date, message: msg}
+		case *tg.MessageService:
+			if msg == nil {
+				continue
+			}
+			// The service entry can be present even though it cannot be shown.
+			// Apply the suppression, but let an older ordinary row be the preview.
+			if msg.TTLPeriod > 0 {
+				if key, ok := PeerKey(msg.PeerID); ok && msg.ID > 0 {
+					if err := m.cacheServiceUsing(key, msg, write); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if call, ok := msg.Action.(*tg.MessageActionPhoneCall); !ok || call == nil {
+				continue
+			}
+			peer = msg.PeerID
+			preview = dialogPreview{id: msg.ID, date: msg.Date, call: msg}
+		default:
+			continue
+		}
+		key, ok := PeerKey(peer)
 		if !ok {
 			continue
 		}
-		key, ok := PeerKey(msg.PeerID)
-		if !ok {
-			continue
-		}
-		if cur, exists := latest[key]; !exists || msg.ID > cur.ID {
-			latest[key] = msg
+		if cur, exists := latest[key]; !exists || preview.id > cur.id {
+			latest[key] = preview
 		}
 	}
 	for _, dc := range dialogs {
@@ -528,7 +567,7 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 		}
 		var order int64
 		if lm, ok := latest[key]; ok {
-			order = int64(lm.Date)
+			order = int64(lm.date)
 		}
 		if err := m.st.UpsertDialog(store.Dialog{
 			PeerKey:        key,
@@ -546,8 +585,14 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 			return err
 		}
 	}
-	for key, msg := range latest {
-		if err := write(m.messageForCache(key, msg)); err != nil {
+	for key, preview := range latest {
+		var row store.Message
+		if preview.call != nil {
+			row = serviceForCache(key, preview.call)
+		} else {
+			row = m.messageForCache(key, preview.message)
+		}
+		if err := write(row); err != nil {
 			return err
 		}
 	}
@@ -666,7 +711,9 @@ func serviceName(a tg.MessageActionClass) string {
 	case *tg.MessageActionChatDeleteUser:
 		return "left"
 	case *tg.MessageActionPhoneCall:
-		if v, ok := a.(*tg.MessageActionPhoneCall); ok && v.Duration > 0 {
+		// A discard reason is enough to know a call is over, even when
+		// Telegram has no duration to report.
+		if v, ok := a.(*tg.MessageActionPhoneCall); ok && (v.Duration > 0 || v.Reason != nil) {
 			return "callended"
 		}
 		return "callstarted"
@@ -682,6 +729,10 @@ func serviceName(a tg.MessageActionClass) string {
 
 // serviceForCache builds the row for a service message: a kind and a short name
 // and no text, so the page draws a card and the search index stays free of it.
+// A call carries its own facts in the action: which way it went, whether it
+// was picked up, why it ended and whether it was a video call. Flattening all
+// of that into "a call started here" throws away the only thing the message
+// has to say.
 func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	sm := store.Message{
 		PeerKey: peerKey,
@@ -689,16 +740,81 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 		TS:      int64(msg.Date),
 		Out:     msg.Out,
 	}
+	sm.MediaKind = "service"
+	if actualPeer, ok := PeerKey(msg.PeerID); ok && actualPeer == peerKey && msg.ID > 0 && msg.TTLPeriod > 0 {
+		sm.AutoDelete = true
+		return sm // The store only needs the key, never the expiring payload.
+	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
 	}
 	name := serviceName(msg.Action)
-	sm.MediaKind = "service"
-	if b, err := json.Marshal(MediaInfo{Kind: "service", Name: name}); err == nil {
+	info := MediaInfo{Kind: "service", Name: name}
+	if call, ok := msg.Action.(*tg.MessageActionPhoneCall); ok {
+		info.CallDirection = callDirection(msg.Out)
+		info.CallReason = callReason(call)
+		info.Video = call.Video
+		if call.Duration > 0 {
+			info.Duration = call.Duration
+		}
+	}
+	if b, err := json.Marshal(info); err == nil {
 		sm.MediaJSON = string(b)
 	}
 	log.Printf("uno: service message %d in %s: action=%T name=%s", msg.ID, peerKey, msg.Action, name)
 	return sm
+}
+
+func (m *Manager) publishHiddenService(row store.Message) {
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{
+		"peer_key": row.PeerKey, "ids": []int{row.MsgID}, "service_only": true,
+	}})
+}
+
+// cacheServiceUsing writes through the caller's refill guard. Remove a timed
+// service from open views as well as the cache, even if a previous read had
+// already delivered a copy without the optional timer.
+func (m *Manager) cacheServiceUsing(peerKey string, svc *tg.MessageService, write func(store.Message) error) error {
+	row := serviceForCache(peerKey, svc)
+	if err := write(row); err != nil {
+		return err
+	}
+	if row.AutoDelete {
+		m.publishHiddenService(row)
+	}
+	return nil
+}
+
+// callDirection names which way a call went. The flag lives on the service
+// message, not the action, and TDLib's own filter for missed calls matches
+// incoming call messages - so Out on the message is the direction, with no
+// inversion to invent.
+func callDirection(out bool) string {
+	if out {
+		return "out"
+	}
+	return "in"
+}
+
+// callReason names Telegram's discard reason separately from duration and
+// direction. A normal hangup does not identify who ended the call; duration
+// is optional and a zero-length call may still have been connected.
+func callReason(call *tg.MessageActionPhoneCall) string {
+	switch call.Reason.(type) {
+	case *tg.PhoneCallDiscardReasonMissed:
+		return "missed"
+	case *tg.PhoneCallDiscardReasonBusy:
+		return "busy"
+	case *tg.PhoneCallDiscardReasonDisconnect:
+		return "disconnected"
+	case *tg.PhoneCallDiscardReasonHangup:
+		return "ended"
+	case *tg.PhoneCallDiscardReasonMigrateConferenceCall:
+		// Telegram moved the call into a group call. It did not end the way
+		// any of the other reasons say, so it keeps its own word.
+		return "migrated"
+	}
+	return ""
 }
 
 // unpackServices keeps the service messages a page carries. They used to be
@@ -1105,13 +1221,13 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 				return err
 			}
 		}
-		// Service messages are inserted, never upserted: a gift card must not be
-		// able to change a real message's row.
+		// Use the refill writer so service rows receive the same stale-response
+		// protection. The store limits existing-row updates to call enrichment.
 		for _, svc := range services {
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
 				return err
 			}
 		}
@@ -1178,10 +1294,10 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
 				return err
 			}
-			found = found || svc.ID == id
+			found = found || svc.ID == id && svc.TTLPeriod <= 0
 		}
 		return nil
 	})
@@ -1194,7 +1310,16 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	if !found {
 		return nil, nil // do not open a stale cached result after a live miss
 	}
-	return m.st.MessagesAround(peerKey, id, 20)
+	rows, err := m.st.MessagesAround(peerKey, id, 20)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.MsgID == id {
+			return rows, nil
+		}
+	}
+	return nil, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
 // SendText sends a message and returns the cached copy.
@@ -1838,13 +1963,40 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		users, chats := entitiesToSlices(e)
 		m.absorbEntities(users, chats)
 		sm := serviceForCache(key, svc)
-		if err := m.st.InsertServiceMessage(sm); err != nil {
+		change, err := m.st.InsertServiceMessage(sm)
+		if err != nil {
 			// Every other write in this function reports its failure; a silent
 			// one here loses a service message with nothing said anywhere.
 			return fmt.Errorf("service message %d in %s: %w", svc.ID, key, err)
 		}
-		_ = m.st.TouchDialog(key, svc.ID, int64(svc.Date), 0)
-		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+		switch change {
+		case store.ServiceUnchanged:
+			return nil
+		case store.ServiceHidden:
+			m.publishHiddenService(sm)
+			return nil
+		}
+		// Publish the cache's accepted copy, not a partial call update that the
+		// writer rejected or a service row colliding with an ordinary message.
+		saved, err := m.st.GetMessage(key, svc.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // a concurrent local removal already took effect
+		}
+		if err != nil {
+			return err
+		}
+		if saved.MediaKind != "service" || saved.Deleted {
+			return nil
+		}
+		event := "service_updated"
+		if change == store.ServiceInserted {
+			event = "service_added"
+			_ = m.st.TouchDialog(key, saved.MsgID, saved.TS, 0)
+		}
+		// Service arrivals stay in-app: the native shell need not ask for
+		// attention for a service action that might later prove to be timed.
+		// Enrichment quietly updates the same card, not its edit timestamp.
+		m.hub.Publish(Event{Type: event, Data: map[string]any{"peer_key": key, "message": saved}})
 		return nil
 	}
 	msg, ok := mc.(*tg.Message)

@@ -441,6 +441,19 @@ async function open(browser, port, lang) {
     const quiet = await page.evaluate(() => window.__toasts.length);
     check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
 
+    const serviceArrival = await page.evaluate((message) => {
+      window.__unoEvent('service_added', { peer_key: message.peer_key, message }, accountView.snapshot?.scope || '');
+      return {
+        inApp: state.notifications.some(n => n.msg_id === message.msg_id),
+        native: window.__toasts.some(n => n.msg_id === message.msg_id),
+      };
+    }, msg('user:2', 1643, '', {
+      media_kind: 'service',
+      media_json: '{"kind":"service","name":"callended","call_direction":"in","call_reason":"ended"}',
+    }));
+    check('a service action with no known timer remains in-app and never reaches the native bridge',
+      serviceArrival.inApp && !serviceArrival.native, JSON.stringify(serviceArrival));
+
     // The shell reports an activation back with the three facts it was given,
     // and the page applies the same owning-account rule as the panel.
     await page.evaluate(() => { window.__hist = []; });

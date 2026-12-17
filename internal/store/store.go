@@ -166,6 +166,12 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (peer_key, msg_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
+-- Key-only guard against caching a partial replay of a timed service action.
+CREATE TABLE IF NOT EXISTS hidden_timed_services (
+  peer_key TEXT NOT NULL,
+  msg_id   INTEGER NOT NULL,
+  PRIMARY KEY (peer_key, msg_id)
+);
 -- A delete in a private chat names only message ids, so finding which chat holds
 -- one is a lookup on msg_id alone. Without this it is a full table scan on every
 -- such delete.
@@ -500,19 +506,6 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // An older history or dialog snapshot may still carry fresh reaction counts,
 // but it cannot undo an edit to the text, entities, media or keyboard. Telegram
 // supplies edits in seconds; an equal timestamp is not evidence of staleness.
-// InsertServiceMessage stores a service message: a gift, a giveaway, a pin. It
-// never touches an existing row, so it cannot change a real message's media kind
-// or entities, and it writes no text, so it never enters the search index as if
-// it were something a person wrote.
-func (s *Store) InsertServiceMessage(m Message) error {
-	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
-VALUES (?, ?, ?, ?, '', ?, ?, '', ?, 0, 0, '', 0, '', 0)
-ON CONFLICT(peer_key, msg_id) DO NOTHING`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.MediaKind, m.MediaJSON, boolInt(m.Out))
-	return err
-}
-
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.UpsertMessageWithRemoval(m)
 	return err
@@ -528,6 +521,10 @@ func (s *Store) UpsertMessageWithRemoval(m Message) (removed bool, err error) {
 
 // upsertMessage is only called while refillMu is held.
 func (s *Store) upsertMessage(m Message) (removed bool, err error) {
+	if m.MediaKind == "service" && m.Text == "" {
+		change, err := s.insertServiceMessage(m)
+		return change == ServiceHidden, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -752,7 +749,7 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders"} {
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}

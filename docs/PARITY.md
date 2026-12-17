@@ -22,7 +22,7 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |
 | Change phone number | missing | `account.changePhone` |
 | Delete account | missing | `account.deleteAccount` |
-| Log out | done | Uno asks Telegram to end the session and attempts to clear the local session, cache and cached media. If offline, local cleanup does not revoke the session on Telegram. Check **Settings → Devices** in Telegram if sign-out was not confirmed. See `internal/tg/logout.go`. |
+| Log out | done | Uno asks Telegram to end the session and attempts to clear the local session, cache and cached media. This cleanup is not for files already saved to your Vault downloads folder. If offline, local cleanup does not revoke the session on Telegram. Check **Settings → Devices** in Telegram if sign-out was not confirmed. See `internal/tg/logout.go`. |
 
 ## 2. Chat list
 
@@ -62,7 +62,7 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length; no recorder |
 | Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
-| Albums | part | Received photos and videos with the same `grouped_id` appear together with one time and an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
+| Albums | part | Received photos and videos with the same `grouped_id` appear together with an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
 | Polls, quizzes | missing | Received as a placeholder that names what it was |
 | Location and contact sharing | missing | Received as a placeholder that names what it was |
 | Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |

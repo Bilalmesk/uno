@@ -7,7 +7,13 @@ npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
 fail=0
 run() {
   echo "--- $*"
+  # A harness whose Chrome does not exit leaves an orphan renderer holding
+  # hundreds of MB; ~55 launches later the runner runs out of memory and the
+  # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
+  # Reaping them between harnesses keeps every verdict printed.
   if ! "$@"; then fail=1; echo "FAILED: $*"; fi
+  pkill -f "chrome.*--headless" 2>/dev/null
+  pkill -f "chrome-headless-shell" 2>/dev/null
 }
 start_stub() {
   python3 test/ui/stub.py "$1" "${2:-app}" >/tmp/stub-$1.log 2>&1 &

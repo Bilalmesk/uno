@@ -206,6 +206,7 @@ p13=$(start_stub 8913); sleep 1
 run node test/ui/document-card.js http://127.0.0.1:8913/
 run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1
 run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
+run node test/ui/video-player-lifecycle.js http://127.0.0.1:8913/
 kill $p13 2>/dev/null
 
 run node test/ui/contract.js

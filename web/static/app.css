@@ -1835,7 +1835,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 }
 .video-message video.player { inline-size: 100%; aspect-ratio: var(--video-frame); max-block-size: min(50vh, 320px); object-fit: contain; background: #121a24; display: block; border-radius: inherit; }
 /* Advanced media player: the native controls stay in charge of play, pause,
-   scrubbing and volume; the floating strip adds speed, mute, PiP and fullscreen. */
+   scrubbing and volume; the floating strip adds speed, mute and fullscreen. */
 .player-tools { display: inline-flex; align-items: center; gap: 4px; z-index: 3; }
 .video-surface > .player-tools {
   position: absolute; inset-block-start: 8px; inset-inline-start: 8px;
@@ -1850,6 +1850,17 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   }
 }
 .video-surface:has(.video-download[aria-busy="true"]) > .player-tools { position: static; margin: 0 6px 6px; }
+/* Fullscreen belongs to the player surface so the same toolbar can exit it. */
+.video-surface:fullscreen {
+  display: grid; grid-template-rows: minmax(0, 1fr) auto auto;
+  inline-size: 100%; block-size: 100%; border-radius: 0; background: #121a24;
+}
+.video-surface:fullscreen > video.player {
+  inline-size: 100%; block-size: 100%; max-inline-size: none; max-block-size: none; border-radius: 0;
+}
+.video-surface:fullscreen > .player-tools {
+  position: static; justify-self: start; margin: 4px 8px 8px;
+}
 .video-surface:hover > .player-tools, .video-surface:focus-within > .player-tools { opacity: 1; }
 .audio-surface { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
 .audio-surface > .player-tools { align-self: flex-start; padding-inline-start: 2px; }
@@ -1861,7 +1872,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 }
 .player-tool:hover { background: rgb(255 255 255 / .14); }
 .player-tool:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
-.player-mute, .player-pip, .player-fullscreen { font-size: 15px; line-height: 1; }
+.player-mute, .player-fullscreen { font-size: 15px; line-height: 1; }
 .player-mute.is-muted { color: #ff9d9d; }
 .audio-surface .player-tool { color: var(--text); }
 .audio-surface .player-tool:hover { background: var(--fill-2); }

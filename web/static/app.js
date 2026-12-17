@@ -426,7 +426,6 @@ const AR = {
   'Pause audio': 'إيقاف الصوت مؤقتًا', 'Playback speed': 'سرعة التشغيل',
   'Mute': 'كتم الصوت', 'Unmute': 'تشغيل الصوت', 'Volume': 'مستوى الصوت', 'Seek': 'شريط التقديم',
   'Playback controls': 'أدوات التشغيل',
-  'Picture in picture': 'صورة داخل صورة', 'Exit picture in picture': 'الخروج من صورة داخل صورة',
   'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
@@ -1118,6 +1117,7 @@ function renderLogin(status) {
   const login = $('#login');
   const app = $('#app');
   const ready = status.state === 'ready';
+  if (!ready) stopInlineVideos();
   login.hidden = ready;
   app.hidden = !ready;
   renderLogoutCleanup(status);
@@ -3445,10 +3445,23 @@ function playbackURL(raw) {
 
 // ---------- advanced in-chat media player ----------
 
-// A small control strip that sits over the native player: speed, mute,
-// picture-in-picture and fullscreen. Native controls stay in charge of play,
-// pause, scrubbing and volume, so the keyboard and context menu keep working.
+// Native controls stay in charge of play, pause, scrubbing and volume.
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const inlineVideos = new Map();
+
+// PiP is not offered by Uno until the Windows shell's detached window
+// lifecycle is verified. The browser's opt-out is advisory: if the browser
+// opens PiP anyway, dismiss it for this player only.
+function dismissVideoPiP(player) {
+  if (document.pictureInPictureElement === player) {
+    document.exitPictureInPicture?.().catch(() => {});
+  }
+}
+
+function stopInlineVideos() {
+  if (videoIntent) stopVideoWait(videoIntent);
+  for (const stop of inlineVideos.values()) stop();
+}
 
 function mountAdvancedPlayer(player, { kind = 'video' } = {}) {
   const host = player.closest('.video-surface, .audio-surface') || player.parentElement;
@@ -3482,8 +3495,11 @@ function mountAdvancedPlayer(player, { kind = 'video' } = {}) {
   mute.type = 'button';
   mute.className = 'player-tool player-mute';
   mute.textContent = '♪';
-  mute.setAttribute('aria-pressed', 'false');
+  let lastVolume = 0.25;
+  let observedVolume = player.volume;
   const paintMute = () => {
+    if (player.volume !== observedVolume && player.volume > 0) lastVolume = player.volume;
+    observedVolume = player.volume;
     const muted = player.muted || player.volume === 0;
     mute.setAttribute('aria-pressed', String(muted));
     mute.title = t(muted ? 'Unmute' : 'Mute');
@@ -3492,7 +3508,7 @@ function mountAdvancedPlayer(player, { kind = 'video' } = {}) {
   };
   mute.addEventListener('click', () => {
     player.muted = !(player.muted || player.volume === 0);
-    if (!player.muted && player.volume === 0) player.volume = 1;
+    if (!player.muted && player.volume === 0) player.volume = lastVolume;
     paintMute();
   });
   player.addEventListener('volumechange', paintMute);
@@ -3503,44 +3519,38 @@ function mountAdvancedPlayer(player, { kind = 'video' } = {}) {
     button.title = t(action);
     button.setAttribute('aria-label', button.title);
   };
-  if (kind === 'video' && typeof player.requestPictureInPicture === 'function' && document.pictureInPictureEnabled !== false) {
-    const pip = document.createElement('button');
-    pip.type = 'button';
-    pip.className = 'player-tool player-pip';
-    pip.textContent = '⧉';
-    labelTool(pip, 'Picture in picture');
-    pip.addEventListener('click', () => {
-      if (document.pictureInPictureElement === player) {
-        document.exitPictureInPicture?.().catch(() => {});
-      } else {
-        player.requestPictureInPicture?.().catch(() => {});
-      }
-    });
-    player.addEventListener('enterpictureinpicture', () => labelTool(pip, 'Exit picture in picture'));
-    player.addEventListener('leavepictureinpicture', () => labelTool(pip, 'Picture in picture'));
-    tools.push(pip);
-  }
-
-  if (kind === 'video' && typeof player.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
+  let disposeFullscreen = () => {};
+  if (kind === 'video' && typeof host.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
     const full = document.createElement('button');
     full.type = 'button';
     full.className = 'player-tool player-fullscreen';
     full.textContent = '⛶';
     labelTool(full, 'Fullscreen');
     full.addEventListener('click', () => {
-      if (document.fullscreenElement === player) document.exitFullscreen?.().catch(() => {});
-      else player.requestFullscreen?.().catch(() => {});
+      if (document.fullscreenElement === host) document.exitFullscreen?.().catch(() => {});
+      else host.requestFullscreen().catch(() => {});
     });
-    player.addEventListener('fullscreenchange', () => {
-      const on = document.fullscreenElement === player;
+    host.addEventListener('fullscreenchange', paintFullscreen);
+    function paintFullscreen() {
+      const on = document.fullscreenElement === host;
       labelTool(full, on ? 'Exit fullscreen' : 'Fullscreen');
-    });
+    }
+    disposeFullscreen = () => {
+      host.removeEventListener('fullscreenchange', paintFullscreen);
+      if (document.fullscreenElement === host || document.fullscreenElement === player) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
     tools.push(full);
   }
 
   strip.append(...tools);
   host.append(strip);
-  return { host, strip, tools, destroy() { strip.remove(); host.classList.remove('advanced-player', 'with-video', 'with-audio'); } };
+  return { strip, destroy() {
+    disposeFullscreen();
+    strip.remove();
+    host.classList.remove('advanced-player', 'with-video', 'with-audio');
+  } };
 }
 
 async function playVideo(btn) {
@@ -3590,6 +3600,8 @@ async function playVideo(btn) {
   player.controls = true;
   player.preload = 'auto';
   player.playsInline = true;
+  player.disablePictureInPicture = true;
+  player.addEventListener('enterpictureinpicture', () => dismissVideoPiP(player));
   player.tabIndex = 0;
   player.setAttribute('aria-label', t('Video player'));
   const status = $('.video-status', ui);
@@ -3608,23 +3620,31 @@ async function playVideo(btn) {
     else { player.pause(); updateToggle(); }
   });
   const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); toggle.setAttribute('aria-pressed', String(!player.paused)); };
-  const failed = (text) => {
+  const stop = (text = '') => {
+    inlineVideos.delete(player);
     clearTimeout(openTimer);
-    if (!visible()) return;
+    const wasVisible = visible();
     const hadFocus = document.activeElement === player || document.activeElement === toggle || tools?.strip.contains(document.activeElement);
+    dismissVideoPiP(player);
+    tools?.destroy();
     player.pause();
     player.removeAttribute('src');
     player.load();
-    tools?.destroy();
+    if (!wasVisible) {
+      player.remove();
+      toggle.remove();
+      return;
+    }
     player.replaceWith(opener);
     toggle.remove();
     setStatus(text);
     if (hadFocus) opener.focus({ preventScroll: true });
   };
-  const openTimer = setTimeout(() => failed(t('Video could not be played. Try again.')), VIDEO_OPEN_TIMEOUT_MS);
+  const openTimer = setTimeout(() => stop(t('Video could not be played. Try again.')), VIDEO_OPEN_TIMEOUT_MS);
   player.addEventListener('error', () => {
+    if (!inlineVideos.has(player)) return;
     const kind = player.error?.code;
-    failed(t(kind === 3 || kind === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
+    stop(t(kind === 3 || kind === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
   });
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
@@ -3645,6 +3665,7 @@ async function playVideo(btn) {
   const hadFocus = document.activeElement === opener;
   opener.replaceWith(player);
   tools = mountAdvancedPlayer(player, { kind: 'video' });
+  inlineVideos.set(player, stop);
   if (hadFocus) player.focus({ preventScroll: true });
   player.src = source;
 }
@@ -5259,6 +5280,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  stopInlineVideos();
   cancelDraftSave();
   closeChatHeaderMenu(false);
   closeViewer(false);
@@ -5355,6 +5377,7 @@ async function openPeer(key, around = 0, linked = null) {
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;
+  stopInlineVideos();
   discardAttachment();
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
@@ -7245,6 +7268,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        stopInlineVideos();
         closeViewer(false);
         invalidateSupportView();
         retireNotifications();
@@ -7338,6 +7362,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      stopInlineVideos();
       ++linkNavigation;
       closeChannelJoin();
       closeChatInvite();
@@ -8904,6 +8929,7 @@ function closeViewer(restore = true) {
   const box = $('#viewer');
   const target = viewerTarget;
   if (!target && !box.open) return;
+  for (const player of inlineVideos.keys()) dismissVideoPiP(player);
   viewerTarget = null;
   box.hidden = true;
   if (box.open) box.close();
@@ -8968,6 +8994,7 @@ function bindPhotoViewer() {
   });
   viewer.addEventListener('pointercancel', () => { swipe = null; });
   viewer.addEventListener('close', () => { swipe = null; swipedPointer = null; });
+  window.addEventListener('pagehide', stopInlineVideos);
   viewer.addEventListener('cancel', event => {
     event.preventDefault();
     closeViewer();
@@ -8975,6 +9002,9 @@ function bindPhotoViewer() {
   // A reloaded or edited row can revoke or replace what the viewer opened.
   // Never show the old response under a newer caption or in another account.
   new MutationObserver(() => {
+    for (const [player, stop] of inlineVideos) {
+      if (!history.contains(player)) stop();
+    }
     if (!viewerTarget) return;
     const message = currentViewerMessage(viewerTarget);
     if (!message) closeViewer(false);
@@ -9701,7 +9731,10 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
-  if (busy) closeViewer(false);
+  if (busy) {
+    closeViewer(false);
+    stopInlineVideos();
+  }
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;

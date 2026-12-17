@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Select the native close probe and identify the exact tree it will test."""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SHA = re.compile(r"[0-9a-f]{40}")
+CLOSE_FILES = {
+    ".github/workflows/build.yml",
+    "web/static/app.css",
+    "web/static/app.js",
+    "web/static/index.html",
+}
+CLOSE_PREFIXES = ("shell/", "test/windows/close-prompt/", "web/static/window-close.")
+
+
+def valid_sha(value):
+    return bool(SHA.fullmatch(value)) and value != "0" * 40
+
+
+def close_paths(paths):
+    return [name for name in paths if name in CLOSE_FILES or name.startswith(CLOSE_PREFIXES)]
+
+
+def gate(event, expected, *, before="", pr_base="", pr_head="", cwd=None):
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.PIPE).stdout
+
+    if not valid_sha(expected):
+        raise ValueError("The event did not provide an exact candidate SHA")
+    commit, tree, *parents = git("show", "-s", "--format=%H %T %P", "HEAD").decode("ascii").split()
+    if commit != expected:
+        raise ValueError("The checkout is not the event's exact candidate")
+    if event == "pull_request":
+        if not (valid_sha(pr_base) and valid_sha(pr_head) and parents == [pr_base, pr_head]):
+            raise ValueError("The candidate is not the proposed merge of the event's base and head")
+        base = pr_base
+    elif event == "push":
+        if not valid_sha(before):
+            raise ValueError("The main push did not provide an exact previous SHA")
+        subprocess.run(["git", "merge-base", "--is-ancestor", before, commit], cwd=cwd, check=True)
+        base = before
+    else:
+        raise ValueError("Not a pull request or a main push")
+
+    changes = git("diff", "--name-only", "--no-renames", "-z", base, commit, "--")
+    paths = close_paths(changes.decode("utf-8", errors="replace").rstrip("\0").split("\0"))
+    return base, commit, tree, paths
+
+
+def main():
+    try:
+        base, candidate, tree, paths = gate(
+            os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("GITHUB_SHA", ""),
+            before=os.getenv("UNO_CLOSE_PUSH_BEFORE", ""),
+            pr_base=os.getenv("UNO_CLOSE_PR_BASE", ""),
+            pr_head=os.getenv("UNO_CLOSE_PR_HEAD", ""),
+        )
+    except (subprocess.CalledProcessError, ValueError) as error:
+        print(f"Windows close probe preflight: {error}", file=sys.stderr)
+        return 1
+
+    print(f"Windows close probe: base={base} candidate={candidate} tree={tree}")
+    if paths:
+        for path in paths:
+            print(f"Close path: {path!r}")
+    else:
+        print("No changed close path: native probe not executed.")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+        print(f"base={base}\ncandidate={candidate}\ntree={tree}\nchanged={'true' if paths else 'false'}", file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

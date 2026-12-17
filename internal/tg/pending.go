@@ -45,7 +45,7 @@ func (m *Manager) standInMessage(peerKey string, randomID int64, text, mediaKind
 	m.synth[randomID] = standIn{PeerKey: peerKey, Text: text, TS: sm.TS, MsgID: id}
 	m.synthMu.Unlock()
 	_ = m.st.UpsertMessage(sm)
-	_ = m.st.TouchDialog(peerKey, id, sm.TS, 0)
+	_ = m.st.TouchPendingDialog(peerKey, sm.TS)
 	return sm
 }
 

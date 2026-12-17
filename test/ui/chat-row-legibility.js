@@ -44,6 +44,9 @@ const PEERS = [
   peer('user:11', 'Drafted Chat', 'user'),
   peer('user:12', 'Typing Chat', 'user'),
   peer('user:13', 'Photo Chat', 'user'),
+  peer('channel:14', 'Large team', 'channel', { group: true }),
+  peer('chat:15', 'Mention with count', 'chat'),
+  peer('chat:16', 'Unknown sender', 'chat'),
 ];
 
 const message = (peerKey, id, text, extra = {}) => ({
@@ -54,6 +57,9 @@ const message = (peerKey, id, text, extra = {}) => ({
 
 const LAST = {
   'user:1': message('user:1', 901, 'plain incoming text'),
+  'channel:14': message('channel:14', 914, 'my group post', { out: true }),
+  'chat:15': message('chat:15', 915, 'read this now'),
+  'chat:16': message('chat:16', 916, 'no guessed name', { sender_key: 'user:404' }),
   'user:2': message('user:2', 902, 'plain outgoing text', { out: true }),
   // A group row must name the speaker. One row is not one person.
   'chat:3': message('chat:3', 903, 'the build is green again', { sender_key: 'user:5' }),
@@ -79,6 +85,8 @@ const DIALOGS = PEERS.filter((p) => LAST[p.key]).map((p) => ({
     ...(p.key === 'user:8' ? { mute_until: NOW + 3600 } : {}),
     ...(p.key === 'user:9' ? { unread_mark: true } : {}),
     ...(p.key === 'user:10' ? { unread_mentions: 2 } : {}),
+    ...(p.key === 'chat:15' ? { unread_mentions: 1, unread: 5 } : {}),
+    ...(p.key === 'chat:3' ? { mute_until: 0 } : {}),
   },
   last: LAST[p.key],
 }));
@@ -109,14 +117,14 @@ function serve() {
       Object.values(LAST).forEach((m) => {
         if (m.sender_key && m.sender_key !== m.peer_key && byKey[m.sender_key]) senders[m.sender_key] = byKey[m.sender_key];
       });
-      return json(res, { dialogs: DIALOGS, chat_folders: { filters: [] }, ...(Object.keys(senders).length ? { senders } : {}) });
+      return json(res, { dialogs: DIALOGS, chat_folders: { filters: [], mute_default: { group: NOW + 3600 } }, ...(Object.keys(senders).length ? { senders } : {}) });
     }
     if (p === '/api/messages') {
       // A message page carries the peers its senders resolve to, exactly as the
       // core does, which is how a group row can name someone who is not itself
       // a chat.
       const peers = {};
-      PEERS.forEach((entry) => { peers[entry.key] = entry; });
+      peers['user:1'] = PEERS[0]; // History cannot supply the group speaker for us.
       return json(res, { messages: [LAST[url.searchParams.get('peer') || 'user:1']], peers, read_outbox: 999, read_inbox: 999 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
@@ -208,6 +216,13 @@ async function open(browser, port, { lang, drafts } = {}) {
     check('a channel post is not labelled with a bare "You" inside its own channel',
       channel && channel.preview === 'season two is up', channel && channel.preview);
 
+    check('a megagroup retains the outgoing prefix even without a sender key',
+      (await row(page, 'channel:14')).preview === 'You: my group post');
+    check('never invent a missing speaker', (await row(page, 'chat:16')).preview === 'no guessed name');
+    const combined = await row(page, 'chat:15');
+    check('a mention remains visible next to the unread count', combined.mention?.text === '@' && combined.badge === '5');
+    check('a group inherits the default mute unless explicitly unmuted', combined.mutedMark?.label === 'Muted' && !group.mutedMark);
+
     // 2. Mute has to be visible.
     const muted = await row(page, 'user:8');
     check('a muted chat looks muted',
@@ -252,6 +267,8 @@ async function open(browser, port, { lang, drafts } = {}) {
 
     // 5. Typing in a chat you are not looking at, driven by a real SSE frame.
     const before = await row(page, 'user:12');
+    const stableRow = await page.$('#chatlist [data-peer="user:1"]');
+    await stableRow.focus();
     const pushed = await page.evaluate(async (peerKey) => {
       const response = await fetch(`/test/push?name=typing&data=${encodeURIComponent(JSON.stringify({ user_key: peerKey, action: 'typing' }))}`);
       return (await response.json()).pushed;
@@ -263,6 +280,8 @@ async function open(browser, port, { lang, drafts } = {}) {
       `pushed to ${pushed} stream(s); preview=${typing.preview}`);
     check('typing replaces the preview instead of crowding beside it',
       before.preview !== typing.preview, `${before.preview} → ${typing.preview}`);
+    check('a typing notification preserves other rows, keyboard focus and archive controls',
+      await stableRow.evaluate(el => el.isConnected && el === document.activeElement && !!el.querySelector('[data-row-archive]')));
     const recording = await page.evaluate(async (peerKey) => {
       await fetch(`/test/push?name=typing&data=${encodeURIComponent(JSON.stringify({ user_key: peerKey, action: 'recording' }))}`);
       return true;
@@ -278,6 +297,23 @@ async function open(browser, port, { lang, drafts } = {}) {
     const ended = await row(page, 'user:12');
     check('typing clears and the real preview comes back',
       ended.preview === 'the last thing they said here', ended.preview);
+
+    // Interleaved events must not let a second speaker extend the first timer.
+    const pushTyping = key => page.evaluate(async key => {
+      await fetch('/test/push?name=typing&data=' + encodeURIComponent(JSON.stringify({ user_key: key, action: 'typing' })));
+    }, key);
+    await pushTyping('user:12');
+    await page.waitForSelector('#chatlist [data-peer="user:12"] .typing', { timeout: 2000 });
+    await sleep(2200);
+    await pushTyping('user:1');
+    await page.waitForSelector('#chatlist [data-peer="user:12"] .typing', { hidden: true, timeout: 4300 });
+    check('each speaker has an independent expiry', (await row(page, 'user:1')).preview === 'typing…' &&
+      (await row(page, 'user:12')).preview === before.preview);
+    await page.evaluate(() => handleEvent('peer_deleted', { peer_key: 'user:5' }));
+    check('deleting a speaker with no dialog also clears their group preview name',
+      (await row(page, 'chat:3')).preview === 'Deleted Account: the build is green again');
+    await page.evaluate(() => handleEvent('state', { ...state.status, self: { id: 86753 } }));
+    check('typing state cannot transfer to a new account', (await row(page, 'user:1')).preview === incoming.preview);
 
     // 6. Arabic. These are painted after boot, so they only reach Arabic if t()
     //    is called and the identical English sentence is a key in the table.

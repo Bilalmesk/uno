@@ -24,7 +24,9 @@ func TestDialogsCarryTheSenderBehindTheLastMessage(t *testing.T) {
 	seed := []store.Peer{
 		{Key: "user:1", Kind: store.KindUser, ID: 1, Title: "Karim"},
 		{Key: "chat:3", Kind: store.KindChat, ID: 3, Title: "Build crew"},
-		{Key: "user:5", Kind: store.KindUser, ID: 5, Title: "Youssef Bouziani"},
+		{Key: "user:5", Kind: store.KindUser, ID: 5, Title: "Youssef Bouziani", Phone: "fixture", AccessHash: 42},
+		{Key: "channel:9", Kind: store.KindChannel, ID: 9, Title: "Team", Group: true},
+		{Key: "user:6", Kind: store.KindUser, ID: 6, Title: "Self", Self: true},
 	}
 	for _, p := range seed {
 		if err := st.UpsertPeer(p); err != nil {
@@ -71,6 +73,9 @@ func TestDialogsCarryTheSenderBehindTheLastMessage(t *testing.T) {
 	if len(payload.Dialogs) != 3 {
 		t.Fatalf("want 3 dialogs, got %d", len(payload.Dialogs))
 	}
+	if len(payload.Senders) != 1 || payload.Senders["user:5"].Phone != "" || payload.Senders["user:5"].AccessHash != 0 {
+		t.Fatalf("a group preview should only carry the speaker label: %+v", payload.Senders)
+	}
 	if got := payload.Senders["user:5"].Title; got != "Youssef Bouziani" {
 		t.Fatalf("group sender missing or mislabelled: %+v", payload.Senders)
 	}
@@ -85,10 +90,16 @@ func TestDialogsCarryTheSenderBehindTheLastMessage(t *testing.T) {
 	}
 	// Each sender is read once, however many dialogs share them.
 	shared := httptest.NewRecorder()
-	if err := st.UpsertMessage(store.Message{PeerKey: "user:1", MsgID: 23, SenderKey: "user:5", Text: "cross-posted"}); err != nil {
+	if err := st.UpsertMessage(store.Message{PeerKey: "channel:9", MsgID: 23, SenderKey: "user:5", Text: "cross-posted"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertDialog(store.Dialog{PeerKey: "user:1", TopMessage: 23}); err != nil {
+	if err := st.UpsertDialog(store.Dialog{PeerKey: "channel:9", TopMessage: 23}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:1", MsgID: 24, SenderKey: "user:6", Out: true, Text: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertDialog(store.Dialog{PeerKey: "user:1", TopMessage: 24}); err != nil {
 		t.Fatal(err)
 	}
 	s.handleDialogs(shared, httptest.NewRequest(http.MethodGet, "/api/dialogs", nil))

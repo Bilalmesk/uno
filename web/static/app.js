@@ -3450,7 +3450,7 @@ function playbackURL(raw) {
 // pause, scrubbing and volume, so the keyboard and context menu keep working.
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
+function mountAdvancedPlayer(player, { kind = 'video' } = {}) {
   const host = player.closest('.video-surface, .audio-surface') || player.parentElement;
   if (!host) return null;
   host.classList.add('advanced-player', kind === 'video' ? 'with-video' : 'with-audio');
@@ -3464,22 +3464,18 @@ function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
   speed.className = 'player-tool player-speed';
   speed.title = t('Playback speed');
   speed.setAttribute('aria-label', t('Playback speed'));
-  const currentSpeed = () => {
-    const rate = player.playbackRate || 1;
-    return PLAYBACK_SPEEDS.includes(rate) ? rate : 1;
-  };
   const paintSpeed = () => {
-    const rate = currentSpeed();
+    const rate = player.playbackRate;
     speed.textContent = (rate === 1 ? '1' : String(rate).replace(/^0/, '')) + '×';
     speed.setAttribute('aria-label', `${t('Playback speed')}: ${rate}×`);
   };
   speed.addEventListener('click', () => {
-    const index = PLAYBACK_SPEEDS.indexOf(currentSpeed());
-    const next = PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length];
+    const next = PLAYBACK_SPEEDS.find(rate => rate > player.playbackRate) ?? PLAYBACK_SPEEDS[0];
     player.defaultPlaybackRate = next;
     player.playbackRate = next;
     paintSpeed();
   });
+  player.addEventListener('ratechange', paintSpeed);
   paintSpeed();
 
   const mute = document.createElement('button');
@@ -3495,7 +3491,7 @@ function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
     mute.classList.toggle('is-muted', muted);
   };
   mute.addEventListener('click', () => {
-    player.muted = !player.muted;
+    player.muted = !(player.muted || player.volume === 0);
     if (!player.muted && player.volume === 0) player.volume = 1;
     paintMute();
   });
@@ -3503,14 +3499,16 @@ function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
   paintMute();
 
   const tools = [speed, mute];
-  let pip = null;
+  const labelTool = (button, action) => {
+    button.title = t(action);
+    button.setAttribute('aria-label', button.title);
+  };
   if (kind === 'video' && typeof player.requestPictureInPicture === 'function' && document.pictureInPictureEnabled !== false) {
-    pip = document.createElement('button');
+    const pip = document.createElement('button');
     pip.type = 'button';
     pip.className = 'player-tool player-pip';
     pip.textContent = '⧉';
-    pip.title = t('Picture in picture');
-    pip.setAttribute('aria-label', t('Picture in picture'));
+    labelTool(pip, 'Picture in picture');
     pip.addEventListener('click', () => {
       if (document.pictureInPictureElement === player) {
         document.exitPictureInPicture?.().catch(() => {});
@@ -3518,26 +3516,24 @@ function mountAdvancedPlayer(player, { kind = 'video', label = '' } = {}) {
         player.requestPictureInPicture?.().catch(() => {});
       }
     });
-    player.addEventListener('enterpictureinpicture', () => { pip.title = pip.getAttribute('aria-label') = t('Exit picture in picture'); });
-    player.addEventListener('leavepictureinpicture', () => { pip.title = pip.getAttribute('aria-label') = t('Picture in picture'); });
+    player.addEventListener('enterpictureinpicture', () => labelTool(pip, 'Exit picture in picture'));
+    player.addEventListener('leavepictureinpicture', () => labelTool(pip, 'Picture in picture'));
     tools.push(pip);
   }
 
-  let full = null;
-  if (kind === 'video' && typeof player.requestFullscreen === 'function') {
-    full = document.createElement('button');
+  if (kind === 'video' && typeof player.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
+    const full = document.createElement('button');
     full.type = 'button';
     full.className = 'player-tool player-fullscreen';
     full.textContent = '⛶';
-    full.title = t('Fullscreen');
-    full.setAttribute('aria-label', t('Fullscreen'));
+    labelTool(full, 'Fullscreen');
     full.addEventListener('click', () => {
       if (document.fullscreenElement === player) document.exitFullscreen?.().catch(() => {});
       else player.requestFullscreen?.().catch(() => {});
     });
     player.addEventListener('fullscreenchange', () => {
       const on = document.fullscreenElement === player;
-      full.title = full.getAttribute('aria-label') = t(on ? 'Exit fullscreen' : 'Fullscreen');
+      labelTool(full, on ? 'Exit fullscreen' : 'Fullscreen');
     });
     tools.push(full);
   }
@@ -3615,7 +3611,7 @@ async function playVideo(btn) {
   const failed = (text) => {
     clearTimeout(openTimer);
     if (!visible()) return;
-    const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    const hadFocus = document.activeElement === player || document.activeElement === toggle || tools?.strip.contains(document.activeElement);
     player.pause();
     player.removeAttribute('src');
     player.load();
@@ -3639,6 +3635,7 @@ async function playVideo(btn) {
     clearTimeout(openTimer);
     if (!visible()) return;
     toggle.hidden = false;
+    updateToggle();
     setStatus(t('Video ready. Press Play in the player.'));
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
@@ -3686,7 +3683,7 @@ async function playMedia(btn) {
     let tools = null;
     player.addEventListener('error', () => {
       if (!visible()) return;
-      const focused = document.activeElement === player;
+      const focused = document.activeElement === player || tools?.strip.contains(document.activeElement);
       tools?.destroy();
       player.replaceWith(btn);
       player.removeAttribute('src');
@@ -8630,11 +8627,19 @@ function viewerTargetFor(m) {
   };
 }
 
-function viewerGallery(target = viewerTarget) {
-  if (!viewerContextCurrent(target)) return [];
-  return state.messages.filter(m => m.peer_key === target.peer &&
-    ['photo', 'sticker'].includes(m.media_kind) && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-    !mediaInfoOf(m).missing);
+// Only include still images that the full-size viewer can display. A video
+// sticker plays inline and a one-time or removed item needs its own opener.
+function viewerImage(m) {
+  if (m.media_kind !== 'photo' && m.media_kind !== 'sticker') return false;
+  const info = mediaInfoOf(m);
+  const mime = String(info.mime || '').split(';')[0].trim();
+  return !info.missing && (!mime || /^image\/(?:jpeg|png|webp|gif|avif|bmp)$/i.test(mime));
+}
+
+function viewerGallery(target) {
+  if (!currentViewerMessage(target) || target.ttl || target.deleted) return [];
+  return state.messages.filter(m => m.peer_key === target.peer && !m.ttl && !m.deleted &&
+    Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && viewerImage(m));
 }
 
 function updateViewerNav() {
@@ -8646,14 +8651,8 @@ function updateViewerNav() {
   const target = viewerTarget;
   const gallery = viewerGallery(target);
   const index = target ? gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer) : -1;
-  if (!box.open || index < 0) {
-    prev.hidden = next.hidden = count.hidden = true;
-    prev.disabled = next.disabled = true;
-    count.textContent = '';
-    return;
-  }
-  const photo = target.kind === 'photo';
-  if (gallery.length <= 1) {
+  const photo = target?.kind === 'photo';
+  if (!box.open || index < 0 || gallery.length <= 1) {
     prev.hidden = next.hidden = count.hidden = true;
     prev.disabled = next.disabled = true;
     count.textContent = '';
@@ -8664,8 +8663,8 @@ function updateViewerNav() {
   prev.hidden = next.hidden = count.hidden = false;
   prev.disabled = !hasPrev;
   next.disabled = !hasNext;
-  prev.setAttribute('aria-label', t(photo ? 'Previous photo' : 'Previous sticker'));
-  next.setAttribute('aria-label', t(photo ? 'Next photo' : 'Next sticker'));
+  prev.setAttribute('aria-label', t(gallery[index - 1]?.media_kind === 'sticker' ? 'Previous sticker' : 'Previous photo'));
+  next.setAttribute('aria-label', t(gallery[index + 1]?.media_kind === 'sticker' ? 'Next sticker' : 'Next photo'));
   count.textContent = t(photo ? 'Photo {n} of {total}' : 'Sticker {n} of {total}')
     .replace('{n}', String(index + 1)).replace('{total}', String(gallery.length));
 }
@@ -8683,7 +8682,7 @@ function showViewerMessage(m) {
   if (!box.open) return false;
   const target = viewerTargetFor(m);
   if (!target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return false;
+      !viewerImage(m) || target.ttl || target.deleted || !currentViewerMessage(target)) return false;
   closeViewerMenu(false);
   viewerTarget = target;
   paintViewerMessage(target, m);
@@ -8696,9 +8695,9 @@ function stepViewer(delta) {
   const gallery = viewerGallery(target);
   if (!gallery.length) return false;
   const index = gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer);
+  if (index < 0) return false;
   const next = gallery[index + delta];
   if (!next) return false;
-  const box = $('#viewer');
   const focused = document.activeElement;
   const moved = showViewerMessage(next);
   if (moved && focused?.matches?.('#viewer-prev, #viewer-next') && focused.disabled) {
@@ -8712,7 +8711,7 @@ function openViewer(m) {
   const box = $('#viewer');
   const target = viewerTargetFor(m);
   if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
+      !viewerImage(m) || !currentViewerMessage(target)) return;
   viewerTarget = target;
   paintViewerMessage(target, m);
   box.hidden = false;
@@ -8743,7 +8742,7 @@ async function loadViewerImage(target, retry = false) {
   const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { closeViewer(false); return; }
-  if (!src) {
+  if (!src?.startsWith('data:image/')) {
     box.dataset.state = 'failed';
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
@@ -8927,21 +8926,20 @@ function bindPhotoViewer() {
   const viewer = $('#viewer');
   const history = $('#messages');
   let swipe = null;
-  // A click right after a swipe gesture, recorded by the pointer handlers.
-  let lastSwipeGesture = null;
+  let swipedPointer = null;
   viewer.addEventListener('click', event => {
     if (!event.isTrusted) return;
-    // A swipe that ends off the picture still ends in a click on the empty
-    // stage. It must not close what the swipe just moved.
-    const swipeClick = event.detail === 1 ? lastSwipeGesture : null;
-    if (swipeClick && Math.abs(event.clientX - swipeClick.x) < 8 && performance.now() - swipeClick.at < 400) return;
+    // Consume only the click produced by this drag. A new press, even at
+    // the same coordinates, must immediately be able to close the viewer.
+    if (swipedPointer !== null && event.detail && event.pointerId === swipedPointer) {
+      swipedPointer = null;
+      return;
+    }
     if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
     if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
     if (event.target.closest('#viewer-prev')) stepViewer(-1);
     if (event.target.closest('#viewer-next')) stepViewer(1);
   });
-  const photo = event => event.target.closest?.('button, a, input, textarea, select, [contenteditable]') ||
-    event.target.closest?.('#viewer-menu');
   viewer.addEventListener('keydown', event => {
     if (!event.isTrusted || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
         event.target.closest?.('#viewer-menu')) return;
@@ -8949,23 +8947,27 @@ function bindPhotoViewer() {
     else if (event.key === 'ArrowRight') { event.preventDefault(); stepViewer(document.documentElement.dir === 'rtl' ? -1 : 1); }
   }, true);
   viewer.addEventListener('pointerdown', event => {
-    if (!event.isTrusted || event.button !== 0 || photo(event)) return;
-    lastSwipeGesture = { x: event.clientX, y: event.clientY, at: 0 };
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    if (viewer.dataset.state !== 'ready') swipe.idle = true;
+    if (!event.isTrusted) return;
+    swipedPointer = null;
+    swipe = null;
+    if (!event.isPrimary || event.button !== 0 || viewer.dataset.state !== 'ready' ||
+        !event.target.closest('#viewer-stage') || event.target.closest('button')) return;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, target: viewerTarget };
   });
   viewer.addEventListener('pointerup', event => {
+    if (!event.isTrusted || swipe?.id !== event.pointerId) return;
     const start = swipe;
-    if (start && start.id === event.pointerId && lastSwipeGesture) lastSwipeGesture.at = performance.now();
     swipe = null;
-    if (!start || start.idle || start.id !== event.pointerId || viewer.dataset.state !== 'ready' || photo(event)) return;
+    if (viewerTarget !== start.target || viewer.dataset.state !== 'ready') return;
     const dx = event.clientX - start.x, dy = event.clientY - start.y;
     if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
-    // Swipe left shows the next photo in LTR, the previous one in RTL.
+    // A swipe past either end should keep the current picture open.
+    swipedPointer = event.pointerId;
     const forward = document.documentElement.dir === 'rtl' ? dx > 0 : dx < 0;
     stepViewer(forward ? 1 : -1);
   });
   viewer.addEventListener('pointercancel', () => { swipe = null; });
+  viewer.addEventListener('close', () => { swipe = null; swipedPointer = null; });
   viewer.addEventListener('cancel', event => {
     event.preventDefault();
     closeViewer();

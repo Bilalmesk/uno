@@ -18,7 +18,7 @@ const opener = id => row(id) + ' [data-view-image]';
     for (const [lang, width, height] of [['en', 920, 640], ['ar', 360, 520]]) {
       const page = await browser.newPage();
       page.setDefaultTimeout(7000);
-      await page.setViewport({ width, height });
+      await page.setViewport({ width, height, hasTouch: lang === 'ar' });
       await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
       const errors = [];
       page.on('pageerror', err => errors.push(err.message));
@@ -36,6 +36,25 @@ const opener = id => row(id) + ' [data-view-image]';
       }
       const ready = () => page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
       const countText = () => page.$eval('#viewer-count', el => el.textContent);
+
+      // Mix unavailable, animated and protected entries into the data between
+      // real photos. None should be counted, fetched, or opened by navigation.
+      const unexpected = [];
+      page.on('request', request => {
+        const u = new globalThis.URL(request.url());
+        if (u.pathname === '/api/media-b64' && Number(u.searchParams.get('id')) >= 700) unexpected.push(u.href);
+      });
+      await page.evaluate(() => {
+        const at = state.messages.findIndex(m => m.msg_id === 452);
+        const base = state.messages[at];
+        const extra = [
+          { media_kind: 'sticker', media_json: '{"mime":"video/webm"}' },
+          { media_kind: 'sticker', media_json: '{"mime":"application/x-tgsticker"}' },
+          { media_json: '{"missing":true}' }, { ttl: 30 }, { deleted: true },
+          { peer_key: 'user:2' },
+        ];
+        state.messages.splice(at + 1, 0, ...extra.map((item, i) => ({ ...base, msg_id: 700 + i, ...item })));
+      });
 
       // Open the middle photo and check the viewer fits the window.
       await page.click(opener(452));
@@ -62,12 +81,19 @@ const opener = id => row(id) + ' [data-view-image]';
       assert.equal(await page.$eval('#viewer-next', el => el.disabled), false);
       assert.equal(await page.$eval('#viewer-prev', el => el.hidden), false);
 
+      assert.equal(await page.$eval('#viewer-next', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'الملصق التالي' : 'Next sticker');
+      assert.equal(await page.$eval('#viewer-count', el => el.getAttribute('aria-live')), 'polite');
+
       // Next goes to the sticker; count updates; caption repaints.
       await page.click('#viewer-next');
       await ready();
       assert.equal(await countText(), lang === 'ar' ? 'الملصق 4 من 5' : 'Sticker 4 of 5');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), '');
       assert.equal(await page.$eval('#viewer-img', el => el.alt), lang === 'ar' ? 'ملصق' : 'Sticker');
+
+      assert.equal(await page.$eval('#viewer-prev', el => el.getAttribute('aria-label')),
+        lang === 'ar' ? 'الصورة السابقة' : 'Previous photo');
 
       // Keyboard arrows move in reading direction: in RTL, ArrowLeft goes
       // forward and ArrowRight goes back.
@@ -127,6 +153,30 @@ const opener = id => row(id) + ' [data-view-image]';
       // swipe landed on Photo 5 (message 454) in LTR, Photo 3 (452) in RTL.
       assert.equal(await page.$eval(opener(lang === 'ar' ? 452 : 454), el => el === document.activeElement), true,
         'closing the viewer must return focus to the message row');
+
+      // Drag the empty stage rather than the image. Its trailing click must
+      // not close the viewer, but the next physical click at that point must.
+      await page.$eval(row(452), el => el.scrollIntoView({ block: 'center' }));
+      await page.click(opener(452));
+      await ready();
+      const bg = await stage.boundingBox();
+      const x = Math.round(bg.x + bg.width / 2), y = Math.round(bg.y + 8);
+      assert.equal(await page.evaluate((x, y) => document.elementFromPoint(x, y).id, x, y), 'viewer-stage');
+      if (lang === 'ar') {
+        await page.touchscreen.touchStart(x + 60, y);
+        await page.touchscreen.touchMove(x - 60, y);
+        await page.touchscreen.touchEnd();
+      } else {
+        await page.mouse.move(x + 60, y);
+        await page.mouse.down();
+        await page.mouse.move(x - 60, y, { steps: 6 });
+        await page.mouse.up();
+      }
+      await ready();
+      assert.equal(await countText(), lang === 'ar' ? 'الصورة 2 من 5' : 'Sticker 4 of 5');
+      await page.mouse.click(x - 60, y);
+      assert.equal(await page.$eval('#viewer', el => el.open), false, 'background click must dismiss');
+      assert.deepEqual(unexpected, []);
 
       // A single-photo chat hides the navigation and counter entirely.
       await page.evaluate(() => {

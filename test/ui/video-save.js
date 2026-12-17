@@ -30,7 +30,10 @@ const puppeteer = require('puppeteer-core');
             {peer_key:p,msg_id:14,ts:80,media_kind:'voice'},
             {peer_key:p,msg_id:15,ts:70,media_kind:'video',deleted:true}]});
         }
-        if (req.path.startsWith('/api/play')) window.plays.push(req);
+        if (req.path.startsWith('/api/play')) {
+          window.plays.push(req);
+          return answer({url:new URL('/clip.mp4', location.href).href});
+        }
         if (req.path === '/api/video/save') {
           window.saves.push(req);
           window.completedVideoSave.push(answer);
@@ -98,6 +101,14 @@ const puppeteer = require('puppeteer-core');
       return r.width > 70 && r.height >= 34 && r.left >= card.left - 1 && r.right <= card.right + 1 &&
         card.left >= 0 && card.right <= innerWidth;
     }), 'download control overflows the Arabic video card');
+    await page.click('.msg[data-id="12"] .play.video');
+    await page.waitForSelector('.video-surface .player-tools', {visible:true});
+    await page.focus(button);
+    assert.ok(await page.$eval(button, el => {
+      const save = el.getBoundingClientRect();
+      const tools = el.closest('.video-surface').querySelector('.player-tools').getBoundingClientRect();
+      return tools.bottom <= save.top || tools.top >= save.bottom || tools.right <= save.left || tools.left >= save.right;
+    }), 'download must not cover the player tools in a narrow portrait card');
     const standalone = await browser.newPage();
     await standalone.goto(base);
     await standalone.waitForSelector('#chatlist [data-peer="user:1"]');

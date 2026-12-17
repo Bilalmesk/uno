@@ -3767,17 +3767,14 @@ const DICE_GAMES = {
   '🏀': { label: 'Basketball shot', faces: () => '🏀' },
   '⚽': { label: 'Football kick', faces: () => '⚽' },
   '🎳': { label: 'Bowling throw', faces: () => '🎳' },
-  '🎰': {
-    label: 'Slot machine',
-    faces: (value) => {
-      // Telegram encodes the three reels as base-8 digits of value-1.
-      const reel = ['🍒', '🍋', '🍊', '🍇', '🔔', '💎', '⭐', '7️⃣'];
-      const reels = [];
-      let n = Math.max(1, value) - 1;
-      for (let i = 0; i < 3; i++) { reels.unshift(reel[n % 8]); n = Math.floor(n / 8); }
-      return reels.join('');
-    },
-  },
+  // A slot machine's value is opaque here. Telegram's own definition
+  // (core.telegram.org/api/dice#slot-machine) packs three 2-bit slot numbers
+  // into it, and each one indexes a frame in the animated stickerset that
+  // draws the reels. Uno has no such stickerset, so decoding the number would
+  // be inventing symbols rather than reporting them. The card shows the slot
+  // icon and the number exactly as Telegram returned it, and the number is
+  // left to speak for itself.
+  '🎰': { label: 'Slot machine', faces: () => '🎰' },
 };
 
 // A dice message with no emoticon at all falls back to the die, which is what

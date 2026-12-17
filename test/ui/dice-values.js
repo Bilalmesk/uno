@@ -36,7 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         value: el.querySelector('.dice-value')?.textContent || '',
         label: el.getAttribute('aria-label') || '',
       })));
-      check('eight dice messages render as dice cards', cards.length === 8, JSON.stringify(cards.length));
+      check('nine dice messages render as dice cards', cards.length === 9, JSON.stringify(cards.length));
       check('no dice message falls back to the cannot-show card',
         await page.$$eval('.bubble .missing-media', (els) => els.length) === 0,
         JSON.stringify(await page.$$eval('.bubble .missing-media', (els) => els.map((e) => e.textContent))));
@@ -48,11 +48,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('the football shows its two', cards.some((c) => c.face === '⚽' && c.value === '2'), JSON.stringify(cards));
       check('the bowling shows its six', cards.some((c) => c.face === '🎳' && c.value === '6'), JSON.stringify(cards));
 
-      // A slot machine's value encodes three reels; 31 becomes value-1 = 30 =
-      // 036 base-8, a cherry, a grape and a star, shown instead of the number.
-      const slot = cards.find((c) => c.face === '🍒🍇⭐');
-      check('the slot machine decodes its three reels', !!slot && slot.value === '31',
-        JSON.stringify(cards.map((c) => [c.face, c.value])));
+      // A slot machine's number is opaque to Uno: Telegram packs three 2-bit
+      // slot numbers into it and each one indexes a frame of an animated
+      // stickerset Uno does not have. So the card shows the slot icon and the
+      // number exactly as it arrived, and never a guessed set of symbols.
+      check('the slot machine shows its icon and the number it returned',
+        cards.some((c) => c.face === '🎰' && c.value === '31'), JSON.stringify(byFace('🎰')));
+      check('a winning slot machine shows 64 and still invents nothing',
+        cards.some((c) => c.face === '🎰' && c.value === '64'), JSON.stringify(byFace('🎰')));
+      const invented = cards.filter((c) => /[🍒🍋🍊🍇🔔💎⭐]/u.test(c.face));
+      check('no card invents reel symbols the client cannot know',
+        invented.length === 0, JSON.stringify(invented.map((c) => c.face)));
 
       // A value of 0 — and a message whose game info never arrived — is a roll
       // still running: it says so, it never invents a number, and the waiting

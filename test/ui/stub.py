@@ -240,6 +240,7 @@ DICE_MESSAGES = [
   {**_media(491, "dice", {"emoticon": "\U0001F3AF", "value": 3}), "text": ""},
   {**_media(492, "dice", {"emoticon": "\U0001F3C0", "value": 5}), "text": ""},
   {**_media(493, "dice", {"emoticon": "\U0001F3B0", "value": 31}), "text": ""},
+  {**_media(498, "dice", {"emoticon": "\U0001F3B0", "value": 64}), "text": ""},
   {**_media(494, "dice", {"emoticon": "\u26BD", "value": 2}), "text": ""},
   {**_media(495, "dice", {"emoticon": "\U0001F3B3", "value": 6}), "text": ""},
   {**_media(496, "dice", {"emoticon": "\U0001F3B2", "value": 0}), "text": ""},
@@ -405,10 +406,13 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/dialogs':
             if MODE == 'app-dice':
                 # The last message in the dice chat is a bowling throw, so the
-                # list preview is checked against a roll, not plain text.
+                # list preview is checked against a roll, not plain text. The
+                # message is looked up by its id rather than its position, so
+                # adding a shape to the fixture cannot silently change which
+                # message the preview is checked against.
                 dialogs = [dict(DIALOGS[0])]
                 dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=495, order_ts=now-60)
-                dialogs[0]["last"] = DICE_MESSAGES[5]
+                dialogs[0]["last"] = next(m for m in DICE_MESSAGES if m["msg_id"] == 495)
                 return self._json({"dialogs": dialogs})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})

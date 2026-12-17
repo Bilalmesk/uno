@@ -13,6 +13,13 @@ import (
 	"uno/internal/tg"
 )
 
+// joinRequestManager is the two calls these routes make, so a test can drive the
+// status each answer produces without a Telegram session.
+type joinRequestManager interface {
+	JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]tg.JoinRequestInfo, error)
+	DecideJoinRequest(ctx context.Context, expectedAccount, channelKey, userKey string, approve bool) error
+}
+
 // handleJoinRequests lists the people waiting to be let into a channel this
 // account administers, and caches them per account and channel so a channel
 // opened offline still says who is waiting instead of pretending nobody is.
@@ -27,7 +34,7 @@ func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	peer := values[0]
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	requests, err := s.mgr.JoinRequests(ctx, account, peer)
+	requests, err := s.joinReq.JoinRequests(ctx, account, peer)
 	if err != nil {
 		// A channel this account does not administer is refused by Telegram, and
 		// the cache is not a substitute for the right: nothing is served for it.
@@ -70,7 +77,7 @@ func (s *Server) handleJoinRequestDecision(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.DecideJoinRequest(ctx, request.Account, request.Peer, request.User, request.Approve); err != nil {
+	if err := s.joinReq.DecideJoinRequest(ctx, request.Account, request.Peer, request.User, request.Approve); err != nil {
 		failJoinRequests(w, err)
 		return
 	}

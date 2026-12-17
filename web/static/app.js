@@ -5729,9 +5729,11 @@ async function openPeer(key, around = 0, linked = null) {
           // The first unread message sits one bubble in from the top, with
           // its context above: the divider leads the viewport, not the bubble.
           hit.scrollIntoView({ block: 'start' });
-          hit.tabIndex = -1;
-          hit.focus({ preventScroll: true });
         }
+        // Either kind of jump puts the reader on the message itself, so the
+        // next Tab continues from it and screen readers announce the landing.
+        hit.tabIndex = -1;
+        hit.focus({ preventScroll: true });
       } else if (jumpView) {
         // The boundary is not in the cache: open from the bottom once, then
         // stop trying, so a stale boundary can never loop the reader.

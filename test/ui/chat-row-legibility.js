@@ -298,6 +298,44 @@ async function open(browser, port, { lang, drafts } = {}) {
     check('typing clears and the real preview comes back',
       ended.preview === 'the last thing they said here', ended.preview);
 
+    // 6. Typing is a fact about a conversation and a speaker inside it. The
+    //    event carries both; keying the row by the speaker put a group's
+    //    typing on that person's private chat, and let one speaker's cancel
+    //    clear another speaker.
+    const push = (payload) => page.evaluate(async (data) => {
+      const response = await fetch(`/test/push?name=typing&data=${encodeURIComponent(JSON.stringify(data))}`);
+      return (await response.json()).pushed;
+    }, payload);
+    const groupBefore = await row(page, 'chat:3');
+    await push({ peer_key: 'chat:3', user_key: 'user:12', action: 'typing' });
+    await sleep(400);
+    const groupTyping = await row(page, 'chat:3');
+    const senderPrivate = await row(page, 'user:12');
+    check('a group typing event marks the group row',
+      groupTyping.preview === 'typing…' && groupTyping.previewClasses.includes('typing'), groupTyping.preview);
+    check('and not the speaker\'s private chat',
+      senderPrivate.preview === 'the last thing they said here' && !senderPrivate.previewClasses.includes('typing'),
+      senderPrivate.preview);
+
+    await push({ peer_key: 'chat:3', user_key: 'user:13', action: 'typing' });
+    await sleep(400);
+    const both = await row(page, 'chat:3');
+    check('two speakers in one conversation are named as several',
+      both.preview === 'several people are typing…', both.preview);
+
+    await push({ peer_key: 'chat:3', user_key: 'user:12', action: 'cancel' });
+    await sleep(400);
+    const oneLeft = await row(page, 'chat:3');
+    check('one speaker stopping leaves the other speaker\'s indicator',
+      oneLeft.preview === 'typing…' && oneLeft.previewClasses.includes('typing'), oneLeft.preview);
+
+    await push({ peer_key: 'chat:3', user_key: 'user:13', action: 'cancel' });
+    await sleep(400);
+    const noneLeft = await row(page, 'chat:3');
+    check('the last speaker stopping clears the row',
+      noneLeft.preview === groupBefore.preview && !noneLeft.previewClasses.includes('typing'),
+      `${noneLeft.preview} vs ${groupBefore.preview}`);
+
     // Interleaved events must not let a second speaker extend the first timer.
     const pushTyping = key => page.evaluate(async key => {
       await fetch('/test/push?name=typing&data=' + encodeURIComponent(JSON.stringify({ user_key: key, action: 'typing' })));

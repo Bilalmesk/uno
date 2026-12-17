@@ -270,7 +270,8 @@ const AR = {
   'last seen {n} min ago': 'آخر ظهور قبل {n} دقيقة',
   'last seen {n} h ago': 'آخر ظهور قبل {n} ساعة',
   'last seen': 'آخر ظهور',
-  'typing…': 'يكتب…', 'recording a voice message…': 'يسجّل رسالة صوتية…',
+  'typing…': 'يكتب…', 'several people are typing…': 'عدة أشخاص يكتبون…',
+  'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
   'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
@@ -2072,8 +2073,14 @@ function draftPeerKeys() {
 
 // Each speaker expires independently. Patch only the affected preview: a
 // typing event must not replace hundreds of rows or steal keyboard focus.
-function liveTyping(key) {
-  return state.typingPeers.get(key)?.label || '';
+// Typing belongs to a conversation and to a speaker inside it. Keyed by the
+// speaker alone, a group's typing landed on that person's private-chat row and
+// one speaker's cancel cleared another speaker's indicator.
+function liveTyping(conversation) {
+  const speakers = state.typingPeers.get(conversation);
+  if (!speakers || !speakers.size) return '';
+  if (speakers.size === 1) return [...speakers.values()][0].label || '';
+  return t('several people are typing…');
 }
 
 function refreshRowPreview(key) {
@@ -2096,26 +2103,41 @@ function refreshRowPreview(key) {
   }
 }
 
-function noteTypingPeer(key, action) {
-  if (!key) return;
+function noteTypingPeer(conversation, sender, action) {
+  // A private chat may report only the sender, and then the sender is the
+  // conversation. That fallback is what the old keying relied on everywhere.
+  const chat = conversation || sender;
+  if (!chat || !sender) return;
   // Even a pending switch that ultimately fails must let a previous timer expire.
   if (action !== 'cancel' && (!signedInAccount() || accountView.changing || draftSignOutPending)) return;
-  const peer = state.peers[key];
+  const peer = state.peers[chat];
   const label = action && !isDeletedPeer(peer) ? typingLabel(action) : '';
-  const previous = state.typingPeers.get(key);
+  let speakers = state.typingPeers.get(chat);
+  if (!speakers) { speakers = new Map(); state.typingPeers.set(chat, speakers); }
+  const previous = speakers.get(sender);
   if (previous) clearTimeout(previous.timer);
-  if (!label) state.typingPeers.delete(key);
+  if (!label) speakers.delete(sender);
   else {
-    const timer = setTimeout(() => noteTypingPeer(key, 'cancel'), 5000);
-    state.typingPeers.set(key, { label, timer });
+    const timer = setTimeout(() => noteTypingPeer(chat, sender, 'cancel'), 5000);
+    speakers.set(sender, { label, timer });
   }
-  if ((previous?.label || '') === label) return;
-  if (state.active === key) $('#chat-sub').textContent = label || peerSubtitle(peerOf(key));
-  refreshRowPreview(key);
+  if (!speakers.size) state.typingPeers.delete(chat);
+  const now = liveTyping(chat);
+  if (state.active === chat) $('#chat-sub').textContent = now || peerSubtitle(peerOf(chat));
+  refreshRowPreview(chat);
+}
+
+function clearTypingConversation(chat) {
+  const speakers = state.typingPeers.get(chat);
+  if (!speakers) return;
+  for (const entry of speakers.values()) clearTimeout(entry.timer);
+  state.typingPeers.delete(chat);
+  if (state.active === chat) $('#chat-sub').textContent = peerSubtitle(peerOf(chat));
+  refreshRowPreview(chat);
 }
 
 function clearTypingPeers() {
-  for (const key of state.typingPeers.keys()) noteTypingPeer(key, 'cancel');
+  for (const chat of [...state.typingPeers.keys()]) clearTypingConversation(chat);
 }
 
 function previewOf(d, context = {}) {
@@ -3365,7 +3387,7 @@ function showDeletedPeer(key, redrawDialogs = true) {
   const title = peerTitle(peer);
   const row = state.dialogs.find(d => d.peer.key === key);
   if (row) row.peer = peer;
-  noteTypingPeer(key, 'cancel');
+  clearTypingConversation(key);
   if (redrawDialogs && (row || state.dialogs.some(d => d.last?.sender_key === key))) renderDialogs();
   if (state.active === key) renderChatHead(peer);
   if (chatMenuTarget?.peer === key) $('#chat-row-menu-title').textContent = title;
@@ -7630,7 +7652,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'typing':
-      noteTypingPeer(payload?.user_key, payload?.action);
+      noteTypingPeer(payload?.peer_key, payload?.user_key, payload?.action);
       break;
     case 'status': {
       if (!payload) break;

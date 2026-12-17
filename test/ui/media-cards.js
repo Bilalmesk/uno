@@ -22,6 +22,15 @@ const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
 const results = [];
 const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function isMapDestination(href) {
+  try {
+    const url = new URL(href);
+    return url.protocol === 'https:' && url.hostname === 'www.openstreetmap.org';
+  } catch {
+    return false;
+  }
+}
 const NOW = Math.floor(Date.now() / 1000);
 
 const msg = (id, kind, json, text = '') => ({
@@ -98,6 +107,8 @@ const read = (page, id, selector) => page.evaluate((msgId, sel) => {
     alpha: parse(css.color),
     width: Math.round(el.getBoundingClientRect().width),
     href: el.getAttribute('href'),
+    target: el.getAttribute('target'),
+    rel: el.getAttribute('rel'),
   };
 }, id, selector);
 
@@ -172,8 +183,16 @@ async function open(browser, port, lang) {
     const location = await read(page, 904, '.location-card');
     const coords = await read(page, 904, '.location-coords');
     check('a pin shows its coordinates', coords && coords.text.includes('33.57310') && coords.text.includes('-7.58980'), coords && coords.text);
-    check('a pin links to a map over https only',
-      coords && /^https:\/\//.test(coords.href || '') && coords.href.includes('openstreetmap.org'), coords && coords.href);
+    check('a pin links to the exact OpenStreetMap host over HTTPS',
+      isMapDestination(coords?.href), coords?.href);
+    check('the map link opens separately without a referrer',
+      coords?.target === '_blank' && (coords.rel || '').split(/\s+/).includes('noreferrer'),
+      coords && JSON.stringify({ target: coords.target, rel: coords.rel }));
+    // Synthetic URLs are checked as strings, never opened.
+    check('the map destination rejects an HTTPS lookalike host',
+      !isMapDestination('https://www.openstreetmap.org.example.invalid/'));
+    check('the map destination rejects HTTP on the intended host',
+      !isMapDestination('http://www.openstreetmap.org/'));
     check('the location card is drawn, not a placeholder', location && location.text.includes('Location'), location && location.text);
 
     // 5. Zero is a coordinate, not an absent value. Hidden results stay

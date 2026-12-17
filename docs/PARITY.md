@@ -1,20 +1,12 @@
 # Uno against Telegram Desktop
 
-The goal is parity: everything Telegram Desktop does, Uno should do, and then
-the extras on top. This file is the scoreboard, kept honest. `done` means it
-works in v0.1.0 and has been exercised; `part` means it exists but is
-incomplete; `missing` means it is not there yet.
+This table compares Uno with Telegram Desktop. `done` means the described
+behavior has been exercised, `part` means only some of it is available, and
+`missing` means it is not implemented.
 
-Last updated: 16 December 2026.
-
-This table had drifted behind the code. Several rows marked `missing` are in
-fact built and exercised — reactions, the in-app photo viewer, inline video and
-audio playback, the unread divider, multi-select, the typing indicator, pinning
-and archiving, multiple accounts, online and last-seen status. Each row below
-was re-read against the source it names, and the rows that changed say which
-harness exercises them. Two rows that looked done were not: albums (`grouped_id`
-is not stored at all) and the pinned **message** banner (pinned *chats* exist,
-pinned messages do not).
+**17 December 2026 · [Windows v0.1.68](../releases/v0.1.68.md).** The album,
+join and notification notes below refer to this release. These checks use
+synthetic conversations and a stub Telegram client, not a live account.
 
 ## 1. Account and sign-in
 
@@ -30,21 +22,22 @@ pinned messages do not).
 | Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |
 | Change phone number | missing | `account.changePhone` |
 | Delete account | missing | `account.deleteAccount` |
-| Log out | done | `auth.logOut`, then the local cache is kept |
+| Log out | done | Uno asks Telegram to end the session and attempts to clear the local session, cache and cached media. If offline, local cleanup does not revoke the session on Telegram. Check **Settings → Devices** in Telegram if sign-out was not confirmed. See `internal/tg/logout.go`. |
 
 ## 2. Chat list
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Chat list with last message and time | done | Sorted by activity, pinned first |
-| Unread counters | done | Server counts on sync, incremented by live updates |
-| Folders (All / Unread / Groups / Channels) | done | Telegram's own folders are read through `channels.getDialogFilters` (`internal/tg/folders.go`), kept current by folder updates, drawn either above the chat list or in the side rail, with folder links and the Add Folder dialog (`internal/server/folder_link.go`, `test/ui/chat-folders.js`, `test/ui/folder-presentation.js`) |
+| Unread counters | done | Tabs count unread chats. **Mark all as read** applies to the current tab without a confirmation prompt. The All tab excludes archived chats. See `test/ui/mark-all-read.js`. |
+| In-app notifications | part | The panel in the chat-list header keeps the latest 30 alerts, excluding muted chats and the open chat. Selecting an entry opens its chat, not the exact message. This panel is separate from Windows notifications. See `test/ui/notifications.js`. |
+| Folders (All / Unread / Groups / Channels) | done | Telegram's own folders are read through `messages.getDialogFilters` (`internal/tg/folders.go`), kept current by folder updates, drawn either above the chat list or in the side rail, with folder links and the Add Folder dialog (`internal/server/folder_link.go`, `test/ui/chat-folders.js`, `test/ui/folder-presentation.js`) |
 | Pinned chats | done | Displayed, ordered, and pinned or unpinned from the chat menu through `messages.toggleDialogPin` (`internal/tg/dialog_actions.go`, `test/ui/folder-context-menu.js`) |
 | Avatars | done | Downloaded once, cached, initials as fallback |
-| Mute / unmute | part | A muted chat is read and shown (`muteUntil` in `internal/tg/folders.go`); there is no mute or unmute action yet (`account.updateNotifySettings` is only ever read) |
+| Mute / unmute | done | The chat menu changes the Telegram notification setting for that chat via `account.updateNotifySettings`. See `internal/tg/dialog_actions.go` and `test/ui/chat-actions.js`. |
 | Archive | done | Archive and unarchive from the chat menu, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`) |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
-| Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, and pin/unpin outside custom folders, with full keyboard access. Mute and clear history are not offered here. |
+| Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, pin/unpin outside custom folders, and mute/unmute. Clear history, delete and leave require confirmation where offered. |
 | Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
 | Chat preview on hover | missing | Desktop-only nicety |
 | Online / last-seen status | done | Online, last seen recently, within a week, within a month, and an absolute last-seen time, in the chat header and the list; live `status` events from `internal/tg/data.go` |
@@ -69,7 +62,7 @@ pinned messages do not).
 | Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length; no recorder |
 | Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
-| Albums | missing | `grouped_id` is not stored at all: a post carrying twelve photos arrives as twelve separate bubbles, each with its own time and its own actions |
+| Albums | part | Received photos and videos with the same `grouped_id` appear together with one time and an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
 | Polls, quizzes | missing | Received as a placeholder that names what it was |
 | Location and contact sharing | missing | Received as a placeholder that names what it was |
 | Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
@@ -77,7 +70,7 @@ pinned messages do not).
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
 | Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |
-| Jump to message / message links | part | A cached search result and a quoted message both jump to the exact message and hold it highlighted (`test/ui/quote-jump.js`). `t.me` links are opened externally, not resolved into an in-app jump |
+| Jump to message / message links | part | Search results and quoted replies jump to the message. Supported public and private `t.me` post links open in Uno when the account has access. See `test/ui/quote-jump.js` and `test/ui/link-navigation.js`. |
 | Unread divider and "new messages" jump | done | A divider above the first unread message, and a jump button back to the newest one (`test/ui/unread-boundary.js`) |
 | Typing indicator | done | `typing`, recording, uploading and sticker updates draw in the chat header and expire |
 | Read receipts and ticks | done | Outgoing messages carry a tick: one for sent, two for read, updated live by `updateReadHistoryOutbox` |
@@ -103,10 +96,10 @@ pinned messages do not).
 | Channel posts | done | Same path as groups, `post` flag respected |
 | Member list | missing | `channels.getParticipants` |
 | Admin actions (ban, promote, pin) | missing | |
-| Invite links | missing | `messages.exportChatInvite` |
+| Invite links | part | Preview an invite before joining. The card shows the member count and verified, scam or fake flags when supplied. Creating an invite is a separate feature. See `internal/tg/chat_invite_test.go` and `test/ui/link-navigation.js`. |
 | Topics / forums | missing | `forum` flag is stored |
 | Comments on posts | missing | `messages.getDiscussionMessage` |
-| Join / leave | missing | |
+| Join / leave | part | **Request to join** leaves the composer locked while approval is pending. Reopen the channel to check for approval. Leaving a basic group also clears its history for your account; leaving a channel or supergroup does not issue that clear. See `internal/tg/channel_join_test.go` and `internal/tg/dialog_actions.go`. |
 
 ## 6. Calls and stories
 
@@ -122,7 +115,7 @@ pinned messages do not).
 | --- | --- | --- |
 | Themes | done | Seven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern. Chosen in Settings and remembered per profile on this device. `test/ui/chat-contrast.js` and `test/ui/theme-state-contrast.js` hold text to 4.5:1 in all seven |
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
-| Notification settings | missing | |
+| Notification settings | part | Per-chat mute is available. The in-app alert list does not configure Windows notifications. |
 | Keyboard shortcut editor | missing | |
 | Proxy / MTProxy | missing | gotd supports it; no UI |
 | Data and storage | missing | |
@@ -238,10 +231,12 @@ of what makes it pleasant to use, is local and Uno can have all of it.
 
 ## Milestones
 
-- **M1 (this release)** - sign in, chat list, history, send text and files,
+These are work areas, not release dates. See the rows above for availability.
+
+- **M1** - sign in, chat list, history, send text and files,
   media cache, search, live updates, themes.
 - **M2** - message actions (reply bar, edit, delete, forward, copy, select),
-  formatting and entities, albums, stickers and emoji picker, typing and online
+  formatting and entities, album viewing and sending, stickers and emoji picker, typing and online
   status, read ticks, drafts.
 - **M3** - media: in-app photo viewer, video and audio playback, streaming,
   auto-download rules; folders from the server, mute, archive, pinning.

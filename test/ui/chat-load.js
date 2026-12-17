@@ -199,7 +199,11 @@ const puppeteer = require('puppeteer-core');
       handleEvent('dialog_meta', {peer_key:'user:1', read_through:501, read_inbox:501, unread:0});
       const afterPending = [row.top_message, row.unread, state.dialogs.find(d => d.peer.key === 'user:1').last.msg_id];
       state.active = initialChat;
-      Object.assign(row, {top_message:501, unread:2, read_inbox:499});
+      // An unread chat no longer marks itself read on open — the unread-jump
+      // flow owns that and the reader's walk to the bottom. The receipt
+      // guards below are about the read call itself, so this chat's floor
+      // sits at its top: fully seen, but with an unread receipt to renew.
+      Object.assign(row, {top_message:501, unread:2, read_inbox:501});
       touchDialog('user:1', temporary);
       const original = window.fetch;
       const calls = [];
@@ -231,7 +235,7 @@ const puppeteer = require('puppeteer-core');
       await settle(200);
       handleEvent('dialog_meta', {peer_key: 'user:1', read_through: 501, unread: 0, read_inbox: 501});
       const newer = row.unread;
-      Object.assign(row, { top_message: 501, unread: 2 });
+      Object.assign(row, { top_message: 501, unread: 2, read_inbox: 501 });
       await openPeer('user:1');
       const originalAccount = accountView.snapshot;
       accountView.snapshot = { scope: 'a different account' };

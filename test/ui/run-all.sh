@@ -142,6 +142,13 @@ parch=$(start_stub 8942); sleep 1
 run node test/ui/archive-section.js http://127.0.0.1:8942/
 kill $parch 2>/dev/null
 
+# Opening an unread chat lands on its first unread message and stays unread
+# until the messages are walked through: its own fixture, with a read floor
+# far below the top of the chat.
+punread=$(start_stub 8945 app-unread); sleep 1
+run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
+kill $punread 2>/dev/null
+
 p9=$(start_stub 8909); sleep 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1

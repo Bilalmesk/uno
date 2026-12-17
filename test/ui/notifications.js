@@ -76,7 +76,10 @@ function serve() {
     if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
     if (p === '/api/messages') {
       const peerKey = url.searchParams.get('peer') || 'user:1';
-      return json(res, { messages: [msg(peerKey, 900, `the last message in ${peerKey}`)], peers: {}, read_outbox: 999, read_inbox: 999 });
+      const exactAlert = peerKey === 'user:2' && url.searchParams.get('around') === '1640';
+      const rows = exactAlert ? [msg(peerKey, 1640, 'The message named in the in-app alert.')]
+        : [msg(peerKey, 900, `the last message in ${peerKey}`)];
+      return json(res, { messages: rows, peers: {}, read_outbox: 999, read_inbox: 999 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -407,44 +410,122 @@ async function open(browser, port, lang) {
     await page.keyboard.press('Escape');
     await sleep(300);
 
-    // In shell mode a live arrival stays inside Uno: no chat data goes to
-    // the native publisher. The bell still opens exactly the message it names.
+    // 12. Use the shell bridge so this arrival could publish a native preview.
+    //     The bridge records preview requests and forwards API requests normally.
     await page.evaluate(() => {
-      window.__shellTest = { notifications: 0, history: [] };
+      window.__toasts = [];
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
-        if (req.path === '/__shell/notify') {
-          window.__shellTest.notifications++;
-          return;
-        }
-        if (req.path.startsWith('/api/messages')) window.__shellTest.history.push(req.path);
+        if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
         if (req.body != null) init.body = JSON.stringify(req.body);
-        fetch(req.path, init).then(async (res) => {
-          const body = await res.json();
-          window.__unoReply(req.id, res.status, body, req.account_scope || '');
+        fetch(req.path, init).then(async (r) => {
+          const text = await r.text();
+          let parsed = {};
+          try { parsed = JSON.parse(text); } catch { parsed = {}; }
+          window.__unoReply(req.id, r.status, parsed, req.account_scope || '');
         }).catch(() => window.__unoReply(req.id, 500, {}, req.account_scope || ''));
       } };
     });
+    // The reset row above emptied the dialog list, and mute and the chat name
+    // both come from it. Load it back through the same bridge the page uses.
     await page.evaluate(async () => { state.dialogs = (await api('/api/dialogs')).dialogs; });
     await pushArrival(page, app, { peer: 'user:2', id: 1640 });
     await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1640));
-    await page.click('#btn-notifications');
-    const inAppRow = '#notifications-list .notification-row[data-peer="user:2"][data-msg-id="1640"]';
-    check('a live arrival still appears in the bell in shell mode',
-      await page.$eval(inAppRow, el => el.textContent.includes('arrived in user:2')));
-    await page.click(inAppRow);
-    await page.waitForFunction(() => window.__shellTest.history.some(url => {
-      const params = new URL(url, location.href).searchParams;
-      return params.get('around') === '1640' && params.get('peer') === 'user:2';
+    const eligible = await page.evaluate(() => ({
+      native: window.__toasts.slice(),
+      owner: signedInAccount(),
+      entry: state.notifications.find(n => n.msg_id === 1640),
+      bridge: useBridge(),
     }));
-    check('the bell opens the named message without any native toast request',
-      await page.evaluate(() => state.active === 'user:2' && window.__shellTest.notifications === 0),
-      JSON.stringify(await page.evaluate(() => window.__shellTest)));
-    check('the removed native callback is not exposed to the page',
-      await page.evaluate(() => typeof window.__unoToastActivated === 'undefined'));
+    check('a normally eligible arrival still enters the in-app bell',
+      eligible.bridge && eligible.entry?.peer_key === 'user:2' &&
+      eligible.entry.owner === eligible.owner && eligible.entry.title === 'Hamza Amrani' &&
+      !eligible.entry.service, JSON.stringify(eligible.entry));
+    check('the default sends no native preview IPC for an eligible arrival',
+      eligible.native.length === 0, JSON.stringify(eligible.native));
+    await pushArrival(page, app, { peer: 'user:3', id: 1641 });
+    await pushArrival(page, app, { peer: 'user:2', id: 1642, out: true });
+    await sleep(600);
+    const quiet = await page.evaluate(() => ({
+      nativeCount: window.__toasts.length,
+      mutedOrOwn: state.notifications.some(n => n.msg_id === 1641 || n.msg_id === 1642),
+    }));
+    check('a muted chat and your own message add neither an alert nor a preview',
+      quiet.nativeCount === eligible.native.length && !quiet.mutedOrOwn, JSON.stringify(quiet));
 
-    // Arabic.
+    const serviceArrival = await page.evaluate((message) => {
+      window.__unoEvent('service_added', { peer_key: message.peer_key, message }, accountView.snapshot?.scope || '');
+      return {
+        inApp: state.notifications.some(n => n.msg_id === message.msg_id),
+        native: window.__toasts.some(n => n.msg_id === message.msg_id),
+      };
+    }, msg('user:2', 1643, '', {
+      media_kind: 'service',
+      media_json: '{"kind":"service","name":"callended","call_direction":"in","call_reason":"ended"}',
+    }));
+    check('a service action with no known timer remains in-app and never reaches the native bridge',
+      serviceArrival.inApp && !serviceArrival.native, JSON.stringify(serviceArrival));
+
+    await page.evaluate(() => { window.__hist = []; });
+    await page.click('#btn-notifications');
+    await page.click('#notifications-list .notification-row[data-msg-id="1640"]');
+    await page.waitForSelector('#messages .msg[data-id="1640"].linked', { timeout: 5000 });
+    const bell = await page.evaluate(() => ({
+      open: document.querySelector('#notifications').open,
+      text: document.querySelector('#messages .msg[data-id="1640"]')?.textContent,
+      exactHistory: window.__hist.some((href) => {
+        const url = new URL(href, location.href);
+        return url.searchParams.get('peer') === 'user:2' && url.searchParams.get('around') === '1640';
+      }),
+    }));
+    check('the in-app bell opens and renders the exact message through the shell bridge',
+      !bell.open && bell.exactHistory && bell.text?.includes('The message named in the in-app alert.'),
+      JSON.stringify(bell));
+
+    // The shell reports an activation back with the three facts it was given,
+    // and the page applies the same owning-account rule as the panel.
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '999999' })));
+    await sleep(600);
+    const foreignToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast from another account opens nothing', foreignToast === 0, String(foreignToast));
+
+    // The launch is JSON, so a peer key cannot be split into the wrong fields,
+    // and anything that is not a peer key is refused rather than opened. Both
+    // cases would be a wrong-chat open under the joined-string form.
+    const malformed = await page.evaluate(async () => {
+      window.__hist = [];
+      window.__unoToastActivated('user:2|1640|' + signedInAccount());
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2|x', msg_id: 1640, owner: signedInAccount() }));
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640 }));
+      window.__unoToastActivated('not json');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return (window.__hist || []).length;
+    });
+    check('a launch that is not a peer key opens nothing', malformed === 0, String(malformed));
+
+    await page.evaluate(() => { window.__hist = []; });
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: signedInAccount() })));
+    await sleep(800);
+    const ownToast = await page.evaluate(() => (window.__hist || []).filter((url) => url.includes('around=1640')).length);
+    check('a toast from this account opens the message it names', ownToast > 0, String(ownToast));
+
+    // A toast that arrives while the session is moving must open nothing: the
+    // peer belongs to the account on the way out. Same held switch as above.
+    await page.evaluate(() => { window.__hist = []; });
+    const toastDuringSwitch = page.evaluate((id) => { void chooseAccount(id); }, second);
+    await page.waitForFunction(() => accountView.changing === true);
+    await page.evaluate(() => window.__unoToastActivated(JSON.stringify({
+      peer: 'user:2', msg_id: 1640, owner: signedInAccount(),
+    })));
+    await sleep(300);
+    const midSwitchToast = await page.evaluate(() => (window.__hist || []).length);
+    check('a toast activated during a profile switch opens nothing', midSwitchToast === 0, String(midSwitchToast));
+    await page.evaluate(() => fetch('/test/select-release'));
+    await toastDuringSwitch;
+
+    // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
     await pushArrival(ar.page, app, { peer: 'user:2', id: 1401 });

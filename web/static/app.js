@@ -37,6 +37,7 @@ const state = {
   about: null,
   // New messages from chats you are not reading, newest first.
   notifications: [],
+  hiddenTimedServices: new Set(),
   selectMode: false,
   selection: new Set(),
   forwardIDs: [],
@@ -199,6 +200,17 @@ const AR = {
   'A call started here.': 'بدأت مكالمة هنا.',
   'A call ended here.': 'انتهت مكالمة هنا.',
   'A video chat happened here.': 'جرت مكالمة فيديو هنا.',
+  /* A call card says what happened in a sentence, not a code. */
+  'You answered a call': 'أجبت على مكالمة', 'You answered a video call': 'أجبت على مكالمة فيديو',
+  'You called': 'اتصلت', 'You made a video call': 'أجريت مكالمة فيديو',
+  'You missed a call': 'فاتتك مكالمة', 'You missed a video call': 'فاتتك مكالمة فيديو',
+  'You called, no answer': 'اتصلت، لا إجابة',
+  'Call ended': 'انتهت المكالمة', 'Video call ended': 'انتهت مكالمة الفيديو',
+  'Incoming call': 'مكالمة واردة', 'Outgoing call': 'مكالمة صادرة',
+  'Incoming video call': 'مكالمة فيديو واردة', 'Outgoing video call': 'مكالمة فيديو صادرة',
+  'The line was busy': 'كان الخط مشغولًا',
+  'The call was cut off': 'انقطعت المكالمة', 'The video call was cut off': 'انقطعت مكالمة الفيديو',
+  'The call moved to a group call': 'انتقلت المكالمة إلى مكالمة جماعية',
   'The chat title changed.': 'تغيّر عنوان المحادثة.',
   'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
@@ -211,6 +223,8 @@ const AR = {
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
+  'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
@@ -367,6 +381,16 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Folder preview: the rules behind a Telegram folder, read back in words. */
+  'Preview folder': 'معاينة المجلد', 'Close folder preview': 'إغلاق معاينة المجلد',
+  'Contacts': 'جهات الاتصال', 'Non-contacts': 'غير جهات الاتصال', 'Bots': 'بوتات',
+  'Only the chats Telegram puts in this folder': 'فقط المحادثات التي يضعها تيليجرام في هذا المجلد',
+  'excluding': 'باستثناء', 'muted': 'المكتومة', 'read': 'المقروءة', 'archived': 'المؤرشفة',
+  '1 chat Telegram adds by name': 'يضيف تيليجرام محادثة واحدة بالاسم',
+  '1 chat now': 'محادثة واحدة الآن',
+  '{count} chats Telegram adds by name': 'يضيف تيليجرام {count} محادثة بالاسم',
+  '{count} chats now': '{count} محادثة الآن',
+  'Nothing matches these rules yet.': 'لا شيء يطابق هذه القواعد بعد.',
   /* New messages from the chats you are not looking at. */
   'Notifications': 'الإشعارات', 'Close notifications': 'إغلاق الإشعارات',
   'Clear all': 'مسح الكل', 'No new notifications.': 'لا إشعارات جديدة.',
@@ -1531,6 +1555,7 @@ let folderMenuTarget = null;
 let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
+  preview: ['Preview folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="m10 13 2 2 4-4"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
 };
 
@@ -1550,6 +1575,99 @@ function closeFolderMenu(restore = false) {
   }
 }
 
+/* A Telegram folder is a set of rules applied on Telegram's side. Until now the
+   only way to learn what those rules matched was to apply the filter and count
+   the rows that arrived. This reads the rules back in words and lists the chats
+   they currently match, without changing which tab the person is on. */
+function folderRuleSummary(folder) {
+  const kinds = [];
+  if (folder.contacts) kinds.push(t('Contacts'));
+  if (folder.non_contacts) kinds.push(t('Non-contacts'));
+  if (folder.groups) kinds.push(t('Groups'));
+  if (folder.broadcasts) kinds.push(t('Channels'));
+  if (folder.bots) kinds.push(t('Bots'));
+  const parts = [kinds.length ? kinds.join(', ') : t('Only the chats Telegram puts in this folder')];
+  const excludes = [];
+  if (folder.exclude_muted) excludes.push(t('muted'));
+  if (folder.exclude_read) excludes.push(t('read'));
+  if (folder.exclude_archived) excludes.push(t('archived'));
+  if (excludes.length) parts.push(`${t('excluding')} ${excludes.join(', ')}`);
+  const added = new Set([...(folder.include || []), ...(folder.pinned || [])]).size;
+  if (added) {
+    parts.push(added === 1 ? t('1 chat Telegram adds by name') : t('{count} chats Telegram adds by name')
+      .replace('{count}', new Intl.NumberFormat(dateLocale()).format(added)));
+  }
+  return parts.join(' · ');
+}
+
+// Previews use the same filters, exceptions and pin order as the applied tab.
+function folderRows(folder, now, tab) {
+  const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
+  const rows = state.dialogs.filter((d) => matchesFolder(d, folder, now, tab));
+  if (folder) {
+    const rank = (d) => pins.get(d.peer.key) ?? Infinity;
+    // Folder pin order comes from Telegram; pins in All don't carry over.
+    rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
+  }
+  return { rows, pins };
+}
+
+let folderPreview = null;
+
+function currentPreviewFolder() {
+  if (!folderPreview || accountView.changing || $('#app').hidden ||
+      !folderPreview.account || signedInAccount() !== folderPreview.account ||
+      chatMenuScope() !== folderPreview.scope) return null;
+  return state.chatFolders.filters.find(f => 'telegram:' + f.id === folderPreview.id);
+}
+
+function openFolderPreview(id) {
+  folderPreview = { id, scope: chatMenuScope(), account: signedInAccount() };
+  refreshFolderPreview();
+  if (!folderPreview) return;
+  $('#folder-preview').hidden = false;
+  $('#folder-preview-close').focus({ preventScroll: true });
+}
+
+function refreshFolderPreview() {
+  if (!folderPreview) return;
+  const folder = currentPreviewFolder();
+  if (!folder) return closeFolderPreview(true);
+  const { rows } = folderRows(folder, Date.now() / 1000, folderPreview.id);
+  $('#folder-preview-title').textContent = folder.title || t('Telegram folder');
+  $('#folder-preview-rules').textContent = folderRuleSummary(folder);
+  const count = rows.length === 1 ? t('1 chat now')
+    : rows.length ? t('{count} chats now').replace('{count}', new Intl.NumberFormat(dateLocale()).format(rows.length))
+    : t('Nothing matches these rules yet.');
+  const status = $('#folder-preview-count');
+  if (status.textContent !== count) status.textContent = count;
+  const list = $('#folder-preview-list');
+  const html = rows.map(d => `<button type="button" class="folder-preview-row" data-peer="${esc(d.peer.key)}">
+      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
+      <span class="folder-preview-name" dir="auto">${esc(peerTitle(d.peer, t('Unnamed')))}</span>
+      ${d.dialog.unread > 0 ? `<bdi class="folder-preview-badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</bdi>` : ''}
+    </button>`).join('');
+  if (html === folderPreview.html) return;
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.peer;
+  folderPreview.html = html;
+  list.innerHTML = html;
+  hydrateAvatars(list);
+  if (focused) {
+    const row = $$('.folder-preview-row', list).find(el => el.dataset.peer === focused);
+    (row || $('#folder-preview-close')).focus({ preventScroll: true });
+  }
+}
+
+function closeFolderPreview(restore = false) {
+  if (!folderPreview) return;
+  $('#folder-preview').hidden = true;
+  $('#folder-preview-list').replaceChildren();
+  for (const id of ['title', 'count', 'rules']) $('#folder-preview-' + id).textContent = '';
+  const back = folderPreview;
+  folderPreview = null;
+  if (restore) restoreFolderSettingsFocus(back);
+}
+
 function showFolderMenu(chip, point) {
   const target = { chip, scope: chatMenuScope() };
   if (!validFolderMenuTarget(target) || !target.scope) return false;
@@ -1559,7 +1677,13 @@ function showFolderMenu(chip, point) {
   const menu = $('#folder-menu');
   menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
   $('#folder-menu-title').textContent = chip.title;
-  const actions = chip.dataset.folder === state.folder ? ['settings'] : ['open', 'settings'];
+  // Preview is only offered for a Telegram folder. Previewing "All" or
+  // "Unread" would describe a tab the person is already looking at. "settings"
+  // stays last so the End/ArrowDown path through this menu does not move.
+  const telegram = /^telegram:\d+$/.test(chip.dataset.folder);
+  const actions = chip.dataset.folder === state.folder
+    ? (telegram ? ['preview', 'settings'] : ['settings'])
+    : (telegram ? ['open', 'preview', 'settings'] : ['open', 'settings']);
   $('#folder-menu-actions').innerHTML = actions.map(action => {
     const [label, icon] = folderMenuActions[action];
     return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
@@ -1606,6 +1730,8 @@ function bindFolderMenu() {
     if (button.dataset.folderAction === 'open') {
       // Reuse ordinary chip activation, including its placement/scroll behavior.
       target.chip.click();
+    } else if (button.dataset.folderAction === 'preview') {
+      openFolderPreview(target.chip.dataset.folder);
     } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
       // Folder sync can replace the invoking button while Settings is open.
       // Use its identity, not its DOM node, to return to the same folder.
@@ -1647,6 +1773,33 @@ function bindFolderMenu() {
   });
   bar.addEventListener('scroll', () => closeFolderMenu(true), { passive: true });
   window.addEventListener('resize', () => closeFolderMenu(true));
+
+  // The preview panel. Escape and the close button both return the keyboard to
+  // the chip the preview started from, which may have been rebuilt while it was
+  // open.
+  const panel = $('#folder-preview');
+  $('#folder-preview-close').addEventListener('click', () => closeFolderPreview(true));
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeFolderPreview(true);
+  });
+  $('#folder-preview-list').addEventListener('click', event => {
+    const row = event.target.closest('.folder-preview-row[data-peer]');
+    if (!row || !event.isTrusted) return;
+    const folder = currentPreviewFolder();
+    const key = row.dataset.peer;
+    const entry = state.dialogs.find(d => d.peer.key === key);
+    const valid = folder && entry && matchesFolder(entry, folder, Date.now() / 1000, folderPreview.id);
+    closeFolderPreview(true);
+    if (valid) openPeer(key);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (panel.hidden || panel.contains(event.target)) return;
+    if (event.target.closest('#folder-menu') || event.target.closest('#folders')) return;
+    closeFolderPreview(false);
+  });
 }
 
 function applyChatFolders(snapshot) {
@@ -1872,6 +2025,19 @@ function previewOf(d) {
   const m = d.last;
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
+  if (m.media_kind === 'service') {
+    // A call names itself in the list with the same sentence the bubble uses.
+    // The sentence already says who called whom, so the "You:" prefix the
+    // other previews carry would say it twice.
+    const info = mediaInfoOf(m);
+    if (info.call_direction || info.call_reason || info.video) {
+      return [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+    }
+  }
+  if (m.media_kind === 'dice') {
+    const { game, result } = dicePresentation(m);
+    return prefix + `${t(game.label)} · ${result}`;
+  }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
     const label = map[m.media_kind] || 'Attachment';
@@ -1948,6 +2114,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
+  refreshFolderPreview();
   // The archive is a place you visit and leave: the header names where you
   // are and the back button returns to the main list.
   const inArchive = state.folder === 'archive';
@@ -1960,13 +2127,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
   }
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
-  const pins = new Map((folder?.pinned || []).map((key, i) => [key, i]));
-  const rows = state.dialogs.filter((d) => matchesFolder(d, folder, now));
-  if (folder) {
-    const rank = (d) => pins.get(d.peer.key) ?? Infinity;
-    // Folder pin order comes from Telegram; pins in All don't carry over.
-    rows.sort((a, b) => (rank(a) - rank(b)) || (b.dialog.order_ts - a.dialog.order_ts));
-  }
+  const { rows, pins } = folderRows(folder, now, state.folder);
   if (!rows.length) {
     closeChatRowMenu();
     list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
@@ -2135,6 +2296,9 @@ function chatMenuMuted(dialog, now = Date.now() / 1000) {
    is capped, because a notification centre that never ends is just another
    inbox. */
 const MAX_NOTIFICATIONS = 30;
+// Keep new message previews inside Uno until Windows notification cleanup and
+// preview controls are verified. This does not withdraw previously shown toasts.
+const NATIVE_NOTIFICATION_PREVIEWS_ENABLED = false;
 
 function chatIsMuted(peerKey) {
   const entry = state.dialogs.find((d) => d.peer.key === peerKey);
@@ -2145,6 +2309,7 @@ function chatIsMuted(peerKey) {
 // dialog also retains its old text until its children are removed.
 function retireNotifications() {
   state.notifications = [];
+  state.hiddenTimedServices.clear();
   closeNotifications();
   $('#notifications-list').replaceChildren();
   $('#notifications-clear').hidden = true;
@@ -2170,19 +2335,73 @@ function notifyOfMessage(msg) {
   const entry = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   const preview = previewOf({ peer: entry?.peer || {}, last: msg });
   const account = notificationAccountName();
-  state.notifications.unshift({
+  const notification = {
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
     account,
+    service: msg.media_kind === 'service',
     // The account that received it. A row is not transferable between accounts:
     // the same peer key means a different chat under a different login.
     owner: signedInAccount(),
     preview,
-  });
+  };
+  state.notifications.unshift(notification);
   if (state.notifications.length > MAX_NOTIFICATIONS) state.notifications.length = MAX_NOTIFICATIONS;
   renderNotificationBadge();
+  // A service action can prove it was timed only on a later copy. Keep
+  // this reversible in-app; a Windows toast cannot be taken back reliably.
+  if (!notification.service) notifyShell(notification);
   return true;
 }
+
+// The desktop shell shows a toast for what this page already decided is news.
+// Nothing here decides anything, and the payload carries the owning account so
+// an activation can be checked exactly like a click in the panel.
+function notifyShell(notification) {
+  if (!NATIVE_NOTIFICATION_PREVIEWS_ENABLED || !useBridge()) return;
+  try {
+    window.ipc.postMessage(JSON.stringify({
+      id: 0,
+      path: '/__shell/notify',
+      method: 'POST',
+      account_scope: '',
+      body: {
+        title: notification.title,
+        preview: notification.preview,
+        account: notification.account,
+        owner: notification.owner,
+        peer: notification.peer_key,
+        msg_id: notification.msg_id,
+      },
+      token: BRIDGE_TOKEN,
+    }));
+  } catch (err) {
+    // A toast that cannot be shown must never break the bell that recorded it.
+  }
+}
+
+// A toast belongs to the account that received it, the same rule the panel's
+// click path applies. The launch is JSON, so a peer key cannot be split into the
+// wrong fields, and it has to be a peer key before anything is opened: a wrong
+// key is a wrong chat.
+window.__unoToastActivated = (launch) => {
+  let toast;
+  try {
+    toast = JSON.parse(String(launch || ''));
+  } catch (err) {
+    return;
+  }
+  const peer = typeof toast?.peer === 'string' ? toast.peer : '';
+  const msgId = Number(toast?.msg_id) || 0;
+  const owner = typeof toast?.owner === 'string' ? toast.owner : '';
+  if (!/^(user|chat|channel):[1-9][0-9]*$/.test(peer) || !msgId || !owner) return;
+  if (owner !== signedInAccount()) return;
+  // A switch in flight means the session is moving: the peer this toast names
+  // belongs to the account on the way out, and the one arriving has its own
+  // chat under the same key.
+  if (accountView.changing) return;
+  void openPeer(peer, msgId);
+};
 
 function renderNotificationBadge() {
   const button = $('#btn-notifications');
@@ -3732,8 +3951,40 @@ function bubbleTime(m) {
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
+// Telegram's dice games, keyed by the emoji that arrives with each roll.
+// Telegram sends MessageMediaDice.Emoticon as the emoji character itself, not a
+// name, so the table is keyed by what actually arrives. Keyed by a name, every
+// real message missed and fell through to the die: the number was right and the
+// game was wrong, which is the part a person notices.
+const DICE_GAMES = {
+  '🎲': { label: 'Dice roll', faces: () => '🎲' },
+  '🎯': { label: 'Dart throw', faces: () => '🎯' },
+  '🏀': { label: 'Basketball shot', faces: () => '🏀' },
+  '⚽': { label: 'Football kick', faces: () => '⚽' },
+  '🎳': { label: 'Bowling throw', faces: () => '🎳' },
+  // A slot machine's value is opaque: Telegram packs three 2-bit slot numbers
+  // into it and uses each to index a frame of the animated stickerset that
+  // draws the reels (core.telegram.org/api/dice#slot-machine). Uno has no such
+  // stickerset, so the card draws the slot icon and the number as returned.
+  '🎰': { label: 'Slot machine', faces: () => '🎰' },
+};
+
+// A dice message with no emoticon at all falls back to the die, which is what
+// every client shows for a game it cannot name.
+function diceGame(emoticon) {
+  return DICE_GAMES[emoticon] || DICE_GAMES['🎲'];
+}
+
+function dicePresentation(m) {
+  const info = mediaInfoOf(m);
+  const game = diceGame(info.emoticon);
+  const value = Number.isInteger(info.value) && info.value > 0 ? info.value : 0;
+  const rolling = value === 0 && (info.pending === true || info.value === 0);
+  return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
+}
+
 function unsupportedMediaHTML(kind) {
-  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll', dice: 'Dice' };
+  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
   const name = names[kind] ? `${t(names[kind])}: ` : '';
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
 }
@@ -3788,6 +4039,77 @@ function serviceCardHTML(name) {
   const label = t(Object.hasOwn(SERVICE_LABELS, name) ? SERVICE_LABELS[name] : 'A service message.');
   return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
 }
+
+// A phone call is a service message whose facts are worth drawing: which way
+// it went, whether anyone picked up, how long it ran. The core keeps those in
+// the media info; a call without them (an older cached row, say) falls back to
+// the plain card.
+//
+// The words are a sentence, not a code. "Incoming call" and "Line busy" name a
+// category and leave the person to work out what happened to them; "You
+// answered a call" and "The line was busy" say it. One function serves the
+// bubble and the chat-list preview, so the two can never disagree.
+function callSentence(info) {
+  const out = info.call_direction === 'out';
+  const video = info.video === true;
+  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
+  const call = video ? 'video call' : 'call';
+  switch (reason) {
+    case 'missed': return t(out ? 'You called, no answer' : `You missed a ${call}`);
+    case 'declined': // Older cache entries inferred these from a normal hangup.
+    case 'cancelled':
+    case 'ended':
+      if (!mediaDuration(info.duration)) return t(video ? 'Video call ended' : 'Call ended');
+      break;
+    case 'busy': return t('The line was busy');
+    case 'disconnected': return t(`The ${call} was cut off`);
+    case 'migrated': return t('The call moved to a group call');
+  }
+  if (!mediaDuration(info.duration)) {
+    return t(out ? (video ? 'Outgoing video call' : 'Outgoing call') : (video ? 'Incoming video call' : 'Incoming call'));
+  }
+  return t(out ? (video ? 'You made a video call' : 'You called') : `You answered a ${call}`);
+}
+
+// A history/dialog response can include more complete facts than an earlier
+// event it is replaying. Call cards have no Telegram edit timestamp; preserve
+// known facts rather than treating equal edit timestamps as their version.
+function staleCallUpdate(previous, next) {
+  if (!previous || next.media_kind !== 'service') return false;
+  const incoming = mediaInfoOf(next);
+  if (incoming.name !== 'callstarted' && incoming.name !== 'callended') return false;
+  if (previous.media_kind !== 'service') return true;
+  const old = mediaInfoOf(previous);
+  if (old.name !== 'callstarted' && old.name !== 'callended') return true;
+  const correctedGuess = incoming.call_reason === 'ended' &&
+    (old.call_reason === 'declined' || old.call_reason === 'cancelled');
+  return (old.name === 'callended' && incoming.name !== 'callended') ||
+    (old.call_direction && old.call_direction !== incoming.call_direction) ||
+    (old.call_reason && old.call_reason !== incoming.call_reason && !correctedGuess) ||
+    (old.duration || 0) > (incoming.duration || 0) || (old.video === true && incoming.video !== true);
+}
+
+// A missed, busy or cut-off call uses an icon as well as color.
+function callAttention(info) {
+  const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
+  return reason === 'missed' || reason === 'busy' || reason === 'disconnected';
+}
+
+function callCardHTML(info) {
+  const attention = callAttention(info);
+  const duration = mediaDuration(info.duration);
+  // The length is digits and a colon: left-to-right inside a right-to-left
+  // sentence, or the colon and the seconds swap places when it is drawn.
+  // The separator travels with the length so a wrapped sentence never leaves a
+  // middot dangling at the end of its first line.
+  const length = duration ? `<span class="call-duration" dir="ltr"> · ${esc(duration)}</span>` : '';
+  return `<div class="service-card call-card${attention ? ' call-attention' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${attention ? CALL_ICONS.missed : CALL_ICONS.phone}</svg><span class="service-label">${esc(callSentence(info))}${length}</span></div>`;
+}
+
+const CALL_ICONS = {
+  phone: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/>',
+  missed: '<path d="M5 4h4l2 5-3 2a12 12 0 006 6l2-3 5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/><path d="M22 2l-6 6"/><path d="M16 2h6v6"/>',
+};
 
 function missingMediaHTML(kind) {
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(missingMediaLabel(kind))}</span></div>`;
@@ -3852,7 +4174,12 @@ function bubbleContent(m) {
     }
   } else if (m.media_kind === 'service') {
     const info = mediaInfoOf(m);
-    html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
+    if (typeof info.name === 'string' && info.kind === 'service' &&
+        (info.call_direction || info.call_reason || info.video)) {
+      html += callCardHTML(info);
+    } else {
+      html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
+    }
   } else if (m.media_kind === 'page') {
     const info = mediaInfoOf(m);
     if (info.pending === true) {
@@ -3873,8 +4200,14 @@ function bubbleContent(m) {
         after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
       }
     }
+  } else if (m.media_kind === 'dice') {
+    const { game, value, rolling, result } = dicePresentation(m);
+    html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
+      <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
+      <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
+    </div>`;
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
-    m.media_kind === 'poll' || m.media_kind === 'dice' || m.media_kind === 'unsupported') {
+    m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
     html += unsupportedMediaHTML(m.media_kind);
@@ -4250,11 +4583,11 @@ async function jumpToQuote(msgID) {
   const load = state.chatLoad, key = state.active, scope = chatMenuScope();
   const current = () => state.chatLoad === load && state.active === key &&
     chatMenuScope() === scope && !accountView.changing;
-  if (state.messages.some((m) => m.msg_id === msgID)) return landOnMessage(msgID);
+  if (state.messages.some((m) => m.msg_id === msgID && !hiddenTimedService(m))) return landOnMessage(msgID);
   const collected = [];
   let cursor = state.messages[0]?.msg_id || 0;
   let found = false;
-  let exhausted = false;
+  let exhausted = false, hiddenTarget = false;
   let pages = 0;
   while (current() && !found && cursor && state.hasMore && pages < 40) {
     pages++;
@@ -4267,32 +4600,39 @@ async function jumpToQuote(msgID) {
     }
     if (!current()) return;
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const older = snapshot
+    const pageRows = snapshot
       .filter((m) => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < cursor)
       .sort((a, b) => a.msg_id - b.msg_id);
-    if (!older.length) {
+    if (!pageRows.length) {
       // History ends here, but that is only written down if the pages are kept
       // below: a failed jump must leave the chat exactly as it was, including
       // whether it can still load history.
       exhausted = !data.refresh_failed && !snapshot.length;
       break;
     }
+    const older = pageRows.filter((m) => !hiddenTimedService(m));
+    found = older.some((m) => m.msg_id === msgID);
+    hiddenTarget = !found && pageRows.some((m) => m.msg_id === msgID && hiddenTimedService(m));
+    if (hiddenTarget) break;
     rememberPeers(data.peers || {});
     collected.unshift(...older);
-    found = older.some((m) => m.msg_id === msgID);
-    cursor = older[0].msg_id;
+    // Even when every valid row on a page is hidden, its cursor can advance.
+    cursor = pageRows[0].msg_id;
   }
   if (!current()) return;
-  if (!found) {
+  // A timer can be learned while a later page is pending. Check previously
+  // staged rows again instead of rolling that privacy decision back.
+  const retained = collected.filter((m) => !hiddenTimedService(m));
+  if (!found || !retained.some((m) => m.msg_id === msgID)) {
     // Nothing is written: no rows, no window, and state.hasMore is left alone.
     // A message older than the page cap is not a message that is gone, and
     // saying it is gone is a lie the reader cannot check.
-    toast(pages >= 40
+    toast(!found && !hiddenTarget && pages >= 40
       ? t('That message is further back than this build can scroll. Open the chat and scroll up.')
       : t('That message is not in this chat any more.'), true);
     return;
   }
-  state.messages = collected.concat(state.messages);
+  state.messages = retained.concat(state.messages);
   // The pages are in memory now, so knowing that history ends here is true.
   if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
@@ -5122,14 +5462,21 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+function hiddenTimedService(message) {
+  return message?.media_kind === 'service' &&
+    state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
 function applyHistory(key, data, changes) {
-  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key).map((m) => [m.msg_id, m]));
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
   for (const change of changes) {
     if (change.message) {
+      if (hiddenTimedService(change.message)) continue;
       const id = change.message.msg_id;
       const known = byID.get(id);
-      if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0)) {
+      if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
+          !staleCallUpdate(known, change.message)) {
         byID.set(id, change.message);
       }
     } else {
@@ -5385,7 +5732,7 @@ async function loadOlder() {
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -5415,7 +5762,9 @@ function appendMessage(msg, edited = false) {
   if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   // An edit to an unloaded older message is not a new bubble at the bottom.
-  if ((edited && known < 0) || (known >= 0 && (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0))) return;
+  if ((edited && known < 0) || (known >= 0 && (
+    (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0) || staleCallUpdate(state.messages[known], msg)
+  ))) return;
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
@@ -6330,6 +6679,7 @@ function restoreFolderSettingsFocus(target) {
 function closeOverlays() {
   closeChatInvite();
   closePeerProfile();
+  closeFolderPreview();
   state.searchRequest++;
   state.searchSnapshot = null;
   searchReturn = null;
@@ -7081,6 +7431,7 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) {
         closeViewer(false);
         invalidateSupportView();
+        closeFolderPreview();
         retireNotifications();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -7137,11 +7488,14 @@ function handleEvent(name, payload) {
       renderDialogs();
       break;
     }
+    case 'service_added':
+    case 'service_updated':
     case 'message': {
       const msg = payload?.message;
       if (!msg || !payload.peer_key || msg.peer_key !== payload.peer_key ||
-          !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0) break;
-      const edited = payload.edited === true;
+          !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0 || hiddenTimedService(msg)) break;
+      if (name !== 'message' && msg.media_kind !== 'service') break;
+      const edited = name === 'service_updated' || payload.edited === true;
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
@@ -7249,6 +7603,33 @@ function handleEvent(name, payload) {
     case 'delete': {
       const ids = (payload && payload.ids) || [];
       if (!ids.length) break;
+      const serviceOnly = payload.service_only === true;
+      if (serviceOnly) {
+        if (!payload.peer_key) break;
+        for (const id of ids) {
+          if (Number.isSafeInteger(id) && id > 0) state.hiddenTimedServices.add(`${payload.peer_key}/${id}`);
+        }
+        // Timed services cannot remain in another chat's preview or in the
+        // notification panel. The same guard filters older in-flight reads.
+        const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
+        if (hiddenTimedService(row?.last)) {
+          row.last = null;
+          renderDialogs();
+          requestUnknownChatRefresh();
+        }
+        const before = state.notifications.length;
+        state.notifications = state.notifications.filter((n) =>
+          !(n.service && n.peer_key === payload.peer_key && ids.includes(n.msg_id)));
+        if (state.notifications.length !== before) {
+          renderNotificationBadge();
+          if ($('#notifications').open) openNotifications();
+        }
+        if (payload.peer_key === state.active) {
+          state.messages = state.messages.filter((m) => !hiddenTimedService(m));
+          renderMessages();
+        }
+        break;
+      }
       // A delete without a peer only applies to the common ID sequence.
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
@@ -7307,7 +7688,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -7353,7 +7734,7 @@ function requestUnknownChatRefresh() {
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
-  if (!telegramCursor(msg.msg_id)) return false;
+  if (!telegramCursor(msg.msg_id) || hiddenTimedService(msg)) return false;
   const top = Math.max(telegramCursor(row.dialog.top_message), telegramCursor(row.last?.msg_id));
   if (edited || msg.msg_id <= top) {
     // Edits/replays can refresh the exact latest preview only. They cannot
@@ -7362,6 +7743,7 @@ function applyDialogMessage({ msg, edited, unread }) {
     const previousEdit = row.last?.edit_ts || 0;
     const nextEdit = msg.edit_ts || 0;
     if (msg.msg_id !== top || nextEdit < previousEdit ||
+        (row.last?.msg_id === top && staleCallUpdate(row.last, msg)) ||
         (!edited && row.last?.msg_id === top && nextEdit === previousEdit)) return false;
     row.last = msg;
     return true;
@@ -7380,7 +7762,7 @@ function applyDialogs(data, changes = []) {
   for (const { peer } of dialogs) {
     if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
   }
-  state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
+  state.dialogs = dialogs.map(d => ({ ...d, last: hiddenTimedService(d.last) ? null : d.last, peer: rememberPeer(d.peer) }));
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
@@ -8890,6 +9272,7 @@ function bindApp() {
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
     if (!chip) return;
+    closeFolderPreview();
     state.folder = chip.dataset.folder;
     renderDialogs();
     revealFolderChip(folders);
@@ -9482,6 +9865,22 @@ function bindAccounts() {
   });
   dialog.addEventListener('cancel', (event) => {
     if (accountView.changing) event.preventDefault();
+  });
+  // Arrow keys walk the account list the way they walk a menu: the rows are
+  // buttons in a grid, so Up and Down move between them and Home/End jump to
+  // the ends. Tab already reaches the actions below the list.
+  $('#account-switch-rows').addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const rows = $$('.account-switch-row', dialog);
+    if (!rows.length) return;
+    const current = rows.indexOf(document.activeElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : Math.min(current + 1, rows.length - 1);
+    else if (event.key === 'ArrowUp') next = current < 0 ? rows.length - 1 : Math.max(current - 1, 0);
+    else if (event.key === 'Home') next = 0;
+    else next = rows.length - 1;
+    event.preventDefault();
+    rows[next].focus();
   });
   $('#account-switch-rows').addEventListener('click', (event) => {
     const row = event.target.closest('[data-profile]');

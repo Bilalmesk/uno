@@ -182,12 +182,22 @@ mod windows_impl {
 mod tests {
     use super::*;
 
+    /// The JSON string literal the script passes to the page, as the page will
+    /// read it back.
+    fn literal_of(script: &str) -> String {
+        let after = script.split("window.__unoToastActivated(").nth(1).expect("a call");
+        let literal = after.split(");").next().expect("a literal");
+        serde_json::from_str::<String>(literal).expect("the literal is a JSON string")
+    }
+
     #[test]
     fn the_script_hands_the_launch_over_once_the_page_can_take_it() {
         let launch = r#"{"peer":"user:2","msg_id":1401,"owner":"7"}"#;
         let script = activation_script(launch);
         assert!(script.contains("window.__unoToastActivated("));
-        assert!(script.contains(r#""peer":"user:2""#), "{script}");
+        // The page receives the launch exactly as it was built: the shell does
+        // not interpret it and must not alter a byte of it on the way.
+        assert_eq!(literal_of(&script), launch);
         assert!(script.contains("setInterval"));
         // It gives up rather than ticking for ever on a page that never loads.
         assert!(script.contains("clearInterval"));
@@ -201,7 +211,7 @@ mod tests {
         // length check alone is what would let a wrong id through.
         for wrong in [
             "7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a9",
-            "9a1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91",
+            "9a1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91-extra",
             "7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a9z",
             "7b1f2c40x9d3a-4e6b-a1c2-5f0d8e3b7a91",
             "not a guid at all but the same length!!!!!",

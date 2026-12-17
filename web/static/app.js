@@ -3807,13 +3807,10 @@ const DICE_GAMES = {
   '🏀': { label: 'Basketball shot', faces: () => '🏀' },
   '⚽': { label: 'Football kick', faces: () => '⚽' },
   '🎳': { label: 'Bowling throw', faces: () => '🎳' },
-  // A slot machine's value is opaque here. Telegram's own definition
-  // (core.telegram.org/api/dice#slot-machine) packs three 2-bit slot numbers
-  // into it, and each one indexes a frame in the animated stickerset that
-  // draws the reels. Uno has no such stickerset, so decoding the number would
-  // be inventing symbols rather than reporting them. The card shows the slot
-  // icon and the number exactly as Telegram returned it, and the number is
-  // left to speak for itself.
+  // A slot machine's value is opaque: Telegram packs three 2-bit slot numbers
+  // into it and uses each to index a frame of the animated stickerset that
+  // draws the reels (core.telegram.org/api/dice#slot-machine). Uno has no such
+  // stickerset, so the card draws the slot icon and the number as returned.
   '🎰': { label: 'Slot machine', faces: () => '🎰' },
 };
 
@@ -3968,6 +3965,7 @@ function bubbleContent(m) {
     // A dice message is a number wearing an animation. The value travelled
     // from the core, so the card says what the roll was; a zero means the
     // roll is still running and the card says that instead of a fake result.
+    // Display Telegram's result as returned; Uno doesn't decode the reels.
     const info = mediaInfoOf(m);
     const game = diceGame(info.emoticon);
     const value = Number.isFinite(info.value) && info.value > 0 ? info.value : 0;

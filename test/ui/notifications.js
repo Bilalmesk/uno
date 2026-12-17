@@ -566,25 +566,33 @@ async function open(browser, port, lang) {
     let stateRequest;
     const coldHistory = [];
     const requested = new Promise(resolve => { stateRequest = resolve; });
+    let sawHistory;
+    const historySeen = new Promise(resolve => { sawHistory = resolve; });
     cold.on('request', request => {
       const url = new URL(request.url());
-      if (url.searchParams.get('around') === '1640') coldHistory.push(url);
+      if (url.searchParams.get('around') === '1640') { coldHistory.push(url); sawHistory(); }
       if (url.pathname === '/api/state') stateRequest(request);
       else void request.continue();
     });
     await cold.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     const heldState = await requested;
-    await cold.evaluate(() => {
-      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '7' }));
-    });
     await heldState.continue();
-    let delivered = true;
-    try {
-      await cold.waitForFunction(() => state.active === 'user:2', { timeout: 3500 });
-    } catch {
-      delivered = false;
-    }
-    check('a cold toast waits for the initial account and opens the exact chat and message', delivered && coldHistory.length > 0);
+    // The owner is part of the page's own state, and the guard refuses an owner
+    // the page does not know yet. Pin it before the activation so the row tests
+    // the replay instead of racing the boot: a fixed '7' here meant whichever
+    // account the boot happened to report, and the row passed or failed on that.
+    await cold.waitForFunction(() => String(signedInAccount()) !== '', { timeout: 5000 });
+    const coldOwner = await cold.evaluate(() => String(signedInAccount()));
+    await cold.evaluate(owner => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner }));
+    }, coldOwner);
+    // Wait for what the row is about - the chat and the request for that exact
+    // message - rather than sleeping and hoping.
+    const replayed = await Promise.race([historySeen.then(() => true), sleep(5000).then(() => false)]);
+    const coldActive = await cold.evaluate(() => state.active);
+    check('a toast on a freshly booted page opens the exact chat and message',
+      replayed && coldHistory.length > 0 && coldActive === 'user:2',
+      `opened=${replayed} history=${coldHistory.length} active=${coldActive}`);
     await cold.close();
 
   } catch (err) {

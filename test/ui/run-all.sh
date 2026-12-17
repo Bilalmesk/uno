@@ -3,6 +3,13 @@
 # exercised, not just compiled.
 set -u
 cd "$(dirname "$0")/../.."
+# Chrome's video decoder can spike past the runner's memory during playback,
+# and the OOM killer takes the whole job mid-harness with nothing printed.
+# Swap absorbs the spike; the runner user has passwordless sudo.
+sudo fallocate -l 4G /swapfile 2>/dev/null || true
+sudo chmod 600 /swapfile 2>/dev/null || true
+sudo mkswap /swapfile 2>/dev/null || true
+sudo swapon /swapfile 2>/dev/null || true
 npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
 fail=0
 run() {

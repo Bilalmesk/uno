@@ -37,7 +37,7 @@ const messages = () => [
   },
   {
     peer_key: 'user:1', msg_id: 702, sender_key: 'user:1', ts: NOW - 200, text: 'the roster changed twice',
-    media_kind: '', media_json: '', entities: '', out: true, reply_to: 0, edit_ts: NOW - 60, reactions: '',
+    media_kind: '', media_json: '', entities: '', out: true, reply_to: 0, edit_ts: NOW - 60, edit_hide: false, reactions: '',
   },
   {
     peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: NOW - 100, text: TEXT_ONE,
@@ -56,6 +56,15 @@ const messages = () => [
     media_kind: '', media_json: '', out: false,
     entities: JSON.stringify([{ t: 'spoiler', o: 0, l: 5 }, { t: 'spoiler', o: 5, l: 6 },
       { t: 'texturl', o: 5, l: 6, u: 'https://example.invalid/' }]),
+  },
+  {
+    peer_key: 'user:1', msg_id: 706, sender_key: 'user:1', ts: NOW - 20, text: 'a silent update',
+    media_kind: '', media_json: '', entities: '', edit_ts: NOW - 15, edit_hide: true,
+    prev_text: 'the previous value', out: false,
+  },
+  {
+    peer_key: 'user:1', msg_id: 707, sender_key: 'user:1', ts: NOW - 10, text: 'legacy cached edit',
+    media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5,
   },
 ].concat(extra);
 
@@ -228,10 +237,17 @@ async function open(browser, port, lang) {
     const edited = await page.evaluate(() => ({
       editedRow: document.querySelector('.msg[data-id="702"] .meta .edited')?.textContent?.trim() || null,
       plainRow: document.querySelector('.msg[data-id="703"] .meta .edited')?.textContent?.trim() || null,
+      hidden: document.querySelector('.msg[data-id="706"] .bubble').textContent,
+      hiddenEdit: !!document.querySelector('.msg[data-id="706"] .edited, .msg[data-id="706"] .superseded'),
+      oldEdit: !!document.querySelector('.msg[data-id="707"] .edited'),
       editedMeta: document.querySelector('.msg[data-id="702"] .meta')?.textContent?.trim(),
     }));
     check('an edited message is marked as edited', edited.editedRow === 'edited', JSON.stringify(edited));
     check('an untouched message is not marked as edited', edited.plainRow === null, JSON.stringify(edited));
+    check('a server-hidden edit keeps its text and hides edit indicators',
+      edited.hidden.includes('a silent update') && !edited.hiddenEdit, JSON.stringify(edited));
+    check('cached edit date alone does not assert the visibility of an older edit',
+      !edited.oldEdit, JSON.stringify(edited));
     check('the edit marker does not replace the time or the read tick',
       /✓/.test(edited.editedMeta) && /\d/.test(edited.editedMeta), edited.editedMeta);
 

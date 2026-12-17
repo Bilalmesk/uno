@@ -82,6 +82,8 @@ type Message struct {
 	Out           bool   `json:"out"`
 	ReplyTo       int    `json:"reply_to"`
 	EditTS        int64  `json:"edit_ts"`
+	// Nil means this cached revision predates explicit Telegram edit visibility.
+	EditHide *bool `json:"edit_hide,omitempty"`
 	// Reactions is the JSON form of the reaction counts on this message.
 	Reactions string `json:"reactions,omitempty"`
 	// Deleted marks a message the other side deleted and this app kept. The
@@ -160,6 +162,7 @@ CREATE TABLE IF NOT EXISTS messages (
   out        INTEGER NOT NULL DEFAULT 0,
   reply_to   INTEGER NOT NULL DEFAULT 0,
   edit_ts    INTEGER NOT NULL DEFAULT 0,
+  edit_hide  INTEGER,
   PRIMARY KEY (peer_key, msg_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
@@ -286,6 +289,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "dialogs", "read_outbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "edit_hide", "INTEGER"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -529,8 +536,8 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	var text string
 	var deleted, autoDelete int
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -550,6 +557,13 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   entities = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.entities
                   WHEN excluded.edit_ts = messages.edit_ts AND excluded.entities = '' THEN messages.entities
                   ELSE excluded.entities END,
+  -- Within one revision a partial copy cannot erase an explicit value or
+  -- change a known hidden edit into a visible one. A new edit has its own flag.
+  edit_hide = CASE
+    WHEN excluded.edit_ts < messages.edit_ts THEN messages.edit_hide
+    WHEN excluded.edit_ts > messages.edit_ts THEN excluded.edit_hide
+    WHEN messages.edit_hide = 1 THEN 1
+    ELSE COALESCE(excluded.edit_hide, messages.edit_hide) END,
   edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
   reactions = excluded.reactions,
   inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
@@ -561,7 +575,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- auto-delete message eligible for Keep Deleted.
   auto_delete = MAX(messages.auto_delete, excluded.auto_delete)
 RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text, &deleted, &autoDelete)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete)).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
 		return false, err
 	}
@@ -599,7 +613,7 @@ func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, erro
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
+	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
 FROM messages WHERE peer_key = ?`
 	args := []any{peerKey}
 	if before > 0 {
@@ -636,7 +650,7 @@ WITH earlier AS (
 ), window AS (
   SELECT * FROM earlier UNION ALL SELECT * FROM later
 )
-SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
+SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
 FROM window
 WHERE EXISTS (SELECT 1 FROM messages WHERE peer_key = ? AND msg_id = ?)
 ORDER BY msg_id ASC`, peerKey, id, radius, peerKey, id, radius+1, peerKey, id)
@@ -653,7 +667,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var isOut int
 		var deleted int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -668,9 +682,9 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var m Message
 	var isOut int
 	var deleted int
-	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
+	err := s.db.QueryRow(`SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
-		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.Reactions,
+		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
@@ -695,7 +709,7 @@ func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error
 		limit = 40
 	}
 	q := `
-SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts,
+SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts, m.edit_hide,
        COALESCE(p.title, ''), COALESCE(p.is_deleted, 0)
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
@@ -718,7 +732,7 @@ WHERE messages_fts MATCH ?`
 		var h SearchHit
 		var isOut, peerDeleted int
 		if err := rows.Scan(&h.PeerKey, &h.MsgID, &h.SenderKey, &h.TS, &h.Text, &h.MediaKind, &h.MediaJSON, &h.Entities,
-			&isOut, &h.ReplyTo, &h.EditTS, &h.Title, &peerDeleted); err != nil {
+			&isOut, &h.ReplyTo, &h.EditTS, &h.EditHide, &h.Title, &peerDeleted); err != nil {
 			return nil, err
 		}
 		h.Out, h.PeerDeleted = isOut == 1, peerDeleted == 1

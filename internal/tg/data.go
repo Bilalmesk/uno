@@ -573,6 +573,8 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if msg.EditDate != 0 {
 		sm.EditTS = int64(msg.EditDate)
+		hide := msg.EditHide
+		sm.EditHide = &hide
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID

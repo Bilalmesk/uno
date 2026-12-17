@@ -3774,7 +3774,7 @@ async function runMediaProbe() {
 function tickFor(m) {
   const read = m.msg_id <= state.readOutbox;
   const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
-  const edited = m.edit_ts ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
+  const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
   return `${tick}${edited}${timeOf(m.ts)}`;
 }
 
@@ -4133,7 +4133,7 @@ function bubbleContent(m) {
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
-    if (m.prev_text && m.prev_text !== m.text) {
+    if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
   } else if (!m.media_kind) {
@@ -5389,6 +5389,15 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+// The cache preserves an explicit hidden edit across copies of the same
+// revision. Live events may still carry a raw duplicate with less metadata.
+function mergeEditVisibility(previous, incoming) {
+  if (!previous || !incoming.edit_ts || previous.edit_ts !== incoming.edit_ts) return incoming;
+  if (previous.edit_hide === true && incoming.edit_hide !== true) return { ...incoming, edit_hide: true };
+  if (previous.edit_hide === false && incoming.edit_hide == null) return { ...incoming, edit_hide: false };
+  return incoming;
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
 function applyHistory(key, data, changes) {
   const byID = new Map((data.messages || []).filter((m) => m.peer_key === key).map((m) => [m.msg_id, m]));
@@ -5397,7 +5406,7 @@ function applyHistory(key, data, changes) {
       const id = change.message.msg_id;
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0)) {
-        byID.set(id, change.message);
+        byID.set(id, mergeEditVisibility(known, change.message));
       }
     } else {
       for (const id of change.ids) {
@@ -5692,6 +5701,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
+    msg = mergeEditVisibility(previous, msg);
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {

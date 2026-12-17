@@ -243,8 +243,8 @@ DICE_MESSAGES = [
   {**_media(498, "dice", {"emoticon": "\U0001F3B0", "value": 64}), "text": ""},
   {**_media(494, "dice", {"emoticon": "\u26BD", "value": 2}), "text": ""},
   {**_media(495, "dice", {"emoticon": "\U0001F3B3", "value": 6}), "text": ""},
-  {**_media(496, "dice", {"emoticon": "\U0001F3B2", "value": 0}), "text": ""},
-  _media(497, "dice", {}),
+  {**_media(496, "dice", {"emoticon": "\U0001F3B2", "pending": True}), "text": ""},
+  _media(497, "dice", {"kind": "dice"}),
 ]
 
 
@@ -413,6 +413,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 dialogs = [dict(DIALOGS[0])]
                 dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=495, order_ts=now-60)
                 dialogs[0]["last"] = next(m for m in DICE_MESSAGES if m["msg_id"] == 495)
+                for sample, msg_id in [(2, 496), (3, 497)]:
+                    entry = DIALOGS[sample]
+                    result = next(m for m in DICE_MESSAGES if m["msg_id"] == msg_id)
+                    key = entry["peer"]["key"]
+                    dialogs.append(dict(entry, dialog=dict(entry["dialog"], top_message=msg_id),
+                                        last=dict(result, peer_key=key, sender_key=key)))
                 return self._json({"dialogs": dialogs})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})

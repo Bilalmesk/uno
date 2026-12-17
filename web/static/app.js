@@ -212,7 +212,7 @@ const AR = {
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
-  'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…',
+  'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
@@ -2014,11 +2014,8 @@ function previewOf(d) {
   if (!m) return 'No messages yet';
   const prefix = m.out ? 'You: ' : '';
   if (m.media_kind === 'dice') {
-    // The roll is the message: the preview says the game and the number.
-    const info = (() => { try { return JSON.parse(m.media_json || '{}'); } catch (err) { return {}; } })();
-    const game = diceGame(info.emoticon);
-    const value = Number.isFinite(info.value) && info.value > 0 ? info.value : 0;
-    return prefix + (value ? `${t(game.label)} · ${value}` : `${t(game.label)} · ${t('Rolling…')}`);
+    const { game, result } = dicePresentation(m);
+    return prefix + `${t(game.label)} · ${result}`;
   }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
@@ -3926,11 +3923,7 @@ function bubbleTime(m) {
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
-// Telegram's dice games: the emoticon the core reports and the emoji that
-// names the throw. A slot machine's value is a row of three symbols (1-64),
-// and every other game shows its face; a value of 0 is a roll still running,
-// so every game draws the waiting face for it. The label is what a screen
-// reader hears and what the chat-list preview says.
+// Telegram's dice games, keyed by the emoji that arrives with each roll.
 // Telegram sends MessageMediaDice.Emoticon as the emoji character itself, not a
 // name, so the table is keyed by what actually arrives. Keyed by a name, every
 // real message missed and fell through to the die: the number was right and the
@@ -3952,6 +3945,14 @@ const DICE_GAMES = {
 // every client shows for a game it cannot name.
 function diceGame(emoticon) {
   return DICE_GAMES[emoticon] || DICE_GAMES['🎲'];
+}
+
+function dicePresentation(m) {
+  const info = mediaInfoOf(m);
+  const game = diceGame(info.emoticon);
+  const value = Number.isInteger(info.value) && info.value > 0 ? info.value : 0;
+  const rolling = value === 0 && (info.pending === true || info.value === 0);
+  return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
 }
 
 function unsupportedMediaHTML(kind) {
@@ -4096,17 +4097,10 @@ function bubbleContent(m) {
       }
     }
   } else if (m.media_kind === 'dice') {
-    // A dice message is a number wearing an animation. The value travelled
-    // from the core, so the card says what the roll was; a zero means the
-    // roll is still running and the card says that instead of a fake result.
-    // Display Telegram's result as returned; Uno doesn't decode the reels.
-    const info = mediaInfoOf(m);
-    const game = diceGame(info.emoticon);
-    const value = Number.isFinite(info.value) && info.value > 0 ? info.value : 0;
-    const face = game.faces(value);
-    html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + (value ? ` · ${value}` : ` · ${t('Rolling…')}`))}">
-      <span class="dice-face"${value ? '' : ' data-rolling="true"'}>${face}</span>
-      ${value ? `<span class="dice-value" dir="ltr">${value}</span>` : `<span class="dice-value">${esc(t('Rolling…'))}</span>`}
+    const { game, value, rolling, result } = dicePresentation(m);
+    html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
+      <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
+      <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {

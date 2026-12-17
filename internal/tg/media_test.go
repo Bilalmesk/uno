@@ -155,6 +155,13 @@ func TestMediaFromTG(t *testing.T) {
 			info: func(i MediaInfo) bool { return i.Emoticon == "🎲" && i.Value == 4 },
 		},
 		{
+			name: "an unfinished roll",
+			in:   &tg.MessageMediaDice{Emoticon: "🎲", Value: 0},
+			kind: "dice",
+			why:  "pending survives JSON omitting the zero result",
+			info: func(i MediaInfo) bool { return i.Emoticon == "🎲" && i.Value == 0 && i.Pending },
+		},
+		{
 			name: "a slot machine",
 			in:   &tg.MessageMediaDice{Emoticon: "🎰", Value: 31},
 			kind: "dice",

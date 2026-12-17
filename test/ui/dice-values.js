@@ -60,13 +60,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('no card invents reel symbols the client cannot know',
         invented.length === 0, JSON.stringify(invented.map((c) => c.face)));
 
-      // A value of 0 — and a message whose game info never arrived — is a roll
-      // still running: it says so, it never invents a number, and the waiting
-      // face is dimmed.
-      const rolling = cards.filter((c) => c.value === (en ? 'Rolling…' : 'جارٍ الرمي…'));
-      check('a roll still running says so', rolling.length === 2, JSON.stringify(cards.map((c) => c.value)));
-      check('the rolling face is drawn dimmed', await page.$$eval('.dice-face[data-rolling]', (els) => els.length) === 2,
-        JSON.stringify(await page.$$eval('.dice-face[data-rolling]', (els) => els.length)));
+      const pendingLabel = en ? 'Rolling…' : 'جارٍ الرمي…';
+      const unavailable = en ? 'Result unavailable' : 'النتيجة غير متاحة';
+      check('only the known unfinished roll says it is rolling', cards.filter((c) => c.value === pendingLabel).length === 1);
+      check('only the rolling face is drawn dimmed', await page.$$eval('.dice-face[data-rolling]', (els) => els.length) === 1);
+      check('a cached roll without facts has an unavailable result',
+        cards.filter((c) => c.value === unavailable && c.label.includes(unavailable)).length === 1);
+      for (const [peer, label] of [['user:2', pendingLabel], ['user:6', unavailable]]) {
+        const text = await page.$eval(`#chatlist .row[data-peer="${peer}"] .row-preview`, (el) => el.textContent);
+        check(`preview for ${peer} matches the corresponding dice card`, text.includes(label), text);
+      }
 
       // The card speaks: the accessible name carries the game and the number.
       check('the card names the game and the number for a screen reader',

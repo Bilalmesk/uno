@@ -884,7 +884,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// value and the game travel with the card: a page that cannot fetch the
 		// animation still shows what the roll was, and a value of 0 means the
 		// roll is still running on Telegram's side.
-		return "dice", MediaInfo{Kind: "dice", Emoticon: v.Emoticon, Value: v.Value}
+		return "dice", MediaInfo{Kind: "dice", Emoticon: v.Emoticon, Value: v.Value, Pending: v.Value == 0 && v.Emoticon != ""}
 	case *tg.MessageMediaEmpty:
 		return "", MediaInfo{}
 	}

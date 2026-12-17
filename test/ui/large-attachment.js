@@ -32,6 +32,11 @@ const scope = '73'.repeat(16);
     await page.evaluate((size, chunk, stage, scope) => {
       window.flow = { mode: 'limit', traffic: [], issues: [], received: 0 };
       accountView.snapshot = { scope };
+      const later = window.setTimeout;
+      window.setTimeout = (fn, delay, ...args) => {
+        if (delay >= 2 * 60 * 60 * 1000 && delay < 2 ** 31) flow.expire = fn;
+        return later(fn, delay, ...args);
+      };
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         const action = req.path.split('/').at(-1);
@@ -46,6 +51,7 @@ const scope = '73'.repeat(16);
         if (!req.path.startsWith('/api/large-upload/')) return;
         if (req.account_scope !== scope || req.method !== 'POST') flow.issues.push('wrong scope or method');
         flow.traffic.push(action);
+        if (!bridge.pending.get(req.id)?.timer) flow.issues.push('no deadline for ' + action);
         if (action === 'begin') {
           flow.received = 0;
           if (req.body.peer !== 'user:1' || req.body.size !== size || req.body.name !== 'large-fixture.mp4' ||
@@ -71,6 +77,7 @@ const scope = '73'.repeat(16);
           return reply(200, { received: flow.received });
         }
         if (action === 'cancel') {
+          if (flow.mode !== 'cancel') return reply(200, { ok: true });
           if (!flow.cancelRefused) {
             flow.cancelRefused = true;
             return reply(503, { code: 'upload_cancel_busy' });
@@ -83,7 +90,9 @@ const scope = '73'.repeat(16);
           window.__unoEvent('upload_progress', {
             request_id: req.id, stage: 'uploading', total: size, acked: Math.floor(size / 2),
           }, scope);
-          flow.finish = () => reply(200, { message: null });
+          flow.finish = (body = { message: {
+            peer_key: 'user:1', msg_id: 9001, ts: 1700000100, out: true, text: 'draft kept',
+          } }) => reply(200, body);
         }
       } };
     }, size, chunk, stage, scope);
@@ -108,7 +117,29 @@ const scope = '73'.repeat(16);
     assert.deepEqual(await page.evaluate(() => flow.traffic), ['begin']);
     assert.equal(await page.$eval('#composer', e => e.value), 'draft kept');
 
-    await page.evaluate(() => { flow.mode = 'pass'; flow.traffic = []; });
+    // A 200 without an actual receipt, a foreign message or a lost reply
+    // cannot prove delivery. No retry, no draft loss, and no stuck dialog.
+    for (const failure of ['empty', 'foreign', 'timeout']) {
+      await page.evaluate(() => {
+        flow.mode = 'ambiguous'; flow.traffic = []; flow.finish = null; flow.expire = null;
+      });
+      await page.click('#attachment-send');
+      await page.waitForFunction(() => Boolean(flow.finish), { timeout: 20000 });
+      await page.evaluate(mode => {
+        if (mode === 'timeout') flow.expire();
+        else if (mode === 'empty') flow.finish(null);
+        else flow.finish({ message: { peer_key: 'user:2', msg_id: 9001, out: true } });
+      }, failure);
+      await page.waitForFunction(() => !$('#attachment-review').open || $('#attachment-error').textContent);
+      if (failure === 'timeout') await page.evaluate(() => flow.finish()); // late receipt
+      assert.equal(await page.$eval('#attachment-review', e => e.open), true, failure);
+      assert.match(await page.$eval('#attachment-error', e => e.textContent), /Check the chat/);
+      assert.equal(await page.$eval('#attachment-cancel', e => e.disabled), false);
+      assert.equal(await page.$eval('#composer', e => e.value), 'draft kept');
+      assert.equal(await page.evaluate(() => flow.traffic.filter(v => v === 'send').length), 1);
+    }
+
+    await page.evaluate(() => { flow.mode = 'pass'; flow.traffic = []; flow.finish = null; });
     await page.click('#attachment-send');
     await page.waitForFunction(() => Boolean(flow.finish), { timeout: 20000 });
     assert.equal(await page.$eval('#attachment-stage', e => e.textContent), 'Uploading file…');

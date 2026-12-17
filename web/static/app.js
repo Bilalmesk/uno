@@ -6232,6 +6232,22 @@ function setAttachmentBusy(sending) {
     : (sending ? 'Sending file…' : 'Send file'));
 }
 
+async function postLargeUpload(action, body, onUploadProgress) {
+  // The core allows 15s for authorization and 2h for the full transfer.
+  // Bound each local step separately, leaving room for the final reply.
+  const deadlineMs = action === 'send' ? 2 * 60 * 60 * 1000 + 30000 : 60000;
+  const controller = useBridge() ? null : new AbortController();
+  const timer = controller && setTimeout(() => controller.abort(), deadlineMs);
+  try {
+    return await api('/api/large-upload/' + action, {
+      method: 'POST', body: JSON.stringify(body), onUploadProgress,
+      ...(controller ? { signal: controller.signal } : { deadlineMs }),
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function cancelLargeStage(draft) {
   const id = draft.stageID;
   if (!id || draft.stageCancel) return;
@@ -6245,7 +6261,7 @@ function cancelLargeStage(draft) {
   draft.stageCancel = (async () => {
     for (let retries = 0; retries <= 2 && sameOwner(); retries++) {
       try {
-        const result = await api('/api/large-upload/cancel', { method: 'POST', body: JSON.stringify({ id }) });
+        const result = await postLargeUpload('cancel', { id });
         if (result?.ok === true && draft.stageID === id) draft.stageID = '';
         if (result?.ok === true || (result?.in_progress === true && draft.submittedLarge)) return;
         break;
@@ -6260,12 +6276,9 @@ function cancelLargeStage(draft) {
 }
 
 async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgress }) {
-  const post = (action, body, progress) => api('/api/large-upload/' + action, {
-    method: 'POST', body: JSON.stringify(body), onUploadProgress: progress,
-  });
   try {
     beforeUpload();
-    const created = await post('begin', {
+    const created = await postLargeUpload('begin', {
       peer: draft.target.peer, name: draft.file.name, mime: draft.file.type, caption, size: draft.file.size,
     });
     if (!/^[a-f0-9]{32}$/.test(created?.id || '')) throw new Error('invalid staging reply');
@@ -6278,7 +6291,7 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
       const end = Math.min(draft.file.size, offset + chunk);
       const data_b64 = await fileToBase64(draft.file.slice(offset, end));
       beforeUpload();
-      const response = await post('chunk', { id: created.id, offset, data_b64 });
+      const response = await postLargeUpload('chunk', { id: created.id, offset, data_b64 });
       beforeUpload();
       if (response?.received !== end) throw new Error('invalid staged attachment offset');
       offset = end;
@@ -6289,7 +6302,13 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
     draft.submittedLarge = true; // a missing reply from here does not prove non-delivery
     setAttachmentBusy(true);
     showAttachmentTransfer(t('Uploading file…'));
-    const sent = await post('send', { id: created.id }, onUploadProgress);
+    const sent = await postLargeUpload('send', { id: created.id }, onUploadProgress);
+    // Empty/malformed success responses are not send receipts. Both real
+    // messages and local stand-ins carry the approved peer and a positive id.
+    const message = sent?.message;
+    if (message?.peer_key !== draft.target.peer || !Number.isSafeInteger(message.msg_id) || message.msg_id <= 0) {
+      throw requestError('Invalid upload receipt', { code: 'upload_stage_unconfirmed' }, 502);
+    }
     draft.stageID = '';
     return sent;
   } finally {
@@ -6380,9 +6399,9 @@ async function sendAttachment() {
     }
     const named = err?.code === 'upload_limit_unverified' && err.notSent
       ? 'Could not verify Telegram’s upload limit. The file wasn’t sent.'
-      : err?.status === 503 && err.code === 'upload_busy'
+      : err?.status === 503 && err.code === 'upload_busy' && err.notSent
         ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
-      : err?.status === 503 && err.code === 'upload_offline'
+      : err?.status === 503 && err.code === 'upload_offline' && err.notSent
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
         : err?.status === 502 && err.code === 'upload_not_submitted' && err.notSent
           ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
@@ -6401,10 +6420,7 @@ async function sendAttachment() {
     const message = named ? t(named) : (reason
       ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
       : t('Could not confirm the upload. Check the chat before trying again.'));
-    console.warn('uno: upload failed', {
-      peer: draft.target, status: err?.status, code: err?.code,
-      file: draft.file?.name, bytes: draft.file?.size,
-    });
+    console.warn('uno: upload failed', { status: err?.status, code: err?.code });
     $('#attachment-error').textContent = message;
   }
 }

@@ -222,7 +222,9 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.mark("completed", map[string]any{"scope": scope, "size": stage.bytes, "chunks": stage.chunks,
 				"sha256": hex.EncodeToString(stage.digest.Sum(nil))})
 			f.stage = nil
-			write(w, 200, map[string]any{"message": nil})
+			write(w, 200, map[string]any{"message": map[string]any{
+				"peer_key": proofPeer, "msg_id": 2, "out": true, "text": "Synthetic file", "ts": 1700000001,
+			}})
 			return
 		}
 		if stage.label != "cancel" || stage.chunks != 1 {

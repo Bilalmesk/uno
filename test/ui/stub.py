@@ -207,6 +207,46 @@ BLANK_MESSAGES = [
   msg(466, now - 5, "\u200b\u200d\ufeff"),
 ]
 
+# A phone call rides in as a service message. One message per shape the core
+# can report, so a harness can assert each card says what happened to that
+# call: which way it went, whether anyone picked up, why it ended, whether it
+# was video and how long it ran. The shapes follow MessageActionPhoneCall and
+# the PhoneCallDiscardReason variants, not the words the page happens to use.
+def _call(i, info, out=False):
+  return {**msg(i, now - 60 + i, "", sender="user:1", out=out), "media_kind": "service",
+          "media_json": json.dumps(dict({"kind": "service"}, **info))}
+
+
+CALL_MESSAGES = [
+  # No discard reason or duration: direction is the only verified fact.
+  _call(470, {"name": "callstarted", "call_direction": "in"}),
+  # Answered, then ended after 75 seconds.
+  _call(471, {"name": "callended", "call_direction": "out", "call_reason": "ended", "duration": 75}, out=True),
+  # Nobody picked up, in each direction: missed is the incoming word, and the
+  # caller's side is a call that went unanswered.
+  _call(472, {"name": "callstarted", "call_direction": "in", "call_reason": "missed"}),
+  _call(473, {"name": "callended", "call_direction": "out", "call_reason": "missed"}, out=True),
+  # The line was engaged.
+  _call(474, {"name": "callstarted", "call_direction": "in", "call_reason": "busy"}),
+  # A normal hangup without a known duration, incoming voice and outgoing video.
+  _call(475, {"name": "callended", "call_direction": "in", "call_reason": "ended"}),
+  _call(476, {"name": "callended", "call_direction": "out", "call_reason": "ended", "video": True}, out=True),
+  # The connection dropped, and the same in video.
+  _call(477, {"name": "callended", "call_direction": "in", "call_reason": "disconnected"}),
+  # Video, answered, one minute and a half.
+  _call(478, {"name": "callended", "call_direction": "out", "duration": 90, "video": True}, out=True),
+  # Video, missed.
+  _call(479, {"name": "callstarted", "call_direction": "in", "video": True, "call_reason": "missed"}),
+  # Answered and ended after five seconds: a real call with a short length.
+  _call(480, {"name": "callended", "call_direction": "in", "duration": 5}),
+  # Moved into a group call by Telegram.
+  _call(481, {"name": "callended", "call_direction": "in", "call_reason": "migrated"}),
+  # A service message that is not a call, so the call card cannot swallow
+  # every service line it sees.
+  {**msg(482, now + 1, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "pinnedmessage"})},
+]
+
 # One message per media class, so a harness can assert that each draws
 # something with a box rather than an empty bubble. A photo with no caption is
 # legitimately text-free, which is why text alone cannot be the assertion.
@@ -396,7 +436,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
-             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-dice': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
@@ -404,6 +444,14 @@ class H(http.server.SimpleHTTPRequestHandler):
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
         if p == '/api/dialogs':
+            if MODE == 'app-calls':
+                # The chat's newest message is a call the user placed that
+                # went unanswered, so the preview is checked against an
+                # outgoing call sentence: it must not read "You: You called".
+                dialogs = [dict(DIALOGS[0])]
+                dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=473, order_ts=now - 27)
+                dialogs[0]["last"] = CALL_MESSAGES[3]
+                return self._json({"dialogs": dialogs})
             if MODE == 'app-dice':
                 # The last message in the dice chat is a bowling throw, so the
                 # list preview is checked against a roll, not plain text. The
@@ -454,6 +502,8 @@ class H(http.server.SimpleHTTPRequestHandler):
 
             if MODE == 'app-blanks':
                 msgs = list(BLANK_MESSAGES)
+            if MODE == 'app-calls':
+                msgs = list(CALL_MESSAGES)
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-dice':

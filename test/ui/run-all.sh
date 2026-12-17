@@ -54,6 +54,12 @@ pblank=$(python3 test/ui/stub.py 8919 app-blanks >/tmp/stub-8919.log 2>&1 & echo
 run node test/ui/message-blanks.js http://127.0.0.1:8919/
 kill $pblank 2>/dev/null
 
+# A call arrives as a service message. The card must name the call: direction,
+# whether anyone picked up, how long it ran.
+pcalls=$(start_stub 8945 app-calls); sleep 1
+run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
+kill $pcalls 2>/dev/null
+
 pmedia=$(python3 test/ui/stub.py 8920 app-media >/tmp/stub-8920.log 2>&1 & echo $!); sleep 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
 kill $pmedia 2>/dev/null

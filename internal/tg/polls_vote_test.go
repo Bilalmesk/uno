@@ -303,7 +303,7 @@ func TestVotePollRefusesAnOptionFromAnotherPoll(t *testing.T) {
 // already verified stays, and the counts are merged into it.
 func TestVotePollMergesAResultsOnlyUpdate(t *testing.T) {
 	poll := testPoll()
-	poll.CloseDate = 1 << 30
+	poll.CloseDate = int(time.Now().Add(24 * time.Hour).Unix())
 	poll.Hash = 77
 	m, fake := pollVoteFixture(t, poll)
 	fake.updates = []tg.UpdateClass{pollResultsOnly(poll.ID, []int{1, 3}, 1, false)}

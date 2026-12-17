@@ -4559,9 +4559,13 @@ function pollKeyOf(peer, msgID) {
 // next click do the wrong thing.
 function pollChoice(poll) {
   const results = poll && poll.results;
-  if (!results || results.min === true) return ['', false];
+  if (!results) return ['', false];
   const chosen = (results.answers || []).find((a) => a.chosen === true);
-  return [chosen ? String(chosen.option || '') : '', true];
+  // A partial result can still mark the answer this account chose, and that
+  // mark is evidence even when the counts around it are not final.
+  if (chosen) return [String(chosen.option || ''), true];
+  if (results.min === true) return ['', false];
+  return ['', true];
 }
 
 // A poll whose rules this build does not implement is drawn and left alone:

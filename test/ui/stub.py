@@ -379,9 +379,19 @@ POLL_RESTRICTED = {
   "answers": [{"text": "In", "option": _option(24)}, {"text": "Out", "option": _option(25)}],
   "results": {"total": 2, "answers": [{"option": _option(24), "voters": 1}, {"option": _option(25), "voters": 1}]},
 }
+# A partial result that does carry the account's own answer: the mark is
+# evidence even though the counts are not final, so the vote must be drawn.
+POLL_PARTIAL_CHOSEN = {
+  "id": 9012,
+  "question": "Soup or salad?",
+  "answers": [{"text": "Soup", "option": _option(26)}, {"text": "Salad", "option": _option(27)}],
+  "results": {"total": 5, "min": True, "answers": [{"option": _option(26), "voters": 3, "chosen": True},
+                                                   {"option": _option(27), "voters": 2}]},
+}
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
                  _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
-                 _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED)]
+                 _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
+                 _poll(821, POLL_PARTIAL_CHOSEN)]
 VOTES = []
 
 DICE_MESSAGES = [

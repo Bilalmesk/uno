@@ -173,6 +173,10 @@ const cardAt = (page, index) => page.evaluate((i) => {
       restricted && JSON.stringify(restricted.answers.map((a) => a.control)));
     check('a subscribers-only poll says it is display only',
       restricted && /Display only/i.test(restricted.meta), restricted && restricted.meta);
+    const partialChosen = await cardAt(page, 11);
+    check('a partial result that marks the account answer still draws the vote',
+      partialChosen && partialChosen.answers.filter((a) => a.chosen).length === 1,
+      partialChosen && JSON.stringify(partialChosen.answers.map((a) => a.chosen)));
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

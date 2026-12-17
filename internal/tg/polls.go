@@ -181,13 +181,18 @@ func (p *PollInfo) Voted() bool {
 // the account's choice entirely, so the second return says whether the choice
 // is known at all rather than reading "no marks" as "no vote".
 func (p *PollInfo) ChosenOption() (string, bool) {
-	if p == nil || p.Results == nil || p.Results.Min {
+	if p == nil || p.Results == nil {
 		return "", false
 	}
 	for _, answer := range p.Results.Answers {
 		if answer.Chosen {
+			// A partial result can still mark the answer this account chose; the
+			// mark is evidence even when the counts around it are not final.
 			return answer.Option, true
 		}
+	}
+	if p.Results.Min {
+		return "", false
 	}
 	return "", true
 }

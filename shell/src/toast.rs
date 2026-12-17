@@ -205,7 +205,7 @@ pub fn withdraw(peer: &str, owner: &str, upto: i64) -> Result<(), String> {
     let held = match LIVE.lock() {
         Ok(live) => live
             .iter()
-            .find(|(tag, _, _, _)| tag == peer)
+            .find(|(tag, _, _, _)| tag.as_str() == peer)
             .map(|(_, held_owner, msg_id, _)| (held_owner.clone(), *msg_id)),
         Err(_) => return Err("the live toast list is poisoned".to_string()),
     };
@@ -286,7 +286,7 @@ fn launch_field(launch: &str, name: &str) -> String {
 #[cfg(windows)]
 fn forget(tag: &str) {
     if let Ok(mut live) = LIVE.lock() {
-        live.retain(|(held, _, _, _)| held != tag);
+        live.retain(|(held, _, _, _)| held.as_str() != tag);
     }
 }
 

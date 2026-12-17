@@ -44,7 +44,7 @@ const unoUpdates = (() => {
     }
   }
 
-  function manualCheckView() {
+  function manualCheckView(launcher) {
     const settings = byID('settings');
     const panel = byID('settings-panel-updates');
     let retired = false;
@@ -56,12 +56,21 @@ const unoUpdates = (() => {
     const watcher = new MutationObserver(note);
     watcher.observe(settings, { attributeFilter: ['open'], attributeOldValue: true });
     watcher.observe(panel, { attributeFilter: ['hidden'], attributeOldValue: true });
+    const moved = ({ target }) => {
+      // Disabling Check can briefly leave focus on the Settings container or
+      // body. A move to another control, however, retires this check's modal.
+      if (target !== launcher && target !== document.body && target !== settings && target !== panel) retired = true;
+    };
+    document.addEventListener('focusin', moved);
     return {
       current() {
         note(watcher.takeRecords());
         return !retired && settings.open && !panel.hidden;
       },
-      stop() { watcher.disconnect(); },
+      stop() {
+        watcher.disconnect();
+        document.removeEventListener('focusin', moved);
+      },
     };
   }
 
@@ -70,16 +79,17 @@ const unoUpdates = (() => {
     if (!valid(current)) return;
     const button = byID('update-check');
     const status = byID('update-check-status');
-    const view = launcher ? manualCheckView() : null;
+    const view = launcher ? manualCheckView(launcher) : null;
+    const pending = view ? t('Checking for Uno updates…') : '';
     button.disabled = true;
-    if (view) text('update-check-status', t('Checking for Uno updates…'));
+    if (view) status.textContent = pending;
     try {
       const result = await api('/api/updates/latest');
       if (current !== activeVersion) return;
       if (!result || result.current !== current) throw new Error('unexpected release result');
       write(keys.checked, current + ':' + Date.now());
       const latest = result.available;
-      if (view) status.textContent = '';
+      if (view && status.textContent === pending) status.textContent = '';
       if (!latest || !newer(latest.version, current)) {
         if (view?.current()) text('update-check-status', t('Uno is up to date.'));
         return;
@@ -90,7 +100,7 @@ const unoUpdates = (() => {
         showNotice('available', latest);
       }
     } catch {
-      if (view && current === activeVersion) {
+      if (view && current === activeVersion && status.textContent === pending) {
         status.textContent = view.current() ? t('Could not check for Uno updates.') : '';
       }
     } finally {

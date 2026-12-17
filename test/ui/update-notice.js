@@ -96,12 +96,12 @@ const puppeteer = require('puppeteer-core');
       await page.waitForFunction(() => !document.querySelector('#update-check').disabled);
     };
     const focused = () => page.evaluate(() => document.activeElement.id);
-    const noUnexpectedDialog = async (version, focusBefore) => {
+    const noUnexpectedDialog = async (version, focusBefore, expectedStatus = '') => {
       await page.waitForFunction(v => document.querySelector('#update-notice-title').textContent.includes(v) ||
         document.querySelector('#update-details').open, {}, version);
       assert.equal(await page.$eval('#update-details', el => el.open), false, 'a retired Settings check must not open a modal');
       assert.ok(await page.$eval('#update-notice', el => !el.hidden), 'late result belongs in the available-update notice');
-      assert.equal(await page.$eval('#update-check-status', el => el.textContent), '', 'the check is no longer pending');
+      assert.equal(await page.$eval('#update-check-status', el => el.textContent), expectedStatus, 'the late response leaves any newer Settings feedback intact');
       assert.equal(await focused(), focusBefore, 'a late nonmodal notice must not move focus');
     };
     // Exercise navigation first so the red control reports a direct assertion
@@ -121,6 +121,20 @@ const puppeteer = require('puppeteer-core');
     const reopenFocus = await focused();
     await answerCheck('0.1.53');
     await noUnexpectedDialog('0.1.53', reopenFocus);
+
+    // Keep Settings and the Updates tab open while a keyboard user moves to
+    // another control and changes a preference. This check no longer owns focus.
+    await beginCheck();
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    assert.equal(await focused(), 'update-auto', 'backward Tab moves off the disabled Check button');
+    await page.keyboard.press('Space');
+    assert.equal(await auto(), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0');
+    await answerCheck('0.1.54');
+    await noUnexpectedDialog('0.1.54', 'update-auto', 'Daily check off. The button still works.');
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0', 'late result leaves the saved preference unchanged');
 
     for (const dismiss of ['Escape', 'close-button']) {
       await beginCheck();

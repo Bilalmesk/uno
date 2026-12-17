@@ -24,23 +24,43 @@ run() {
 # whichever process happens to be listening. Keep it as this shell's own job.
 fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/uno-ui.XXXXXXXX") || exit 1
 fixture_pid=
+fixture_job=
 fixture_next=0
+owned_fixture_job() {
+  local row listing spec
+  local job_row='^\[([0-9]+)\][+ -]?[[:blank:]]+([0-9]+)[[:blank:]]'
+  [ -n "$fixture_pid" ] || return 1
+  # Only live jobs in this shell. Giving jobs a specific %job would bypass
+  # the running/stopped filters; inspect each long listing row instead.
+  listing=$(jobs -lr; jobs -ls)
+  while IFS= read -r row; do
+    if [[ $row =~ $job_row ]] && [ "${BASH_REMATCH[2]}" = "$fixture_pid" ]; then
+      spec=%${BASH_REMATCH[1]}
+      if [ -z "$fixture_job" ] || [ "$spec" = "$fixture_job" ]; then
+        printf '%s\n' "$spec"
+        return 0
+      fi
+    fi
+  done <<< "$listing"
+  return 1
+}
 stop_fixture() {
-  if [ -n "$fixture_pid" ]; then
-    # Signal the pid this shell started, not a comparison against the job table:
-    # with more than one job running `jobs -p` is several lines, the comparison
-    # is never equal, the kill is skipped and the wait below blocks on a live
-    # stub. A hang in the interface job is worse than a red - it burns the whole
-    # timeout and reports nothing.
-    kill "$fixture_pid" 2>/dev/null || true
+  local job
+  if job=$(owned_fixture_job); then
+    fixture_job=$job
+    # Never signal a bare PID: the child may have exited since its receipt.
+    kill -TERM -- "$job" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-      kill -0 "$fixture_pid" 2>/dev/null || break
+      owned_fixture_job >/dev/null || break
       sleep 0.1
     done
-    kill -9 "$fixture_pid" 2>/dev/null || true
-    wait "$fixture_pid" 2>/dev/null || true
-    fixture_pid=
+    if owned_fixture_job >/dev/null; then
+      kill -KILL -- "$job" 2>/dev/null || true
+    fi
+    wait "$job" 2>/dev/null || true
   fi
+  fixture_pid=
+  fixture_job=
 }
 cleanup() {
   stop_fixture
@@ -56,9 +76,10 @@ start_fixture() {
   local ready=$fixture_dir/$fixture_next.ready log=$fixture_dir/$fixture_next.log
   UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py "$port" "$mode" >"$log" 2>&1 &
   fixture_pid=$!
+  fixture_job=$(owned_fixture_job) || fixture_job=
   deadline=$((SECONDS + 10))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if [ "$(jobs -pr)" != "$fixture_pid" ]; then
+    if [ -z "$fixture_job" ] || ! owned_fixture_job >/dev/null; then
       echo "the fixture for port $port exited before binding its own listener" >&2
       cat "$log" >&2
       return 1

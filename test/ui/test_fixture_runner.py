@@ -96,6 +96,10 @@ if [ "$selected_port" = "$UNO_TEST_FIRST" ]; then
         timeout)
             exec {shlex.quote(SYSTEM_PYTHON)} -c "import signal; signal.pause()"
             ;;
+        dead)
+            echo "synthetic fixture exited" >&2
+            exit 19
+            ;;
     esac
 fi
 exec {shlex.quote(SYSTEM_PYTHON)} "$@"
@@ -106,7 +110,7 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         executable.write_text("#!/bin/sh\n" + body + "\n")
         executable.chmod(0o755)
 
-    def launch(self, scenario, *, child=True):
+    def launch(self, scenario, *, child=True, bash_startup=None):
         env = {
             **os.environ, "LC_ALL": "C", "PATH": f"{self.bin}:{os.environ['PATH']}",
             "UNO_TEST_FIRST": str(self.first), "UNO_TEST_TRACE": str(self.trace),
@@ -114,6 +118,11 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
             "UNO_TEST_RELEASE": str(self.release), "TMPDIR": str(self.path),
             "UNO_TEST_NPM": str(self.npm),
         }
+        env.pop("BASH_ENV", None)
+        if bash_startup is not None:
+            startup = self.path / "bash-startup"
+            startup.write_text(bash_startup)
+            env["BASH_ENV"] = str(startup)
         command = ["bash", "test/ui/run-all.sh"]
         if child:
             # This copy has no regression module, so it cannot recurse.
@@ -195,6 +204,35 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         self.assertFalse(self.nodes.exists(), output)
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    def test_other_bash_job_does_not_block_or_get_stopped(self):
+        other = self.path / "other-pid"
+        process = self.launch("success", bash_startup=f'''sleep 60 </dev/null >/dev/null 2>&1 &
+printf '%s\n' "$!" > {shlex.quote(str(other))}
+''')
+        output, _ = process.communicate(timeout=24)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertIn("test/ui/test.js", self.nodes.read_text())
+        self.assertIn("test/ui/site.js", self.nodes.read_text())
+        # This unrelated job shares the runner's shell, not its fixture.
+        os.kill(int(other.read_text()), 0)
+        for line in self.trace.read_text().splitlines():
+            _, pid = map(int, line.split())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_already_dead_fixture_receives_no_signal(self):
+        signals = self.path / "signals"
+        process = self.launch("dead", bash_startup=f'''# Record attempts without signaling a stale numeric PID in the failing case.
+kill() {{
+    printf '%s\n' "$*" >> {shlex.quote(str(signals))}
+    return 1
+}}
+''')
+        pid = self.wait_first_child()
+        output = self.assert_fixture_failed(process, pid, "exited before binding")
+        self.assertIn("synthetic fixture exited", output)
+        self.assertEqual(signals.read_text() if signals.exists() else "", "")
 
     def test_public_entry_stops_when_fixture_regressions_fail(self):
         self.regression.write_text("raise SystemExit('synthetic regression failed')\n")

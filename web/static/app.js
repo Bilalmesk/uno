@@ -2659,6 +2659,15 @@ async function runArchive({ peer, scope }, action, button) {
     if (result?.ok !== true) throw new Error('action not confirmed');
     if (!current()) return;
     confirmed = true;
+    // The placement is Telegram's now, not a guess. A competing list read can
+    // land between the optimistic move and this answer and put the row back
+    // where it was, so the confirmed placement goes back on whatever row object
+    // is on screen. A read that answers after this is newer truth and stands.
+    const shown = state.dialogs.find(entry => entry.peer.key === peer);
+    if (shown) {
+      shown.dialog.folder = action === 'archive' ? 1 : 0;
+      renderDialogs();
+    }
     toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
     // Leaving the archive view when its last chat leaves it reads as breakage;
     // refetch first so the empty state renders with fresh data.

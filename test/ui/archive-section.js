@@ -330,6 +330,38 @@ const puppeteer = require('puppeteer-core');
       assert.ok(await page.$(row('user:1')), 'confirmed unarchive returns the original chat');
       assert.equal(await page.evaluate(() => state.active), 'user:1');
 
+      // The interleaving the archive row got wrong: a competing list read lands
+      // between the optimistic move and Telegram's answer, so the row is back in
+      // the inbox when the confirmation arrives, and the refresh after it then
+      // fails. The confirmed placement has to survive both, or the toast says
+      // archived while the chat sits in the inbox offering Archive again.
+      const livePeer = await page.evaluate(() => {
+        const row = [...document.querySelectorAll('#chatlist .row[data-peer]')]
+          .find(node => node.querySelector('[data-row-archive="archive"]'));
+        return row?.dataset.peer || '';
+      });
+      assert.notEqual(livePeer, '', 'the interleaving row needs a chat in the inbox');
+      const folderOf = peer => page.evaluate(p => state.dialogs.find(d => d.peer.key === p)?.dialog.folder ?? 'gone', peer);
+      holdPeer = livePeer;
+      await press(archiveBtn(livePeer));
+      assert.equal(await folderOf(livePeer), 1, 'the optimistic move lands at once');
+      // The competing read: the list as it was before the move, applied while
+      // the answer is still held.
+      await page.evaluate(() => { void refreshDialogs().catch(() => {}); });
+      await page.waitForFunction(peer => state.dialogs.find(d => d.peer.key === peer)?.dialog.folder === 0, {}, livePeer);
+      failRefresh = true;
+      await heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')].some(el =>
+        el.textContent === t('Chat updated, but the list did not refresh.')));
+      await settled();
+      assert.equal(await folderOf(livePeer), 1,
+        'a confirmed placement must survive a competing read and a failed refresh');
+      assert.equal(await page.$(row(livePeer)), null,
+        'the archived chat stays out of the inbox after the failed refresh');
+      failRefresh = false;
+      holdPeer = '';
+      heldAction = null;
+
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }
     console.log('Archive is always in the strip with an unread badge, the header and row actions share pending and refresh guards, and empty tabs name the selection; English and Arabic/RTL.');

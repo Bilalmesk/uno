@@ -166,7 +166,13 @@ func pollUpdate(pollID int64, chosen int, voters []int) *tg.UpdateMessagePoll {
 	for i, option := range [][]byte{{0x01, 0x02}, {0x03}} {
 		results.Results = append(results.Results, tg.PollAnswerVoters{Option: option, Voters: voters[i], Chosen: i == chosen})
 	}
-	return &tg.UpdateMessagePoll{PollID: pollID, Poll: poll, Results: results}
+	// The protocol marks poll and results as present with flags, and the core
+	// only trusts what the flags say: an update built without them carries
+	// nothing, which is why this uses the setters.
+	update := &tg.UpdateMessagePoll{PollID: pollID}
+	update.SetPoll(poll)
+	update.SetResults(results)
+	return update
 }
 
 func TestVotePollStoresWhatTelegramAnswered(t *testing.T) {

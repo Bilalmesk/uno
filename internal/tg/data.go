@@ -699,9 +699,8 @@ func serviceName(a tg.MessageActionClass) string {
 	case *tg.MessageActionChatDeleteUser:
 		return "left"
 	case *tg.MessageActionPhoneCall:
-		// A call is ended when it carries a reason, or when anyone talked on
-		// it. Duration alone missed the calls that never connected: a declined
-		// or cancelled call has no talk time and is still over.
+		// A discard reason is enough to know a call is over, even when
+		// Telegram has no duration to report.
 		if v, ok := a.(*tg.MessageActionPhoneCall); ok && (v.Duration > 0 || v.Reason != nil) {
 			return "callended"
 		}
@@ -736,7 +735,7 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	info := MediaInfo{Kind: "service", Name: name}
 	if call, ok := msg.Action.(*tg.MessageActionPhoneCall); ok {
 		info.CallDirection = callDirection(msg.Out)
-		info.CallReason = callReason(call, msg.Out)
+		info.CallReason = callReason(call)
 		info.Video = call.Video
 		if call.Duration > 0 {
 			info.Duration = call.Duration
@@ -761,17 +760,10 @@ func callDirection(out bool) string {
 	return "in"
 }
 
-// callReason names how a call ended. A call with no reason was answered (the
-// service message arrives when a call connects, and keeps that shape if it is
-// still running); missed, busy and disconnected are the shapes a person needs
-// to tell apart at a glance.
-//
-// A call that ended by hangup with no talk time never connected. Which word
-// fits depends on which end of it the reader was on: the person who received
-// it declined the call, and the person who placed it cancelled one. Both used
-// to fall through as answered, which made a rejected call read as a call that
-// happened.
-func callReason(call *tg.MessageActionPhoneCall, out bool) string {
+// callReason names Telegram's discard reason separately from duration and
+// direction. A normal hangup does not identify who ended the call; duration
+// is optional and a zero-length call may still have been connected.
+func callReason(call *tg.MessageActionPhoneCall) string {
 	switch call.Reason.(type) {
 	case *tg.PhoneCallDiscardReasonMissed:
 		return "missed"
@@ -780,12 +772,7 @@ func callReason(call *tg.MessageActionPhoneCall, out bool) string {
 	case *tg.PhoneCallDiscardReasonDisconnect:
 		return "disconnected"
 	case *tg.PhoneCallDiscardReasonHangup:
-		if call.Duration <= 0 {
-			if out {
-				return "cancelled"
-			}
-			return "declined"
-		}
+		return "ended"
 	case *tg.PhoneCallDiscardReasonMigrateConferenceCall:
 		// Telegram moved the call into a group call. It did not end the way
 		// any of the other reasons say, so it keeps its own word.

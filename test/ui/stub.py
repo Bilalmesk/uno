@@ -218,20 +218,19 @@ def _call(i, info, out=False):
 
 
 CALL_MESSAGES = [
-  # Answered, still connected: no reason and no length yet.
+  # No discard reason or duration: direction is the only verified fact.
   _call(470, {"name": "callstarted", "call_direction": "in"}),
   # Answered, then ended after 75 seconds.
-  _call(471, {"name": "callended", "call_direction": "out", "duration": 75}, out=True),
+  _call(471, {"name": "callended", "call_direction": "out", "call_reason": "ended", "duration": 75}, out=True),
   # Nobody picked up, in each direction: missed is the incoming word, and the
   # caller's side is a call that went unanswered.
   _call(472, {"name": "callstarted", "call_direction": "in", "call_reason": "missed"}),
   _call(473, {"name": "callended", "call_direction": "out", "call_reason": "missed"}, out=True),
   # The line was engaged.
   _call(474, {"name": "callstarted", "call_direction": "in", "call_reason": "busy"}),
-  # Hung up before it connected: declined by the person who received it,
-  # cancelled by the person who placed it.
-  _call(475, {"name": "callended", "call_direction": "in", "call_reason": "declined"}),
-  _call(476, {"name": "callended", "call_direction": "out", "call_reason": "cancelled"}, out=True),
+  # A normal hangup without a known duration, incoming voice and outgoing video.
+  _call(475, {"name": "callended", "call_direction": "in", "call_reason": "ended"}),
+  _call(476, {"name": "callended", "call_direction": "out", "call_reason": "ended", "video": True}, out=True),
   # The connection dropped, and the same in video.
   _call(477, {"name": "callended", "call_direction": "in", "call_reason": "disconnected"}),
   # Video, answered, one minute and a half.

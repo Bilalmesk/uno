@@ -26,7 +26,7 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 		kind      string
 	}{
 		{
-			name:      "an incoming call that was answered",
+			name:      "an incoming call with no reason or duration",
 			action:    &tg.MessageActionPhoneCall{CallID: 7},
 			direction: "in",
 			kind:      "callstarted",
@@ -70,29 +70,29 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 			kind:      "callended",
 		},
 		{
-			// Hung up with no talk time on the receiving side: the person
-			// declined it. Without a word of its own this used to read as a
-			// call that happened.
-			name:      "a call the person declined",
+			name:      "an incoming hangup with optional duration absent",
 			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonHangup{}},
 			direction: "in",
-			reason:    "declined",
+			reason:    "ended",
 			kind:      "callended",
 		},
 		{
-			name:      "a call the person placed and cancelled",
-			out:       true,
-			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonHangup{}},
+			name: "an outgoing hangup with duration explicitly zero",
+			out:  true,
+			action: func() *tg.MessageActionPhoneCall {
+				call := &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonHangup{}}
+				call.SetDuration(0)
+				return call
+			}(),
 			direction: "out",
-			reason:    "cancelled",
+			reason:    "ended",
 			kind:      "callended",
 		},
 		{
-			// The same hangup after two minutes of talking is an ordinary
-			// answered call, not a declined one.
 			name:      "a call that ended by hangup after talking",
 			action:    &tg.MessageActionPhoneCall{CallID: 7, Duration: 120, Reason: &tg.PhoneCallDiscardReasonHangup{}},
 			direction: "in",
+			reason:    "ended",
 			duration:  120,
 			kind:      "callended",
 		},
@@ -193,7 +193,7 @@ func TestHistoryRefillEnrichesLivePhoneCall(t *testing.T) {
 	rows, err := m.historyPage(t.Context(), rpc, key, 0, 50, func() bool { return true })
 	var info MediaInfo
 	if err != nil || len(rows) != 1 || json.Unmarshal([]byte(rows[0].MediaJSON), &info) != nil ||
-		info.Name != "callended" || info.Duration != 75 {
+		info.Name != "callended" || info.CallReason != "ended" || info.Duration != 75 {
 		t.Fatalf("history refill did not enrich live call: %+v, %+v, %v", rows, info, err)
 	}
 	events, unsubscribe := m.hub.Subscribe()

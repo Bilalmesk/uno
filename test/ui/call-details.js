@@ -12,13 +12,13 @@ const PORT = (process.argv[2] || 'http://127.0.0.1:8945/').match(/:(\d+)/)[1];
 // One row per fixture message: the sentence a person should read, whether the
 // call went wrong enough to want attention, and the same sentence in Arabic.
 const SHAPES = [
-  [470, 'You answered a call', false, 'أجبت على مكالمة'],
+  [470, 'Incoming call', false, 'مكالمة واردة'],
   [471, 'You called · 1:15', false, 'اتصلت · 1:15'],
   [472, 'You missed a call', true, 'فاتتك مكالمة'],
   [473, 'You called, no answer', true, 'اتصلت، لا إجابة'],
   [474, 'The line was busy', true, 'كان الخط مشغولًا'],
-  [475, 'You declined a call', true, 'رفضت مكالمة'],
-  [476, 'You cancelled the call', true, 'ألغيت المكالمة'],
+  [475, 'Call ended', false, 'انتهت المكالمة'],
+  [476, 'Video call ended', false, 'انتهت مكالمة الفيديو'],
   [477, 'The call was cut off', true, 'انقطعت المكالمة'],
   [478, 'You made a video call · 1:30', false, 'أجريت مكالمة فيديو · 1:30'],
   [479, 'You missed a video call', true, 'فاتتك مكالمة فيديو'],

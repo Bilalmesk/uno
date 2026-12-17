@@ -34,10 +34,12 @@ func (c cachedCallFacts) isCall() bool {
 func (c cachedCallFacts) enriches(old cachedCallFacts) bool {
 	// A history page and a live update can arrive in either order. Neither
 	// a generic old call card nor the first, incomplete report of a call
-	// may roll back any of its known facts.
+	// may roll back any of its known facts. Older clients guessed a refusal
+	// or cancellation from a normal hangup; a real hangup can correct that.
+	legacyHangup := c.Reason == "ended" && (old.Reason == "declined" || old.Reason == "cancelled")
 	if !old.isCall() || (old.Name == "callended" && c.Name != "callended") ||
 		(old.Direction != "" && old.Direction != c.Direction) ||
-		(old.Reason != "" && old.Reason != c.Reason) ||
+		(old.Reason != "" && old.Reason != c.Reason && !legacyHangup) ||
 		old.Duration > c.Duration || (old.Video && !c.Video) {
 		return false
 	}

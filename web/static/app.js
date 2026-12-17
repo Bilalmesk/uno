@@ -204,8 +204,9 @@ const AR = {
   'You called': 'اتصلت', 'You made a video call': 'أجريت مكالمة فيديو',
   'You missed a call': 'فاتتك مكالمة', 'You missed a video call': 'فاتتك مكالمة فيديو',
   'You called, no answer': 'اتصلت، لا إجابة',
-  'You declined a call': 'رفضت مكالمة', 'You declined a video call': 'رفضت مكالمة فيديو',
-  'You cancelled the call': 'ألغيت المكالمة', 'You cancelled the video call': 'ألغيت مكالمة الفيديو',
+  'Call ended': 'انتهت المكالمة', 'Video call ended': 'انتهت مكالمة الفيديو',
+  'Incoming call': 'مكالمة واردة', 'Outgoing call': 'مكالمة صادرة',
+  'Incoming video call': 'مكالمة فيديو واردة', 'Outgoing video call': 'مكالمة فيديو صادرة',
   'The line was busy': 'كان الخط مشغولًا',
   'The call was cut off': 'انقطعت المكالمة', 'The video call was cut off': 'انقطعت مكالمة الفيديو',
   'The call moved to a group call': 'انتقلت المكالمة إلى مكالمة جماعية',
@@ -4047,23 +4048,28 @@ function callSentence(info) {
   const call = video ? 'video call' : 'call';
   switch (reason) {
     case 'missed': return t(out ? 'You called, no answer' : `You missed a ${call}`);
-    case 'declined': return t(`You declined a ${call}`);
-    case 'cancelled': return t(`You cancelled the ${call}`);
+    case 'declined': // Older cache entries inferred these from a normal hangup.
+    case 'cancelled':
+    case 'ended':
+      if (!mediaDuration(info.duration)) return t(video ? 'Video call ended' : 'Call ended');
+      break;
     case 'busy': return t('The line was busy');
     case 'disconnected': return t(`The ${call} was cut off`);
     case 'migrated': return t('The call moved to a group call');
-    default: return t(out ? (video ? 'You made a video call' : 'You called') : `You answered a ${call}`);
   }
+  if (!mediaDuration(info.duration)) {
+    return t(out ? (video ? 'Outgoing video call' : 'Outgoing call') : (video ? 'Incoming video call' : 'Incoming call'));
+  }
+  return t(out ? (video ? 'You made a video call' : 'You called') : `You answered a ${call}`);
 }
 
 // A call that went wrong wants attention: nobody picked up, the line was busy,
-// the call was declined or cut off. The icon carries that on the outgoing
+// or the call was cut off. The icon carries that on the outgoing
 // bubble, where the palette leaves no red with room to pass contrast, so the
 // state is never colour alone.
 function callAttention(info) {
   const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
-  return reason === 'missed' || reason === 'busy' || reason === 'declined' ||
-    reason === 'cancelled' || reason === 'disconnected';
+  return reason === 'missed' || reason === 'busy' || reason === 'disconnected';
 }
 
 function callCardHTML(info) {

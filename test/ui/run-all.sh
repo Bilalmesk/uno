@@ -5,11 +5,13 @@ set -u
 cd "$(dirname "$0")/../.."
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
-# Swap absorbs the spike; the runner user has passwordless sudo.
-sudo fallocate -l 4G /swapfile 2>/dev/null || true
-sudo chmod 600 /swapfile 2>/dev/null || true
-sudo mkswap /swapfile 2>/dev/null || true
-sudo swapon /swapfile 2>/dev/null || true
+# Swap absorbs the spike; the runner user has passwordless sudo. Say what the
+# setup achieved: a silently failed swapoff looks exactly like a silent kill.
+sudo fallocate -l 4G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+free -h
 npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
 fail=0
 run() {
@@ -19,7 +21,8 @@ run() {
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
   # Each harness is bounded in time and the leftovers are reaped afterwards,
   # so one wedged run costs its own verdict, not the whole report.
-  if ! timeout 180 "$@"; then fail=1; echo "FAILED: $*"; fi
+  # -k 10: if the harness ignores SIGTERM, SIGKILL follows ten seconds later.
+  if ! timeout -k 10 180 "$@"; then fail=1; echo "FAILED: $*"; fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
 }

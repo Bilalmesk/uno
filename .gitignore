@@ -20,4 +20,7 @@ node_modules/
 __pycache__/
 
 # local browser the interface harness downloads
+# local toolchains and browsers the harnesses download
+.go/
+.gopath/
 .browsers/

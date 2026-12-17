@@ -66,6 +66,7 @@ func chatFolders(filters []tg.DialogFilterClass, self int64) []store.ChatFolder 
 	return out
 }
 
+// muteUntil turns Telegram's explicit mute timestamp into the cache shape.
 func muteUntil(settings tg.PeerNotifySettings) *int64 {
 	if until, explicit := settings.GetMuteUntil(); explicit {
 		value := int64(until)

@@ -57,6 +57,13 @@ type MediaInfo struct {
 	Alt       string `json:"alt,omitempty"`
 	Free      bool   `json:"free,omitempty"`
 	TextColor bool   `json:"text_color,omitempty"`
+	// URL is a link preview's own address, kept so a preview that carries no
+	// site name and no title can still name where it points.
+	URL string `json:"url,omitempty"`
+	// GroupedID is Telegram's own album id: photos and documents posted together
+	// share it. It was never read, so an album of twelve arrived as twelve
+	// unrelated messages, each with its own time and its own actions.
+	GroupedID int64 `json:"grouped_id,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -112,10 +119,11 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 
 func peerFromChat(c *tg.Chat) store.Peer {
 	p := store.Peer{
-		Key:   fmt.Sprintf("chat:%d", c.ID),
-		Kind:  store.KindChat,
-		ID:    c.ID,
-		Title: c.Title,
+		Key:     fmt.Sprintf("chat:%d", c.ID),
+		Kind:    store.KindChat,
+		ID:      c.ID,
+		Title:   c.Title,
+		Creator: c.Creator,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -126,14 +134,16 @@ func peerFromChat(c *tg.Chat) store.Peer {
 
 func peerFromChannel(c *tg.Channel) store.Peer {
 	p := store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
-		Username:   c.Username,
-		Verified:   c.Verified,
-		Group:      c.Megagroup,
+		Key:         fmt.Sprintf("channel:%d", c.ID),
+		Kind:        store.KindChannel,
+		ID:          c.ID,
+		AccessHash:  c.AccessHash,
+		Title:       c.Title,
+		Username:    c.Username,
+		Verified:    c.Verified,
+		Group:       c.Megagroup,
+		Creator:     c.Creator,
+		JoinRequest: c.JoinRequest,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -579,6 +589,9 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
+	// The album id sits beside the media on a message, not inside it, so this
+	// is the one place that can see it.
+	info.GroupedID = msg.GroupedID
 	sm.MediaKind = kind
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {
@@ -843,7 +856,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		switch wp := v.Webpage.(type) {
 		case *tg.WebPage:
 			if wp != nil {
-				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName}
+				// The URL is carried so a preview with no site name and no title
+				// still has something to say. Without it the page drew an empty
+				// bubble, which is the one thing a message must never do.
+				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL}
 			}
 		case *tg.WebPagePending:
 			// Still being generated. The preview arrives later; until then this
@@ -897,6 +913,12 @@ type entityInfo struct {
 	// emoji the entity wraps, so a page that cannot draw the document still
 	// shows something real.
 	Doc string `json:"doc,omitempty"`
+	// Collapsed marks a blockquote Telegram sends folded up. It is the same
+	// style with a control the page has to draw.
+	Collapsed bool `json:"collapsed,omitempty"`
+	// Date is a formatted date's instant, in Unix seconds, so the page can keep
+	// the moment the same even when it draws the text itself.
+	Date int64 `json:"date,omitempty"`
 }
 
 // entitiesToJSON keeps the styling spans of a message so the UI can render
@@ -937,7 +959,7 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 		case *tg.MessageEntityPre:
 			out = append(out, entityInfo{Type: "pre", Off: v.Offset, Len: v.Length, Lang: v.Language})
 		case *tg.MessageEntityBlockquote:
-			out = append(out, entityInfo{Type: "quote", Off: v.Offset, Len: v.Length})
+			out = append(out, entityInfo{Type: "quote", Off: v.Offset, Len: v.Length, Collapsed: v.Collapsed})
 		case *tg.MessageEntitySpoiler:
 			out = append(out, entityInfo{Type: "spoiler", Off: v.Offset, Len: v.Length})
 		case *tg.MessageEntityTextURL:
@@ -956,6 +978,29 @@ func entitiesToJSON(list []tg.MessageEntityClass) string {
 		case *tg.MessageEntityEmail:
 			o, l := span(e)
 			out = append(out, entityInfo{Type: "email", Off: o, Len: l})
+		case *tg.MessageEntityCashtag:
+			out = append(out, entityInfo{Type: "cashtag", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityBankCard:
+			out = append(out, entityInfo{Type: "bankcard", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityPhone:
+			out = append(out, entityInfo{Type: "phone", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityTonAddress:
+			out = append(out, entityInfo{Type: "tonaddress", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityFormattedDate:
+			// The text carries the date Telegram formatted; the instant travels
+			// with it so the page can keep the same moment in its own locale
+			// rather than showing a raw value.
+			out = append(out, entityInfo{Type: "date", Off: v.Offset, Len: v.Length, Date: int64(v.Date)})
+		case *tg.MessageEntityDiffInsert:
+			out = append(out, entityInfo{Type: "diffadd", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityDiffDelete:
+			out = append(out, entityInfo{Type: "diffdel", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityDiffReplace:
+			out = append(out, entityInfo{Type: "diffreplace", Off: v.Offset, Len: v.Length})
+		case *tg.MessageEntityUnknown:
+			// The API sends this for a type newer than this build. Plain is what
+			// it means, and it is the only entity where plain is correct.
+			out = append(out, entityInfo{Type: "unknown", Off: v.Offset, Len: v.Length})
 		case *tg.MessageEntityCustomEmoji:
 			// 64-bit document id, so it travels as a string for the same reason
 			// a reaction's does: a JS number would round it to another document.
@@ -1000,10 +1045,16 @@ var ErrHistoryRefillStale = errors.New("chat history changed while it was loadin
 
 // History loads a page of messages, caches it, and returns it from the cache.
 func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
-	client := m.connectedClient()
+	client, current := m.linkReadSession(ctx)
 	if client == nil {
 		return nil, errors.New("not connected to Telegram yet, try again in a moment")
 	}
+	return m.historyPage(ctx, client.API(), peerKey, before, limit, current)
+}
+
+func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey string, before, limit int,
+	current func() bool,
+) ([]store.Message, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
@@ -1012,11 +1063,11 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 		limit = 50
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer:     ip,
 		OffsetID: before,
 		Limit:    limit,
-	})
+	}, current)
 	if err != nil {
 		return nil, err
 	}
@@ -1026,8 +1077,19 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 	msgs, users, chats := unpackMessages(res)
 	services := unpackServices(res)
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			if _, channel := ip.(*tg.InputPeerChannel); channel {
+				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+					continue
+				}
+			}
 			if err := write(m.messageForCache(peerKey, msg)); err != nil {
 				return err
 			}
@@ -1057,18 +1119,24 @@ func (m *Manager) History(ctx context.Context, peerKey string, before int, limit
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
 func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]store.Message, error) {
-	client := m.connectedClient()
+	client, current := m.linkReadSession(ctx)
 	if client == nil {
 		return nil, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
+	return m.historyAroundPage(ctx, client.API(), peerKey, id, current)
+}
+
+func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, peerKey string, id int,
+	current func() bool,
+) ([]store.Message, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
 		return nil, err
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
-	})
+	}, current)
 	if err != nil {
 		return nil, humanError(err)
 	}
@@ -1079,8 +1147,14 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 	services := unpackServices(res)
 	found := false
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
 			if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
@@ -1298,83 +1372,6 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
 }
 
-// ForwardMessages copies messages from one chat to another.
-func (m *Manager) ForwardMessages(ctx context.Context, fromKey, toKey string, ids []int) ([]store.Message, error) {
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("no messages to forward")
-	}
-	from, err := m.inputPeer(fromKey)
-	if err != nil {
-		return nil, err
-	}
-	to, err := m.inputPeer(toKey)
-	if err != nil {
-		return nil, err
-	}
-	random := make([]int64, len(ids))
-	for i := range random {
-		random[i] = rand.Int63()
-	}
-	res, err := m.client.API().MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
-		FromPeer: from,
-		ToPeer:   to,
-		ID:       ids,
-		RandomID: random,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var out []store.Message
-	var ups []tg.UpdateClass
-	switch v := res.(type) {
-	case *tg.Updates:
-		ups = v.Updates
-	case *tg.UpdatesCombined:
-		ups = v.Updates
-	}
-	for _, u := range ups {
-		if nu, ok := u.(*tg.UpdateNewMessage); ok {
-			if msg, ok := nu.Message.(*tg.Message); ok {
-				sm := m.cacheMessage(toKey, msg)
-				out = append(out, sm)
-			}
-		}
-	}
-	if len(out) > 0 {
-		last := out[len(out)-1]
-		_ = m.st.TouchDialog(toKey, last.MsgID, last.TS, 0)
-	}
-	return out, nil
-}
-
-// EditMessage rewrites the text of one of your messages.
-func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text string) (store.Message, error) {
-	ip, err := m.inputPeer(peerKey)
-	if err != nil {
-		return store.Message{}, err
-	}
-	res, err := m.client.API().MessagesEditMessage(ctx, &tg.MessagesEditMessageRequest{
-		Peer:    ip,
-		ID:      id,
-		Message: text,
-	})
-	if err != nil {
-		return store.Message{}, err
-	}
-	if msg := messageFromUpdates(res); msg != nil {
-		return m.cacheMessage(peerKey, msg), nil
-	}
-	// The edit was accepted; write it into the cache so the chat shows it
-	// without asking the user to reopen anything.
-	if sm, gerr := m.st.GetMessage(peerKey, id); gerr == nil {
-		sm.Text = text
-		sm.EditTS = time.Now().Unix()
-		_ = m.st.UpsertMessage(sm)
-		return sm, nil
-	}
-	return m.standInMessage(peerKey, rand.Int63(), text, "", "", 0), nil
-}
-
 // deleteRPC is the pair of calls a delete can make. Channels and supergroups
 // are not messages.deleteMessages: that method takes ids alone and cannot reach
 // a channel, so a channel delete sent through it comes back successful and
@@ -1503,32 +1500,51 @@ func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateU
 	return nil
 }
 
-// MarkRead reports the chat as read up to maxID.
+var ErrReadOffline = errors.New("not connected to Telegram yet, try again in a moment")
+
+// MarkRead reports the chat as read up to maxID. A receipt belongs to the
+// account and message the page actually displayed, not the latest dialog.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
-	// Ghost mode: Telegram is not told. The chat still reads as read on this
-	// machine, so the badge clears here; everywhere else it stays unread.
-	if m.Ghost().HideRead {
-		return m.clearLocalUnread(peerKey)
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
 	}
-	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+	return m.markRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	ip, err := m.messagePeer(peerKey)
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	// Local-only reads never require a connection or make a Telegram call.
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	cleared, err := m.st.ConfirmReadThrough(ctx, peerKey, maxID)
 	if err != nil {
 		return err
 	}
-	if _, err := m.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: ip, MaxID: maxID}); err != nil {
-		return err
-	}
-	return m.clearLocalUnread(peerKey)
-}
-
-func (m *Manager) clearLocalUnread(peerKey string) error {
-	if err := m.st.ClearUnread(peerKey); err != nil {
-		return err
-	}
-	if m.hub != nil {
-		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "unread_mark": false}})
+	if cleared && m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
 	}
 	return nil
 }

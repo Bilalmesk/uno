@@ -31,6 +31,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
       window.confirm = (question) => { stat.prompts.push(question); return false; };
       const source = { key:'channel:41', title:'Source channel', id:41, kind:'channel' };
       const channel = { key:'channel:51', title:'Resolved channel', id:51, kind:'channel' };
+      const contact = { key:'user:62', title:'Resolved fixture contact', id:62, kind:'user' };
       const bot = { key:'user:61', title:'Resolved fixture bot', id:61, kind:'user', bot:true };
       const privateChat = { key:'channel:71', title:'Private fixture group', id:71, kind:'channel', group:true };
       const folderChats = [
@@ -52,6 +53,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
         ['Slow link', 'https://t.me/slow_fixture'],
         ['Open public channel', 'https://t.me/fixture_news'],
         ['Add folder', 'https://t.me/addlist/fixture_folder'],
+        ['Open contact', 'https://t.me/fixture_contact'],
       ];
       function message(peer, id, text, entities = []) {
         return { peer_key:peer.key, sender_key:peer.key, msg_id:id,
@@ -61,7 +63,13 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
         const { id, path, body } = JSON.parse(raw);
         const u = new URL(path, location.origin);
         stat.requests.push({ path, body });
-        const reply = (data, status = 200) => window.__unoReply(id, status, data);
+        const reply = (data, status = 200) => {
+          if (u.pathname === '/api/open-link' && body?.url === linkTargets[7][1] && data.kind === 'telegram') {
+            data = { ...data, can_join:!stat.publicMember, join_pending:stat.reopenPending === true,
+              join_unconfirmed:stat.reopenUnconfirmed === true };
+          }
+          return window.__unoReply(id, status, data);
+        };
         if (u.pathname === '/api/open-link' && body.url.endsWith('/slow_fixture')) {
           return setTimeout(() => {
             stat.slowAnswered = true;
@@ -73,6 +81,21 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
             stat.inviteAnswered = true;
             reply({kind:'telegram',peer:bot.key,peer_details:bot});
           }, 350);
+        }
+        if (u.pathname === '/api/messages' && u.searchParams.get('peer') === channel.key &&
+            !u.searchParams.has('around') && !u.searchParams.has('cached') && stat.holdLatest) {
+          stat.releaseLatest = () => {
+            stat.holdLatest = false;
+            reply({peers:{[channel.key]:channel},messages:[message(channel,74,'New public fixture')]});
+          };
+          return;
+        }
+        if (u.pathname === '/api/channel/join' && stat.holdJoin) {
+          stat.releaseJoin = () => {
+            stat.holdJoin = false;
+            reply({ok:true,peer:body.peer,status:stat.heldJoinStatus || 'joined'});
+          };
+          return;
         }
         if (u.pathname === '/api/bot/start') {
           return setTimeout(() => {
@@ -86,7 +109,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
           if (u.pathname === '/api/avatar-b64') return reply({error:'no photo'},404);
           if (u.pathname === '/api/open-link') {
             switch (body.url) {
-              case linkTargets[0][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,post:73});
+              case linkTargets[9][1]: return reply({kind:'telegram',peer:contact.key,peer_details:contact});
+              case linkTargets[0][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,post:73,verify_link_access:true});
               case linkTargets[1][1]: return reply({kind:'telegram',peer:bot.key,peer_details:bot,bot_attempt:'13579bdf'.repeat(4)});
               case linkTargets[2][1]: return reply({kind:'telegram',peer:privateChat.key,peer_details:privateChat,post:316,verify_link_access:true});
               case linkTargets[3][1]: {
@@ -99,18 +123,24 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
                 return reply({kind:'confirm',action:'join_chat',invite_preview:{
                   title:pending ? 'مجموعة أخبار تيليجرام الرسمية الطويلة للتأكد من احتواء العنوان' : 'Fixture news <b>channel</b>',
                   type:pending ? 'group' : 'channel',request_needed:pending,
+                  // The card must show what Telegram knows about the invite:
+                  // a scam invite that looks like any other is the bug.
+                  verified:stat.inviteMode !== 'scam', scam:stat.inviteMode === 'scam', fake:false,
+                  participants:stat.inviteMode === 'scam' ? 0 : 1234,
                 }});
               }
               case linkTargets[4][1]: return reply({kind:'unsupported',message:'Fixture proxy links are unsupported.'});
               case linkTargets[5][1]: return reply({kind:'external'});
-              case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true});
+              case linkTargets[7][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,can_join:true,
+                join_request:stat.joinRequest === true});
               case linkTargets[8][1]: return reply({kind:'confirm',action:'add_folder',folder:{ ...stat.folder,
                 eligible:stat.folder.already ? [] : stat.folder.chats.map(chat => chat.peer) }});
             }
           }
           if (u.pathname === '/api/channel/join') {
             stat.joins = (stat.joins || 0) + 1;
-            return reply({ ok: true, peer: body.peer });
+            if (stat.joinFailure) return reply({error:'Raw fixture RPC error',code:stat.joinFailure},502);
+            return reply({ ok:true, peer:stat.joinWrongPeer ? 'channel:999' : body.peer, status:stat.joinStatus || 'joined' });
           }
           if (u.pathname === '/api/folder/add') {
             stat.folderAdds = (stat.folderAdds || 0) + 1;
@@ -121,8 +151,18 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
             const around = u.searchParams.get('around');
             if (key === source.key) return reply({peers:{[key]:source},messages:linkTargets.map(([text,url],i) =>
               message(source, 901 + i, text, [{t:'texturl',o:0,l:text.length,u:url}]))});
-            if (key === channel.key && around === '73') return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
-            if (key === channel.key) return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
+            if (key === channel.key && around === '73' && u.searchParams.get('verify_access') === '1') {
+              return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
+            }
+            if (key === channel.key && !around && stat.denyLatest) {
+              return reply({peers:{[key]:channel}, messages:[message(channel,73,'STALE-CH-PRIVATE-FIXTURE')],refresh_failed:true});
+            }
+            if (key === channel.key && !around && stat.publicMember) {
+              return reply({peers:{[key]:channel}, messages:[message(channel,74,'Verified member fixture')]});
+            }
+            if (key === channel.key && !around && u.searchParams.get('verify_access') === '1') {
+              return reply({peers:{[key]:channel}, messages:[message(channel,73,'Exact public fixture')]});
+            }
             if (key === privateChat.key && around === '316' && u.searchParams.get('linked') === '1' &&
                 u.searchParams.get('verify_access') === '1') {
               if (!stat.privateAvailable) return reply({error:'Fixture account needs to reconnect'}, 503);
@@ -130,6 +170,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
               if (stat.wrongPost) return reply({messages:[message(privateChat,317,'Not the linked post')]});
               return reply({peers:{[key]:privateChat}, messages:[message(privateChat,316,'Exact private fixture')]});
             }
+            if (key === contact.key) return reply({peers:{[key]:contact},messages:[message(contact,62,'Normal user history')]});
             if (key === bot.key) return reply({peers:{[key]:bot},messages:stat.botHasHistory ? [message(bot,61,'Earlier conversation')] : []});
             return reply({error:'Latest history cannot locate the fixture post'}, 404);
           }
@@ -154,6 +195,12 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.evaluate(() => window.linkNav.requests
       .filter(({path}) => path.startsWith('/api/messages?peer=channel%3A51')).length), 1);
 
+    await source();
+    await page.click(link(910));
+    await page.waitForSelector('.msg[data-id="62"]');
+    assert.equal(await page.$eval('#chat-title', e => e.textContent), 'Resolved fixture contact');
+    assert.equal(await page.$eval('#channel-join', e => e.hidden), true);
+    assert.equal(await page.$eval('#bot-link-start', e => e.hidden), true);
     await source();
     await page.click(link(902));
     await page.waitForSelector('#bot-link-confirm', { visible: true });
@@ -270,10 +317,28 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.waitForFunction(() => document.querySelector('#chat-invite-status').textContent.includes('Joined on Telegram.'));
     const inviteWrites = () => page.evaluate(() => window.linkNav.requests.filter(({path,body}) =>
       path === '/api/open-link' && body?.confirmed).map(({body}) => body.invite_preview));
-    assert.deepEqual(await inviteWrites(), [{title:'Fixture news <b>channel</b>',type:'channel',request_needed:false}]);
+    assert.deepEqual(await inviteWrites(), [{title:'Fixture news <b>channel</b>',type:'channel',request_needed:false,
+      verified:true,scam:false,fake:false,participants:1234}], 'the card is confirmed with the preview it showed');
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Source channel');
     await page.click('#chat-invite-cancel');
 
+    // The invite card carries Telegram's own verdict on the invite.
+    const badge = (id) => page.$eval(id, (e) => (e.hidden ? null : e.textContent));
+    assert.equal(await badge('#chat-invite-verified'), 'Verified', 'a verified invite says so');
+    assert.equal(await badge('#chat-invite-scam'), null, 'a clean invite is not branded');
+    assert.equal(await badge('#chat-invite-participants'), '1234 members', 'the card counts the members');
+    assert.equal(await page.$eval('#chat-invite', (e) => e.classList.contains('warned')), false);
+    await page.evaluate(() => { window.linkNav.inviteMode = 'scam'; });
+    await page.click(link(904));
+    await page.waitForSelector('#chat-invite[open]', {timeout:2000});
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(await badge('#chat-invite-scam'), 'Scam', 'a scam invite is branded');
+    assert.equal(await badge('#chat-invite-verified'), null, 'and is not also called verified');
+    assert.equal(await badge('#chat-invite-participants'), null, 'no member count is invented for it');
+    assert.equal(await page.$eval('#chat-invite', (e) => e.classList.contains('warned')), true);
+    assert.equal(await page.$eval('#chat-invite-join', (e) => getComputedStyle(e).textTransform), 'none');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#chat-invite[open]', {hidden:true});
     await page.evaluate(() => { window.linkNav.inviteMode = 'member'; });
     await page.click(link(904));
     await page.waitForFunction(() => document.querySelector('#chat-title').textContent === 'Resolved fixture bot');
@@ -323,9 +388,38 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.evaluate(() => { LANG = 'en'; applyLocale(); });
     await page.setViewport({width:1280,height:800});
 
+    const joins = () => page.evaluate(() => window.linkNav.requests
+      .filter(({ path }) => path === '/api/channel/join').map(({ body }) => body));
     await source();
+    await page.evaluate(() => { window.linkNav.holdLatest = true; });
+    await page.click(link(908));
+    await page.waitForFunction(() => typeof window.linkNav.releaseLatest === 'function');
+    assert.equal(await page.$eval('#composer', el => el.disabled), true, 'preview locks sending before history returns');
+    await source();
+    await page.evaluate(() => { window.linkNav.releaseLatest(); });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.$eval('#chat-title', e => e.textContent), 'Source channel');
+    assert.equal(await page.$eval('#channel-join', el => el.hidden), true, 'late history cannot show the old Join bar in another chat');
+    assert.equal(await page.$eval('#composer', el => el.disabled), false);
+    assert.deepEqual(await joins(), []);
+
+    await page.evaluate(() => { window.linkNav.denyLatest = true; });
+    await page.click(link(908));
+    await page.waitForSelector('#chat-retry', {visible:true});
+    assert.doesNotMatch(await page.$eval('#messages', e => e.textContent), /STALE-CH-PRIVATE-FIXTURE/);
+    assert.equal(await page.$eval('#channel-join', el => el.hidden), true, 'failed live authorization does not show Join over cached history');
+    await page.evaluate(() => { window.linkNav.denyLatest = false; });
+    await source();
+
+    const latestReads = () => page.evaluate(() => window.linkNav.requests
+      .filter(({path}) => path.startsWith('/api/messages?peer=channel%3A51') && !path.includes('around=') && !path.includes('cached=1'))
+      .length);
+    const beforeLatest = await latestReads();
     await page.click(link(908));
     await page.waitForSelector('#channel-join', { visible: true });
+    assert.equal(await latestReads(), beforeLatest + 1, 'latest opens with one live history read');
+    assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path,body}) =>
+      path === '/api/read' && body?.peer === 'channel:51')),false,'public preview never sends a read acknowledgement');
     await new Promise((r) => setTimeout(r, 250));
     await shoot(page, 'public-channel-join');
     assert.equal(await page.$eval('#chat-title', (e) => e.textContent), 'Resolved channel');
@@ -333,11 +427,11 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.deepEqual(await page.evaluate(() => window.linkNav.prompts), [], 'a public channel link never uses a system confirmation');
     assert.equal(await page.$eval('#channel-join-label', (e) => e.textContent), 'Resolved channel');
     assert.equal(await page.$eval('#channel-join-btn', (e) => e.textContent), 'Join');
-    const joins = () => page.evaluate(() => window.linkNav.requests
-      .filter(({ path }) => path === '/api/channel/join').map(({ body }) => body));
     assert.equal(await page.$eval('#composer', (el) => el.disabled), true, 'a preview does not accept a message it cannot send');
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), true);
     assert.deepEqual(await joins(), [], 'opening a public channel joins nothing');
+    await page.$eval('#channel-join-btn', el => el.click());
+    assert.deepEqual(await joins(), [], 'script activation cannot join');
     await page.click('#channel-join-btn');
     await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('Joined on Telegram.'));
     await new Promise((r) => setTimeout(r, 250));
@@ -346,6 +440,37 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
     assert.equal(await page.$eval('#composer', (el) => el.disabled), false, 'joining unlocks the composer');
     assert.equal(await page.$eval('#btn-send', (el) => el.disabled), false);
+    // A channel that only admits approved people must not promise a join.
+    // A channel that only admits approved people answers the join with a
+    // pending request. That is not a join: the composer must stay locked and
+    // the status must not claim it happened.
+    await source();
+    await page.evaluate(() => { window.linkNav.joinStatus = 'pending'; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    await page.click('#channel-join-btn');
+    // Wait on the join being answered, not on the copy: a regression in the
+    // copy must read as the copy, not as a hang in a selector.
+    await page.waitForFunction(() => window.linkNav.joins === 2);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.match(await page.$eval('#channel-join-status', (e) => e.textContent),
+      /admin needs to approve/, 'a pending request says the request is waiting');
+    assert.equal(await page.$eval('#composer', (el) => el.disabled), true, 'a pending request does not unlock the composer');
+    assert.equal(await page.$eval('#btn-send', (el) => el.disabled), true);
+    assert.equal(await page.$eval('#channel-join-status', (e) => e.textContent.includes('Joined on Telegram')), false,
+      'a pending request is not reported as joined');
+    assert.equal(await page.$eval('#channel-join-btn', (el) => el.hidden), true);
+    await page.evaluate(() => { window.linkNav.joinStatus = 'joined'; });
+
+    await source();
+    await page.evaluate(() => { window.linkNav.joinRequest = true; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', { visible: true });
+    assert.equal(await page.$eval('#channel-join-btn', (e) => e.textContent), 'Request to join',
+      'an approval-only channel asks instead of joining');
+    await new Promise((r) => setTimeout(r, 150));
+    await shoot(page, 'public-channel-request');
+    await page.evaluate(() => { window.linkNav.joinRequest = false; });
     await source();
     assert.equal(await page.$eval('#channel-join', (el) => el.hidden), true, 'opening another chat clears the join banner');
     await source();
@@ -506,6 +631,105 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.waitForSelector('#folder-add[open]');
     assert.equal(await page.$eval('#folder-add-submit', (e) => e.hidden), true, 'a folder already added offers no button');
     await page.click('#folder-add-cancel');
+
+    const beforeRetired = await joins();
+    assert.deepEqual(beforeRetired, [{peer:'channel:51'},{peer:'channel:51'},{peer:'channel:51'}],
+      'the three earlier trusted scenarios each submitted once');
+    await page.evaluate(() => { window.linkNav.holdJoin = true; window.linkNav.heldJoinStatus = 'pending'; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join', {visible:true});
+    await page.click('#channel-join-btn');
+    await page.waitForFunction(() => typeof window.linkNav.releaseJoin === 'function');
+    await page.evaluate(() => { setAccountSwitchBusy(true); });
+    await page.waitForSelector('#channel-join', {hidden:true});
+    await page.evaluate(() => { setAccountSwitchBusy(false); });
+    await source();
+    await page.evaluate(() => { window.linkNav.releaseJoin(); });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.$eval('#channel-join', el => el.hidden), true, 'an acknowledgement from a retired account cannot restore the Join bar');
+    assert.equal(await page.$eval('#composer', el => el.disabled), false, 'retired acknowledgement does not touch the active composer');
+    assert.deepEqual(await joins(), [...beforeRetired, {peer:'channel:51'}], 'the retiring preview submits no follow-up');
+
+    await page.setViewport({width:380,height:720});
+    await page.evaluate(() => { LANG = 'ar'; applyLocale(); window.linkNav.joinStatus = 'pending'; });
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join-btn', {visible:true});
+    await page.focus('#channel-join-btn');
+    const beforeRequest = (await joins()).length;
+    const beforeDialogs = await page.evaluate(() => linkNav.requests.filter(r => r.path.startsWith('/api/dialogs')).length);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.startsWith('أُرسل الطلب.'), {timeout:5000});
+    assert.match(await page.$eval('#channel-join-status', e => e.textContent), /^أُرسل الطلب\./);
+    assert.equal(await page.$eval('#channel-join', e => e.scrollWidth <= e.clientWidth && getComputedStyle(e).direction === 'rtl'), true);
+    assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true);
+    assert.equal(await page.$eval('#composer', e => e.disabled), true, 'pending approval cannot unlock sending');
+    assert.equal(await page.$eval('#btn-send', e => e.disabled), true);
+    await page.keyboard.press('Enter');
+    assert.equal((await joins()).length, beforeRequest + 1, 'waiting for admin approval has no replay');
+    assert.equal(await page.evaluate(() => linkNav.requests.filter(r => r.path.startsWith('/api/dialogs')).length), beforeDialogs,
+      'pending approval does not refresh member dialogs');
+    await source();
+    await page.evaluate(() => { window.linkNav.reopenPending = true; });
+    await page.click(link(908));
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.includes('أُرسل الطلب.'));
+    assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true, 'same-session reopen keeps the pending state without another join');
+    assert.equal((await joins()).length, beforeRequest + 1);
+    await page.evaluate(() => { window.linkNav.publicMember = true; });
+    await page.evaluate(() => openTelegramLinkPeer({peer:'channel:51',can_join:false}));
+    await page.waitForFunction(() => document.querySelector('#messages').textContent.includes('Verified member fixture'));
+    assert.equal(await page.$eval('#channel-join', e => e.hidden), true, 'verified member routes do not retain same-chat pending UI');
+    assert.equal(await page.$eval('#composer', e => e.disabled), false);
+    await source();
+    await page.evaluate(() => { LANG = 'en'; applyLocale(); window.linkNav.reopenPending = false; window.linkNav.joinWrongPeer = true; window.linkNav.publicMember = false; });
+    await page.setViewport({width:1280,height:800});
+    await page.click(link(908));
+    await page.waitForSelector('#channel-join-btn', {visible:true});
+    await page.click('#channel-join-btn');
+    await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent === 'Could not join this channel. Try again.');
+    assert.equal(await page.$eval('#composer', e => e.disabled), true, 'a different peer cannot complete this join');
+    await source();
+
+    for (const [code, expected, retry] of [
+      ['join_limit', 'You have reached your Telegram channel limit. Leave another chat first.', false],
+      ['join_restricted', 'Telegram has restricted this account in this channel.', false],
+      ['join_unconfirmed', 'Could not confirm membership. Reopen this channel to check.', false],
+      ['temporary', 'Could not join this channel. Try again.', true],
+    ]) {
+      await page.evaluate(code => Object.assign(window.linkNav, {
+        joinFailure:code, joinRequest:true, joinWrongPeer:false,
+      }), code);
+      const count = (await joins()).length;
+      await page.click(link(908));
+      await page.waitForSelector('#channel-join-btn', {visible:true});
+      await page.focus('#channel-join-btn');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(n => window.linkNav.requests.filter(r => r.path === '/api/channel/join').length === n, {}, count + 1);
+      const view = await page.evaluate(() => {
+        const button = document.querySelector('#channel-join-btn');
+        return {
+          text:document.querySelector('#channel-join-status').textContent,
+          retry:!button.disabled && !button.hidden, label:button.textContent,
+          locked:document.querySelector('#composer').disabled && document.querySelector('#btn-send').disabled,
+        };
+      });
+      assert.deepEqual(view, {text:expected, retry, label:'Request to join', locked:true}, code);
+      assert.equal((await joins()).length, count + 1, 'no background retry');
+      if (retry) {
+        await page.evaluate(() => openPeer('channel:51'));
+        assert.equal(await page.$eval('#channel-join-btn', e => e.textContent), 'Request to join', 'same-channel navigation preserves approval');
+      }
+      await source();
+      if (code === 'join_unconfirmed') {
+        await page.evaluate(() => { window.linkNav.reopenUnconfirmed = true; });
+        await page.click(link(908));
+        await page.waitForFunction(msg => document.querySelector('#channel-join-status').textContent === msg, {}, expected);
+        assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true, 'reopening an unresolved join cannot replay it');
+        assert.equal(await page.$eval('#composer', e => e.disabled), true);
+        assert.equal((await joins()).length, count + 1);
+        await page.evaluate(() => { window.linkNav.reopenUnconfirmed = false; });
+        await source();
+      }
+    }
 
     await page.click(link(905));
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Fixture proxy links are unsupported'));

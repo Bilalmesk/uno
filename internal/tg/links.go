@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
 )
@@ -262,9 +263,7 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, e
 		}
 		return key, link.Post, false, nil
 	}
-	m.mu.Lock()
-	client := m.client
-	m.mu.Unlock()
+	client, current := m.linkReadSession(ctx)
 	if client == nil {
 		return "", 0, false, errors.New("Telegram is not connected yet. Try again in a moment.")
 	}
@@ -277,30 +276,103 @@ func (m *Manager) OpenLink(ctx context.Context, link Link) (string, int, bool, e
 	if link.StickerSet != "" {
 		return "", 0, false, m.installStickerSet(ctx, link.StickerSet)
 	}
-	username := link.Username
-	if username != "" {
-		// A public channel is read, never joined: readPublicChannel can resolve
-		// and read and has no method that could subscribe the account. The
-		// access hash it resolved is cached afterwards, which is a peer row and
-		// not a membership.
-		result, err := m.readPublicChannel(ctx, client.API(), username, 0, func() bool {
-			return m.connectedClient() == client
-		})
-		if err != nil {
-			return "", 0, false, humanError(err)
-		}
-		if result.channel != nil {
-			m.absorbEntities(nil, []tg.ChatClass{result.channel})
-		}
-		if result.Peer == "" {
-			return "", 0, false, fmt.Errorf("Telegram does not know a chat called %s", username)
-		}
-		// A peer row is not membership, it only means the channel can be
-		// addressed. Telegram's own answer is the one the join will act on, so
-		// canJoinChannel decides from that alone.
-		return result.Peer, link.Post, canJoinChannel(result.Joined, nil, result.Peer), nil
+	if link.Username != "" {
+		return m.openUsernameLink(ctx, client.API(), link, current)
 	}
 	return "", 0, false, errors.New("that link does not point at a chat")
+}
+
+var errStaleLinkRead = errors.New("This Telegram view is no longer active.")
+
+func (m *Manager) linkReadSession(ctx context.Context) (*telegram.Client, func() bool) {
+	m.mu.Lock()
+	client, self := m.client, m.self
+	m.mu.Unlock()
+	return client, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && client != nil && self != nil && m.client == client &&
+			m.self == self && m.state == StateReady
+	}
+}
+
+// Resolve and cache only the actual destination. The selected history route
+// owns the one live read; in particular an exact post never prefetches latest.
+func (m *Manager) openUsernameLink(ctx context.Context, rpc usernameLinkRPC, link Link, current func() bool) (string, int, bool, error) {
+	if !current() {
+		return "", 0, false, errStaleLinkRead
+	}
+	resolved, err := rpc.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: link.Username})
+	if !current() {
+		return "", 0, false, errStaleLinkRead
+	}
+	if err != nil {
+		return "", 0, false, humanError(err)
+	}
+	if resolved != nil {
+		switch p := resolved.Peer.(type) {
+		case *tg.PeerUser:
+			// An exact channel-post link can't fall through to a user chat.
+			if p != nil && p.UserID > 0 && link.Post == 0 {
+				for _, u := range resolved.Users {
+					user, ok := u.(*tg.User)
+					if !ok || user == nil || user.ID != p.UserID || user.Min || user.Deleted {
+						continue
+					}
+					// A zero hash is useful only for the verified current
+					// account, which History can address as InputPeerSelf.
+					if user.AccessHash == 0 {
+						m.mu.Lock()
+						self := m.self != nil && m.self.ID == user.ID
+						m.mu.Unlock()
+						if !self {
+							break
+						}
+					}
+					if err := m.cacheUserEntity(user); err != nil {
+						break
+					}
+					return fmt.Sprintf("user:%d", user.ID), link.Post, false, nil
+				}
+			}
+		case *tg.PeerChannel:
+			if channel, ok := resolvedPeerChannel(resolved); ok {
+				peer := peerFromChannel(channel)
+				if err := m.st.UpsertPeer(peer); err != nil {
+					break
+				}
+				// Neither the presence nor absence of a cached dialog changes
+				// Telegram's membership signal for this resolved channel.
+				canJoin := canJoinChannel(!channel.Left, nil, peer.Key)
+				if !canJoin {
+					// This read says the account is in the channel, so a request
+					// that was only waiting has been answered: drop the
+					// reservation instead of leaving the composer locked for the
+					// rest of the run.
+					m.settleChannelJoinPending(peer.Key)
+				}
+				if !current() {
+					return "", 0, false, errStaleLinkRead
+				}
+				return peer.Key, link.Post, canJoin, nil
+			}
+		case *tg.PeerChat:
+			if p != nil && p.ChatID > 0 && link.Post == 0 {
+				for _, raw := range resolved.Chats {
+					chat, ok := raw.(*tg.Chat)
+					if !ok || chat == nil || chat.ID != p.ChatID || chat.Left || chat.Deactivated {
+						continue
+					}
+					peer := peerFromChat(chat)
+					if err := m.st.UpsertPeer(peer); err == nil {
+						return peer.Key, link.Post, false, nil
+					}
+					break
+				}
+			}
+		}
+	}
+	return "", 0, false, errChannelInvalid
 }
 
 // canJoinChannel decides whether a public channel preview offers Join. Left is

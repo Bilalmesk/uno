@@ -144,6 +144,144 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Entity offsets are UTF-16 code units, and the page slices JS strings with
+# them. These messages put an emoji before a span, inside a span, an Arabic word
+# with combining marks inside a link, and a custom emoji next to both, so a
+# naive byte or code-point count lands on the wrong letters.
+def _u16(text):
+  return len(text.encode('utf-16-le')) // 2
+
+def _span(text, sub, start=0):
+  index = text.index(sub, start)
+  return _u16(text[:index]), _u16(sub)
+
+ENTITY_BEFORE = "\U0001F600 bold word here"
+ENTITY_INSIDE = "start \U0001F600 end"
+ENTITY_ARABIC = "انظر مَرْحَبًا هنا"
+ENTITY_CUSTOM = "\U0001F600\U0001F600 done"
+ENTITY_MESSAGES = [
+  {**msg(490, now - 40, ENTITY_BEFORE, sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": _span(ENTITY_BEFORE, "bold word here")[0],
+                            "l": _span(ENTITY_BEFORE, "bold word here")[1]}])},
+  {**msg(491, now - 30, ENTITY_INSIDE, sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": _span(ENTITY_INSIDE, "\U0001F600 end")[0],
+                            "l": _span(ENTITY_INSIDE, "\U0001F600 end")[1]}])},
+  {**msg(492, now - 20, ENTITY_ARABIC, sender="user:1"),
+   "entities": json.dumps([{"t": "texturl", "o": _span(ENTITY_ARABIC, "مَرْحَبًا")[0],
+                            "l": _span(ENTITY_ARABIC, "مَرْحَبًا")[1],
+                            "u": "https://example.com/greet"}])},
+  {**msg(493, now - 10, ENTITY_CUSTOM, sender="user:1"),
+   "entities": json.dumps([
+     {"t": "custom", "o": 0, "l": 2, "doc": "5361600000000000001"},
+     {"t": "custom", "o": 2, "l": 2, "doc": "5361600000000000002"},
+     {"t": "bold", "o": _span(ENTITY_CUSTOM, "done")[0], "l": _span(ENTITY_CUSTOM, "done")[1]},
+   ])},
+]
+
+# Every way a message can arrive and draw nothing, one message per class. This
+# mode exists so a harness can assert that none of them renders as an empty
+# bubble; it is not a fixture any other harness reads.
+BLANK_MESSAGES = [
+  # A link preview with an address and nothing else: no site name, no title and
+  # no text of its own. It used to draw an empty bubble.
+  {**msg(460, now - 60, "", sender="user:1"), "media_kind": "page",
+   "media_json": json.dumps({"kind": "page", "url": "https://example.com/a/b?c=d"})},
+  # A link preview with nothing at all, not even an address.
+  {**msg(461, now - 50, "", sender="user:1"), "media_kind": "page",
+   "media_json": json.dumps({"kind": "page"})},
+  # A media kind this page has never heard of, the way a newer Telegram feature
+  # would arrive.
+  {**msg(462, now - 40, "", sender="user:1"), "media_kind": "giveaway",
+   "media_json": json.dumps({"kind": "giveaway", "name": "Giveaway", "size": 0})},
+  # A poll: known, and deliberately drawn as a card rather than a poll.
+  {**msg(463, now - 30, "", sender="user:1"), "media_kind": "poll",
+   "media_json": json.dumps({"kind": "poll"})},
+  # An entity type the page does not know ("paidmedia" is not in its table; a
+  # real future type rather than a garbage string), next to one it does.
+  {**msg(464, now - 20, "bold and future", sender="user:1"),
+   "entities": json.dumps([{"t": "bold", "o": 0, "l": 4}, {"t": "paidmedia", "o": 9, "l": 6}])},
+  # A service message whose action the core did not map.
+  {**msg(465, now - 10, "", sender="user:1"), "media_kind": "service",
+   "media_json": json.dumps({"kind": "service", "name": "other"})},
+  # Text that is only zero-width characters, which is no text at all.
+  msg(466, now - 5, "\u200b\u200d\ufeff"),
+]
+
+# One message per media class, so a harness can assert that each draws
+# something with a box rather than an empty bubble. A photo with no caption is
+# legitimately text-free, which is why text alone cannot be the assertion.
+def _media(i, kind, info):
+  return {**msg(i, now - 100 + i, "", sender="user:1"), "media_kind": kind,
+          "media_json": json.dumps({"kind": kind, **info})}
+
+MEDIA_MESSAGES = [
+  _media(470, "photo", {"w": 320, "h": 240}),
+  _media(471, "sticker", {"mime": "image/webp", "size": 900, "w": 512, "h": 512}),
+  _media(472, "video", {"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2}),
+  _media(473, "gif", {"mime": "video/mp4", "size": 18754, "w": 320, "h": 200, "duration": 2}),
+  _media(474, "round", {"mime": "video/mp4", "size": 9000, "w": 240, "h": 240, "duration": 3}),
+  _media(475, "voice", {"mime": "audio/ogg", "size": 4000, "duration": 7}),
+  _media(476, "audio", {"mime": "audio/mpeg", "size": 9000, "duration": 120, "name": "track.mp3"}),
+  _media(477, "file", {"mime": "application/pdf", "size": 20000, "name": "lease.pdf"}),
+  _media(478, "geo", {}),
+  _media(479, "contact", {}),
+  _media(480, "dice", {}),
+  _media(481, "page", {"pending": True}),
+]
+
+
+# The live-arrival fixture: a long chat so the DOM window is exercised, and a
+# chat that does not exist until a message arrives for it, which is the case a
+# message with no dialog row used to disappear into.
+LIVE_FILLER = [msg(1000 + i, now - (500 - i), "history line %d" % i, sender="user:1") for i in range(405)]
+LIVE_NEW_PEER = "user:77"
+LIVE_NEW_MESSAGE = {**msg(900, now, "arrived while you were elsewhere", sender=LIVE_NEW_PEER), "peer_key": LIVE_NEW_PEER}
+LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender="user:1")
+
+# One message per entity type the vendored package carries, so the harness can
+# assert the exact span each one renders as. Offsets are UTF-16 code units, the
+# unit the page slices with.
+def _ent_text(token):
+  return "x " + token + " y"
+
+def _ent(token, spec):
+  text = _ent_text(token)
+  start = len("x ".encode('utf-16-le')) // 2
+  length = len(token.encode('utf-16-le')) // 2
+  return text, dict(spec, o=start, l=length)
+
+ENTITY_ALL = []
+def _add(i, token, spec):
+  text, ent = _ent(token, spec)
+  ENTITY_ALL.append({**msg(i, now - 300 + i, text, sender="user:1"), "entities": json.dumps([ent])})
+
+_add(500, "bold", {"t": "bold"})
+_add(501, "italic", {"t": "italic"})
+_add(502, "underline", {"t": "underline"})
+_add(503, "strike", {"t": "strike"})
+_add(504, "code", {"t": "code"})
+_add(505, "pre", {"t": "pre", "lang": "go"})
+_add(506, "quote", {"t": "quote"})
+_add(507, "folded", {"t": "quote", "collapsed": True})
+_add(508, "spoiler", {"t": "spoiler"})
+_add(509, "https://example.com/a", {"t": "url"})
+_add(510, "texturl", {"t": "texturl", "u": "https://example.com/t"})
+_add(511, "someone@example.com", {"t": "email"})
+_add(512, "+212637922733", {"t": "phone"})
+_add(513, "@bilal", {"t": "mention"})
+_add(514, "Bilal", {"t": "mention", "name": True})
+_add(515, "#tag", {"t": "hashtag"})
+_add(516, "$USD", {"t": "cashtag"})
+_add(517, "/start", {"t": "command"})
+_add(518, "4111111111111111", {"t": "bankcard"})
+_add(519, "UQBxyz", {"t": "tonaddress"})
+_add(520, "16 Dec 2026", {"t": "date", "date": 1765900000})
+_add(521, "\U0001F600", {"t": "custom", "doc": "5361600000000000001"})
+_add(522, "added", {"t": "diffadd"})
+_add(523, "removed", {"t": "diffdel"})
+_add(524, "changed", {"t": "diffreplace"})
+_add(525, "future", {"t": "paidmedia"})
+
 # Thirty distinct custom emoji in one message, one document that fails the
 # first time it is asked for, and one animated emoji whose bytes only a video
 # element can play. The batch used to stop at 24 and the failure used to be
@@ -239,12 +377,27 @@ class H(http.server.SimpleHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY,
+             'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
-        if p == '/api/dialogs': return self._json({"dialogs": DIALOGS})
+        if p == '/api/dialogs':
+            if MODE != 'app-live':
+                return self._json({"dialogs": DIALOGS})
+            # The first list is what the app loads with. After that the chat a
+            # live message created is there, the way the core would report it.
+            STATS["live_lists"] = STATS.get("live_lists", 0) + 1
+            dialogs = list(DIALOGS)
+            if STATS["live_lists"] > 1:
+                dialogs.insert(0, {
+                    "peer": {"key": LIVE_NEW_PEER, "kind": "user", "id": 77, "title": "New chat"},
+                    "dialog": {"peer_key": LIVE_NEW_PEER, "unread": 1, "folder": 0, "pinned": False,
+                               "order_ts": now, "top_message": 900},
+                })
+            return self._json({"dialogs": dialogs})
         if p == '/api/messages':
             # The real core answers newest-first. ORDER=desc makes the stub do
             # the same, so the interface is tested against the shape it will
@@ -258,6 +411,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-entities':
+                msgs = list(ENTITY_MESSAGES)
+
+            if MODE == 'app-entities-all':
+                msgs = list(ENTITY_ALL)
+
+            if MODE == 'app-blanks':
+                msgs = list(BLANK_MESSAGES)
+            if MODE == 'app-media':
+                msgs = list(MEDIA_MESSAGES)
+            if MODE == 'app-live':
+                query = parse_qs(urlparse(self.path).query)
+                peer = (query.get('peer') or ['user:1'])[0]
+                msgs = [LIVE_NEW_MESSAGE] if peer == LIVE_NEW_PEER else list(LIVE_FILLER)
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -400,6 +567,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/edit':
+            body = json.loads(raw or b'{}')
+            for row in MESSAGES:
+                if row.get('peer_key') == body.get('peer') and row.get('msg_id') == body.get('id') and row.get('out'):
+                    return self._json({'message': dict(row, text=body['text'], edit_ts=row['ts'] + 1)})
+            return self._json({'error': 'Unknown message'})
         if route == '/test/bot-answer':
             # Test-only: what the next bot answer says, and whether Telegram
             # marked it as a dialog. Set per press so the shared keyboard

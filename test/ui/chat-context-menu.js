@@ -81,7 +81,9 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('ArrowDown');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'mark_read');
       await page.keyboard.press('End');
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'pin');
+      // The last row of a basic group's menu is leaving it, not deleting it:
+      // the call behind it removes this account and the group carries on.
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'leave');
       await page.keyboard.press('ArrowDown');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.chatAction), 'open');
       await page.keyboard.press('Escape');

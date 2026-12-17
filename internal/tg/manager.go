@@ -156,6 +156,8 @@ type Manager struct {
 	err   string
 	self  *Self
 
+	channelJoin *channelJoinSession // guarded by mu
+
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
@@ -396,7 +398,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.66",
+			AppVersion:     "0.1.68",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

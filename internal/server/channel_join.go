@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"uno/internal/tg"
 )
 
 // handleChannelJoin is the Join button. Opening a public channel is a read, so
@@ -26,9 +28,26 @@ func (s *Server) handleChannelJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.JoinChannel(ctx, req.Peer); err != nil {
+	status, err := s.mgr.JoinChannel(ctx, req.Peer)
+	if err != nil {
+		failChannelJoin(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": req.Peer, "status": status})
+}
+
+func failChannelJoin(w http.ResponseWriter, err error) {
+	var code string
+	switch {
+	case errors.Is(err, tg.ErrJoinLimit):
+		code = "join_limit"
+	case errors.Is(err, tg.ErrJoinRestricted):
+		code = "join_restricted"
+	case errors.Is(err, tg.ErrJoinUnconfirmed):
+		code = "join_unconfirmed"
+	default:
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": req.Peer})
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error(), "code": code})
 }

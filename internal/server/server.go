@@ -38,7 +38,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.66"
+	Version = "0.1.68"
 	Commit  = "dev"
 )
 
@@ -469,10 +469,25 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": link.ChannelID != 0, "can_join": canJoin}
+	// Username channel posts also need the exact live post before showing
+	// cached history. The resolver never fetches a separate latest page.
+	verifyPost := link.Post > 0 && strings.HasPrefix(peer, "channel:")
+	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": verifyPost, "can_join": canJoin}
+	if canJoin {
+		if pending, unconfirmed := s.mgr.ChannelJoinPreview(peer); pending {
+			out["join_pending"] = true
+		} else if unconfirmed {
+			out["join_unconfirmed"] = true
+		}
+	}
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details
+			// A channel that only admits people an admin approves: the button
+			// must say what it will actually do.
+			if details.JoinRequest {
+				out["join_request"] = true
+			}
 			if details.Bot && link.Start != nil && *link.Start != "" {
 				attempt, err := s.mgr.PrepareLinkedBot(peer, *link.Start)
 				if err != nil {
@@ -530,6 +545,11 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	rawAround := r.URL.Query().Get("around")
+	verifyLatest := rawAround == "" && r.URL.Query().Get("verify_access") == "1"
+	if verifyLatest && (r.URL.Query().Get("cached") == "1" || history == nil || history.Status().State != tg.StateReady) {
+		fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before previewing that channel."))
+		return
+	}
 	if rawAround != "" {
 		id, parseErr := strconv.Atoi(rawAround)
 		if parseErr != nil || id <= 0 {
@@ -584,6 +604,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
 			msgs = fetched
+		} else if verifyLatest {
+			fail(w, http.StatusBadGateway, ferr)
+			return
 		} else {
 			// The initial cache read can predate a deletion, even when
 			// the network failed instead of delivering a rejected reply.
@@ -659,14 +682,21 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusBadGateway, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -773,25 +803,34 @@ func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func messageActionFailure(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, tg.ErrMessageActionOffline):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, tg.ErrMessageActionStale):
+		status = http.StatusConflict
+	}
+	fail(w, status, err)
+}
+
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer string `json:"peer"`
 		ID   int    `json:"id"`
 		Text string `json:"text"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
-	}
-	if strings.TrimSpace(req.Text) == "" {
-		fail(w, http.StatusBadRequest, errors.New("message is empty"))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 || strings.TrimSpace(req.Text) == "" {
+		fail(w, http.StatusBadRequest, errors.New("Select a valid message and enter your changes."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		messageActionFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
@@ -803,19 +842,25 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
-	if req.From == "" || req.To == "" || len(req.IDs) == 0 {
-		fail(w, http.StatusBadRequest, errors.New("from, to and ids are required"))
-		return
+	seen := map[int]bool{}
+	for _, id := range req.IDs {
+		if id <= 0 || id > 1<<31-1 || seen[id] {
+			fail(w, http.StatusBadRequest, errors.New("Select valid messages to forward."))
+			return
+		}
+		seen[id] = true
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		messageActionFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})

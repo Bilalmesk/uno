@@ -9,13 +9,16 @@
 //! one JSON request per line in, one JSON response per line out, events pushed
 //! on the same stream. No TCP port, no browser, no URL.
 
+mod download_preferences;
+mod toast;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 mod close_prompt;
 use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Reply as CloseReply};
 
@@ -56,6 +59,7 @@ enum UserEvent {
     #[cfg(windows)]
     NativeCloseReply { id: String, answer: Option<bool> },
     SaveVideo { id: i64, scope: String, peer: String, msg_id: i64, format: String },
+    DownloadPreferences { id: i64, command: download_preferences::Command },
     /// The core's output ended. The event loop collects the exit code and the
     /// log tail, because the reader thread cannot reach the child handle.
     CoreGone,
@@ -850,6 +854,11 @@ fn main() {
     let save_stdin = stdin.clone();
     let shell_proxy = proxy.clone();
     let window_proxy = proxy.clone();
+    // Presentation only. The shell already knows whether the window is in
+    // front, and while it is there is no reason to put the same news on the
+    // desktop as well. Whether a message is news at all is the page's call.
+    let window_focused = Arc::new(AtomicBool::new(true));
+    let focus_for_bridge = window_focused.clone();
     let close_document_epoch = Arc::new(AtomicU64::new(0));
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
@@ -946,13 +955,14 @@ fn main() {
                     let peer = request.and_then(|v| v.get("peer")).and_then(|v| v.as_str()).unwrap_or("");
                     let format = request.and_then(|v| v.get("format")).and_then(|v| v.as_str()).unwrap_or("");
                     if value.get("method").and_then(|v| v.as_str()) == Some("POST")
+                        && (1..(1_i64 << 53)).contains(&id)
                         && scope.len() == 32 && scope.bytes().all(|c| c.is_ascii_hexdigit())
                         && peer.split_once(':').is_some_and(|(kind, n)| {
                             matches!(kind, "user" | "chat" | "channel")
                                 && n.parse::<i64>().is_ok_and(|id| id > 0 && n == id.to_string())
                         })
                         && (1..=i32::MAX as i64).contains(&media_id)
-                        && request.and_then(|v| v.get("destination")).is_none()
+                        && download_preferences::video_intent(request)
                     {
                         let format = match format {
                             "mkv" | "webm" | "mov" | "avi" | "mpeg" | "mpg" | "m4v" | "3gp" | "ts" => format,
@@ -965,6 +975,19 @@ fn main() {
                         let payload = serde_json::json!({ "error": "The video selection is no longer valid." });
                         let scope = serde_json::json!(scope);
                         let _ = shell_proxy.send_event(UserEvent::Eval(format!("window.__unoReply({id}, 400, {payload}, {scope});")));
+                    }
+                    return;
+                }
+                if path == download_preferences::SETTINGS_ROUTE {
+                    let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let method = value.get("method").and_then(|v| v.as_str()).unwrap_or("");
+                    if (1..(1_i64 << 53)).contains(&id) {
+                        if let Some(command) = download_preferences::command(method, value.get("body")) {
+                            let _ = shell_proxy.send_event(UserEvent::DownloadPreferences { id, command });
+                        } else {
+                            let response = serde_json::json!({ "error": "That download setting is not valid." });
+                            let _ = shell_proxy.send_event(UserEvent::Eval(format!("window.__unoReply({id}, 400, {response});")));
+                        }
                     }
                     return;
                 }
@@ -1001,6 +1024,52 @@ fn main() {
                                 log_line(&format!("blocked handoff: {url}"));
                             }
                             serde_json::json!({ "ok": allowed })
+                        }
+                        "/__shell/notify" => {
+                            let body = value.get("body");
+                            let field = |name: &str| {
+                                body.and_then(|b| b.get(name)).and_then(|v| v.as_str()).unwrap_or("")
+                            };
+                            let peer = field("peer");
+                            let owner = field("owner");
+                            let title = field("title");
+                            let preview = field("preview");
+                            let msg_id = body
+                                .and_then(|b| b.get("msg_id"))
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0);
+                            if focus_for_bridge.load(Ordering::SeqCst) {
+                                // The window is telling you already.
+                                serde_json::json!({ "shown": false, "reason": "focused" })
+                            } else if peer.is_empty() || owner.is_empty() || msg_id <= 0 {
+                                serde_json::json!({ "shown": false, "reason": "incomplete" })
+                            } else {
+                                // JSON, not a joined string: a peer key, a title
+                                // or a preview containing any character at all
+                                // cannot then land in the wrong field on the way
+                                // back. The page builds these three facts and the
+                                // page reads them; the shell only carries them.
+                                let launch = serde_json::json!({
+                                    "peer": peer,
+                                    "msg_id": msg_id,
+                                    "owner": owner,
+                                })
+                                .to_string();
+                                let proxy = shell_proxy.clone();
+                                let activate = move |arguments: String| {
+                                    let _ = proxy.send_event(UserEvent::Eval(format!(
+                                        "window.__unoToastActivated(\"{}\");",
+                                        json_escape(&arguments)
+                                    )));
+                                };
+                                match toast::show(&launch, title, preview, activate) {
+                                    Ok(shown) => serde_json::json!({ "shown": shown }),
+                                    Err(err) => {
+                                        log_line(&format!("toast: {err}"));
+                                        serde_json::json!({ "shown": false, "reason": err })
+                                    }
+                                }
+                            }
                         }
                         "/__shell/log" => serde_json::json!({ "lines": log_tail_from(log_start, 120) }),
                         "/__shell/info" => serde_json::json!({
@@ -1056,6 +1125,8 @@ fn main() {
     // The tray is how Uno keeps running after the window goes away, and where
     // the close behaviour can be changed later.
     let mut action = load_close_action();
+    let download_prefs_path = state_dir().join("download-preferences.json");
+    let mut download_prefs = download_preferences::Preferences::load(&download_prefs_path);
     let menu = Menu::new();
     let header = MenuItem::new(close_label(action), false, None);
     let open_item = MenuItem::new("Open Uno", true, None);
@@ -1124,40 +1195,74 @@ fn main() {
                     header.set_text(close_label(action));
                 }
             }
+            Event::UserEvent(UserEvent::DownloadPreferences { id, command }) => {
+                use download_preferences::Command;
+                let mut next = download_prefs.clone();
+                let mut cancelled = false;
+                let mut error = None;
+                let change = !matches!(&command, Command::Read) && cfg!(windows);
+                if change {
+                    match command {
+                        Command::Read => (),
+                        Command::Ask(ask) => next.ask = ask,
+                        Command::Reset => next.folder = None,
+                        Command::Choose => {
+                            let mut dialog = rfd::FileDialog::new().set_parent(&window).set_title("Choose the download folder");
+                            if let Some(folder) = next.folder.as_ref() { dialog = dialog.set_directory(folder); }
+                            match dialog.pick_folder() {
+                                None => cancelled = true,
+                                Some(folder) if download_preferences::selected_local_folder(&folder) => next.folder = Some(folder),
+                                Some(_) => error = Some("Choose an existing local folder without links."),
+                            }
+                        }
+                    }
+                    if !cancelled && error.is_none() && next != download_prefs {
+                        if next.save(&download_prefs_path).is_ok() {
+                            download_prefs = next;
+                        } else {
+                            error = Some("Uno could not save the download settings.");
+                        }
+                    }
+                }
+                let (status, response) = if let Some(error) = error {
+                    (400, serde_json::json!({ "error": error }))
+                } else {
+                    (200, download_prefs.response(cancelled))
+                };
+                let _ = webview.evaluate_script(&format!("window.__unoReply({id}, {status}, {response});"));
+            }
             Event::UserEvent(UserEvent::SaveVideo { id, scope, peer, msg_id, format }) => {
                 let finish = |status, payload: serde_json::Value| {
                     let scope = serde_json::json!(scope);
                     let _ = webview.evaluate_script(&format!("window.__unoReply({id}, {status}, {payload}, {scope});"));
                 };
-                let choice = rfd::FileDialog::new()
-                    .set_parent(&window)
-                    .set_title("Save video")
-                    .add_filter("Video", &[format.as_str()])
-                    .set_file_name(format!("Uno video {msg_id}.{format}"))
-                    .save_file();
-                if let Some(path) = choice {
-                    if let Some(path) = path.to_str() {
-                        // Rebuild the pipe message from scratch. The webview
-                        // never receives the selected path.
-                        let line = serde_json::json!({
-                            "id": id,
-                            "path": "/api/video/save",
-                            "method": "POST",
-                            "account_scope": scope,
-                            "picked_video": true,
-                            "body": { "peer": peer, "msg_id": msg_id, "destination": path },
-                        });
-                        let sent = save_stdin.lock().ok().is_some_and(|mut guard| {
-                            guard.as_mut().is_some_and(|core| writeln!(core, "{line}").and_then(|_| core.flush()).is_ok())
-                        });
-                        if !sent {
-                            finish(503, serde_json::json!({ "error": "Uno could not start saving this video." }));
-                        }
-                    } else {
-                        finish(400, serde_json::json!({ "error": "Uno could not use the selected filename." }));
-                    }
+                // The browser never supplies a destination or receives the
+                // selected path. Only the shell chooses a trusted pipe mode.
+                use download_preferences::{video_line, VideoDestination};
+                let line = if !cfg!(windows) || download_prefs.ask {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_parent(&window)
+                        .set_title("Save video")
+                        .add_filter("Video", &[format.as_str()])
+                        .set_file_name(format!("Uno video {msg_id}.{format}"));
+                    if let Some(folder) = download_prefs.folder.as_ref() { dialog = dialog.set_directory(folder); }
+                    let Some(path) = dialog.save_file() else {
+                        finish(200, serde_json::json!({ "cancelled": true }));
+                        return;
+                    };
+                    video_line(id, &scope, &peer, msg_id, VideoDestination::Picked(&path))
                 } else {
-                    finish(200, serde_json::json!({ "cancelled": true }));
+                    video_line(id, &scope, &peer, msg_id, VideoDestination::Automatic(download_prefs.folder.as_deref()))
+                };
+                let Some(line) = line else {
+                    finish(400, serde_json::json!({ "error": "Uno could not use the selected filename." }));
+                    return;
+                };
+                let sent = save_stdin.lock().ok().is_some_and(|mut guard| {
+                    guard.as_mut().is_some_and(|core| writeln!(core, "{line}").and_then(|_| core.flush()).is_ok())
+                });
+                if !sent {
+                    finish(503, serde_json::json!({ "error": "Uno could not start saving this video." }));
                 }
             }
             Event::UserEvent(UserEvent::Eval(script)) => {
@@ -1187,6 +1292,7 @@ fn main() {
                 ..
             } => {
                 focused = is_focused;
+                window_focused.store(is_focused, Ordering::SeqCst);
                 if focused {
                     if let Some(t) = tray.as_ref() {
                         let _ = t.set_tooltip(Some("Uno"));

@@ -20,7 +20,7 @@ const puppeteer = require('puppeteer-core');
         [a.key]:[make(a.key,61,'First history'),make(a.key,62,'Another first chat message')],
         [b.key]:[make(b.key,71,'Second history'),make(b.key,72,'Another second chat message')],
       };
-      const fixture = window.scopedSends = {calls:[], waiting:[], make};
+      const fixture = window.scopedSends = {calls:[], waiting:[], forwards:[], edits:[], make};
       window.ipc = {postMessage(raw) {
         const req = JSON.parse(raw);
         const url = new URL(req.path, location.href);
@@ -32,6 +32,16 @@ const puppeteer = require('puppeteer-core');
           peer:p, dialog:{peer_key:p.key,order_ts:10-i,unread:0}, last:initial[p.key][0],
         }))});
         if (url.pathname === '/api/messages') return reply({messages:initial[url.searchParams.get('peer')] || []});
+        if (url.pathname === '/api/forward') {
+          fixture.forwards.push({scope:req.account_scope, body:req.body});
+          fixture.waiting.push(reply);
+          return;
+        }
+        if (url.pathname === '/api/edit') {
+          fixture.edits.push(req.body);
+          fixture.waiting.push(reply);
+          return;
+        }
         if (url.pathname === '/api/send') {
           fixture.calls.push({scope:req.account_scope, body:req.body});
           fixture.waiting.push(reply);
@@ -132,6 +142,75 @@ const puppeteer = require('puppeteer-core');
     assert.ok(calls.every(r => r.scope === 'a'.repeat(32) && r.body.peer === 'user:11'));
     assert.equal(calls[1].body.reply_to, 61);
     assert.equal(calls[2].body.reply_to, calls[3].body.reply_to, 'retry keeps its own reply destination');
+    await page.reload({waitUntil:'networkidle2'});
+    await open('user:11',61);
+    const destination = '#palette-results [data-forward-to="user:22"]';
+    await page.evaluate(() => { startSelect(62); toggleSelected(61); });
+    await page.click('[data-sel="forward"]');
+    await page.$eval(destination, button => { button.click(); button.click(); });
+    assert.deepEqual(await page.evaluate(() => scopedSends.forwards), [
+      {scope:'a'.repeat(32), body:{from:'user:11', to:'user:22', ids:[61,62]}},
+    ], 'one ordered forward for the whole selection');
+    await page.evaluate(() => scopedSends.waiting.shift()({messages:[81,82].map(id =>
+      scopedSends.make('user:22',id,'Forwarded',true))}));
+    await page.waitForFunction(() => !state.selectMode);
+    await page.reload({waitUntil:'networkidle2'});
+    await open('user:11',61);
+    await page.evaluate(() => { startSelect(62); toggleSelected(61); });
+    await page.click('[data-sel="forward"]');
+    await page.click(destination);
+    await page.evaluate(() => scopedSends.waiting.shift()({messages:[]}));
+    await page.waitForFunction(() => !selectionBusy);
+    assert.deepEqual(await page.evaluate(() => [state.selectMode, scopedSends.forwards.length]), [true,1],
+      'an unconfirmed response neither claims success nor retries');
+    for (const change of ['account', 'destination', 'source', 'deleted', 'timer', 'protected']) {
+      await page.reload({waitUntil:'networkidle2'});
+      await open('user:11',61);
+      await page.evaluate(() => startForward([61,62]));
+      await page.$eval(destination, (button, change) => {
+        if (change === 'account') accountView.snapshot.scope = 'b'.repeat(32);
+        if (change === 'destination') state.dialogs = state.dialogs.filter(row => row.peer.key !== 'user:22');
+        if (change === 'source') state.chatLoad++;
+        if (change === 'deleted') state.messages.find(m => m.msg_id === 62).deleted = true;
+        if (change === 'protected') state.messages.find(m => m.msg_id === 62).noforwards = true;
+        if (change === 'timer') state.messages.find(m => m.msg_id === 62).ttl = 5;
+        button.click();
+      }, change);
+      assert.deepEqual(await page.evaluate(() => scopedSends.forwards), [], 'do not forward a stale selection: ' + change);
+    }
+    await page.reload({waitUntil:'networkidle2'});
+    await open('user:11',61);
+    const result = await page.evaluate(async () => {
+      const original = state.messages.find(m => m.msg_id === 61);
+      startEdit(61);
+      document.querySelector('#composer').value = 'Edited locally';
+      const save = saveEdit();
+      const duplicate = saveEdit();
+      const submitted = scopedSends.edits.length;
+      if (submitted !== 1) return {submitted};
+      await duplicate;
+      startEdit(62);
+      document.querySelector('#composer').value = 'New draft';
+      scopedSends.waiting.shift()({message: {...original, text:'Edited locally'}});
+      await save;
+      const draft = document.querySelector('#composer').value;
+      const next = saveEdit();
+      scopedSends.waiting.shift()({message: {...original, peer_key:'user:22', text:'Wrong chat'}});
+      await next;
+      const second = state.messages.find(m => m.msg_id === 62);
+      const ack = saveEdit();
+      scopedSends.waiting.shift()({ok:true});
+      await ack;
+      const editing = state.editing;
+      const unconfirmed = state.messages.find(m => m.msg_id === 62) === second;
+      const retry = saveEdit();
+      scopedSends.waiting.shift()({message:{...second, out:true, text:'New draft', edit_ts:second.ts + 1}});
+      await retry;
+      return {submitted, draft, editing, unconfirmed, saved: state.editing === null &&
+        state.messages.some(m => m.msg_id === 62 && m.text === 'New draft'),
+        wrong:state.messages.some(m=>m.peer_key !== 'user:11')};
+    });
+    assert.deepEqual(result,{submitted:1,draft:'New draft',editing:62,unconfirmed:true,saved:true,wrong:false});
     assert.deepEqual(errors,[]);
     console.log('Text acknowledgements and retries cannot change another chat or account view, and newer reply choices survive.');
   } finally { await browser.close(); }

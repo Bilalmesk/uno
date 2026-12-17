@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
 )
 
 type DialogAction string
@@ -18,11 +20,17 @@ const (
 	DialogUnarchive  DialogAction = "unarchive"
 	DialogPin        DialogAction = "pin"
 	DialogUnpin      DialogAction = "unpin"
+	DialogMute       DialogAction = "mute"
+	DialogUnmute     DialogAction = "unmute"
+	DialogClear      DialogAction = "clear_history"
+	DialogDelete     DialogAction = "delete"
+	DialogLeave      DialogAction = "leave"
 )
 
 func (a DialogAction) Valid() bool {
 	switch a {
-	case DialogMarkRead, DialogMarkUnread, DialogArchive, DialogUnarchive, DialogPin, DialogUnpin:
+	case DialogMarkRead, DialogMarkUnread, DialogArchive, DialogUnarchive, DialogPin, DialogUnpin,
+		DialogMute, DialogUnmute, DialogClear, DialogDelete, DialogLeave:
 		return true
 	default:
 		return false
@@ -36,11 +44,18 @@ var (
 
 type dialogActionRPC interface {
 	MessagesGetPeerDialogs(context.Context, []tg.InputDialogPeerClass) (*tg.MessagesPeerDialogs, error)
-	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
-	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+	readHistoryRPC
 	MessagesMarkDialogUnread(context.Context, *tg.MessagesMarkDialogUnreadRequest) (bool, error)
 	MessagesToggleDialogPin(context.Context, *tg.MessagesToggleDialogPinRequest) (bool, error)
 	FoldersEditPeerFolders(context.Context, []tg.InputFolderPeer) (tg.UpdatesClass, error)
+	AccountGetNotifySettings(context.Context, tg.InputNotifyPeerClass) (*tg.PeerNotifySettings, error)
+	AccountUpdateNotifySettings(context.Context, *tg.AccountUpdateNotifySettingsRequest) (bool, error)
+	MessagesDeleteHistory(context.Context, *tg.MessagesDeleteHistoryRequest) (*tg.MessagesAffectedHistory, error)
+	ChannelsDeleteHistory(context.Context, *tg.ChannelsDeleteHistoryRequest) (tg.UpdatesClass, error)
+	MessagesDeleteChatUser(context.Context, *tg.MessagesDeleteChatUserRequest) (tg.UpdatesClass, error)
+	ChannelsLeaveChannel(context.Context, tg.InputChannelClass) (tg.UpdatesClass, error)
+	ChannelsGetChannels(context.Context, []tg.InputChannelClass) (tg.MessagesChatsClass, error)
+	MessagesGetChats(context.Context, []int64) (tg.MessagesChatsClass, error)
 }
 
 // ActOnDialog is an explicit action on an existing chat in the current account.
@@ -71,12 +86,43 @@ func (m *Manager) actOnDialog(ctx context.Context, api dialogActionRPC, key stri
 	if err != nil || folderPeerKey(peer, 0) != key {
 		return ErrDialogNotFound
 	}
+	if stored, err := m.st.GetPeer(key); err == nil && stored.Kind == store.KindUser && stored.Self {
+		if action == DialogDelete || action == DialogLeave {
+			return errors.New("Saved Messages cannot be deleted")
+		}
+	}
 	// Respect the current Ghost setting without even looking up live history.
 	if action == DialogMarkRead && m.Ghost().HideRead {
 		return m.clearDialogLocally(key)
 	}
 	if api == nil {
 		return ErrDialogOffline
+	}
+	return m.performDialogAction(ctx, api, key, peer, action)
+}
+
+// clearDialogHistory is the local half shared by the two history-clearing
+// actions. The server delete has already succeeded, so the cache follows even
+// if a subsequent refresh is unavailable.
+func (m *Manager) clearDialogHistory(key string) error {
+	if err := m.st.ClearDialogHistory(key); err != nil {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_cleared", Data: map[string]any{"peer_key": key}})
+	}
+	return nil
+}
+
+func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, action DialogAction) error {
+	if action == DialogClear {
+		return m.clearHistoryOnServer(ctx, api, key, peer)
+	}
+	if action == DialogDelete || action == DialogLeave {
+		return m.removeDialogOnServer(ctx, api, key, peer, action)
+	}
+	if action == DialogMute || action == DialogUnmute {
+		return m.setDialogMuteOnServer(ctx, api, key, peer, action == DialogMute)
 	}
 	target := &tg.InputDialogPeer{Peer: peer}
 	before, err := exactActionDialog(ctx, api, target, key)
@@ -130,6 +176,183 @@ func (m *Manager) actOnDialog(ctx context.Context, api dialogActionRPC, key stri
 	}
 	if !dialogActionObserved(before, after, action) {
 		return errors.New("the refreshed Telegram chat did not confirm that change; try again if still needed")
+	}
+	return nil
+}
+
+// setDialogMuteOnServer updates only the peer's notification settings, leaving
+// the mute timestamp Telegram reports as the confirmed cache value.
+func (m *Manager) setDialogMuteOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, mute bool) error {
+	target := &tg.InputNotifyPeer{Peer: peer}
+	settings := &tg.InputPeerNotifySettings{}
+	// Previews are the person's own choice and are left exactly as they are:
+	// muting a chat must not switch something on as a side effect.
+	if mute {
+		settings.SetSilent(true)
+		settings.SetMuteUntil(2147483647)
+		settings.SetSound(&tg.NotificationSoundDefault{})
+	} else {
+		settings.SetSilent(false)
+		settings.SetMuteUntil(0)
+		settings.SetSound(&tg.NotificationSoundDefault{})
+	}
+	ok, err := api.AccountUpdateNotifySettings(ctx, &tg.AccountUpdateNotifySettingsRequest{Peer: target, Settings: *settings})
+	if err != nil {
+		return humanError(err)
+	}
+	if !ok {
+		return errors.New("Telegram did not confirm the notification setting")
+	}
+	after, err := api.AccountGetNotifySettings(ctx, target)
+	if err != nil {
+		return errors.New("Telegram changed the notifications, but Uno could not verify the new setting. Refresh before trying again.")
+	}
+	until := muteUntil(*after)
+	if !mute && until != nil && *until > 0 {
+		return errors.New("Telegram did not confirm that notifications are on; try again if still needed")
+	}
+	if mute && (until == nil || *until <= 0) {
+		return errors.New("Telegram did not confirm the mute; try again if still needed")
+	}
+	if err := m.st.SetDialogMute(key, until); err != nil {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": key, "mute_until": until}})
+		m.publishDialogRefresh()
+	}
+	return nil
+}
+
+// clearHistoryOnServer asks Telegram to clear the chat's history from this
+// account's side, then mirrors that in the local cache.
+func (m *Manager) clearHistoryOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass) error {
+	if ch, ok := peer.(*tg.InputPeerChannel); ok {
+		if _, err := api.ChannelsDeleteHistory(ctx, &tg.ChannelsDeleteHistoryRequest{
+			Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash},
+		}); err != nil {
+			return humanError(err)
+		}
+	} else {
+		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
+			JustClear: true, Peer: peer,
+		}); err != nil {
+			return humanError(err)
+		}
+	}
+	return m.clearDialogHistory(key)
+}
+
+// dialogOwnership answers whether this account owns the group or channel, and
+// which word to use for it. A cached owner flag is enough to refuse, because
+// refusing wrongly is recoverable; anything else is confirmed against Telegram
+// before the leave, and a check that fails or comes back without the entity
+// stops the action rather than letting it through. A leave needs the network
+// anyway, so failing closed costs nothing real.
+func (m *Manager) dialogOwnership(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass) (bool, string, error) {
+	noun := "group"
+	switch p := peer.(type) {
+	case *tg.InputPeerChannel:
+		noun = "channel"
+		if stored, err := m.st.GetPeer(key); err == nil {
+			if stored.Group {
+				noun = "group"
+			}
+			if stored.Creator {
+				return true, noun, nil
+			}
+		}
+		got, err := api.ChannelsGetChannels(ctx, []tg.InputChannelClass{
+			&tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash},
+		})
+		if err != nil {
+			return false, noun, errOwnershipUnknown
+		}
+		for _, raw := range got.GetChats() {
+			if c, ok := raw.(*tg.Channel); ok && c.ID == p.ChannelID {
+				return c.Creator, noun, nil
+			}
+		}
+		return false, noun, errOwnershipUnknown
+	case *tg.InputPeerChat:
+		if stored, err := m.st.GetPeer(key); err == nil && stored.Creator {
+			return true, noun, nil
+		}
+		got, err := api.MessagesGetChats(ctx, []int64{p.ChatID})
+		if err != nil {
+			return false, noun, errOwnershipUnknown
+		}
+		for _, raw := range got.GetChats() {
+			if c, ok := raw.(*tg.Chat); ok && c.ID == p.ChatID {
+				return c.Creator, noun, nil
+			}
+		}
+		return false, noun, errOwnershipUnknown
+	}
+	return false, noun, nil
+}
+
+var errOwnershipUnknown = errors.New("Uno could not check who owns this chat, so it will not leave it. Try again in a moment.")
+
+// removeDialogOnServer removes the conversation from this account. Saved
+// Messages has no server conversation to remove, so it is refused instead of
+// pretending the chat was deleted. Channels and supergroups are left through
+// channels.leaveChannel; a private chat is cleared without revoke, because
+// deleting a chat from the list is a change to this account and must not
+// remove the other person's copy; a basic group first removes this account with
+// messages.deleteChatUser and then clears the history as Telegram's own clients
+// do. Nothing is removed from the cache unless the server confirmed the call.
+func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, action DialogAction) error {
+	// The owner cannot leave without naming a successor, and that decision is
+	// made from Telegram's own answer rather than from the cache: a cached flag
+	// can be missing after an upgrade or after a peer write that did not carry
+	// it, and leaving is not something to get wrong in that direction.
+	owned, noun, err := m.dialogOwnership(ctx, api, key, peer)
+	if err != nil {
+		return err
+	}
+	if owned {
+		return fmt.Errorf("You own this %s, so leaving it would leave it without an owner. Appoint another admin first.", noun)
+	}
+	switch p := peer.(type) {
+	case *tg.InputPeerSelf:
+		return errors.New("Saved Messages cannot be deleted")
+	case *tg.InputPeerChannel:
+		if _, err := api.ChannelsLeaveChannel(ctx, &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}); err != nil {
+			return humanError(err)
+		}
+	case *tg.InputPeerUser:
+		if action == DialogLeave {
+			return errors.New("this chat cannot be left")
+		}
+		// Clear, never revoke: this row is "delete chat", which removes the
+		// conversation from this account. Revoking would delete the other
+		// person's copy under a label that does not say so.
+		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
+			Peer: peer, JustClear: true,
+		}); err != nil {
+			return humanError(err)
+		}
+	case *tg.InputPeerChat:
+		if _, err := api.MessagesDeleteChatUser(ctx, &tg.MessagesDeleteChatUserRequest{
+			ChatID: p.ChatID, UserID: &tg.InputUserSelf{},
+		}); err != nil {
+			return humanError(err)
+		}
+		if _, err := api.MessagesDeleteHistory(ctx, &tg.MessagesDeleteHistoryRequest{
+			Peer: peer, JustClear: true,
+		}); err != nil {
+			return humanError(err)
+		}
+	default:
+		return ErrDialogNotFound
+	}
+	if err := m.st.DeleteDialog(key); err != nil {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_removed", Data: map[string]any{"peer_key": key}})
+		m.publishDialogRefresh()
 	}
 	return nil
 }
@@ -236,8 +459,13 @@ func applyDialogAction(ctx context.Context, api dialogActionRPC, target *tg.Inpu
 	}
 }
 
-func readDialogHistory(ctx context.Context, api dialogActionRPC, peer tg.InputPeerClass, maxID int) error {
-	if maxID <= 0 {
+type readHistoryRPC interface {
+	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
+	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+}
+
+func readDialogHistory(ctx context.Context, api readHistoryRPC, peer tg.InputPeerClass, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("a positive Telegram message ID is required")
 	}
 	if ch, ok := peer.(*tg.InputPeerChannel); ok {

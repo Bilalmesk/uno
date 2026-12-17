@@ -1,0 +1,202 @@
+"""Exercise run-all.sh's real launcher on ephemeral loopback ports, not Telegram."""
+from contextlib import contextmanager
+import http.server
+import os
+from pathlib import Path
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+SYSTEM_PYTHON = sys.executable
+PORTS = re.compile(r"\b(?:8666|89[0-9]{2})\b")
+
+
+class ForeignHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"unrelated service")
+
+    def log_message(self, *_):
+        pass
+
+
+class FixtureRunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory(prefix="uno-ui-runner-test.")
+        self.addCleanup(self.work.cleanup)
+        self.path = Path(self.work.name)
+        (self.path / "test/ui").mkdir(parents=True)
+        (self.path / "docs").mkdir()
+        (self.path / "internal/server").mkdir(parents=True)
+        (self.path / "internal/server/server.go").symlink_to(HERE.parent.parent / "internal/server/server.go")
+        (self.path / "docs/index.html").write_text("<p>test site</p>")
+        self.bin = self.path / "bin"
+        self.bin.mkdir()
+        self.trace = self.path / "trace"
+        self.nodes = self.path / "nodes"
+        self.release = self.path / "release"
+        original = (HERE / "run-all.sh").read_text()
+        ports = dict.fromkeys(PORTS.findall(original))
+        allocations = []
+        try:
+            for port in ports:
+                listener = socket.socket()
+                allocations.append(listener)
+                listener.bind(("127.0.0.1", 0))
+                ports[port] = str(listener.getsockname()[1])
+        finally:
+            for listener in allocations:
+                listener.close()
+        self.first = int(ports["8901"])
+        self.site = int(ports["8666"])
+        (self.path / "test/ui/run-all.sh").write_text(PORTS.sub(lambda m: ports[m[0]], original))
+        for fixture in ("stub.py", "clip.mp4"):
+            (self.path / "test/ui" / fixture).symlink_to(HERE / fixture)
+        self.shim("npm", "exit 0")
+        self.shim("node", '''
+printf '%s\n' "$1" >> "$UNO_TEST_NODES"
+if [ "$UNO_TEST_SCENARIO" = success ]; then
+    case "$1" in
+        test/ui/test.js) curl -fsS "${2%%#*}/api/state" >/dev/null ;;
+        test/ui/site.js) curl -fsS "$2/" | grep -q 'test site' ;;
+    esac
+fi
+''')
+        self.shim("python3", f'''
+if [ "$1" = -m ]; then
+    selected_port=$3
+else
+    selected_port=$2
+fi
+printf '%s %s\n' "$selected_port" "$$" >> "$UNO_TEST_TRACE"
+if [ "$selected_port" = "$UNO_TEST_FIRST" ]; then
+    case "$UNO_TEST_SCENARIO" in
+        race)
+            while [ ! -f "$UNO_TEST_RELEASE" ]; do sleep .02; done
+            ;;
+        timeout)
+            exec {shlex.quote(SYSTEM_PYTHON)} -c "import signal; signal.pause()"
+            ;;
+    esac
+fi
+exec {shlex.quote(SYSTEM_PYTHON)} "$@"
+''')
+
+    def shim(self, name, body):
+        executable = self.bin / name
+        executable.write_text("#!/bin/sh\n" + body + "\n")
+        executable.chmod(0o755)
+
+    def launch(self, scenario):
+        env = {
+            **os.environ, "LC_ALL": "C", "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "UNO_TEST_FIRST": str(self.first), "UNO_TEST_TRACE": str(self.trace),
+            "UNO_TEST_NODES": str(self.nodes), "UNO_TEST_SCENARIO": scenario,
+            "UNO_TEST_RELEASE": str(self.release), "TMPDIR": str(self.path),
+        }
+        process = subprocess.Popen(
+            ["bash", "test/ui/run-all.sh"], cwd=self.path, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+        self.addCleanup(self.stop_test_processes, process)
+        return process
+
+    @staticmethod
+    def stop_test_processes(process):
+        # Only the private process group created by launch(), including fixture
+        # children the old runner may have abandoned.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=4)
+        if process.stdout is not None:
+            process.stdout.close()
+
+    def wait_first_child(self):
+        timeout = time.monotonic() + 6
+        while time.monotonic() < timeout:
+            if self.trace.exists() and self.trace.read_text().strip():
+                port, pid = map(int, self.trace.read_text().splitlines()[0].split())
+                if port == self.first:
+                    return pid
+            time.sleep(.02)
+        self.fail("the runner did not start its first fixture")
+
+    def assert_fixture_failed(self, process, pid, expected):
+        until = time.monotonic() + 14
+        while process.poll() is None and not self.nodes.exists() and time.monotonic() < until:
+            time.sleep(.02)
+        self.assertFalse(self.nodes.exists(), "a browser harness started without its own fixture")
+        output, _ = process.communicate(timeout=2)
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertIn(expected, output)
+        self.assertEqual(len(self.trace.read_text().splitlines()), 1, output)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        return output
+
+    @contextmanager
+    def foreign_listener(self):
+        with http.server.ThreadingHTTPServer(("127.0.0.1", self.first), ForeignHandler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_bind_race_does_not_run_harness_or_stop_foreign_listener(self):
+        process = self.launch("race")
+        pid = self.wait_first_child()
+        with self.foreign_listener():
+            self.release.touch()
+            output = self.assert_fixture_failed(process, pid, "exited before binding")
+            self.assertIn("Address already in use", output)
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.first}/api/state", timeout=2) as response:
+                self.assertEqual(response.read(), b"unrelated service")
+
+    def test_timeout_stops_and_reaps_only_the_fixture_without_running_harness(self):
+        process = self.launch("timeout")
+        pid = self.wait_first_child()
+        self.assert_fixture_failed(process, pid, "did not bind within")
+
+    def test_interrupted_start_reaps_its_child(self):
+        process = self.launch("timeout")
+        pid = self.wait_first_child()
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 143, output)
+        self.assertFalse(self.nodes.exists(), output)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_starts_ordinary_fixtures_and_the_static_site_then_reaps_them(self):
+        process = self.launch("success")
+        output, _ = process.communicate(timeout=24)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertIn("test/ui/test.js", self.nodes.read_text())
+        self.assertIn("test/ui/site.js", self.nodes.read_text())
+        ports = set()
+        for line in self.trace.read_text().splitlines():
+            port, pid = map(int, line.split())
+            ports.add(port)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+        self.assertIn(self.first, ports)
+        self.assertIn(self.site, ports)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -637,6 +637,20 @@
     <p id="account-switch-status" class="account-switch-status" role="status" tabindex="-1"></p>
   </dialog>
 
+  <!-- What a Telegram folder actually holds. A folder is defined by rules set on
+       Telegram, so "Open folder" tells you nothing until you have applied it and
+       counted what arrived. This reads the rules back in words and lists the
+       chats they currently match, without changing which tab you are on. -->
+  <aside id="folder-preview" class="folder-preview" aria-labelledby="folder-preview-title" hidden>
+    <header class="folder-preview-head">
+      <h3 id="folder-preview-title" dir="auto"></h3>
+      <button type="button" class="icon-btn" id="folder-preview-close" aria-label="Close folder preview">&#10005;</button>
+    </header>
+    <p class="folder-preview-rules" id="folder-preview-rules" dir="auto"></p>
+    <p class="folder-preview-count" id="folder-preview-count" role="status" aria-atomic="true"></p>
+    <div class="folder-preview-list" id="folder-preview-list"></div>
+  </aside>
+
   <div id="toasts" class="toasts"></div>
 
   <!-- A photo opened at full size. The list shows the thumbnail; this shows the

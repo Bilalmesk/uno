@@ -91,6 +91,9 @@ p6=$(start_stub 8906); sleep 1
 run node test/ui/links-safety.js http://127.0.0.1:8906/#peer=user:1
 run node test/ui/link-navigation.js
 run node test/ui/folder-invite-update.js
+# Self-contained: it serves web/static itself, with a folder whose rules exclude
+# muted and read chats, so the preview and the applied filter can be compared.
+run node test/ui/folder-preview.js
 kill $p6 2>/dev/null
 
 pinline=$(start_stub 8940 app-inline); sleep 1

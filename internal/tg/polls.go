@@ -290,13 +290,16 @@ func pollUpdateFromUpdates(result tg.UpdatesClass, pollID int64, peerKey string,
 		if !ok {
 			continue
 		}
-		if u.Flags.Has(0) {
-			key, ok := PeerKey(u.Peer)
+		// The flags are positional: 0 is the poll, 1 the peer, 2 the message id.
+		// Reading them by number here is what let an update for this very poll
+		// be skipped as if it named another peer.
+		if peer, ok := u.GetPeer(); ok {
+			key, ok := PeerKey(peer)
 			if !ok || key != peerKey {
 				continue
 			}
 		}
-		if u.Flags.Has(1) && u.MsgID != msgID {
+		if id, ok := u.GetMsgID(); ok && id != msgID {
 			continue
 		}
 		media := &tg.MessageMediaPoll{Poll: poll, Results: u.GetResults()}

@@ -418,7 +418,7 @@ async function open(browser, port, lang) {
         if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
         if (req.path === '/__shell/unnotify') {
           window.__unnotify.push(req.body);
-          window.__unoReply(req.id, window.__unnotifyFails ? 500 : 200, { ok: !window.__unnotifyFails }, '');
+          window.__unoReply(req.id, 200, { ok: !window.__unnotifyFails }, '');
           return;
         }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
@@ -561,6 +561,32 @@ async function open(browser, port, lang) {
       JSON.stringify(arText));
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
+    const cold = await browser.newPage();
+    await cold.setRequestInterception(true);
+    let stateRequest;
+    const coldHistory = [];
+    const requested = new Promise(resolve => { stateRequest = resolve; });
+    cold.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') coldHistory.push(url);
+      if (url.pathname === '/api/state') stateRequest(request);
+      else void request.continue();
+    });
+    await cold.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldState = await requested;
+    await cold.evaluate(() => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '7' }));
+    });
+    await heldState.continue();
+    let delivered = true;
+    try {
+      await cold.waitForFunction(() => state.active === 'user:2', { timeout: 3500 });
+    } catch {
+      delivered = false;
+    }
+    check('a cold toast waits for the initial account and opens the exact chat and message', delivered && coldHistory.length > 0);
+    await cold.close();
+
   } catch (err) {
     check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
   } finally {

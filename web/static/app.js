@@ -2394,9 +2394,15 @@ function withdrawShellToast(peerKey, msgID) {
   // can be clicked later, so the refusal is said once instead of being dropped
   // on the floor. The shell only removes a toast whose own message is at or
   // below this cursor and whose account is this one.
-  bridge.request('/__shell/unnotify', 'POST', { peer: peerKey, owner, msg_id: msgID }, undefined, 5000)
+  requestToastWithdrawal({ peer: peerKey, owner, msg_id: msgID }, `${owner}/${peerKey}`);
+}
+
+function requestToastWithdrawal(body, key) {
+  bridge.request('/__shell/unnotify', 'POST', body, undefined, 5000)
+    .then(result => {
+      if (result?.ok !== true) throw new Error('Windows did not confirm notification removal');
+    })
     .catch(() => {
-      const key = `${owner}/${peerKey}`;
       if (state.toastWithdrawFailures.has(key)) return;
       state.toastWithdrawFailures.add(key);
       toast(t('Could not remove that notification from Windows.'), true);
@@ -2404,24 +2410,11 @@ function withdrawShellToast(peerKey, msgID) {
 }
 
 function withdrawShellToasts() {
-  postShellNotice('/__shell/unnotify', { all: true });
+  if (useBridge()) requestToastWithdrawal({ all: true }, 'all');
 }
 
-function postShellNotice(path, body) {
-  if (!useBridge()) return;
-  try {
-    window.ipc.postMessage(JSON.stringify({
-      id: 0,
-      path,
-      method: 'POST',
-      account_scope: '',
-      body,
-      token: BRIDGE_TOKEN,
-    }));
-  } catch (err) {
-    // A toast that cannot be withdrawn must never break the panel that asked.
-  }
-}
+let startupToast = null;
+let toastStartupPending = true;
 
 // A toast belongs to the account that received it, the same rule the panel's
 // click path applies. The launch is JSON, so a peer key cannot be split into the
@@ -2437,7 +2430,13 @@ window.__unoToastActivated = (launch) => {
   const peer = typeof toast?.peer === 'string' ? toast.peer : '';
   const msgId = Number(toast?.msg_id) || 0;
   const owner = typeof toast?.owner === 'string' ? toast.owner : '';
-  if (!/^(user|chat|channel):[1-9][0-9]*$/.test(peer) || !msgId || !owner) return;
+  if (!/^(user|chat|channel):[1-9][0-9]*$/.test(peer) || !Number.isSafeInteger(msgId) || msgId <= 0 || !owner) return;
+  if (toastStartupPending) {
+    // The callback is installed before the core reports which account is open.
+    // Keep just the newest click; don't replay it after a failed or changed sign-in.
+    startupToast = { peer, msg_id: msgId, owner, expires: Date.now() + 30000 };
+    return;
+  }
   if (owner !== signedInAccount()) return;
   // A switch in flight means the session is moving: the peer this toast names
   // belongs to the account on the way out, and the one arriving has its own
@@ -10022,6 +10021,8 @@ async function boot() {
     }
   }
   if (lastErr) {
+    toastStartupPending = false;
+    startupToast = null;
     bootFailed(lastErr);
     return;
   }
@@ -10039,6 +10040,10 @@ async function boot() {
   } else {
     renderLogin(state.status);
   }
+  toastStartupPending = false;
+  const pending = startupToast;
+  startupToast = null;
+  if (pending && pending.expires >= Date.now()) window.__unoToastActivated(JSON.stringify(pending));
   $('#boot').hidden = true;
 }
 

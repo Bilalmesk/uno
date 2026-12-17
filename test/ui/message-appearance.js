@@ -51,6 +51,12 @@ const messages = () => [
     entities: JSON.stringify([{ t: 'spoiler', o: 11, l: 3 }, { t: 'spoiler', o: 22, l: 3 }]),
     out: false, reply_to: 0, edit_ts: 0, reactions: '',
   },
+  {
+    peer_key: 'user:1', msg_id: 705, sender_key: 'user:1', ts: NOW - 30, text: 'firstsecond',
+    media_kind: '', media_json: '', out: false,
+    entities: JSON.stringify([{ t: 'spoiler', o: 0, l: 5 }, { t: 'spoiler', o: 5, l: 6 },
+      { t: 'texturl', o: 5, l: 6, u: 'https://example.invalid/' }]),
+  },
 ].concat(extra);
 
 const PEER = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karim', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: 'online', status_at: NOW };
@@ -187,6 +193,18 @@ async function open(browser, port, lang) {
     check('revealing one spoiler does not reveal the others in the same message',
       !stillHidden.revealed && stillHidden.textAlpha === 0, `revealed=${stillHidden.revealed}`);
 
+    const pair = '.msg[data-id="705"] .spoiler';
+    check('adjacent spoilers have separate content', (await spoiler(page, 705, 1))?.text === 'second');
+    await page.focus(pair);
+    await page.keyboard.press('Space');
+    check('Space reveals just the first spoiler', (await spoiler(page, 705)).revealed &&
+      !(await spoiler(page, 705, 1)).revealed);
+    const hiddenLink = pair + ' a';
+    check('the link inside a spoiler is concealed', await page.$eval(hiddenLink, a => getComputedStyle(a).visibility === 'hidden'));
+    await page.click(pair + ':not(.revealed)');
+    check('revealing makes the link readable without activating it', await page.$eval(hiddenLink, a =>
+      getComputedStyle(a).visibility === 'visible' && !a.closest('.spoiler').hasAttribute('aria-label')));
+
     // 4. The decision survives a real re-render caused by a live arrival.
     const pushed = await page.evaluate(async () => {
       const response = await fetch('/test/push-arrival');
@@ -221,9 +239,11 @@ async function open(browser, port, lang) {
     await page.close();
     const ar = await open(browser, port, 'ar');
     const arText = await ar.page.evaluate(() => ({
+      tick: document.querySelector('.msg[data-id="702"] .meta .tick')?.title,
       edited: document.querySelector('.msg[data-id="702"] .meta .edited')?.textContent?.trim() || null,
       revealTitle: document.querySelector('.msg[data-id="701"] .spoiler')?.getAttribute('title'),
     }));
+    check('the read tick is Arabic', arText.tick === 'مقروءة', arText.tick);
     check('the edit marker is Arabic', arText.edited === 'معدَّلة', String(arText.edited));
     check('the spoiler invites pressing in Arabic', arText.revealTitle === 'اضغط للكشف', String(arText.revealTitle));
     await ar.page.click('.msg[data-id="701"] .spoiler');

@@ -431,7 +431,32 @@ a { color: var(--accent); }
 .list-head { padding: 18px 16px 10px; }
 .list-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .list-title h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+.list-title-tools { display: flex; align-items: center; gap: 8px; }
 .sync { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(62, 207, 142, .16); }
+/* New messages from the chats you are not reading. */
+.list-title-tools { display: flex; align-items: center; gap: 8px; }
+.notif-btn { position: relative; }
+.notif-badge {
+  position: absolute; inset-block-start: -3px; inset-inline-end: -3px; min-inline-size: 17px;
+  padding: 1px 4px; border-radius: 99px; background: var(--accent);
+  color: var(--bubble-out-text, #fff); font-size: 10.5px; font-weight: 700; line-height: 1.3;
+  text-align: center; unicode-bidi: isolate;
+}
+.notifications-list { display: grid; gap: 4px; max-block-size: min(52vh, 420px); overflow-y: auto; }
+.notification-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px;
+  padding: 8px 10px; border-radius: 10px; text-align: start; transition: background .14s;
+}
+.notification-row:hover { background: var(--panel-2); }
+.notification-row:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.notification-title { font-size: 13px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.notification-preview {
+  grid-column: 1 / 2; font-size: 12.3px; color: var(--text-2); overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; unicode-bidi: plaintext; text-align: start;
+}
+.notification-time { grid-row: 1 / 3; align-self: center; font-size: 11.5px; color: var(--muted); unicode-bidi: isolate; }
+#notifications-clear { align-self: flex-start; margin-block-start: 8px; }
+@media (prefers-reduced-motion: reduce) { .notification-row { transition: none; } }
 .sync.off { background: var(--muted); box-shadow: none; }
 
 .search-field { display: flex; align-items: center; gap: 9px; padding: 9px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; color: var(--muted); }
@@ -547,8 +572,25 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-name { font-weight: 600; font-size: 14px; line-height: 19px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.row-time { font-size: 11.5px; color: var(--muted); }
+.row-time { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
+/* One-click way to move a chat into or out of the archive. Hidden until the
+   row is hovered or focused on pointer devices, always reachable on touch. */
+.row-archive {
+  inline-size: 26px; block-size: 26px; padding: 0; border: 0; border-radius: 8px;
+  display: inline-grid; place-items: center; color: var(--muted); background: transparent;
+  cursor: pointer; opacity: 0; transition: opacity .14s ease, background .14s ease, color .14s ease;
+}
+.row-archive svg { inline-size: 15px; block-size: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.row:hover .row-archive, .row:focus-within .row-archive, .row-archive:focus-visible { opacity: 1; }
+.row-archive:hover { background: var(--fill-2, var(--panel-2)); color: var(--text); }
+.row-archive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.row-archive[aria-pressed="true"] { color: var(--accent); }
+.row-archive[aria-busy="true"] { opacity: 1; cursor: wait; }
+@media (hover: none) { .row-archive { opacity: .85; } }
+/* Back out of the archive section from its header. */
+.archive-back { flex: none; }
+html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .pin { color: var(--muted); width: 13px; height: 13px; }
 .muted-icon { color: var(--muted); width: 13px; height: 13px; flex: none; }
 .verified { width: 13px; height: 13px; color: var(--accent); }
@@ -884,6 +926,14 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }
 .chat-invite-mark { display: grid; place-items: center; inline-size: 42px; block-size: 42px; margin-block-end: 4px; border: 1px solid var(--line); border-radius: 13px; color: var(--accent); background: var(--panel-2); }
 .chat-invite-mark svg { inline-size: 22px; block-size: 22px; }
+.notification-account { margin-inline-start: 6px; font-size: 11.5px; color: var(--muted); }
+.chat-invite-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.invite-badge { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--text); background: var(--panel-2); }
+/* A scam or fake invite must be unmistakable, not a tint: this is the screen
+   where the badge is the whole point. */
+.invite-badge.warn { border-color: #d9534f; background: #d9534f; color: #fff; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
+.invite-badge.muted { color: var(--muted); }
+.chat-invite.warned .chat-invite-mark { border-color: #d9534f; color: #d9534f; }
 .chat-invite h3 { margin: 0; font-size: 19px; }
 .chat-invite p { max-inline-size: 100%; margin: 0; overflow-wrap: anywhere; }
 .chat-invite-kind { display: inline-block; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 11px; }
@@ -1067,16 +1117,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .bubble .qblock { display: block; padding-inline-start: 9px; border-inline-start: 3px solid var(--accent); color: var(--text-2); }
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
-.bubble .spoiler.revealed { background: none; color: inherit; }
+.bubble .spoiler:not(.revealed) * { visibility: hidden; }
+.bubble .spoiler.revealed { background: none; color: inherit; cursor: default; }
 /* A spoiler is a control the person has to be able to reach without a mouse. */
 .bubble .spoiler:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
-.bubble .spoiler.revealed { cursor: default; }
-/* A message whose text changed should say so. The core already carries edit_ts
-   and keeps the superseded wording; the bubble just never admitted the edit. */
-.bubble .meta .edited {
-  margin-inline-end: 5px; font-size: 10.5px; font-style: italic;
-  color: var(--bubble-in-time, var(--text-2)); opacity: .9;
-}
+.bubble .meta .edited { margin-inline-end: 5px; font-size: 10.5px; font-style: italic; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }
@@ -1674,7 +1719,15 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
 
 .bubble.media:has(.shot) .body { display: block; padding: 6px 10px 8px; }
-.shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5; }
+.shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5 }
+/* An album is one post, so it is timed once. Only its last tile carries the
+   timestamp; the rest are joined to it. */
+.msg.album:not(.album-last) .shot-time { display: none; }
+.msg.album { margin-block-end: 2px; }
+.album-count {
+  display: inline-block; margin-block: 4px 0 0; font-size: 11px; line-height: 1.4;
+  letter-spacing: .03em; color: var(--text-dim, var(--text-2));
+}
 
 /* A time is digits, a tick and a marker such as ص. Laid out left to right and
    isolated from the Arabic around it, so the marker follows the digits instead of

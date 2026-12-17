@@ -237,6 +237,9 @@ run node test/ui/chat-row-legibility.js
 # Self-contained: the chat header shows live typing for a group or supergroup
 # that was already typing before it was opened, and Saved Messages never does.
 run node test/ui/typing-header.js
+# Self-contained: a row whose last message is a call still says it is holding
+# an unsent draft, in English and Arabic, and the marker returns after typing.
+run node test/ui/call-draft-preview.js
 run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.

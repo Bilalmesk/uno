@@ -2160,16 +2160,18 @@ function previewOf(d, context = {}) {
   if (typing) return typing;
   const m = d.last;
   if (!m) return context.draft ? t('Draft') : t('No messages yet');
+  // The draft marker says the composer is holding something unsent, so it
+  // belongs on every preview, a call's included: a row that looks the same with
+  // and without an unsent draft hides the draft. The speaker prefix does not
+  // belong on a call, because the sentence already says who called whom.
+  const marker = context.draft ? `${t('Draft')}: ${t('Not sent')} · ` : '';
   if (m.media_kind === 'service') {
-    // A call names itself in the list with the same sentence the bubble uses.
-    // The sentence already says who called whom, so the speaker prefix the
-    // other previews carry would say it twice.
     const info = mediaInfoOf(m);
     if (info.call_direction || info.call_reason || info.video) {
-      return [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+      return marker + [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
     }
   }
-  const prefix = (context.draft ? `${t('Draft')}: ${t('Not sent')} · ` : '') + previewPrefix(d, m);
+  const prefix = marker + previewPrefix(d, m);
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;

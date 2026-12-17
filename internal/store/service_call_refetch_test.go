@@ -2,11 +2,6 @@ package store
 
 import "testing"
 
-// A call's facts change while the call is happening: the service message
-// arrives when it connects and is written again when it ends, so the same
-// message ID is fetched twice with different content. The card can only be
-// right if the second write replaces the first, and a fetch that arrives
-// without the facts must not erase the ones already there.
 func TestServiceCallFactsSurviveRefetch(t *testing.T) {
 	st := openTest(t)
 	const peer, id = "user:5", 91
@@ -14,49 +9,76 @@ func TestServiceCallFactsSurviveRefetch(t *testing.T) {
 		PeerKey: peer, MsgID: id, SenderKey: "user:12", TS: 100,
 		MediaKind: "service", MediaJSON: `{"kind":"service","name":"callstarted","call_direction":"in"}`,
 	}
-	if err := st.UpsertMessage(started); err != nil {
+	if err := st.InsertServiceMessage(started); err != nil {
 		t.Fatal(err)
 	}
 
-	// The same call, now ended and answered for 75 seconds.
 	ended := started
 	ended.MediaJSON = `{"kind":"service","name":"callended","call_direction":"in","duration":75}`
-	if err := st.UpsertMessage(ended); err != nil {
-		t.Fatal(err)
+	refill := func(m Message) {
+		t.Helper()
+		ok, err := st.ApplyRefillIfCurrent(st.CollectRefillEpoch(), func(write func(Message) error) error { return write(m) })
+		if !ok || err != nil {
+			t.Fatalf("refill: applied=%v, error=%v", ok, err)
+		}
 	}
-	got, err := st.GetMessage(peer, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.MediaJSON != ended.MediaJSON {
-		t.Fatalf("a refetched call kept stale facts: got %q want %q", got.MediaJSON, ended.MediaJSON)
-	}
-
-	// A refetch that carries no facts at all leaves the ones already stored:
-	// an empty payload is a partial copy, not a call that forgot what it was.
-	partial := started
-	partial.MediaJSON = ""
-	if err := st.UpsertMessage(partial); err != nil {
-		t.Fatal(err)
-	}
-	got, err = st.GetMessage(peer, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.MediaJSON != ended.MediaJSON {
-		t.Fatalf("a partial refetch erased the call: got %q want %q", got.MediaJSON, ended.MediaJSON)
+	refill(ended)
+	want, err := st.GetMessage(peer, id)
+	if err != nil || want.MediaJSON != ended.MediaJSON {
+		t.Fatalf("ended call did not replace cached start: %+v, %v", want, err)
 	}
 
-	// And the same call fetched again with the same facts renders the same
-	// row, byte for byte: a call that is refetched must not drift.
-	if err := st.UpsertMessage(ended); err != nil {
-		t.Fatal(err)
+	for _, stale := range []string{
+		started.MediaJSON,                       // a late copy of the active call
+		"",                                      // an incomplete reply
+		`{"kind":"service","name":"callended"}`, // a legacy row with no facts
+		`{"kind":"service","name":"callended","call_direction":"in","duration":10}`,
+		ended.MediaJSON,
+	} {
+		partial := started
+		partial.MediaJSON = stale
+		refill(partial)
+		if got, err := st.GetMessage(peer, id); err != nil || got != want {
+			t.Fatalf("refetch of %q changed completed call: got %+v, want %+v, err=%v", stale, got, want, err)
+		}
 	}
-	again, err := st.GetMessage(peer, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again != got {
-		t.Fatalf("a second identical refetch changed the row:\nfirst %+v\nagain %+v", got, again)
+}
+
+func TestServiceCallRefetchEnrichesOnlyCallRows(t *testing.T) {
+	for _, tc := range []struct {
+		name, mediaKind, mediaJSON, text string
+		enrich                           bool
+	}{
+		{"legacy call", "service", `{"kind":"service","name":"callended"}`, "", true},
+		{"gift", "service", `{"kind":"service","name":"gift"}`, "", false},
+		{"plain text", "", "", "synthetic nightingale", false},
+		{"photo", "photo", `{"kind":"photo"}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openTest(t)
+			old := Message{PeerKey: "user:19", MsgID: 8, TS: 100, MediaKind: tc.mediaKind, MediaJSON: tc.mediaJSON, Text: tc.text}
+			if err := st.UpsertMessage(old); err != nil {
+				t.Fatal(err)
+			}
+			incoming := Message{PeerKey: old.PeerKey, MsgID: old.MsgID, TS: 100, MediaKind: "service",
+				MediaJSON: `{"kind":"service","name":"callended","call_direction":"in","call_reason":"missed"}`}
+			if err := st.InsertServiceMessage(incoming); err != nil {
+				t.Fatal(err)
+			}
+			got, err := st.GetMessage(old.PeerKey, old.MsgID)
+			wantJSON := old.MediaJSON
+			if tc.enrich {
+				wantJSON = incoming.MediaJSON
+			}
+			if err != nil || got.MediaKind != old.MediaKind || got.MediaJSON != wantJSON || got.Text != old.Text {
+				t.Fatalf("cached row = %+v, want kind %q, media %q, text %q; err=%v", got, old.MediaKind, wantJSON, old.Text, err)
+			}
+			if old.Text != "" {
+				hits, err := st.SearchPeer("nightingale", old.PeerKey, 10)
+				if err != nil || len(hits) != 1 || hits[0].Text != old.Text {
+					t.Fatalf("text indexing changed: %+v, %v", hits, err)
+				}
+			}
+		})
 	}
 }

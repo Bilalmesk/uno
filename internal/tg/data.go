@@ -504,18 +504,40 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 	log.Printf("uno: getDialogs returned %d dialogs, %d messages, %d chats, %d users", len(dialogs), len(messages), len(chats), len(users))
 	m.absorbEntities(users, chats)
 
-	latest := map[string]*tg.Message{}
+	type dialogPreview struct {
+		id, date int
+		message  *tg.Message
+		call     *tg.MessageService
+	}
+	latest := map[string]dialogPreview{}
 	for _, mc := range messages {
-		msg, ok := mc.(*tg.Message)
+		var peer tg.PeerClass
+		var preview dialogPreview
+		switch msg := mc.(type) {
+		case *tg.Message:
+			if msg == nil {
+				continue
+			}
+			peer = msg.PeerID
+			preview = dialogPreview{id: msg.ID, date: msg.Date, message: msg}
+		case *tg.MessageService:
+			if msg == nil {
+				continue
+			}
+			if call, ok := msg.Action.(*tg.MessageActionPhoneCall); !ok || call == nil {
+				continue
+			}
+			peer = msg.PeerID
+			preview = dialogPreview{id: msg.ID, date: msg.Date, call: msg}
+		default:
+			continue
+		}
+		key, ok := PeerKey(peer)
 		if !ok {
 			continue
 		}
-		key, ok := PeerKey(msg.PeerID)
-		if !ok {
-			continue
-		}
-		if cur, exists := latest[key]; !exists || msg.ID > cur.ID {
-			latest[key] = msg
+		if cur, exists := latest[key]; !exists || preview.id > cur.id {
+			latest[key] = preview
 		}
 	}
 	for _, dc := range dialogs {
@@ -529,7 +551,7 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 		}
 		var order int64
 		if lm, ok := latest[key]; ok {
-			order = int64(lm.Date)
+			order = int64(lm.date)
 		}
 		if err := m.st.UpsertDialog(store.Dialog{
 			PeerKey:        key,
@@ -547,8 +569,14 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 			return err
 		}
 	}
-	for key, msg := range latest {
-		if err := write(m.messageForCache(key, msg)); err != nil {
+	for key, preview := range latest {
+		var row store.Message
+		if preview.call != nil {
+			row = serviceForCache(key, preview.call)
+		} else {
+			row = m.messageForCache(key, preview.message)
+		}
+		if err := write(row); err != nil {
 			return err
 		}
 	}
@@ -1160,13 +1188,13 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 				return err
 			}
 		}
-		// Service messages are inserted, never upserted: a gift card must not be
-		// able to change a real message's row.
+		// Use the refill writer so service rows receive the same stale-response
+		// protection. The store limits existing-row updates to call enrichment.
 		for _, svc := range services {
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
+			if err := write(serviceForCache(peerKey, svc)); err != nil {
 				return err
 			}
 		}
@@ -1233,7 +1261,7 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := m.st.InsertServiceMessage(serviceForCache(peerKey, svc)); err != nil {
+			if err := write(serviceForCache(peerKey, svc)); err != nil {
 				return err
 			}
 			found = found || svc.ID == id
@@ -1898,8 +1926,20 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 			// one here loses a service message with nothing said anywhere.
 			return fmt.Errorf("service message %d in %s: %w", svc.ID, key, err)
 		}
-		_ = m.st.TouchDialog(key, svc.ID, int64(svc.Date), 0)
-		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+		// Publish the cache's accepted copy, not a partial call update that the
+		// writer rejected or a service row colliding with an ordinary message.
+		saved, err := m.st.GetMessage(key, svc.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // a concurrent local removal already took effect
+		}
+		if err != nil {
+			return err
+		}
+		if saved.MediaKind != "service" || saved.Deleted {
+			return nil
+		}
+		_ = m.st.TouchDialog(key, saved.MsgID, saved.TS, 0)
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": saved}})
 		return nil
 	}
 	msg, ok := mc.(*tg.Message)

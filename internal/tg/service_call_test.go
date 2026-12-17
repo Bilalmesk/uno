@@ -1,10 +1,13 @@
 package tg
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
 )
 
 // A phone-call service message carries the only facts a call has: which way it
@@ -133,4 +136,85 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDialogRefillCachesLatestPhoneCall(t *testing.T) {
+	for _, name := range []string{"full", "slice"} {
+		t.Run(name, func(t *testing.T) {
+			m := dialogPageManager(t)
+			peer := &tg.PeerUser{UserID: 9}
+			const key = "user:9"
+			dialogs := []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 9}}
+			messages := []tg.MessageClass{
+				&tg.MessageService{ID: 9, PeerID: peer, Date: 200, Action: &tg.MessageActionPhoneCall{
+					CallID: 1, Video: true, Reason: &tg.PhoneCallDiscardReasonMissed{},
+				}},
+				&tg.Message{ID: 8, PeerID: peer, Date: 100, Message: "older text"},
+			}
+			var page tg.MessagesDialogsClass = &tg.MessagesDialogs{Dialogs: dialogs, Messages: messages}
+			if name == "slice" {
+				page = &tg.MessagesDialogsSlice{Dialogs: dialogs, Messages: messages}
+			}
+			applied, err := m.st.ApplyRefillIfCurrent(m.st.CollectRefillEpoch(), func(write func(store.Message) error) error {
+				return m.cacheDialogsPageUsing(page, write)
+			})
+			if !applied || err != nil {
+				t.Fatalf("dialog refill: applied=%v, error=%v", applied, err)
+			}
+			rows, err := m.st.Dialogs()
+			if err != nil || len(rows) != 1 || rows[0].PeerKey != key || rows[0].TopMessage != 9 || rows[0].OrderTS != 200 {
+				t.Fatalf("unexpected dialog rows: %+v, %v", rows, err)
+			}
+			last, err := m.st.GetMessage(key, rows[0].TopMessage)
+			var info MediaInfo
+			if err != nil || last.MediaKind != "service" || last.Text != "" ||
+				json.Unmarshal([]byte(last.MediaJSON), &info) != nil ||
+				info.CallDirection != "in" || info.CallReason != "missed" || !info.Video {
+				t.Fatalf("cold preview missed the call: %+v, %+v, %v", last, info, err)
+			}
+		})
+	}
+}
+
+func TestHistoryRefillEnrichesLivePhoneCall(t *testing.T) {
+	m := dialogPageManager(t)
+	const key = "user:9"
+	if err := m.st.UpsertPeer(store.Peer{Key: key, Kind: store.KindUser, ID: 9, AccessHash: 67}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerUser{UserID: 9}
+	started := &tg.MessageService{ID: 10, PeerID: peer, Date: 200, Action: &tg.MessageActionPhoneCall{CallID: 2}}
+	if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, started); err != nil {
+		t.Fatal(err)
+	}
+	ended := *started
+	ended.Action = &tg.MessageActionPhoneCall{CallID: 2, Duration: 75, Reason: &tg.PhoneCallDiscardReasonHangup{}}
+	rpc := callHistoryFixture{message: &ended}
+	rows, err := m.historyPage(t.Context(), rpc, key, 0, 50, func() bool { return true })
+	var info MediaInfo
+	if err != nil || len(rows) != 1 || json.Unmarshal([]byte(rows[0].MediaJSON), &info) != nil ||
+		info.Name != "callended" || info.Duration != 75 {
+		t.Fatalf("history refill did not enrich live call: %+v, %+v, %v", rows, info, err)
+	}
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, started); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		data, _ := event.Data.(map[string]any)
+		row, ok := data["message"].(store.Message)
+		if event.Type != "message" || !ok || row.MediaJSON != rows[0].MediaJSON {
+			t.Fatalf("late live update published stale call: %+v", event)
+		}
+	default:
+		t.Fatal("late live update did not publish the accepted row")
+	}
+}
+
+type callHistoryFixture struct{ message tg.MessageClass }
+
+func (r callHistoryFixture) MessagesGetHistory(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
+	return &tg.MessagesMessages{Messages: []tg.MessageClass{r.message}}, nil
 }

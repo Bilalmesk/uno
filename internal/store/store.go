@@ -493,19 +493,6 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 // An older history or dialog snapshot may still carry fresh reaction counts,
 // but it cannot undo an edit to the text, entities, media or keyboard. Telegram
 // supplies edits in seconds; an equal timestamp is not evidence of staleness.
-// InsertServiceMessage stores a service message: a gift, a giveaway, a pin. It
-// never touches an existing row, so it cannot change a real message's media kind
-// or entities, and it writes no text, so it never enters the search index as if
-// it were something a person wrote.
-func (s *Store) InsertServiceMessage(m Message) error {
-	_, err := s.db.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, ttl, inline_buttons, auto_delete)
-VALUES (?, ?, ?, ?, '', ?, ?, '', ?, 0, 0, '', 0, '', 0)
-ON CONFLICT(peer_key, msg_id) DO NOTHING`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.MediaKind, m.MediaJSON, boolInt(m.Out))
-	return err
-}
-
 func (s *Store) UpsertMessage(m Message) error {
 	_, err := s.UpsertMessageWithRemoval(m)
 	return err
@@ -521,6 +508,9 @@ func (s *Store) UpsertMessageWithRemoval(m Message) (removed bool, err error) {
 
 // upsertMessage is only called while refillMu is held.
 func (s *Store) upsertMessage(m Message) (removed bool, err error) {
+	if m.MediaKind == "service" && m.Text == "" {
+		return false, s.insertServiceMessage(m)
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err

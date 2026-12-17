@@ -73,6 +73,10 @@ if [ "$UNO_TEST_SCENARIO" = success ]; then
         test/ui/site.js) curl -fsS "$2/" | grep -q 'test site' ;;
     esac
 fi
+# A harness that fails has to fail the run. One in the middle of the list, and the
+# last one, because `exit $fail` sits at the end and that is what a rewrite loses.
+if [ "$UNO_TEST_SCENARIO" = fail_middle ] && [ "$1" = test/ui/chat-load.js ]; then exit 7; fi
+if [ "$UNO_TEST_SCENARIO" = fail_last ] && [ "$1" = test/ui/dice-values.js ]; then exit 7; fi
 ''')
         self.shim("python3", f'''
 if [ "$1" = test/ui/test_fixture_runner.py ]; then
@@ -210,6 +214,23 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         self.assertNotIn("unexpected module execution", output)
         self.assertFalse(self.npm.exists(), output)
         self.assertFalse(self.trace.exists(), output)
+
+    def test_a_harness_that_fails_fails_the_run(self):
+        # The failure-becomes-a-pass hole: with run() swallowing its status the
+        # script exits 0 with every harness red, and the interface job is green
+        # while the interface was never exercised.
+        process = self.launch("fail_middle")
+        output, _ = process.communicate(timeout=90)
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertIn("FAILED: node test/ui/chat-load.js", output)
+
+    def test_the_last_harness_failing_fails_the_run(self):
+        # `exit $fail` is the last line: a rewrite that returns the last command's
+        # status instead loses every earlier failure and this one with it.
+        process = self.launch("fail_last")
+        output, _ = process.communicate(timeout=90)
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertIn("FAILED: node test/ui/dice-values.js", output)
 
     def test_starts_ordinary_fixtures_and_the_static_site_then_reaps_them(self):
         # Exercise the public command with a lightweight stand-in regression.

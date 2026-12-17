@@ -27,10 +27,17 @@ fixture_pid=
 fixture_next=0
 stop_fixture() {
   if [ -n "$fixture_pid" ]; then
-    # Signal the tracked job, not a PID read from a port or an earlier run.
-    if [ "$(jobs -p)" = "$fixture_pid" ]; then
-      kill %+ 2>/dev/null || true
-    fi
+    # Signal the pid this shell started, not a comparison against the job table:
+    # with more than one job running `jobs -p` is several lines, the comparison
+    # is never equal, the kill is skipped and the wait below blocks on a live
+    # stub. A hang in the interface job is worse than a red - it burns the whole
+    # timeout and reports nothing.
+    kill "$fixture_pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$fixture_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
     fixture_pid=
   fi

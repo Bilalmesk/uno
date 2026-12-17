@@ -221,6 +221,7 @@ const AR = {
   'Uno couldn’t prepare this file. It wasn’t sent. Check available space and try again.': 'تعذّر تجهيز الملف. لم يُرسل. تحقق من المساحة المتوفرة وحاول مجددًا.',
   'Telegram asks you to wait {seconds} seconds before trying again. The file wasn’t sent.': 'يطلب تيليجرام الانتظار {seconds} ثانية قبل المحاولة مجددًا. لم يُرسل الملف.',
   'This file exceeds this account’s limit of {size}. It wasn’t sent.': 'يتجاوز الملف حد هذا الحساب البالغ {size}. لم يُرسل الملف.',
+  'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',

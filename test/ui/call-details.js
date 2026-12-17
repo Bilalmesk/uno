@@ -176,7 +176,7 @@ async function contrasts(page) {
     for (const id of [471, 478, 480]) {
       const card = arCards.get(id);
       assert.equal(card.lengthDir, 'ltr', `the length on message ${id} stays left-to-right`);
-      assert.match(card.lengthText, /^\d+:\d\d$/, `the length on message ${id} is digits and a colon`);
+      assert.match(card.lengthText, /^· \d+:\d\d$/, `the length on message ${id} keeps its separator and its digits`);
     }
     assert.deepEqual(ar.errors, [], 'no page errors in Arabic');
     await ar.page.close();

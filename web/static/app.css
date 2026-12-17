@@ -754,14 +754,18 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A call card says what happened in words, so the words have to be readable
    first. The muted grey it inherited sat between 2.3:1 and 4.0:1 on the
    incoming bubbles; --text-2 clears 4.5:1 on every palette. */
-.bubble .call-card { color: var(--text-2); min-inline-size: 0; }
+/* The card asks for the width its sentence needs and only wraps when the
+   bubble truly cannot give it: without this a narrow window squeezed the words
+   into a column two characters wide and stacked four lines inside a bubble
+   that had room for two. */
+.bubble .call-card { color: var(--text-2); min-inline-size: 0; inline-size: max-content; max-inline-size: 100%; }
 .bubble .call-card .service-label { min-inline-size: 0; }
 /* Attention is a colour on the incoming bubble only. On an outgoing bubble
    every palette's red lands under 4.5:1 against the bubble it sits on (1.2:1
    on graphite), so there the crossed-out icon and the sentence carry it. */
 .bubble .call-card.call-attention { color: var(--call-attention, var(--danger)); }
 .msg.out .bubble .call-card.call-attention { color: var(--bubble-out-text, #fff); }
-.bubble .call-duration { font-variant-numeric: tabular-nums; }
+.bubble .call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A media Telegram named but did not send: it still says what it was, so a
    blank line is never the only thing the person sees. */
 .bubble .missing-media { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }

@@ -3899,7 +3899,9 @@ function callCardHTML(info) {
   const duration = mediaDuration(info.duration);
   // The length is digits and a colon: left-to-right inside a right-to-left
   // sentence, or the colon and the seconds swap places when it is drawn.
-  const length = duration ? ` · <span class="call-duration" dir="ltr">${esc(duration)}</span>` : '';
+  // The separator travels with the length so a wrapped sentence never leaves a
+  // middot dangling at the end of its first line.
+  const length = duration ? `<span class="call-duration" dir="ltr"> · ${esc(duration)}</span>` : '';
   return `<div class="service-card call-card${attention ? ' call-attention' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${attention ? CALL_ICONS.missed : CALL_ICONS.phone}</svg><span class="service-label">${esc(callSentence(info))}${length}</span></div>`;
 }
 

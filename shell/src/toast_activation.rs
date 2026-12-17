@@ -18,10 +18,29 @@
 //! the case where the click arrives while the page is still loading. The
 //! delivery script waits for the page instead of assuming it is there.
 
-/// The product's class id. The same value appears in packaging/uno.wxs, in the
-/// shortcut property and in the LocalServer32 key: an id that differs between
-/// the two is a toast that activates nothing.
+/// The product's class id, spelled once here.
+///
+/// The installer carries the same text in one WiX define, which both shortcuts
+/// and the LocalServer32 key are built from, and `test/toast_clsid_test.go`
+/// fails if the two disagree. The GUID this process registers is parsed from
+/// this string rather than written a second time, so there is one value and one
+/// check instead of five copies and a length test.
 pub const CLSID_TEXT: &str = "7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91";
+
+/// The class id as the number the GUID is built from.
+///
+/// The canonical text form is eight, four, four, four and twelve hexadecimal
+/// digits. Anything else is not this app's class id, and returning nothing here
+/// is better than registering a class object under a value nobody will look for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clsid_u128(text: &str) -> Option<u128> {
+    let hex: String = text.chars().filter(|c| *c != '-').collect();
+    let groups: Vec<usize> = text.split('-').map(str::len).collect();
+    if groups != [8, 4, 4, 4, 12] || hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(&hex, 16).ok()
+}
 
 /// The script that hands one activation to the page.
 ///
@@ -59,7 +78,7 @@ mod windows_impl {
     type Deliver = Arc<dyn Fn(String) + Send + Sync>;
 
     fn clsid() -> GUID {
-        GUID::from_u128(0x7b1f2c40_9d3a_4e6b_a1c2_5f0d8e3b7a91)
+        GUID::from_u128(super::clsid_u128(CLSID_TEXT).expect("CLSID_TEXT is a class id"))
     }
 
     /// Register the class factory for this product's CLSID.
@@ -157,9 +176,6 @@ mod windows_impl {
         }
     }
 
-    // The CLSID text is what the installer and the registry key carry; this is
-    // the one place the two spellings are checked against each other.
-    const _: () = assert!(CLSID_TEXT.len() == 36);
 }
 
 #[cfg(test)]
@@ -175,6 +191,23 @@ mod tests {
         assert!(script.contains("setInterval"));
         // It gives up rather than ticking for ever on a page that never loads.
         assert!(script.contains("clearInterval"));
+    }
+
+    #[test]
+    fn the_class_id_is_parsed_from_the_one_text_that_is_written_down() {
+        let parsed = clsid_u128(CLSID_TEXT).expect("the constant is a class id");
+        assert_eq!(parsed, 0x7b1f2c40_9d3a_4e6b_a1c2_5f0d8e3b7a91);
+        // A GUID that is the right length but not a GUID is not accepted: the
+        // length check alone is what would let a wrong id through.
+        for wrong in [
+            "7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a9",
+            "9a1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a91",
+            "7b1f2c40-9d3a-4e6b-a1c2-5f0d8e3b7a9z",
+            "7b1f2c40x9d3a-4e6b-a1c2-5f0d8e3b7a91",
+            "not a guid at all but the same length!!!!!",
+        ] {
+            assert_eq!(clsid_u128(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

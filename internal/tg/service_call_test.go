@@ -41,7 +41,7 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonMissed{}},
 			direction: "in",
 			reason:    "missed",
-			kind:      "callstarted",
+			kind:      "callended",
 		},
 		{
 			name:      "a call the other side was on",
@@ -49,14 +49,14 @@ func TestServiceForCacheKeepsCallFacts(t *testing.T) {
 			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonBusy{}},
 			direction: "out",
 			reason:    "busy",
-			kind:      "callstarted",
+			kind:      "callended",
 		},
 		{
 			name:      "a call the line dropped",
 			action:    &tg.MessageActionPhoneCall{CallID: 7, Reason: &tg.PhoneCallDiscardReasonDisconnect{}},
 			direction: "in",
 			reason:    "disconnected",
-			kind:      "callstarted",
+			kind:      "callended",
 		},
 		{
 			name:      "a video call",

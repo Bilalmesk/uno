@@ -20,6 +20,9 @@ getrandom = "0.2"
 # the same version rather than a new one.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Notifications", "implement"] }
+# The implement macro's generated code names windows_core directly, so the
+# crate has to be a dependency of its own and not only a re-export of `windows`.
+windows-core = "0.58"
 
 [build-dependencies]
 winresource = "0.1"

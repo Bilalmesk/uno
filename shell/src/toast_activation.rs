@@ -46,8 +46,8 @@ pub use windows_impl::start;
 mod windows_impl {
     use super::CLSID_TEXT;
     use std::sync::Arc;
-    use windows::core::{implement, GUID, Interface, Ref, BOOL, IUnknown, PCWSTR};
-    use windows::Win32::Foundation::CLASS_E_NOAGGREGATION;
+    use windows::core::{implement, GUID, Interface, IUnknown, PCWSTR};
+    use windows::Win32::Foundation::{BOOL, CLASS_E_NOAGGREGATION};
     use windows::Win32::System::Com::{
         CoIncrementMTAUsage, CoInitializeEx, CoRegisterClassObject, IClassFactory, IClassFactory_Impl,
         CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, REGCLS_MULTIPLEUSE,
@@ -138,7 +138,7 @@ mod windows_impl {
     impl IClassFactory_Impl for Factory_Impl {
         fn CreateInstance(
             &self,
-            outer: Ref<'_, IUnknown>,
+            outer: Option<&IUnknown>,
             interface: *const GUID,
             object: *mut *mut core::ffi::c_void,
         ) -> windows::core::Result<()> {

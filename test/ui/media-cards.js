@@ -3,8 +3,8 @@
 // A poll arrived as `{"kind":"poll"}` — the question, the options and the vote
 // counts were all in the message and none of them were carried — so the only
 // card the interface could honestly draw said "Uno cannot show this kind of
-// message yet". Same for a shared contact with no name, a pin with no
-// coordinates, and a dice whose whole point is the number it landed on.
+// message yet". Same for a shared contact with no name, or a pin with no
+// coordinates.
 //
 // The fallback is kept on purpose: when the payload really is absent, an older
 // cached row or a shape Telegram sent differently, the card must stay honest
@@ -32,7 +32,7 @@ const msg = (id, kind, json, text = '') => ({
 const POLL = JSON.stringify({
   kind: 'poll',
   poll: {
-    id: 41, question: 'Which season is best?', voters: 10, quiz: true, membersOnly: true,
+    id: 41, question: 'Which season is best?', voters: 10, quiz: true, members_only: true,
     options: [
       { text: 'Winter', count: 3, correct: true },
       { text: 'Summer', count: 7, chosen: true },
@@ -47,7 +47,12 @@ const MESSAGES = [
   msg(902, 'poll', '{"kind":"poll"}'),
   msg(903, 'contact', JSON.stringify({ kind: 'contact', contact: { name: 'Hamza Amrani', phone: '+212600000000', user: 55 } })),
   msg(904, 'geo', JSON.stringify({ kind: 'geo', location: { lat: 33.5731, long: -7.5898 } })),
-  msg(905, 'dice', JSON.stringify({ kind: 'dice', dice: { value: 5, suit: '🎲' } })),
+  msg(905, 'geo', JSON.stringify({ kind: 'geo', location: { lat: 0, long: -4 } })),
+  msg(906, 'geo', JSON.stringify({ kind: 'geo', location: { lat: 22, long: 0 } })),
+  msg(907, 'geo', JSON.stringify({ kind: 'geo', location: { lat: 0, long: 0, live: true } })),
+  msg(908, 'geo', JSON.stringify({ kind: 'geo', location: { lat: 22 } })),
+  msg(909, 'poll', JSON.stringify({ kind: 'poll', poll: { ...JSON.parse(POLL).poll, results_hidden: true } })),
+  msg(910, 'poll', JSON.stringify({ kind: 'poll', poll: { ...JSON.parse(POLL).poll, results_hidden: true, closed: true } })),
 ];
 
 const PEER = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karim', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: 'online', status_at: NOW };
@@ -61,8 +66,8 @@ function serve() {
   const server = http.createServer((req, res) => {
     const p = new URL(req.url, 'http://127.0.0.1').pathname;
     if (p === '/api/state') return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 7, first_name: 'Bilal', last_name: '', username: 'bilalmesk', phone: '', photo_id: 0 } });
-    if (p === '/api/dialogs') return json(res, { dialogs: [{ peer: PEER, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 905, read_outbox: 905, read_inbox: 905, folder: 0, order_ts: NOW }, last: MESSAGES[0] }], chat_folders: { filters: [] } });
-    if (p === '/api/messages') return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 905, read_inbox: 905 });
+    if (p === '/api/dialogs') return json(res, { dialogs: [{ peer: PEER, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 910, read_outbox: 910, read_inbox: 910, folder: 0, order_ts: NOW }, last: MESSAGES[0] }], chat_folders: { filters: [] } });
+    if (p === '/api/messages') return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 910, read_inbox: 910 });
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
     if (p === '/api/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.write(': open\n\n'); return; }
@@ -171,11 +176,20 @@ async function open(browser, port, lang) {
       coords && /^https:\/\//.test(coords.href || '') && coords.href.includes('openstreetmap.org'), coords && coords.href);
     check('the location card is drawn, not a placeholder', location && location.text.includes('Location'), location && location.text);
 
-    // 5. A dice shows the number it landed on, which is the whole message.
-    const dice = await read(page, 905, '.dice-value');
-    const suit = await read(page, 905, '.dice-suit');
-    check('a dice shows its value', dice && dice.text === '5', dice && dice.text);
-    check('a dice shows the suit it was rolled on', suit && suit.text === '🎲', suit && suit.text);
+    // 5. Zero is a coordinate, not an absent value. Hidden results stay
+    // hidden even in a stale row that already carries the final numbers.
+    for (const [id, text] of [[905, '0.00000, -4.00000'], [906, '22.00000, 0.00000'], [907, '0.00000, 0.00000']]) {
+      check('zero coordinate preserved: ' + text, (await read(page, id, '.location-coords'))?.text === text);
+    }
+    check('a live pin is identified as a snapshot', (await read(page, 907, '.location-label'))?.text === 'Live location snapshot');
+    check('an incomplete pin has no map link', !(await read(page, 908, '.location-coords')) && !!(await read(page, 908, '.missing-media')));
+    const hidden = await read(page, 909, '.poll-meta');
+    check('hidden results do not show counts, proportions or correct answers',
+      hidden && hidden.text.includes('Results hidden until closed') && !hidden.text.includes('10 votes') &&
+      !(await page.$('.msg[data-id="909"] :is(.poll-count, .poll-bar, .correct)')));
+    check('your answer stays visible', (await read(page, 909, '.poll-note'))?.text === 'your answer');
+    check('a closed poll can show final results', (await read(page, 910, '.poll-meta'))?.text.includes('10 votes') &&
+      !!(await page.$('.msg[data-id="910"] .correct .poll-count')));
 
     // 6. Contrast on the card text, measured against the bubble it sits in.
     const contrast = await page.evaluate(() => {
@@ -188,7 +202,6 @@ async function open(browser, port, lang) {
         ['contact name', '.msg[data-id="903"] .contact-name'],
         ['contact number', '.msg[data-id="903"] .contact-phone'],
         ['coordinates', '.msg[data-id="904"] .location-coords'],
-        ['dice value', '.msg[data-id="905"] .dice-value'],
       ];
       const out = {};
       for (const [name, sel] of targets) {
@@ -214,7 +227,7 @@ async function open(browser, port, lang) {
     const arLocation = await read(ar.page, 904, '.location-label');
     check('the poll flags are Arabic', arMeta && /اختبار/.test(arMeta.text) && /لأعضاء القناة فقط/.test(arMeta.text), arMeta && arMeta.text);
     check('the answer marker is Arabic', arNote === 'جوابك', arNote);
-    check('the location label is Arabic', arLocation && arLocation.text === 'Location' || (arLocation && /موقع/.test(arLocation.text)), arLocation && arLocation.text);
+    check('the location label is Arabic', arLocation && /موقع/.test(arLocation.text), arLocation && arLocation.text);
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
   } catch (err) {

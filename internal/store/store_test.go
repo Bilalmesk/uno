@@ -284,3 +284,56 @@ func TestMessagesAroundIsBoundedAndRequiresAnExactPeerMatch(t *testing.T) {
 		t.Fatalf("absent target returned context: %+v, %v", missing, err)
 	}
 }
+
+// A channel that only admits approved people has to stay marked as one across a
+// restart, or the button offers a join the account will not get.
+func TestPeerKeepsItsJoinRequestFlag(t *testing.T) {
+	st := openTest(t)
+	peer := Peer{Key: "channel:42", Kind: "channel", ID: 42, Title: "Approval only", JoinRequest: true}
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer: %v", err)
+	}
+	got, err := st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer: %v", err)
+	}
+	if !got.JoinRequest {
+		t.Fatal("an approval-only channel came back as one that admits anyone")
+	}
+	// The owner flag has to survive the same round trip: a column that only
+	// travels one way reads as "not the owner" after a restart, and the refusal
+	// would fail open.
+	peer.Creator = true
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer with creator: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer with creator: %v", err)
+	}
+	if !got.Creator {
+		t.Fatal("a group this account owns came back as one it does not")
+	}
+	peer.Creator = false
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("clear creator: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer after clearing creator: %v", err)
+	}
+	if got.Creator {
+		t.Fatal("a group this account no longer owns stayed marked as owned")
+	}
+	peer.JoinRequest = false
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatalf("put peer again: %v", err)
+	}
+	got, err = st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatalf("get peer again: %v", err)
+	}
+	if got.JoinRequest {
+		t.Fatal("a channel that now admits anyone stayed marked as approval only")
+	}
+}

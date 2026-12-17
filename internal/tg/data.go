@@ -59,15 +59,14 @@ type MediaInfo struct {
 	// URL is a link preview's own address, kept so a preview that carries no
 	// site name and no title can still name where it points.
 	URL string `json:"url,omitempty"`
-	// Poll, Location, Contact and Dice carry what Telegram actually told us about
-	// media it named. Until now these kinds arrived as a name with no payload, so
-	// the only honest card the interface could draw said "Uno cannot show this
-	// kind of message yet" for a poll whose question and options were already in
-	// the message.
+	// GroupedID is Telegram's own album id: photos and documents posted together
+	// share it. It was never read, so an album of twelve arrived as twelve
+	// unrelated messages, each with its own time and its own actions.
+	GroupedID int64 `json:"grouped_id,omitempty"`
+	// Payloads for read-only message cards. Older cache rows have only Kind.
 	Poll     *PollInfo     `json:"poll,omitempty"`
 	Location *LocationInfo `json:"location,omitempty"`
 	Contact  *ContactInfo  `json:"contact,omitempty"`
-	Dice     *DiceInfo     `json:"dice,omitempty"`
 }
 
 // PollInfo is a poll as the window needs it: the question, the options with
@@ -75,16 +74,16 @@ type MediaInfo struct {
 // a quiz is not a poll, a closed poll takes no more votes, and an anonymous poll
 // must not be drawn as if it named its voters.
 type PollInfo struct {
-	ID          int64        `json:"id,omitempty"`
-	Question    string       `json:"question,omitempty"`
-	Options     []PollOption `json:"options,omitempty"`
-	Voters      int64        `json:"voters,omitempty"`
-	Quiz        bool         `json:"quiz,omitempty"`
-	Multiple    bool         `json:"multiple,omitempty"`
-	Closed      bool         `json:"closed,omitempty"`
-	Anonymous   bool         `json:"anonymous,omitempty"`
-	ResultsHide bool         `json:"results_hidden,omitempty"`
-	MembersOnly bool         `json:"members_only,omitempty"`
+	ID            int64        `json:"id,omitempty"`
+	Question      string       `json:"question,omitempty"`
+	Options       []PollOption `json:"options,omitempty"`
+	Voters        int64        `json:"voters,omitempty"`
+	Quiz          bool         `json:"quiz,omitempty"`
+	Multiple      bool         `json:"multiple,omitempty"`
+	Closed        bool         `json:"closed,omitempty"`
+	Anonymous     bool         `json:"anonymous,omitempty"`
+	ResultsHidden bool         `json:"results_hidden,omitempty"`
+	MembersOnly   bool         `json:"members_only,omitempty"`
 }
 
 type PollOption struct {
@@ -94,12 +93,11 @@ type PollOption struct {
 	Correct bool   `json:"correct,omitempty"`
 }
 
-// LocationInfo keeps the coordinates. A pin with no coordinates is not a
-// location, it is a caption.
+// LocationInfo always serializes both coordinates, including on the equator
+// and prime meridian. A missing point is a nil *LocationInfo instead.
 type LocationInfo struct {
-	Lat     float64 `json:"lat,omitempty"`
-	Long    float64 `json:"long,omitempty"`
-	Address string  `json:"address,omitempty"`
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
 	// Live marks a shared location that keeps moving for a while.
 	Live   bool `json:"live,omitempty"`
 	Period int  `json:"period,omitempty"`
@@ -110,13 +108,6 @@ type ContactInfo struct {
 	Name  string `json:"name,omitempty"`
 	Phone string `json:"phone,omitempty"`
 	User  int64  `json:"user,omitempty"`
-}
-
-// DiceInfo is a dice or darts message: the suit it was rolled on and the value
-// it landed on, which is the entire point of the message.
-type DiceInfo struct {
-	Value int    `json:"value,omitempty"`
-	Suit  string `json:"suit,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -187,15 +178,16 @@ func peerFromChat(c *tg.Chat) store.Peer {
 
 func peerFromChannel(c *tg.Channel) store.Peer {
 	p := store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
-		Username:   c.Username,
-		Verified:   c.Verified,
-		Group:      c.Megagroup,
-		Creator:    c.Creator,
+		Key:         fmt.Sprintf("channel:%d", c.ID),
+		Kind:        store.KindChannel,
+		ID:          c.ID,
+		AccessHash:  c.AccessHash,
+		Title:       c.Title,
+		Username:    c.Username,
+		Verified:    c.Verified,
+		Group:       c.Megagroup,
+		Creator:     c.Creator,
+		JoinRequest: c.JoinRequest,
 	}
 	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
 		p.PhotoID = ph.PhotoID
@@ -641,6 +633,9 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	sm.Reactions = reactionsToJSON(msg.Reactions)
 	kind, info := mediaFromTG(msg.Media)
+	// The album id sits beside the media on a message, not inside it, so this
+	// is the one place that can see it.
+	info.GroupedID = msg.GroupedID
 	sm.MediaKind = kind
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {
@@ -765,66 +760,54 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 	return out
 }
 
-// mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
-// locationFromTG keeps the coordinates a pin was built from. A location with
-// neither coordinate is not a location, so it yields nothing rather than a card
-// that promises a place and cannot show one.
+// Telegram distinguishes a real point at (0, 0) from GeoPointEmpty.
 func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
-	switch g := geo.(type) {
-	case *tg.GeoPoint:
-		if g == nil || (g.Lat == 0 && g.Long == 0) {
-			return nil
-		}
-		return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
-	}
-	return nil
-}
-
-// pollFromTG flattens a poll and its results into what the card needs. The
-// options come from the results when Telegram sent them, because the voters
-// variant carries the count, whether this account chose it, and — in a quiz —
-// whether it was the right answer. Before any votes exist the options come from
-// the poll itself, so a fresh poll still shows its full list.
-func pollFromTG(poll *tg.Poll, results *tg.PollResults) *PollInfo {
-	if poll == nil {
+	g, ok := geo.(*tg.GeoPoint)
+	if !ok || g == nil || !(g.Lat >= -90 && g.Lat <= 90 && g.Long >= -180 && g.Long <= 180) {
 		return nil
 	}
+	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
+}
+
+func pollFromTG(poll *tg.Poll, results *tg.PollResults) *PollInfo {
 	info := &PollInfo{
-		ID:          poll.ID,
-		Question:    strings.TrimSpace(poll.Question.Text),
-		Quiz:        poll.Quiz,
-		Multiple:    poll.MultipleChoice,
-		Closed:      poll.Closed,
-		Anonymous:   !poll.PublicVoters,
-		ResultsHide: poll.HideResultsUntilClose,
-		MembersOnly: poll.SubscribersOnly,
+		ID:            poll.ID,
+		Question:      strings.TrimSpace(poll.Question.Text),
+		Quiz:          poll.Quiz,
+		Multiple:      poll.MultipleChoice,
+		Closed:        poll.Closed,
+		Anonymous:     !poll.PublicVoters,
+		ResultsHidden: poll.HideResultsUntilClose && !poll.Closed,
+		MembersOnly:   poll.SubscribersOnly,
+	}
+	// Results can arrive in a different order. The opaque option bytes are
+	// the key, not the text or the position of the answer.
+	byOption := make(map[string]tg.PollAnswerVoters, len(results.Results))
+	for _, v := range results.Results {
+		byOption[string(v.Option)] = v
 	}
 	for _, answer := range poll.Answers {
 		a, ok := answer.(*tg.PollAnswer)
 		if !ok || a == nil {
 			continue
 		}
-		info.Options = append(info.Options, PollOption{Text: strings.TrimSpace(a.Text.Text)})
-		if results != nil {
-			// The results carry an opaque param, not the option's text, so the
-			// count can only be matched back to the option it belongs to through
-			// the same param the answer was created with.
-			for _, v := range results.Results {
-				if string(v.Option) == string(a.Option) {
-					info.Options[len(info.Options)-1].Count = int64(v.Voters)
-					info.Options[len(info.Options)-1].Chosen = v.Chosen
-					info.Options[len(info.Options)-1].Correct = v.Correct
-					break
-				}
+		option := PollOption{Text: strings.TrimSpace(a.Text.Text)}
+		if v, found := byOption[string(a.Option)]; found {
+			option.Chosen = v.Chosen
+			if !info.ResultsHidden {
+				option.Count = int64(v.Voters)
+				option.Correct = v.Correct
 			}
 		}
+		info.Options = append(info.Options, option)
 	}
-	if results != nil {
+	if !info.ResultsHidden {
 		info.Voters = int64(results.TotalVoters)
 	}
 	return info
 }
 
+// mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to
 	// take the core down.
@@ -985,7 +968,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		if v == nil {
 			return "geo", MediaInfo{Kind: "geo"}
 		}
-		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, int(v.Period))}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
 	case *tg.MessageMediaContact:
 		if v == nil {
 			return "contact", MediaInfo{Kind: "contact"}
@@ -1001,10 +984,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		return "poll", MediaInfo{Kind: "poll", Poll: pollFromTG(&v.Poll, &v.Results)}
 	case *tg.MessageMediaDice:
-		if v == nil {
-			return "dice", MediaInfo{Kind: "dice"}
-		}
-		return "dice", MediaInfo{Kind: "dice", Dice: &DiceInfo{Value: v.Value, Suit: v.Emoticon}}
+		return "dice", MediaInfo{Kind: "dice"}
 	case *tg.MessageMediaEmpty:
 		return "", MediaInfo{}
 	}
@@ -1468,83 +1448,6 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	return m.standInMessage(peerKey, randomID, caption, kind, info, 0), nil
 }
 
-// ForwardMessages copies messages from one chat to another.
-func (m *Manager) ForwardMessages(ctx context.Context, fromKey, toKey string, ids []int) ([]store.Message, error) {
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("no messages to forward")
-	}
-	from, err := m.inputPeer(fromKey)
-	if err != nil {
-		return nil, err
-	}
-	to, err := m.inputPeer(toKey)
-	if err != nil {
-		return nil, err
-	}
-	random := make([]int64, len(ids))
-	for i := range random {
-		random[i] = rand.Int63()
-	}
-	res, err := m.client.API().MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
-		FromPeer: from,
-		ToPeer:   to,
-		ID:       ids,
-		RandomID: random,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var out []store.Message
-	var ups []tg.UpdateClass
-	switch v := res.(type) {
-	case *tg.Updates:
-		ups = v.Updates
-	case *tg.UpdatesCombined:
-		ups = v.Updates
-	}
-	for _, u := range ups {
-		if nu, ok := u.(*tg.UpdateNewMessage); ok {
-			if msg, ok := nu.Message.(*tg.Message); ok {
-				sm := m.cacheMessage(toKey, msg)
-				out = append(out, sm)
-			}
-		}
-	}
-	if len(out) > 0 {
-		last := out[len(out)-1]
-		_ = m.st.TouchDialog(toKey, last.MsgID, last.TS, 0)
-	}
-	return out, nil
-}
-
-// EditMessage rewrites the text of one of your messages.
-func (m *Manager) EditMessage(ctx context.Context, peerKey string, id int, text string) (store.Message, error) {
-	ip, err := m.inputPeer(peerKey)
-	if err != nil {
-		return store.Message{}, err
-	}
-	res, err := m.client.API().MessagesEditMessage(ctx, &tg.MessagesEditMessageRequest{
-		Peer:    ip,
-		ID:      id,
-		Message: text,
-	})
-	if err != nil {
-		return store.Message{}, err
-	}
-	if msg := messageFromUpdates(res); msg != nil {
-		return m.cacheMessage(peerKey, msg), nil
-	}
-	// The edit was accepted; write it into the cache so the chat shows it
-	// without asking the user to reopen anything.
-	if sm, gerr := m.st.GetMessage(peerKey, id); gerr == nil {
-		sm.Text = text
-		sm.EditTS = time.Now().Unix()
-		_ = m.st.UpsertMessage(sm)
-		return sm, nil
-	}
-	return m.standInMessage(peerKey, rand.Int63(), text, "", "", 0), nil
-}
-
 // deleteRPC is the pair of calls a delete can make. Channels and supergroups
 // are not messages.deleteMessages: that method takes ids alone and cannot reach
 // a channel, so a channel delete sent through it comes back successful and
@@ -1673,32 +1576,51 @@ func (m *Manager) onUserTyping(ctx context.Context, e tg.Entities, u *tg.UpdateU
 	return nil
 }
 
-// MarkRead reports the chat as read up to maxID.
+var ErrReadOffline = errors.New("not connected to Telegram yet, try again in a moment")
+
+// MarkRead reports the chat as read up to maxID. A receipt belongs to the
+// account and message the page actually displayed, not the latest dialog.
 func (m *Manager) MarkRead(ctx context.Context, peerKey string, maxID int) error {
-	// Ghost mode: Telegram is not told. The chat still reads as read on this
-	// machine, so the badge clears here; everywhere else it stays unread.
-	if m.Ghost().HideRead {
-		return m.clearLocalUnread(peerKey)
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
 	}
-	if m.client == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+	return m.markRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	ip, err := m.messagePeer(peerKey)
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	// Local-only reads never require a connection or make a Telegram call.
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	cleared, err := m.st.ConfirmReadThrough(ctx, peerKey, maxID)
 	if err != nil {
 		return err
 	}
-	if _, err := m.client.API().MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: ip, MaxID: maxID}); err != nil {
-		return err
-	}
-	return m.clearLocalUnread(peerKey)
-}
-
-func (m *Manager) clearLocalUnread(peerKey string) error {
-	if err := m.st.ClearUnread(peerKey); err != nil {
-		return err
-	}
-	if m.hub != nil {
-		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "unread_mark": false}})
+	if cleared && m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
 	}
 	return nil
 }

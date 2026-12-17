@@ -1,6 +1,8 @@
 package tg
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -77,11 +79,28 @@ func TestNamedMediaKeepsItsPayload(t *testing.T) {
 		t.Fatalf("a static pin should not be marked live: %+v", still.Location)
 	}
 
-	// A pin with no coordinates is not a location, so it yields nothing rather
-	// than a card that promises a place and cannot show one.
-	_, empty := mediaFromTG(&tg.MessageMediaGeo{Geo: &tg.GeoPoint{}})
-	if empty.Location != nil {
-		t.Fatalf("an empty GeoPoint produced a location: %+v", empty.Location)
+	// Empty is a separate Telegram constructor. A zero in either coordinate
+	// is valid and must not disappear during serialization to the UI.
+	for _, point := range []tg.GeoPointClass{nil, (*tg.GeoPoint)(nil), &tg.GeoPointEmpty{}, &tg.GeoPoint{Lat: 91}} {
+		_, empty := mediaFromTG(&tg.MessageMediaGeo{Geo: point})
+		if empty.Location != nil {
+			t.Fatalf("invalid point produced a location: %+v", empty.Location)
+		}
+	}
+	m := &Manager{}
+	for _, point := range []*tg.GeoPoint{{Long: -4}, {Lat: 22}, {}} {
+		row := m.messageForCache("user:7", &tg.Message{ID: 11, Media: &tg.MessageMediaGeo{Geo: point}})
+		var wire struct {
+			Location map[string]float64 `json:"location"`
+		}
+		if err := json.Unmarshal([]byte(row.MediaJSON), &wire); err != nil {
+			t.Fatal(err)
+		}
+		lat, hasLat := wire.Location["lat"]
+		long, hasLong := wire.Location["long"]
+		if !hasLat || !hasLong || lat != point.Lat || long != point.Long {
+			t.Fatalf("coordinates lost in cache JSON: %s", row.MediaJSON)
+		}
 	}
 
 	_, contact := mediaFromTG(&tg.MessageMediaContact{
@@ -92,9 +111,22 @@ func TestNamedMediaKeepsItsPayload(t *testing.T) {
 		t.Fatalf("contact payload lost: %+v", contact.Contact)
 	}
 
-	_, dice := mediaFromTG(&tg.MessageMediaDice{Emoticon: "🎲", Value: 5})
-	if dice.Dice == nil || dice.Dice.Value != 5 || dice.Dice.Suit != "🎲" {
-		t.Fatalf("dice value lost: %+v", dice.Dice)
+	poll.Poll.HideResultsUntilClose = true
+	row := m.messageForCache("user:7", &tg.Message{ID: 12, Media: poll})
+	for _, key := range []string{`"members_only":true`, `"results_hidden":true`, `"chosen":true`} {
+		if !strings.Contains(row.MediaJSON, key) {
+			t.Fatalf("missing %s in cache JSON: %s", key, row.MediaJSON)
+		}
+	}
+	for _, key := range []string{`"count":`, `"correct":`, `"voters":`} {
+		if strings.Contains(row.MediaJSON, key) {
+			t.Fatalf("premature result %s in cache JSON: %s", key, row.MediaJSON)
+		}
+	}
+	poll.Poll.Closed = true
+	_, closed := mediaFromTG(poll)
+	if closed.Poll == nil || closed.Poll.ResultsHidden || !closed.Poll.Options[0].Correct || closed.Poll.Voters != 10 {
+		t.Fatalf("closed poll lost its final results: %+v", closed.Poll)
 	}
 
 	// A named media type Telegram sent without its body must not become a card

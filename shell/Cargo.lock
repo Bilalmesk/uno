@@ -3254,13 +3254,14 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "uno-shell"
-version = "0.1.66"
+version = "0.1.68"
 dependencies = [
  "getrandom 0.2.17",
  "rfd",
  "serde_json",
  "tao",
  "tray-icon",
+ "windows",
  "winresource",
  "wry",
 ]

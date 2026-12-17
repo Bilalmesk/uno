@@ -422,7 +422,9 @@ a { color: var(--accent); }
 .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
 .rail-spacer { flex: 1; }
 /* Keep the button's content box square; native button padding is asymmetric. */
-.rail-avatar { width: 38px; height: 38px; flex: none; padding: 0; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--text-2); }
+.rail-avatar { width: 38px; height: 38px; flex: none; padding: 0; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--text-2); transition: box-shadow .15s ease, transform .15s ease; }
+.rail-avatar:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rail-avatar:active { transform: scale(.96); }
 
 .rail-avatar-face { display: grid; place-items: center; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; }
 
@@ -690,9 +692,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .chat-head-actions { display: flex; align-items: center; gap: 4px; }
 .chat-head-text h3 { margin: 0; font-size: 15px; line-height: 20px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head-text p { margin: 2px 0 0; font-size: 12.2px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.icon-btn { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); transition: background .15s, color .15s; }
+.icon-btn { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); transition: background .15s, color .15s; }
+.icon-btn svg { inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn:hover { background: var(--panel); color: var(--text); }
-.icon-btn.small { width: 24px; height: 24px; font-size: 16px; }
+.icon-btn.small { width: 26px; height: 26px; font-size: 16px; }
 
 .messages { flex: 1; min-height: 0; overflow-y: auto; background: var(--chat-bg, var(--bg)); padding: 22px 22px 10px; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .messages::-webkit-scrollbar { width: 8px; }
@@ -752,6 +755,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .missing-media svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bubble .missing-label { font-size: 12.5px; }
 .msg.out .bubble .missing-media { color: rgba(255, 255, 255, .8); }
+/* A dice message is a number wearing an animation: a large game face with the
+   result beside it, sized like a sticker so the throw reads at a glance. The
+   fit-content rule keeps a one-line card from leaving a half-empty bubble. */
+.bubble .dice-surface { display: inline-flex; align-items: center; gap: 10px; padding: 6px 4px; }
+.bubble .dice-face { font-size: 44px; line-height: 1; letter-spacing: -.04em; }
+.bubble .dice-face[data-rolling="true"] { opacity: .55; }
+.bubble .dice-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+.bubble .dice-value:not([dir="ltr"]) { font-size: 13px; font-weight: 500; color: var(--muted); }
+.msg:has(> .bubble > .dice-surface) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
+.msg.out .bubble .dice-value { color: #cde7ff; }
+.msg.out .bubble .dice-value:not([dir="ltr"]) { color: rgba(255, 255, 255, .75); }
 /* A link preview inside a text message: a quiet block under the text, not a
    media card, so the bubble and the message's own buttons stay. */
 .bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }
@@ -1369,10 +1383,13 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }
 .tb-name { font-size: 12px; font-weight: 600; color: var(--text-dim, var(--text-2)); }
-.tb-controls { display: flex; gap: 2px; -webkit-app-region: no-drag; }
-.tb-controls button { width: 38px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: var(--text-dim, var(--text-2)); font-size: 12px; cursor: pointer; display: grid; place-items: center; }
+.tb-controls { display: flex; align-self: stretch; -webkit-app-region: no-drag; }
+.tb-controls button { width: 44px; border: 0; border-radius: 0; background: transparent; color: var(--text-dim, var(--text-2)); cursor: pointer; display: grid; place-items: center; }
+.tb-controls button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
 .tb-controls button:hover { background: var(--fill-2); color: var(--text); }
-.tb-controls .tb-close:hover { background: #d64545; color: #fff; }
+.tb-controls button:active { background: var(--fill-3, var(--fill-2)); }
+.tb-controls .tb-close:hover { background: var(--danger, #d64545); color: #fff; }
+.tb-controls .tb-close:active { background: color-mix(in srgb, var(--danger, #d64545) 78%, #000); color: #fff; }
 body { padding-top: 34px; }
 #app, #login, #boot { height: calc(100vh - 34px); }
 
@@ -1419,8 +1436,10 @@ body { padding-top: 34px; }
 .viewer #viewer-close {
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
-  border: 0; color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+  border: 0; color: #fff; line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
+/* The viewer delegates clicks by target ID. Keep the whole X on its button. */
+.viewer #viewer-close svg { pointer-events: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
 .viewer #viewer-name:empty { display: none; }
@@ -1565,19 +1584,41 @@ body { padding-top: 34px; }
 .account-switcher { position: fixed; inset: auto; inset-inline-start: 70px; inset-block-end: 16px; margin: 0; width: min(340px, calc(100vw - 90px)); max-height: min(450px, calc(100vh - 42px)); padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
 .account-switcher[data-origin="login"] { inset: 0; width: min(340px, calc(100vw - 32px)); margin: auto; }
 .account-switcher::backdrop { background: rgba(0, 0, 0, .34); }
-.account-switch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 8px; }
-.account-switch-head h2 { margin: 0; font-size: 16px; }
-.account-switch-rows { display: grid; gap: 4px; overflow: auto; max-height: min(260px, calc(100vh - 184px)); }
-.account-switch-row { display: flex; align-items: center; gap: 10px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 9px; min-width: 0; padding: 7px 9px; text-align: start; }
+.account-switch-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 10px; }
+.account-switch-head h2 { margin: 0; font-size: 15px; letter-spacing: .01em; }
+.account-switcher .icon-btn { width: 30px; height: 30px; border-radius: 8px; }
+.account-switch-rows { display: grid; gap: 4px; overflow: auto; max-height: min(260px, calc(100vh - 184px)); padding-block-end: 2px; }
+.account-switch-row { display: flex; align-items: center; gap: 12px; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 11px; min-width: 0; padding: 9px 10px; text-align: start; transition: background .12s ease; }
+.account-switch-row:active { transform: scale(.985); }
+/* Rows settle in with a small stagger when the popup opens, so switching
+   accounts reads as one motion rather than a list appearing at once. */
+.account-switcher[open] .account-switch-row { animation: account-row-in .18s ease backwards; }
+.account-switcher[open] .account-switch-row:nth-child(2) { animation-delay: 30ms; }
+.account-switcher[open] .account-switch-row:nth-child(3) { animation-delay: 60ms; }
+.account-switcher[open] .account-switch-row:nth-child(n+4) { animation-delay: 90ms; }
+@keyframes account-row-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .account-switcher[open] .account-switch-row { animation: none; }
+  .account-switch-row:active { transform: none; }
+  .rail-avatar:active { transform: none; }
+}
 .account-switch-row:hover { background: var(--bg-2); }
-.account-switch-row[aria-current="true"] { border-color: var(--line); background: var(--accent-soft); }
-.account-switch-row .account-switch-avatar { flex: 0 0 32px; width: 32px; height: 32px; font-size: 12px; }
-.account-switch-details { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.account-switch-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.account-switch-row[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 38%, transparent); background: var(--accent-soft); }
+.account-switch-row .account-switch-avatar { flex: 0 0 40px; width: 40px; height: 40px; font-size: 15px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); }
+.account-switch-details { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .account-switch-detail { font-size: 12px; color: var(--text-2); }
-.account-switch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.account-switch-current { color: var(--text-2); font-size: 12px; }
-.account-switch-add, .account-switch-settings, .account-switch-saved { display: block; width: 100%; margin-block-start: 10px; text-align: start; }
+.account-switch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; }
+.account-switch-current { flex: none; font-size: 11px; font-weight: 650; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); border-radius: 999px; padding: 2px 8px; }
+.account-switcher .secondary { border: 0; background: transparent; box-shadow: none; border-radius: 11px; min-height: 40px; }
+.account-switcher .secondary:hover { background: var(--bg-2); }
+.account-switch-add, .account-switch-settings, .account-switch-saved { display: flex; align-items: center; gap: 10px; width: 100%; margin-block-start: 4px; text-align: start; }
+.account-switch-add { margin-block-start: 8px; color: var(--accent); font-weight: 600; }
+.account-switch-add:hover { color: var(--accent); }
 .account-switch-saved svg { inline-size: 15px; block-size: 15px; vertical-align: -.15em; margin-inline-end: 4px; }
+.account-switcher .secondary svg { inline-size: 17px; block-size: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.account-switcher .secondary { color: var(--text); }
+.account-switcher .account-switch-add svg { stroke-width: 1.8; }
 .account-switch-status { font-size: 13px; color: var(--text-2); margin: 8px 0 0; }
 .account-switch-status:empty { display: none; }
 
@@ -1625,6 +1666,8 @@ body { padding-top: 34px; }
 .settings-dialog .settings-heading h3 { font-size: 20px; line-height: 1.2; }
 .settings-heading p { margin: 3px 0 0; color: var(--settings-copy); font-size: 13px; }
 .settings-dialog #settings-close { flex: none; border: 1px solid var(--line); background: var(--panel-2); }
+.settings-dialog #settings-close svg { inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.settings-dialog #settings-close:hover { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); color: var(--danger); }
 .settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); block-size: min(476px, calc(100vh - 150px)); }
 .settings-nav {
   display: flex;
@@ -1638,19 +1681,27 @@ body { padding-top: 34px; }
   overflow: auto;
 }
 .settings-tab {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   border: 1px solid transparent;
-  border-radius: 9px;
-  padding: 7px;
+  border-radius: 10px;
+  padding: 8px 10px;
   color: var(--text);
   text-align: start;
   font: inherit;
   font-size: 13px;
+  transition: background .12s ease;
 }
 .settings-tab:hover { background: var(--panel-2); border-color: var(--line); }
-.settings-tab[aria-selected="true"] { background: var(--accent-soft); border-color: var(--control-focus, var(--accent)); font-weight: 650; }
+.settings-tab[aria-selected="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--control-focus, var(--accent)) 42%, transparent); font-weight: 650; }
+/* The selected tab carries its own marker, so the active section reads at a
+   glance even without colour. It sits just outside the tab's own edge: at
+   -10px it landed on the dialog's edge, ten pixels from the tab it marks, and
+   read as a tick on the window rather than a marker on the row. */
+.settings-tab::before { content: ""; position: absolute; inset-inline-start: -4px; inset-block: 8px; inline-size: 3px; border-radius: 999px; background: transparent; }
+.settings-tab[aria-selected="true"]::before { background: var(--accent, currentColor); }
 .settings-nav-icon {
   display: grid;
   place-items: center;

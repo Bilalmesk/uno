@@ -226,6 +226,7 @@ const AR = {
   'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
+  'Could not confirm the result. Check the chat before trying again.': 'تعذّر تأكيد النتيجة. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
@@ -674,17 +675,23 @@ function timeOf(ts) {
 /* A chat row has to say when, not just what time. A row whose last message is
    from three days ago showing "07:51 PM" reads as if it happened today, so a
    clock is only used for today and the label carries the distance from there. */
-function rowTime(ts) {
+function rowTime(ts, formats = {}) {
   if (!ts) return '';
   const d = new Date(ts * 1000);
   const today = new Date();
-  if (d.toDateString() === today.toDateString()) return timeOf(ts);
+  if (d.toDateString() === today.toDateString()) {
+    formats.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+    return formats.clock.format(d);
+  }
   const days = Math.floor((today.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000);
-  if (days >= 2 && days <= 6) return d.toLocaleDateString(dateLocale(), { weekday: 'long' });
-  return dayOf(ts);
+  if (days >= 2 && days <= 6) {
+    formats.weekday ??= new Intl.DateTimeFormat(dateLocale(), { weekday: 'long' });
+    return formats.weekday.format(d);
+  }
+  return dayOf(ts, formats);
 }
 
-function dayOf(ts) {
+function dayOf(ts, formats) {
   const d = new Date(ts * 1000);
   const today = new Date();
   const y = new Date();
@@ -692,7 +699,12 @@ function dayOf(ts) {
   const same = (a, b) => a.toDateString() === b.toDateString();
   if (same(d, today)) return t('Today');
   if (same(d, y)) return t('Yesterday');
-  return d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  const year = d.getFullYear() === today.getFullYear() ? undefined : 'numeric';
+  const options = { day: 'numeric', month: 'short', year };
+  if (!formats || !Number.isFinite(d.getTime())) return d.toLocaleDateString(dateLocale(), options);
+  const key = year ? 'longDate' : 'shortDate';
+  formats[key] ??= new Intl.DateTimeFormat(dateLocale(), options);
+  return formats[key].format(d);
 }
 
 function bytes(n) {
@@ -1935,7 +1947,12 @@ function renderSkeletons(count = 9) {
     </div>`).join('');
 }
 
-function renderDialogs() {
+// Keep the last row content only as long as its DOM survives. Selection and
+// the roving tab stop are separate from content: moving either needn't rebuild
+// hundreds of rows and their avatars before history can even be requested.
+const renderedDialogs = new WeakMap();
+
+function renderDialogs({ selectionOnly = false } = {}) {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
@@ -1967,9 +1984,9 @@ function renderDialogs() {
   const available = (key) => rows.some((d) => d.peer.key === key);
   if (chatMenuTarget && (!available(chatMenuTarget.peer) || chatMenuTarget.scope !== chatMenuScope())) closeChatRowMenu();
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
-  list.innerHTML = rows.map((d) => {
-    const active = state.active === d.peer.key;
-    const tab = tabKey === d.peer.key ? 0 : -1;
+  // One formatter per date shape per pass, not one per conversation.
+  const formats = {};
+  const html = rows.map((d) => {
     const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
@@ -1985,17 +2002,40 @@ function renderDialogs() {
       aria-pressed="${archived}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
     </button>`;
-    return `<div class="row${active ? ' active' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="${tab}" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}${active ? ' aria-current="true"' : ''}>
+    return `<div class="row" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview">${esc(previewOf(d))}</div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts) : ''}${archiveBtn}</span>${badge}</div>
+      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;
   }).join('');
+  const account = signedInAccount();
+  const scope = chatMenuScope();
+  const previous = renderedDialogs.get(list.firstElementChild);
+  // Compare exact markup, including order, date labels, badges and mute expiry.
+  if (!selectionOnly || !account || accountView.changing || chatMenuTarget ||
+      !previous || previous.account !== account || previous.scope !== scope ||
+      previous.folder !== state.folder || list.childElementCount !== rows.length || previous.html !== html) {
+    list.innerHTML = html;
+    renderedDialogs.set(list.firstElementChild, { account, scope, folder: state.folder, html });
+  }
+  const active = list.querySelector('[aria-current="true"]');
+  if (active) {
+    active.classList.remove('active');
+    active.removeAttribute('aria-current');
+  }
+  const selected = list.children[rows.findIndex(d => d.peer.key === state.active)];
+  if (selected) {
+    selected.classList.add('active');
+    selected.setAttribute('aria-current', 'true');
+  }
+  list.querySelector('[data-peer][tabindex="0"]')?.setAttribute('tabindex', '-1');
+  const tab = list.children[rows.findIndex(d => d.peer.key === tabKey)];
+  tab.tabIndex = 0;
   hydrateAvatars(list);
-  if (focused) list.querySelector('[data-peer][tabindex="0"]')?.focus({ preventScroll: true });
+  if (focused) tab.focus({ preventScroll: true });
 }
 
 function bindChatList() {
@@ -4392,7 +4432,10 @@ function renderReplyText(target) {
 
 function startForward(msgID) {
   state.searchRequest++;
-  state.forwardIDs = Array.isArray(msgID) ? msgID : [msgID];
+  const ids = Array.isArray(msgID) ? [...msgID] : [msgID];
+  const view = { ids, from: state.active, load: state.chatLoad, account: signedInAccount(),
+    scope: chatMenuScope(), selection: state.selectMode ? state.selection : null };
+  state.forwardIDs = ids;
   state.forwardID = state.forwardIDs[0];
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
@@ -4408,28 +4451,61 @@ function startForward(msgID) {
         <div class="hit-text">${esc(d.peer.kind)}</div>
       </button>`).join('');
   $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
-  $$('#palette-results .hit').forEach((b) => b.addEventListener('click', () => doForward(b.dataset.forwardTo)));
+  $$('#palette-results .hit').forEach((b) => {
+    const destination = b.dataset.forwardTo;
+    b.addEventListener('click', () => doForward(view, destination));
+  });
   $('#palette-input').focus();
 }
 
-async function doForward(toKey) {
-  const id = state.forwardID;
-  if (!id || !toKey) return;
+async function doForward(view, toKey) {
+  // Closing or replacing this picker retires its buttons before any await.
+  if (!state.forwardID || state.forwardIDs !== view.ids || $('#overlay').hidden) return;
+  const { ids, from, selection } = view;
+  const current = () => !accountView.changing && view.account && view.account === signedInAccount() &&
+    view.scope === chatMenuScope() && from === state.active && view.load === state.chatLoad;
+  const destination = state.dialogs.find(d => d.peer.key === toKey);
+  const selected = new Set(ids);
+  const messages = state.messages.filter(m => selected.has(m.msg_id));
+  const sameSelection = () => !selection || (state.selectMode && state.selection === selection &&
+    selection.size === ids.length && ids.every(id => selection.has(id)));
   closeOverlays();
+  if (!current()) return;
+  if (!destination || toKey === from || !sameSelection() || selected.size !== ids.length ||
+      messages.length !== ids.length || messages.some((m, i) => !selectableMessage(m) ||
+        m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.noforwards || m.media_kind === 'service')) {
+    toast(t('Select a message first'), true);
+    return;
+  }
+  if (selection) { selectionBusy = selection; renderSelection(); }
   try {
-    await api('/api/forward', { method: 'POST', body: JSON.stringify({ from: state.active, to: toKey, ids: [id] }) });
-    const row = state.dialogs.find((d) => d.peer.key === toKey);
-    toast(t('Forwarded') + (row ? ' to ' + peerTitle(row.peer, t('Unnamed')) : ''));
+    const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids }) });
+    if (!current()) return;
+    const rows = data?.messages;
+    if (!Array.isArray(rows) || rows.length !== ids.length ||
+        rows.some(m => m?.peer_key !== toKey || m.deleted || !Number.isInteger(m.msg_id) ||
+          m.msg_id <= 0 || m.msg_id > 2147483647) || new Set(rows.map(m => m.msg_id)).size !== ids.length) {
+      toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+      return;
+    }
+    if (selection && sameSelection()) stopSelect(true);
+    toast(t('Forwarded') + ' to ' + peerTitle(destination.peer, t('Unnamed')));
   } catch (err) {
-    toast(err.message, true);
+    if (current()) toast(err.message, true);
   } finally {
-    state.forwardID = null;
-    $('#palette-input').placeholder = 'Search every message you have cached';
+    if (selection && selectionBusy === selection) {
+      selectionBusy = null;
+      if (current() && sameSelection()) renderSelection();
+    }
   }
 }
 
+const pendingEdits = new Set();
+let editRevision = 0;
+
 function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
   if (!target || !target.text) return;
+  editRevision++;
   state.editing = msgID;
   state.replyTo = null;
   $('#reply-bar').hidden = true;
@@ -4443,6 +4519,7 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
 }
 
 function cancelEdit() {
+  editRevision++;
   state.editing = null;
   const composer = $('#composer');
   composer.value = '';
@@ -4458,19 +4535,31 @@ async function saveEdit() {
   const id = state.editing;
   const peer = state.active;
   const load = state.chatLoad;
-  if (!text || !id || !peer) return;
+  const account = signedInAccount(), scope = chatMenuScope();
+  const revision = editRevision;
+  const operation = JSON.stringify([account, scope, peer, id]);
+  const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
+    account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
+  if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  pendingEdits.add(operation);
   try {
     const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text }) });
-    if (state.active !== peer || state.chatLoad !== load) return;
-    const previous = state.messages.find(m => m.msg_id === id);
-    const edited = data.message || (previous && { ...previous, text });
-    if (edited) state.messages = state.messages.map(m => m.msg_id === id ? edited : m);
+    if (!current()) return;
+    const previous = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
+    const edited = data?.message;
+    if (!previous || previous.deleted || !edited || edited.deleted || edited.peer_key !== peer ||
+        edited.msg_id !== id || !edited.out || edited.text !== text || (edited.edit_ts || 0) < (previous.edit_ts || 0)) {
+      toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+      return;
+    }
+    state.messages = state.messages.map(m => m === previous ? edited : m);
     cancelEdit();
-    if (edited && previous) replaceRow(edited, previous);
-    else renderMessages();
+    replaceRow(edited, previous);
     toast(t('Edited'));
   } catch (err) {
-    toast(err.message, true);
+    if (current()) toast(err.message, true);
+  } finally {
+    pendingEdits.delete(operation);
   }
 }
 
@@ -5248,7 +5337,7 @@ async function openPeer(key, around = 0, linked = null) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
   }
-  renderDialogs();
+  renderDialogs({ selectionOnly: true });
   const box = $('#messages');
   box.replaceChildren();
   if (focusLatestHistory) box.focus({ preventScroll: true });

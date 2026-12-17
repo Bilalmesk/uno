@@ -598,6 +598,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/edit':
+            body = json.loads(raw or b'{}')
+            for row in MESSAGES:
+                if row.get('peer_key') == body.get('peer') and row.get('msg_id') == body.get('id') and row.get('out'):
+                    return self._json({'message': dict(row, text=body['text'], edit_ts=row['ts'] + 1)})
+            return self._json({'error': 'Unknown message'})
         if route == '/test/bot-answer':
             # Test-only: what the next bot answer says, and whether Telegram
             # marked it as a dialog. Set per press so the shared keyboard

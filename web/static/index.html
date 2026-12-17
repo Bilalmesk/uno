@@ -140,7 +140,11 @@
     <aside class="list">
       <header class="list-head">
         <div class="list-title">
-          <h2>Chats</h2>
+          <!-- Reading the archive shows a way back; hidden the rest of the time. -->
+          <button type="button" class="icon-btn archive-back" id="archive-back" title="Back to chats" aria-label="Back to chats" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          </button>
+          <h2 id="list-title-text">Chats</h2>
           <div class="list-title-tools">
             <!-- Messages arriving in a chat you are not reading. Muted chats are
                  never listed here: muting a chat is a decision not to be told. -->

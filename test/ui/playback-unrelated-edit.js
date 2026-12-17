@@ -10,6 +10,10 @@ const puppeteer = require('puppeteer-core');
   try {
     for (const [id, kind, tag] of [[412, 'video', 'video'], [413, 'voice', 'audio']]) {
       const page = await browser.newPage();
+      // A bounded wait for a condition, so a slow machine cannot outrun a
+      // redraw and a real failure still fails inside a sensible time.
+      const settles = (fn, arg) => page.waitForFunction(fn, { timeout: 5000 }, arg)
+        .then(() => true, () => false);
       try {
         const errors = [];
         page.on('pageerror', error => errors.push(String(error)));
@@ -50,7 +54,7 @@ const puppeteer = require('puppeteer-core');
 
         if (kind === 'video') {
           // The explicit edit response uses the same row update as a live
-          // notification, even when the test core omits an updated snapshot.
+          // notification, using the confirmed message from the test core.
           await page.evaluate(() => startEdit(406));
           await page.keyboard.down('Control');
           await page.keyboard.press('KeyA');
@@ -70,10 +74,16 @@ const puppeteer = require('puppeteer-core');
           window.__unoEvent('message', { peer_key: state.active,
             message: { ...media, text: 'Attachment replaced', media_kind: '', media_json: '' } });
         }, id);
-        assert.equal(await page.evaluate(() => window.testPlayer.isConnected), false,
+        // The event is dispatched, not awaited: the redraw happens on its own
+        // turn, so every read below waits for its condition with a deadline
+        // instead of sampling the DOM the instant the event returns. Same
+        // conditions, bounded waits.
+        assert.equal(await settles(() => !window.testPlayer || window.testPlayer.isConnected === false), true,
           `${kind}: don't keep an old player if the same message loses its attachment`);
-        assert.equal(await page.$(`.msg[data-id="${id}"] .player`), null);
-        assert.equal(await page.$eval(`.msg[data-id="${id}"] .body`, el => el.textContent), 'Attachment replaced');
+        assert.equal(await settles(sel => document.querySelector(sel) === null, `.msg[data-id="${id}"] .player`), true,
+          `${kind}: the replaced attachment leaves no player behind`);
+        assert.equal(await settles(sel => document.querySelector(sel)?.textContent === 'Attachment replaced',
+          `.msg[data-id="${id}"] .body`), true, `${kind}: the body shows the replacement`);
 
         await page.evaluate(() => {
           const previous = state.messages.find(m => m.msg_id === 405);
@@ -81,8 +91,8 @@ const puppeteer = require('puppeteer-core');
           window.__unoEvent('message', { peer_key: state.active,
             message: { ...following, sender_key: previous.sender_key } });
         });
-        assert.equal(await page.$eval('.msg[data-id="406"]', el => el.classList.contains('grouped')), true,
-          'a sender change can require a controlled topology redraw');
+        assert.equal(await settles(() => document.querySelector('.msg[data-id="406"]')?.classList.contains('grouped')),
+          true, 'a sender change can require a controlled topology redraw');
         assert.deepEqual(errors, []);
       } finally {
         await page.close();

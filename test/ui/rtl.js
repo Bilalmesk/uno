@@ -92,7 +92,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   }));
   check('choosing Arabic makes the window right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
   check('the static interface is in Arabic', ar.composer === 'اكتب رسالة' && ar.heading === 'المحادثات' && ar.search === 'ابحث في المحادثات والرسائل', JSON.stringify(ar));
-  check('the folder chips are in Arabic', ar.chips.join('|') === 'الكل|غير المقروءة|المجموعات|القنوات', ar.chips.join('|'));
+  check('the folder chips are in Arabic', ar.chips.join('|') === 'الكل|غير المقروءة|المجموعات|القنوات|الأرشيف', ar.chips.join('|'));
   check('a chip count is decoration, not part of the chip name', ar.chipBadgesHidden === true, String(ar.chipBadgesHidden));
   check('the language setting shows Arabic', ar.langSelect === 'ar', ar.langSelect);
   check('times keep Latin digits, which is how Moroccan Arabic writes them', /\d/.test(ar.time) && !/[\u0660-\u0669]/.test(ar.time), ar.time);

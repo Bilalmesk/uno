@@ -133,6 +133,10 @@ pgal=$(start_stub 8941 app-gallery); sleep 1
 run node test/ui/media-viewer.js http://127.0.0.1:8941/#peer=user:1
 kill $pgal 2>/dev/null
 
+parch=$(start_stub 8942); sleep 1
+run node test/ui/archive-section.js http://127.0.0.1:8942/
+kill $parch 2>/dev/null
+
 p9=$(start_stub 8909); sleep 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1

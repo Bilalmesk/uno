@@ -1427,7 +1427,8 @@ body { padding-top: 34px; }
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
   border: 0; color: #fff; line-height: 1; cursor: pointer; display: grid; place-items: center;
 }
-.viewer #viewer-close svg { inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+/* The viewer delegates clicks by target ID. Keep the whole X on its button. */
+.viewer #viewer-close svg { pointer-events: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
 .viewer #viewer-name:empty { display: none; }

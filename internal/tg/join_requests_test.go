@@ -193,3 +193,29 @@ func TestARepeatedPageEndsTheListing(t *testing.T) {
 		t.Fatalf("a repeated page took %d calls, want 2 and then a stop", fake.importerCalls)
 	}
 }
+
+// A page whose last importer has no access hash cannot be a cursor. The listing
+// has to end with what it has rather than page into a bad gateway.
+func TestAMissingAccessHashEndsTheListing(t *testing.T) {
+	page := &tg.MessagesChatInviteImporters{Count: 200}
+	for id := int64(1); id <= joinRequestPageSize; id++ {
+		page.Importers = append(page.Importers, tg.ChatInviteImporter{UserID: id, Date: int(id), Requested: true})
+		// Everyone but the last person is in the answer's users, which is the
+		// shape Telegram can return.
+		if id < joinRequestPageSize {
+			page.Users = append(page.Users, &tg.User{ID: id, AccessHash: id * 10})
+		}
+	}
+	fake := &joinRequestFake{pages: []*tg.MessagesChatInviteImporters{page}}
+	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
+	got, err := listJoinRequests(context.Background(), fake, peer)
+	if err != nil {
+		t.Fatalf("a page without a cursor must not fail the listing: %v", err)
+	}
+	if len(got) != joinRequestPageSize {
+		t.Fatalf("the listing returned %d rows, want the %d it already had", len(got), joinRequestPageSize)
+	}
+	if fake.importerCalls != 1 {
+		t.Fatalf("the listing made %d calls, want 1 and then a stop", fake.importerCalls)
+	}
+}

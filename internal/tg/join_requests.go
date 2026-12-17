@@ -203,6 +203,12 @@ func joinRequestOffset(importers *tg.MessagesChatInviteImporters) (int, tg.Input
 			break
 		}
 	}
+	// Telegram can leave the last importer out of the answer's own users, and a
+	// zero access hash is not a cursor: asking with it fails as a bad gateway.
+	// Ending the listing with what we already have is the truthful answer.
+	if access == 0 {
+		return 0, nil, false
+	}
 	return last.Date, &tg.InputUser{UserID: last.UserID, AccessHash: access}, true
 }
 

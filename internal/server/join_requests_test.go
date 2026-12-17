@@ -91,6 +91,21 @@ func TestJoinRequestsSaysWhatWentWrong(t *testing.T) {
 	if cached, err := st.ListJoinRequests("1", "channel:4"); err != nil || len(cached) != 1 {
 		t.Fatalf("the listing cached %d rows (err %v), want 1", len(cached), err)
 	}
+
+	// The cached answer itself: the rows are already stored and the account is
+	// offline. This is the path the fallback exists for, so the rows have to come
+	// back marked cached rather than a 503.
+	fake.listErr = tg.ErrMessageActionOffline
+	cachedReply := list()
+	if cachedReply.Code != 200 {
+		t.Fatalf("an offline listing with a cache answered %d, want 200: %s", cachedReply.Code, cachedReply.Body)
+	}
+	if !strings.Contains(cachedReply.Body.String(), `"cached":true`) {
+		t.Fatalf("the offline answer did not say it was cached: %s", cachedReply.Body)
+	}
+	if !strings.Contains(cachedReply.Body.String(), `"user:9"`) {
+		t.Fatalf("the cached answer dropped the person waiting: %s", cachedReply.Body)
+	}
 }
 
 // The decision route shares the mapping, and its offline answer must not read as

@@ -69,6 +69,20 @@ type MediaInfo struct {
 	// share it. It was never read, so an album of twelve arrived as twelve
 	// unrelated messages, each with its own time and its own actions.
 	GroupedID int64 `json:"grouped_id,omitempty"`
+	// Lat and Long are a location's coordinates, kept so the card can say where
+	// it points and offer the map link every other client shows.
+	Lat  float64 `json:"lat,omitempty"`
+	Long float64 `json:"long,omitempty"`
+	// Venue is a venue's address, the second half of what a venue message says.
+	Venue string `json:"venue,omitempty"`
+	// Phone is a shared contact's number: the field a person needs to reach them.
+	Phone string `json:"phone,omitempty"`
+	// Quiz, Closed, TotalVoters and Options are a poll's own facts: what is
+	// being asked, what the answers are, and who has said what so far.
+	Quiz        bool         `json:"quiz,omitempty"`
+	Closed      bool         `json:"closed,omitempty"`
+	TotalVoters int          `json:"total_voters,omitempty"`
+	Options     []PollOption `json:"options,omitempty"`
 	// Call facts ride on a service message: which way the call went, why it
 	// ended (missed, busy, disconnected) and whether it was a video call. A
 	// call's whole point is who called whom and what came of it, so a card that
@@ -76,6 +90,38 @@ type MediaInfo struct {
 	CallDirection string `json:"call_direction,omitempty"`
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
+}
+
+// PollOption is one answer a poll offers, with the votes it has gathered. The
+// option bytes Telegram keys its results with are not kept: the text is what
+// the reader sees, and the counts ride beside it.
+type PollOption struct {
+	Text    string `json:"text"`
+	Voters  int    `json:"voters,omitempty"`
+	Chosen  bool   `json:"chosen,omitempty"`
+	Correct bool   `json:"correct,omitempty"`
+}
+
+// geoInfo flattens a location's point into the fields the interface draws. A
+// location with an empty point is still a location: the card says so without
+// coordinates rather than claiming a place it cannot name.
+func geoInfo(media tg.MessageMediaClass) MediaInfo {
+	info := MediaInfo{Kind: "geo"}
+	var point tg.GeoPointClass
+	switch v := media.(type) {
+	case *tg.MessageMediaGeo:
+		if v != nil {
+			point = v.Geo
+		}
+	case *tg.MessageMediaGeoLive:
+		if v != nil {
+			point = v.Geo
+		}
+	}
+	if g, ok := point.(*tg.GeoPoint); ok && g != nil {
+		info.Lat, info.Long = g.Lat, g.Long
+	}
+	return info
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -990,11 +1036,61 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
 	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", MediaInfo{Kind: "geo"}
+		return "geo", geoInfo(v)
+	case *tg.MessageMediaVenue:
+		// A venue is a location with a name and an address on it: those two are
+		// the whole message, so they travel with the card.
+		info := MediaInfo{Kind: "geo"}
+		if v != nil {
+			var lat, long float64
+			if g, ok := v.Geo.(*tg.GeoPoint); ok && g != nil {
+				lat, long = g.Lat, g.Long
+			}
+			info.Lat, info.Long = lat, long
+			info.Name = v.Title
+			info.Venue = v.Address
+		}
+		return "geo", info
 	case *tg.MessageMediaContact:
-		return "contact", MediaInfo{Kind: "contact"}
+		if v == nil {
+			return "contact", MediaInfo{Kind: "contact"}
+		}
+		info := MediaInfo{Kind: "contact", Name: strings.TrimSpace(v.FirstName + " " + v.LastName)}
+		info.Phone = v.PhoneNumber
+		return "contact", info
 	case *tg.MessageMediaPoll:
-		return "poll", MediaInfo{Kind: "poll"}
+		if v == nil {
+			return "poll", MediaInfo{Kind: "poll"}
+		}
+		info := MediaInfo{Kind: "poll", Name: v.Poll.Question.Text}
+		info.Quiz = v.Poll.Quiz
+		info.Closed = v.Poll.Closed
+		info.TotalVoters = v.Results.TotalVoters
+		for _, a := range v.Poll.Answers {
+			ans, ok := a.(*tg.PollAnswer)
+			if !ok || ans == nil {
+				continue
+			}
+			// A poll's option text can carry entities; the plain text is what
+			// every client shows in the list of options.
+			option := PollOption{Text: ans.Text.Text}
+			if res := v.Results; res.Min {
+				// Min results carry no voters; the counts arrive with the full
+				// results later, so the card shows the options alone.
+				info.Options = append(info.Options, option)
+				continue
+			}
+			for _, r := range v.Results.Results {
+				if string(r.Option) == string(ans.Option) {
+					option.Voters = r.Voters
+					option.Chosen = r.Chosen
+					option.Correct = r.Correct
+					break
+				}
+			}
+			info.Options = append(info.Options, option)
+		}
+		return "poll", info
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the

@@ -193,9 +193,13 @@ BLANK_MESSAGES = [
   # would arrive.
   {**msg(462, now - 40, "", sender="user:1"), "media_kind": "giveaway",
    "media_json": json.dumps({"kind": "giveaway", "name": "Giveaway", "size": 0})},
-  # A poll: known, and deliberately drawn as a card rather than a poll.
+  # A poll: known, and drawn with its question, options and standing counts.
+  # A poll with no question at all is a poll that still says "Poll" — but the
+  # empty one is the blanks harness's business; this one carries real facts.
   {**msg(463, now - 30, "", sender="user:1"), "media_kind": "poll",
-   "media_json": json.dumps({"kind": "poll"})},
+   "media_json": json.dumps({"kind": "poll", "name": "Lunch tomorrow?",
+     "options": [{"text": "Yes", "voters": 3, "chosen": True}, {"text": "No", "voters": 1}],
+     "total_voters": 4})},
   # An entity type the page does not know ("paidmedia" is not in its table; a
   # real future type rather than a garbage string), next to one it does.
   {**msg(464, now - 20, "bold and future", sender="user:1"),
@@ -263,8 +267,8 @@ MEDIA_MESSAGES = [
   _media(475, "voice", {"mime": "audio/ogg", "size": 4000, "duration": 7}),
   _media(476, "audio", {"mime": "audio/mpeg", "size": 9000, "duration": 120, "name": "track.mp3"}),
   _media(477, "file", {"mime": "application/pdf", "size": 20000, "name": "lease.pdf"}),
-  _media(478, "geo", {}),
-  _media(479, "contact", {}),
+  _media(478, "geo", {"lat": 33.5731, "long": -7.5898}),
+  _media(479, "contact", {"name": "Amina El Fassi", "phone": "+212600000000"}),
   _media(480, "dice", {}),
   _media(481, "page", {"pending": True}),
 ]
@@ -505,7 +509,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             if MODE == 'app-calls':
                 msgs = list(CALL_MESSAGES)
             if MODE == 'app-media':
-                msgs = list(MEDIA_MESSAGES)
+                # The poll lives in the blanks fixture at 463; the media chat
+                # carries it too so the poll card's facts are checked in the
+                # same run that checks the other cards.
+                msgs = list(MEDIA_MESSAGES) + [m for m in BLANK_MESSAGES if m["msg_id"] == 463]
             if MODE == 'app-dice':
                 msgs = list(DICE_MESSAGES)
             if MODE == 'app-live':

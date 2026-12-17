@@ -208,7 +208,7 @@ func TestPrivateVideoSaveRequiresCurrentDialogProtectionProof(t *testing.T) {
 			if c.want == nil && (info.DocID != 456 || info.Size != 100 || info.FileRef == "") {
 				t.Fatal("allowed video lost its exact live document")
 			}
-			if c.want != nil && info != (MediaInfo{}) {
+			if c.want != nil && (info.DocID != 0 || info.Size != 0 || info.FileRef != "") {
 				t.Fatal("refused save returned usable download metadata")
 			}
 			wantLookups := 1

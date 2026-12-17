@@ -223,6 +223,8 @@ const AR = {
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Venue': 'مكان', 'Open map': 'فتح الخريطة', 'Call': 'اتصال', 'Quiz': 'اختبار',
+  'Final results': 'النتائج النهائية', 'votes': 'صوتًا',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -2037,6 +2039,22 @@ function previewOf(d) {
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
+  }
+  if (m.media_kind === 'geo') {
+    const info = mediaInfoOf(m);
+    const place = typeof info.name === 'string' && info.name.trim() ? info.name.trim() :
+      typeof info.venue === 'string' && info.venue.trim() ? info.venue.trim() : '';
+    return prefix + (place ? `${t('Location')} · ${place}` : t('Location'));
+  }
+  if (m.media_kind === 'contact') {
+    const info = mediaInfoOf(m);
+    const name = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : '';
+    return prefix + (name ? `${t('Contact')} · ${name}` : t('Contact'));
+  }
+  if (m.media_kind === 'poll') {
+    const info = mediaInfoOf(m);
+    const question = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : '';
+    return prefix + (question ? `${t('Poll')} · ${question}` : t('Poll'));
   }
   if (m.media_kind) {
     const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
@@ -4203,8 +4221,57 @@ function bubbleContent(m) {
       <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
-  } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
-    m.media_kind === 'poll' || m.media_kind === 'unsupported') {
+  } else if (m.media_kind === 'geo') {
+    const info = mediaInfoOf(m);
+    // A venue is a location that carries its own name; a bare pin says where
+    // it points in degrees. Either way the card names what it is, and the
+    // map link opens Telegram's own share shape rather than a third party.
+    const place = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : '';
+    const address = typeof info.venue === 'string' && info.venue.trim() ? info.venue.trim() : '';
+    const coords = Number.isFinite(info.lat) && Number.isFinite(info.long) &&
+      (info.lat !== 0 || info.long !== 0);
+    const where = place || address || (coords ? `${info.lat.toFixed(4)}, ${info.long.toFixed(4)}` : '');
+    const mapURL = coords ? `https://maps.google.com/?q=${encodeURIComponent(`${info.lat},${info.long}`)}` : '';
+    html += `<div class="place-card">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.1-7-11a7 7 0 0114 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+      <div class="place-details">${where ? `<div class="place-name" dir="auto">${esc(where)}</div>` : ''}<span class="place-kind">${esc(t(place || address ? 'Venue' : 'Location'))}</span></div>
+      ${mapURL ? `<a class="place-open" href="${esc(mapURL)}" target="_blank" rel="noreferrer">${esc(t('Open map'))}</a>` : ''}
+    </div>`;
+  } else if (m.media_kind === 'contact') {
+    const info = mediaInfoOf(m);
+    // A shared contact is a name and a number: the number is the part a
+    // person needs, so it is selectable text and a call/chat link, never a
+    // picture that only looks like a phone number.
+    const name = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : t('Contact');
+    const phone = typeof info.phone === 'string' ? info.phone.trim() : '';
+    html += `<div class="contact-card">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+      <div class="contact-details"><div class="contact-name" dir="auto">${esc(name)}</div>${phone ? `<span class="contact-phone" dir="ltr">${esc(phone)}</span>` : ''}</div>
+      ${phone ? `<a class="contact-open" href="tel:${esc(phone)}">${esc(t('Call'))}</a>` : ''}
+    </div>`;
+  } else if (m.media_kind === 'poll') {
+    const info = mediaInfoOf(m);
+    // A poll without its question is a card that says nothing: the options
+    // are the answer, and the counts say how the vote stands. A quiz marks
+    // itself, and the reader's own choice is marked theirs.
+    const question = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : '';
+    const options = Array.isArray(info.options) ? info.options.filter(o => o && typeof o.text === 'string' && o.text.trim()) : [];
+    const total = Number.isFinite(info.total_voters) && info.total_voters > 0 ? info.total_voters : options.reduce((n, o) => n + (Number.isFinite(o.voters) ? o.voters : 0), 0);
+    html += `<div class="poll-card"${info.closed ? ' data-closed="true"' : ''}>
+      <div class="poll-question" dir="auto">${esc(question || t('Poll'))}</div>
+      ${info.quiz ? `<span class="poll-kind">${esc(t('Quiz'))}</span>` : ''}${info.closed ? `<span class="poll-kind">${esc(t('Final results'))}</span>` : ''}
+      <ul class="poll-options">${options.map((o) => {
+        const voters = Number.isFinite(o.voters) ? o.voters : 0;
+        const pct = total > 0 ? Math.round((voters / total) * 100) : 0;
+        return `<li class="poll-option${o.chosen ? ' chosen' : ''}${o.correct ? ' correct' : ''}">
+          <span class="poll-bar" style="width:${pct}%" aria-hidden="true"></span>
+          <span class="poll-text" dir="auto">${esc(o.text)}</span>
+          <span class="poll-share" dir="ltr">${total > 0 ? `${pct}%` : ''}</span>
+        </li>`;
+      }).join('')}</ul>
+      ${total > 0 ? `<span class="poll-total" dir="ltr">${esc(total.toLocaleString())} ${esc(t('votes'))}</span>` : ''}
+    </div>`;
+  } else if (m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
     html += unsupportedMediaHTML(m.media_kind);

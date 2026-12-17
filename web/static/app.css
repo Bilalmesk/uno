@@ -778,6 +778,37 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .missing-media svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bubble .missing-label { font-size: 12.5px; }
 .msg.out .bubble .missing-media { color: rgba(255, 255, 255, .8); }
+/* A location or a venue, a shared contact and a poll carry their facts as
+   text: where the pin points, the number to call, how the vote stands. The
+   three cards share the file card's shape - icon, details, one action - so a
+   chat of mixed cards reads as one family rather than three inventions. */
+.bubble .place-card, .bubble .contact-card { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-inline-size: 200px; }
+.bubble .place-card > svg, .bubble .contact-card > svg { inline-size: 30px; block-size: 30px; flex: none; color: var(--accent); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.bubble .place-details, .bubble .contact-details { min-inline-size: 0; flex: 1; }
+.bubble .place-name, .bubble .contact-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.bubble .place-kind, .bubble .contact-phone { font-size: 11.5px; color: var(--muted); }
+.bubble .contact-phone { font-variant-numeric: tabular-nums; user-select: text; }
+.msg.out .bubble .place-kind, .msg.out .bubble .contact-phone { color: rgba(255, 255, 255, .75); }
+.bubble .place-open, .bubble .contact-open { font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; flex: none; }
+.bubble .place-open:hover, .bubble .contact-open:hover { text-decoration: underline; }
+.msg.out .bubble .place-open, .msg.out .bubble .contact-open { color: inherit; text-decoration: underline; }
+/* A poll is a question, its options and how the votes stand. The bar is the
+   share of votes behind each option; the reader's own choice is bolded, and
+   a quiz's right answer keeps the accent once the vote is over or cast. */
+.bubble .poll-card { display: block; padding: 6px 4px; min-inline-size: 230px; max-inline-size: 100%; }
+.bubble .poll-question { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.bubble .poll-kind { display: inline-block; font-size: 10.5px; color: var(--muted); margin-inline-start: 6px; }
+.bubble .poll-options { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.bubble .poll-option { position: relative; display: flex; align-items: center; gap: 8px; padding: 3px 6px; font-size: 12.5px; }
+.bubble .poll-bar { position: absolute; inset-block: 0; inset-inline-start: 0; background: var(--accent); opacity: .14; border-radius: 5px; }
+.bubble .poll-text { position: relative; flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.bubble .poll-option.chosen .poll-text { font-weight: 700; }
+.bubble .poll-option.chosen .poll-text::after { content: '\2713'; margin-inline-start: 6px; color: var(--accent); }
+.bubble .poll-option.correct .poll-text::after { content: '\2713'; margin-inline-start: 6px; color: var(--ok, var(--accent)); }
+.bubble .poll-share { position: relative; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msg.out .bubble .poll-share, .msg.out .bubble .poll-kind { color: rgba(255, 255, 255, .75); }
+.bubble .poll-total { display: block; margin-top: 7px; font-size: 11.5px; color: var(--muted); }
+.msg.out .bubble .poll-total { color: rgba(255, 255, 255, .75); }
 /* A dice message is a number wearing an animation: a large game face with the
    result beside it, sized like a sticker so the throw reads at a glance. The
    fit-content rule keeps a one-line card from leaving a half-empty bubble. */

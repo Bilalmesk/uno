@@ -2,7 +2,9 @@ package tg
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -203,13 +205,110 @@ func TestHistoryRefillEnrichesLivePhoneCall(t *testing.T) {
 	}
 	select {
 	case event := <-events:
-		data, _ := event.Data.(map[string]any)
-		row, ok := data["message"].(store.Message)
-		if event.Type != "message" || !ok || row.MediaJSON != rows[0].MediaJSON {
-			t.Fatalf("late live update published stale call: %+v", event)
-		}
+		t.Fatalf("late no-op was published: %+v", event)
 	default:
-		t.Fatal("late live update did not publish the accepted row")
+	}
+}
+
+func TestLiveCallEnrichmentIsSilentAndPreservesEditTime(t *testing.T) {
+	m := dialogPageManager(t)
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	peer := &tg.PeerUser{UserID: 9}
+	start := &tg.MessageService{ID: 11, PeerID: peer, Date: 200, Action: &tg.MessageActionPhoneCall{CallID: 2}}
+	end := *start
+	end.Action = &tg.MessageActionPhoneCall{CallID: 2, Duration: 75, Reason: &tg.PhoneCallDiscardReasonHangup{}}
+	for i, svc := range []*tg.MessageService{start, &end, start, &end} {
+		if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, svc); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-events:
+			data, _ := event.Data.(map[string]any)
+			row, ok := data["message"].(store.Message)
+			wantEvent := "message"
+			if i == 1 {
+				wantEvent = "service_updated"
+			}
+			if i > 1 || event.Type != wantEvent || !ok || row.EditTS != 0 {
+				t.Fatalf("call event %d: %+v", i, event)
+			}
+		default:
+			if i <= 1 {
+				t.Fatalf("call event %d was lost", i)
+			}
+		}
+	}
+}
+
+func TestTimedCallsStayOutOfDialogsHistoryAndLive(t *testing.T) {
+	for _, route := range []string{"dialog", "history", "exact", "live"} {
+		t.Run(route, func(t *testing.T) {
+			m := dialogPageManager(t)
+			const key = "user:9"
+			peer := &tg.PeerUser{UserID: 9}
+			if err := m.st.UpsertPeer(store.Peer{Key: key, Kind: store.KindUser, ID: 9, AccessHash: 67}); err != nil {
+				t.Fatal(err)
+			}
+			events, unsubscribe := m.hub.Subscribe()
+			defer unsubscribe()
+			old := &tg.MessageService{ID: 10, PeerID: peer, Date: 200, Action: &tg.MessageActionPhoneCall{CallID: 2}}
+			if _, err := m.st.InsertServiceMessage(serviceForCache(key, old)); err != nil {
+				t.Fatal(err)
+			}
+			timed := *old
+			timed.SetTTLPeriod(30)
+			switch route {
+			case "dialog":
+				page := &tg.MessagesDialogs{
+					Dialogs: []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 10}},
+					Messages: []tg.MessageClass{&timed,
+						&tg.Message{ID: 9, PeerID: peer, Date: 100, Message: "earlier text"}},
+				}
+				if err := m.cacheDialogsPage(page); err != nil {
+					t.Fatal(err)
+				}
+				rows, err := m.st.Dialogs()
+				if err != nil || len(rows) != 1 || rows[0].OrderTS != 100 {
+					t.Fatalf("timed call became the dialog preview: %+v, %v", rows, err)
+				}
+				if row, err := m.st.GetMessage(key, 9); err != nil || row.Text != "earlier text" {
+					t.Fatalf("earlier ordinary preview was lost: %+v, %v", row, err)
+				}
+			case "history":
+				if rows, err := m.historyPage(t.Context(), callHistoryFixture{&timed}, key, 0, 50, func() bool { return true }); err != nil || len(rows) != 0 {
+					t.Fatalf("timed call in history: %+v, %v", rows, err)
+				}
+			case "exact":
+				if rows, err := m.historyAroundPage(t.Context(), callHistoryFixture{&timed}, key, 10, func() bool { return true }); err != nil || len(rows) != 0 {
+					t.Fatalf("timed call in linked history: %+v, %v", rows, err)
+				}
+			case "live":
+				if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, &timed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case event := <-events:
+				data, _ := event.Data.(map[string]any)
+				if event.Type != "delete" || data["service_only"] != true || data["peer_key"] != key {
+					t.Fatalf("timed service was not suppressed in open views: %+v", event)
+				}
+			default:
+				t.Fatal("a timed service previously seen without its timer must be removed from open views")
+			}
+			if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, old); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case event := <-events:
+				t.Fatalf("un-timed replay of a suppressed call was emitted: %+v", event)
+			default:
+			}
+			if row, err := m.st.GetMessage(key, old.ID); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("timed call in persistent cache: %+v, %v", row, err)
+			}
+		})
 	}
 }
 

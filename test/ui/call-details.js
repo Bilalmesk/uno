@@ -225,6 +225,58 @@ async function contrasts(page) {
       await small.page.close();
     }
 
+    // Live same-ID enrichment is an update, not a second notification. A
+    // stale snapshot/event cannot roll it back, and a later timer proof hides
+    // that exact service without removing other messages in the conversation.
+    const { page: live } = await open(browser, { lang: 'en' });
+    const updates = await live.evaluate(() => {
+      const active = state.active;
+      const incoming = {
+        peer_key: active, msg_id: 483, ts: 2000000000, text: '', out: false,
+        media_kind: 'service', edit_ts: 0,
+        media_json: JSON.stringify({ kind: 'service', name: 'callstarted', call_direction: 'in' }),
+      };
+      const richer = {
+        ...incoming,
+        media_json: JSON.stringify({
+          kind: 'service', name: 'callended', call_direction: 'in', call_reason: 'ended', duration: 75,
+        }),
+      };
+      const body = () => document.querySelector('#messages .msg[data-id="483"] .service-label')?.textContent;
+      const readPreview = () => document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview')?.textContent;
+      const send = (message, edited) => handleEvent(edited ? 'service_updated' : 'message', { peer_key: active, message });
+      const before = state.notifications.length;
+      state.active = 'user:2'; // The first arrival may notify when viewed from another chat.
+      send(incoming, false);
+      const firstCount = state.notifications.length - before;
+      state.active = active;
+      appendMessage(incoming); // Opening that chat displays the cached arrival.
+      send(richer, true);
+      const afterEnrichment = [body(), readPreview()];
+      state.active = 'user:2';
+      send(richer, true);
+      const afterOffscreenUpdate = state.notifications.length - before;
+      state.active = active;
+      applyHistory(active, { messages: state.messages, peers: {} }, [{ message: incoming, edited: true }]);
+      const afterOlderSnapshot = body();
+      send(incoming, true);
+      const afterOlderEvent = [body(), readPreview()];
+      handleEvent('delete', { peer_key: active, ids: [483], service_only: true });
+      send(incoming, false);
+      const afterHidden = [body(), readPreview(), state.notifications.length - before,
+        !!document.querySelector('#messages .msg[data-id="482"]')];
+      return { firstCount, afterEnrichment, afterOffscreenUpdate, afterOlderSnapshot, afterOlderEvent, afterHidden };
+    });
+    assert.equal(updates.firstCount, 1, 'initial call may notify once');
+    const ended = 'You answered a call · 1:15';
+    assert.deepEqual(updates.afterEnrichment, [ended, ended], 'enrichment changes both bubble and exact preview');
+    assert.equal(updates.afterOffscreenUpdate, 1, 'offscreen enrichment does not notify again');
+    assert.equal(updates.afterOlderSnapshot, ended, 'a queued older event cannot downgrade a newer history response');
+    assert.deepEqual(updates.afterOlderEvent, [ended, ended], 'older service facts cannot replace a finished call');
+    assert.deepEqual(updates.afterHidden, [null, 'No messages yet', 0, true],
+      'expiry proof clears the exact service bubble, preview and in-app alert; stale callbacks cannot return it');
+    await live.close();
+
     console.log('Call cards: every call shape says what happened, in English and Arabic, on every palette and at small sizes.');
   } finally {
     await browser.close();

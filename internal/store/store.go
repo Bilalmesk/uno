@@ -163,6 +163,12 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (peer_key, msg_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
+-- Key-only guard against caching a partial replay of a timed service action.
+CREATE TABLE IF NOT EXISTS hidden_timed_services (
+  peer_key TEXT NOT NULL,
+  msg_id   INTEGER NOT NULL,
+  PRIMARY KEY (peer_key, msg_id)
+);
 -- A delete in a private chat names only message ids, so finding which chat holds
 -- one is a lookup on msg_id alone. Without this it is a full table scan on every
 -- such delete.
@@ -509,7 +515,8 @@ func (s *Store) UpsertMessageWithRemoval(m Message) (removed bool, err error) {
 // upsertMessage is only called while refillMu is held.
 func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	if m.MediaKind == "service" && m.Text == "" {
-		return false, s.insertServiceMessage(m)
+		change, err := s.insertServiceMessage(m)
+		return change == ServiceHidden, err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -728,7 +735,7 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders"} {
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}

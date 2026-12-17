@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"database/sql"
+	"errors"
+	"testing"
+)
 
 func TestServiceCallFactsSurviveRefetch(t *testing.T) {
 	st := openTest(t)
@@ -9,8 +13,8 @@ func TestServiceCallFactsSurviveRefetch(t *testing.T) {
 		PeerKey: peer, MsgID: id, SenderKey: "user:12", TS: 100,
 		MediaKind: "service", MediaJSON: `{"kind":"service","name":"callstarted","call_direction":"in"}`,
 	}
-	if err := st.InsertServiceMessage(started); err != nil {
-		t.Fatal(err)
+	if change, err := st.InsertServiceMessage(started); err != nil || change != ServiceInserted {
+		t.Fatalf("insert started call: change=%v, err=%v", change, err)
 	}
 
 	ended := started
@@ -62,7 +66,7 @@ func TestServiceCallRefetchEnrichesOnlyCallRows(t *testing.T) {
 			}
 			incoming := Message{PeerKey: old.PeerKey, MsgID: old.MsgID, TS: 100, MediaKind: "service",
 				MediaJSON: `{"kind":"service","name":"callended","call_direction":"in","call_reason":"missed"}`}
-			if err := st.InsertServiceMessage(incoming); err != nil {
+			if _, err := st.InsertServiceMessage(incoming); err != nil {
 				t.Fatal(err)
 			}
 			got, err := st.GetMessage(old.PeerKey, old.MsgID)
@@ -80,5 +84,74 @@ func TestServiceCallRefetchEnrichesOnlyCallRows(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTimedServiceCannotReappearAfterPartialReplayOrReopen(t *testing.T) {
+	path := t.TempDir() + "/timed-service.db"
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	row := Message{PeerKey: "user:5", MsgID: 91, TS: 100, MediaKind: "service",
+		MediaJSON: `{"kind":"service","name":"callended","call_direction":"in","call_reason":"ended"}`}
+	if change, err := st.InsertServiceMessage(row); change != ServiceInserted || err != nil {
+		t.Fatalf("initial partial copy = %v, %v", change, err)
+	}
+	for _, plain := range []Message{
+		{PeerKey: row.PeerKey, MsgID: row.MsgID - 1, Text: "earlier ordinary text"},
+		{PeerKey: "channel:8", MsgID: row.MsgID, Text: "same number in another chat"},
+		{PeerKey: row.PeerKey, MsgID: row.MsgID + 1, Text: "ordinary collision protected"},
+	} {
+		if err := st.UpsertMessage(plain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	epoch := st.CollectRefillEpoch()
+	proof := row
+	proof.AutoDelete, proof.MediaJSON = true, ""
+	if change, err := st.InsertServiceMessage(proof); change != ServiceHidden || err != nil {
+		t.Fatalf("timed proof = %v, %v", change, err)
+	}
+	conflicting := proof
+	conflicting.MsgID++
+	if change, err := st.InsertServiceMessage(conflicting); change != ServiceHidden || err != nil {
+		t.Fatalf("service suppression against ordinary row = %v, %v", change, err)
+	}
+	if ok, err := st.ApplyRefillIfCurrent(epoch, func(write func(Message) error) error { return write(row) }); !ok || err != nil {
+		t.Fatalf("stale refill: %v, %v", ok, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change, err := st.InsertServiceMessage(row); change != ServiceUnchanged || err != nil {
+		t.Fatalf("timed row replay after reopen = %v, %v", change, err)
+	}
+	if _, err := st.GetMessage(row.PeerKey, row.MsgID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("timed service remained: %v", err)
+	}
+	for _, check := range []struct {
+		peer string
+		id   int
+		text string
+	}{
+		{row.PeerKey, row.MsgID - 1, "earlier ordinary text"},
+		{"channel:8", row.MsgID, "same number in another chat"},
+		{row.PeerKey, row.MsgID + 1, "ordinary collision protected"},
+	} {
+		if got, err := st.GetMessage(check.peer, check.id); err != nil || got.Text != check.text {
+			t.Fatalf("unrelated row changed: %+v, %v", got, err)
+		}
+	}
+	if err := st.WipeAccount(); err != nil {
+		t.Fatal(err)
+	}
+	if change, err := st.InsertServiceMessage(row); change != ServiceInserted || err != nil {
+		t.Fatalf("account wipe retained the old suppression: %v, %v", change, err)
 	}
 }

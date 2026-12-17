@@ -530,6 +530,16 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 			if msg == nil {
 				continue
 			}
+			// The service entry can be present even though it cannot be shown.
+			// Apply the suppression, but let an older ordinary row be the preview.
+			if msg.TTLPeriod > 0 {
+				if key, ok := PeerKey(msg.PeerID); ok && msg.ID > 0 {
+					if err := m.cacheServiceUsing(key, msg, write); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if call, ok := msg.Action.(*tg.MessageActionPhoneCall); !ok || call == nil {
 				continue
 			}
@@ -728,6 +738,11 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 		TS:      int64(msg.Date),
 		Out:     msg.Out,
 	}
+	sm.MediaKind = "service"
+	if actualPeer, ok := PeerKey(msg.PeerID); ok && actualPeer == peerKey && msg.ID > 0 && msg.TTLPeriod > 0 {
+		sm.AutoDelete = true
+		return sm // The store only needs the key, never the expiring payload.
+	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
 	}
@@ -741,12 +756,31 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 			info.Duration = call.Duration
 		}
 	}
-	sm.MediaKind = "service"
 	if b, err := json.Marshal(info); err == nil {
 		sm.MediaJSON = string(b)
 	}
 	log.Printf("uno: service message %d in %s: action=%T name=%s", msg.ID, peerKey, msg.Action, name)
 	return sm
+}
+
+func (m *Manager) publishHiddenService(row store.Message) {
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{
+		"peer_key": row.PeerKey, "ids": []int{row.MsgID}, "service_only": true,
+	}})
+}
+
+// cacheServiceUsing writes through the caller's refill guard. Remove a timed
+// service from open views as well as the cache, even if a previous read had
+// already delivered a copy without the optional timer.
+func (m *Manager) cacheServiceUsing(peerKey string, svc *tg.MessageService, write func(store.Message) error) error {
+	row := serviceForCache(peerKey, svc)
+	if err := write(row); err != nil {
+		return err
+	}
+	if row.AutoDelete {
+		m.publishHiddenService(row)
+	}
+	return nil
 }
 
 // callDirection names which way a call went. The flag lives on the service
@@ -1191,7 +1225,7 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := write(serviceForCache(peerKey, svc)); err != nil {
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
 				return err
 			}
 		}
@@ -1258,10 +1292,10 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if err := write(serviceForCache(peerKey, svc)); err != nil {
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
 				return err
 			}
-			found = found || svc.ID == id
+			found = found || svc.ID == id && svc.TTLPeriod <= 0
 		}
 		return nil
 	})
@@ -1274,7 +1308,16 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	if !found {
 		return nil, nil // do not open a stale cached result after a live miss
 	}
-	return m.st.MessagesAround(peerKey, id, 20)
+	rows, err := m.st.MessagesAround(peerKey, id, 20)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.MsgID == id {
+			return rows, nil
+		}
+	}
+	return nil, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
 // SendText sends a message and returns the cached copy.
@@ -1918,10 +1961,18 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		users, chats := entitiesToSlices(e)
 		m.absorbEntities(users, chats)
 		sm := serviceForCache(key, svc)
-		if err := m.st.InsertServiceMessage(sm); err != nil {
+		change, err := m.st.InsertServiceMessage(sm)
+		if err != nil {
 			// Every other write in this function reports its failure; a silent
 			// one here loses a service message with nothing said anywhere.
 			return fmt.Errorf("service message %d in %s: %w", svc.ID, key, err)
+		}
+		switch change {
+		case store.ServiceUnchanged:
+			return nil
+		case store.ServiceHidden:
+			m.publishHiddenService(sm)
+			return nil
 		}
 		// Publish the cache's accepted copy, not a partial call update that the
 		// writer rejected or a service row colliding with an ordinary message.
@@ -1935,8 +1986,14 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		if saved.MediaKind != "service" || saved.Deleted {
 			return nil
 		}
-		_ = m.st.TouchDialog(key, saved.MsgID, saved.TS, 0)
-		m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": saved}})
+		event := "service_updated"
+		if change == store.ServiceInserted {
+			event = "message"
+			_ = m.st.TouchDialog(key, saved.MsgID, saved.TS, 0)
+		}
+		// The shell only asks for attention for new messages. Enriched facts
+		// update the existing card silently without a Telegram edit timestamp.
+		m.hub.Publish(Event{Type: event, Data: map[string]any{"peer_key": key, "message": saved}})
 		return nil
 	}
 	msg, ok := mc.(*tg.Message)

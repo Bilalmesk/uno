@@ -37,6 +37,7 @@ const state = {
   about: null,
   // New messages from chats you are not reading, newest first.
   notifications: [],
+  hiddenTimedServices: new Set(),
   selectMode: false,
   selection: new Set(),
   forwardIDs: [],
@@ -2305,6 +2306,7 @@ function chatIsMuted(peerKey) {
 // dialog also retains its old text until its children are removed.
 function retireNotifications() {
   state.notifications = [];
+  state.hiddenTimedServices.clear();
   closeNotifications();
   $('#notifications-list').replaceChildren();
   $('#notifications-clear').hidden = true;
@@ -2334,6 +2336,7 @@ function notifyOfMessage(msg) {
     peer_key: msg.peer_key, msg_id: msg.msg_id, ts: msg.ts,
     title: peerTitle(entry?.peer, t('Unnamed')),
     account,
+    service: msg.media_kind === 'service',
     // The account that received it. A row is not transferable between accounts:
     // the same peer key means a different chat under a different login.
     owner: signedInAccount(),
@@ -4063,10 +4066,25 @@ function callSentence(info) {
   return t(out ? (video ? 'You made a video call' : 'You called') : `You answered a ${call}`);
 }
 
-// A call that went wrong wants attention: nobody picked up, the line was busy,
-// or the call was cut off. The icon carries that on the outgoing
-// bubble, where the palette leaves no red with room to pass contrast, so the
-// state is never colour alone.
+// A history/dialog response can include more complete facts than an earlier
+// event it is replaying. Call cards have no Telegram edit timestamp; preserve
+// known facts rather than treating equal edit timestamps as their version.
+function staleCallUpdate(previous, next) {
+  if (!previous || next.media_kind !== 'service') return false;
+  const incoming = mediaInfoOf(next);
+  if (incoming.name !== 'callstarted' && incoming.name !== 'callended') return false;
+  if (previous.media_kind !== 'service') return true;
+  const old = mediaInfoOf(previous);
+  if (old.name !== 'callstarted' && old.name !== 'callended') return true;
+  const correctedGuess = incoming.call_reason === 'ended' &&
+    (old.call_reason === 'declined' || old.call_reason === 'cancelled');
+  return (old.name === 'callended' && incoming.name !== 'callended') ||
+    (old.call_direction && old.call_direction !== incoming.call_direction) ||
+    (old.call_reason && old.call_reason !== incoming.call_reason && !correctedGuess) ||
+    (old.duration || 0) > (incoming.duration || 0) || (old.video === true && incoming.video !== true);
+}
+
+// A missed, busy or cut-off call uses an icon as well as color.
 function callAttention(info) {
   const reason = typeof info.call_reason === 'string' ? info.call_reason : '';
   return reason === 'missed' || reason === 'busy' || reason === 'disconnected';
@@ -5432,14 +5450,21 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+function hiddenTimedService(message) {
+  return message?.media_kind === 'service' &&
+    state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
 function applyHistory(key, data, changes) {
-  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key).map((m) => [m.msg_id, m]));
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
   for (const change of changes) {
     if (change.message) {
+      if (hiddenTimedService(change.message)) continue;
       const id = change.message.msg_id;
       const known = byID.get(id);
-      if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0)) {
+      if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
+          !staleCallUpdate(known, change.message)) {
         byID.set(id, change.message);
       }
     } else {
@@ -5695,7 +5720,7 @@ async function loadOlder() {
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -5725,7 +5750,9 @@ function appendMessage(msg, edited = false) {
   if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   // An edit to an unloaded older message is not a new bubble at the bottom.
-  if ((edited && known < 0) || (known >= 0 && (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0))) return;
+  if ((edited && known < 0) || (known >= 0 && (
+    (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0) || staleCallUpdate(state.messages[known], msg)
+  ))) return;
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
@@ -7449,11 +7476,13 @@ function handleEvent(name, payload) {
       renderDialogs();
       break;
     }
+    case 'service_updated':
     case 'message': {
       const msg = payload?.message;
       if (!msg || !payload.peer_key || msg.peer_key !== payload.peer_key ||
-          !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0) break;
-      const edited = payload.edited === true;
+          !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0 || hiddenTimedService(msg)) break;
+      if (name === 'service_updated' && msg.media_kind !== 'service') break;
+      const edited = name === 'service_updated' || payload.edited === true;
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
@@ -7561,6 +7590,33 @@ function handleEvent(name, payload) {
     case 'delete': {
       const ids = (payload && payload.ids) || [];
       if (!ids.length) break;
+      const serviceOnly = payload.service_only === true;
+      if (serviceOnly) {
+        if (!payload.peer_key) break;
+        for (const id of ids) {
+          if (Number.isSafeInteger(id) && id > 0) state.hiddenTimedServices.add(`${payload.peer_key}/${id}`);
+        }
+        // Timed services cannot remain in another chat's preview or in the
+        // notification panel. The same guard filters older in-flight reads.
+        const row = state.dialogs.find((d) => d.peer.key === payload.peer_key);
+        if (hiddenTimedService(row?.last)) {
+          row.last = null;
+          renderDialogs();
+          requestUnknownChatRefresh();
+        }
+        const before = state.notifications.length;
+        state.notifications = state.notifications.filter((n) =>
+          !(n.service && n.peer_key === payload.peer_key && ids.includes(n.msg_id)));
+        if (state.notifications.length !== before) {
+          renderNotificationBadge();
+          if ($('#notifications').open) openNotifications();
+        }
+        if (payload.peer_key === state.active) {
+          state.messages = state.messages.filter((m) => !hiddenTimedService(m));
+          renderMessages();
+        }
+        break;
+      }
       // A delete without a peer only applies to the common ID sequence.
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
@@ -7619,7 +7675,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -7665,7 +7721,7 @@ function requestUnknownChatRefresh() {
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
-  if (!telegramCursor(msg.msg_id)) return false;
+  if (!telegramCursor(msg.msg_id) || hiddenTimedService(msg)) return false;
   const top = Math.max(telegramCursor(row.dialog.top_message), telegramCursor(row.last?.msg_id));
   if (edited || msg.msg_id <= top) {
     // Edits/replays can refresh the exact latest preview only. They cannot
@@ -7674,6 +7730,7 @@ function applyDialogMessage({ msg, edited, unread }) {
     const previousEdit = row.last?.edit_ts || 0;
     const nextEdit = msg.edit_ts || 0;
     if (msg.msg_id !== top || nextEdit < previousEdit ||
+        (row.last?.msg_id === top && staleCallUpdate(row.last, msg)) ||
         (!edited && row.last?.msg_id === top && nextEdit === previousEdit)) return false;
     row.last = msg;
     return true;
@@ -7692,7 +7749,7 @@ function applyDialogs(data, changes = []) {
   for (const { peer } of dialogs) {
     if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
   }
-  state.dialogs = dialogs.map(d => ({ ...d, peer: rememberPeer(d.peer) }));
+  state.dialogs = dialogs.map(d => ({ ...d, last: hiddenTimedService(d.last) ? null : d.last, peer: rememberPeer(d.peer) }));
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();

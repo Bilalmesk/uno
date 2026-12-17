@@ -232,14 +232,17 @@ MEDIA_MESSAGES = [
 # Dice messages carry the number they landed on, which is the whole point of
 # the message: a die, a dart, a basketball and a slot machine, each with its
 # result, plus one still rolling (value 0) and one with no game info at all.
+# MessageMediaDice.Emoticon is the emoji character itself, as TDLib documents it.
+# The fixture serves what Telegram sends, not a name the page happens to accept:
+# a stub that agrees with the code proves nothing about the real payload.
 DICE_MESSAGES = [
-  {**_media(490, "dice", {"emoticon": "die", "value": 4}), "text": ""},
-  {**_media(491, "dice", {"emoticon": "dart", "value": 3}), "text": ""},
-  {**_media(492, "dice", {"emoticon": "ball", "value": 5}), "text": ""},
-  {**_media(493, "dice", {"emoticon": "slot", "value": 31}), "text": ""},
-  {**_media(494, "dice", {"emoticon": "football", "value": 2}), "text": ""},
-  {**_media(495, "dice", {"emoticon": "bowling", "value": 6}), "text": ""},
-  {**_media(496, "dice", {"emoticon": "die", "value": 0}), "text": ""},
+  {**_media(490, "dice", {"emoticon": "\U0001F3B2", "value": 4}), "text": ""},
+  {**_media(491, "dice", {"emoticon": "\U0001F3AF", "value": 3}), "text": ""},
+  {**_media(492, "dice", {"emoticon": "\U0001F3C0", "value": 5}), "text": ""},
+  {**_media(493, "dice", {"emoticon": "\U0001F3B0", "value": 31}), "text": ""},
+  {**_media(494, "dice", {"emoticon": "\u26BD", "value": 2}), "text": ""},
+  {**_media(495, "dice", {"emoticon": "\U0001F3B3", "value": 6}), "text": ""},
+  {**_media(496, "dice", {"emoticon": "\U0001F3B2", "value": 0}), "text": ""},
   _media(497, "dice", {}),
 ]
 

@@ -1865,7 +1865,7 @@ function previewOf(d) {
   if (m.media_kind === 'dice') {
     // The roll is the message: the preview says the game and the number.
     const info = (() => { try { return JSON.parse(m.media_json || '{}'); } catch (err) { return {}; } })();
-    const game = DICE_GAMES[info.emoticon] || DICE_GAMES.die;
+    const game = diceGame(info.emoticon);
     const value = Number.isFinite(info.value) && info.value > 0 ? info.value : 0;
     return prefix + (value ? `${t(game.label)} · ${value}` : `${t(game.label)} · ${t('Rolling…')}`);
   }
@@ -3757,14 +3757,18 @@ function bubbleTime(m) {
 // and every other game shows its face; a value of 0 is a roll still running,
 // so every game draws the waiting face for it. The label is what a screen
 // reader hears and what the chat-list preview says.
+// Telegram sends MessageMediaDice.Emoticon as the emoji character itself, not a
+// name, so the table is keyed by what actually arrives. Keyed by a name, every
+// real message missed and fell through to the die: the number was right and the
+// game was wrong, which is the part a person notices.
 const DICE_GAMES = {
-  die: { emoji: '🎲', label: 'Dice roll', faces: () => '🎲' },
-  dart: { emoji: '🎯', label: 'Dart throw', faces: () => '🎯' },
-  ball: { emoji: '🏀', label: 'Basketball shot', faces: () => '🏀' },
-  football: { emoji: '⚽', label: 'Football kick', faces: () => '⚽' },
-  bowling: { emoji: '🎳', label: 'Bowling throw', faces: () => '🎳' },
-  slot: {
-    emoji: '🎰', label: 'Slot machine',
+  '🎲': { label: 'Dice roll', faces: () => '🎲' },
+  '🎯': { label: 'Dart throw', faces: () => '🎯' },
+  '🏀': { label: 'Basketball shot', faces: () => '🏀' },
+  '⚽': { label: 'Football kick', faces: () => '⚽' },
+  '🎳': { label: 'Bowling throw', faces: () => '🎳' },
+  '🎰': {
+    label: 'Slot machine',
     faces: (value) => {
       // Telegram encodes the three reels as base-8 digits of value-1.
       const reel = ['🍒', '🍋', '🍊', '🍇', '🔔', '💎', '⭐', '7️⃣'];
@@ -3775,6 +3779,12 @@ const DICE_GAMES = {
     },
   },
 };
+
+// A dice message with no emoticon at all falls back to the die, which is what
+// every client shows for a game it cannot name.
+function diceGame(emoticon) {
+  return DICE_GAMES[emoticon] || DICE_GAMES['🎲'];
+}
 
 function unsupportedMediaHTML(kind) {
   const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
@@ -3922,7 +3932,7 @@ function bubbleContent(m) {
     // from the core, so the card says what the roll was; a zero means the
     // roll is still running and the card says that instead of a fake result.
     const info = mediaInfoOf(m);
-    const game = DICE_GAMES[info.emoticon] || DICE_GAMES.die;
+    const game = diceGame(info.emoticon);
     const value = Number.isFinite(info.value) && info.value > 0 ? info.value : 0;
     const face = game.faces(value);
     html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + (value ? ` · ${value}` : ` · ${t('Rolling…')}`))}">

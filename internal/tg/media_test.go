@@ -149,17 +149,17 @@ func TestMediaFromTG(t *testing.T) {
 		},
 		{
 			name: "a dice",
-			in:   &tg.MessageMediaDice{Emoticon: "die", Value: 4},
+			in:   &tg.MessageMediaDice{Emoticon: "🎲", Value: 4},
 			kind: "dice",
 			why:  "an animated dice carries the number it landed on",
-			info: func(i MediaInfo) bool { return i.Emoticon == "die" && i.Value == 4 },
+			info: func(i MediaInfo) bool { return i.Emoticon == "🎲" && i.Value == 4 },
 		},
 		{
 			name: "a slot machine",
-			in:   &tg.MessageMediaDice{Emoticon: "slot", Value: 31},
+			in:   &tg.MessageMediaDice{Emoticon: "🎰", Value: 31},
 			kind: "dice",
 			why:  "the value survives whatever the game was",
-			info: func(i MediaInfo) bool { return i.Emoticon == "slot" && i.Value == 31 },
+			info: func(i MediaInfo) bool { return i.Emoticon == "🎰" && i.Value == 31 },
 		},
 		{
 			name: "a contact",

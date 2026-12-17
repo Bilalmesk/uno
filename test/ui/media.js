@@ -66,9 +66,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a voice note becomes an audio player', !!audio, JSON.stringify(audio));
 
   await page.screenshot({ path: `${SHOT_DIR}/playback.png` });
-  await browser.close();
+  // Say the verdict before shutting down: a video or voice player left open
+  // can keep Chrome from ever exiting, and a close() that hangs must not
+  // swallow the report. Unload the media, give close a deadline, and always
+  // exit on purpose.
   let failed = 0;
   for (const r of results) { if (!r.ok) failed++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`); }
   console.log(`${results.length - failed}/${results.length} passed (media)`);
+  await page.evaluate(() => {
+    document.querySelectorAll('video, audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+  }).catch(() => {});
+  await Promise.race([browser.close().catch(() => {}), sleep(15000)]);
   process.exit(failed ? 1 : 0);
 })();

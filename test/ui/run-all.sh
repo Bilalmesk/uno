@@ -10,8 +10,9 @@ run() {
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
-  # Reaping them between harnesses keeps every verdict printed.
-  if ! "$@"; then fail=1; echo "FAILED: $*"; fi
+  # Each harness is bounded in time and the leftovers are reaped afterwards,
+  # so one wedged run costs its own verdict, not the whole report.
+  if ! timeout 180 "$@"; then fail=1; echo "FAILED: $*"; fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
 }

@@ -10,7 +10,6 @@ const LABELS = {
   en: {
     chatActions: 'Chat actions', copyChat: 'Copy chat name', profile: 'View chat profile',
     search: 'Search in this chat', series: 'Series in this channel', reload: 'Reload history',
-    archiveChat: 'Archive chat',
     viewerActions: 'Viewer actions', photo: 'Photo', saveImage: 'Save image', closePhoto: 'Close the photo',
     photoSaved: 'Photo saved.', copied: 'Copied',
     episodeActions: 'Episode actions', downloadEpisode: 'Download episode', copyEpisode: 'Copy episode name',
@@ -18,7 +17,6 @@ const LABELS = {
   ar: {
     chatActions: 'إجراءات المحادثة', copyChat: 'نسخ اسم المحادثة', profile: 'عرض ملف المحادثة',
     search: 'بحث في هذه المحادثة', series: 'المسلسلات في هذه القناة', reload: 'إعادة تحميل السجل',
-    archiveChat: 'أرشفة المحادثة',
     viewerActions: 'إجراءات العارض', photo: 'صورة', saveImage: 'حفظ الصورة', closePhoto: 'إغلاق الصورة',
     photoSaved: 'تم حفظ الصورة.', copied: 'تم النسخ',
     episodeActions: 'إجراءات الحلقة', downloadEpisode: 'تنزيل الحلقة', copyEpisode: 'نسخ اسم الحلقة',
@@ -124,7 +122,7 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.$eval('#chat-header-menu-title', el => el.textContent), 'Bilal Meskine');
   assert.equal(await page.$eval(HEADER_MENU, el => el.getAttribute('aria-label')), `${L.chatActions}: Bilal Meskine`);
   assert.deepEqual(await page.$$eval(`${HEADER_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
-    [L.copyChat, L.profile, L.search, L.series, L.archiveChat, L.reload]);
+    [L.copyChat, L.profile, L.search, L.series, lang === 'ar' ? 'أرشفة المحادثة' : 'Archive chat', L.reload]);
   assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
   assert.equal(await insideViewport(HEADER_MENU), true);
 

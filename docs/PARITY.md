@@ -18,7 +18,7 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
 | QR-code login | missing | `auth.exportLoginToken`; faster than typing a code |
 | Multiple accounts side by side | done | Separate session, drafts, settings, cache and download queue per profile; only the selected account connects. `internal/accountset`, the switcher on the account portrait, and `test/ui/account-switcher.js` and `test/ui/send-scope.js` |
-| Active sessions list / terminate others | missing | `account.getAuthorizations` |
+| Active sessions list / terminate others | done | Settings → Account lists Telegram's `account.getAuthorizations` sessions (device, app, IP, last active) with this device marked, and ends any other through `account.resetAuthorization`; the current session ends through Sign out. `internal/tg/sessions.go`, `test/ui/account-sessions.js` |
 | Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |
 | Change phone number | missing | `account.changePhone` |
 | Delete account | missing | `account.deleteAccount` |

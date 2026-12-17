@@ -389,6 +389,15 @@
             <div><strong>Telegram profile</strong><p>Update your name and bio.</p></div>
             <button type="button" class="ghost" id="my-profile-open" aria-haspopup="dialog">Edit my profile</button>
           </div>
+          <section class="sessions" id="account-sessions" aria-labelledby="account-sessions-title">
+            <div class="sessions-head">
+              <h4 id="account-sessions-title">Active sessions</h4>
+              <button type="button" class="ghost" id="sessions-refresh">Refresh</button>
+            </div>
+            <p id="sessions-note">Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.</p>
+            <p id="sessions-status" role="status"></p>
+            <ul id="sessions-list" class="sessions-list" aria-labelledby="account-sessions-title"></ul>
+          </section>
           <div class="setting-row">
           <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
           <span class="soon">soon</span>

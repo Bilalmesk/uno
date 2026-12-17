@@ -90,6 +90,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
 	s.mux.HandleFunc("PUT /api/profile/self", s.handleMyProfile)
+	s.mux.HandleFunc("GET /api/account/sessions", s.handleSessions)
+	s.mux.HandleFunc("POST /api/account/sessions/end", s.handleSessions)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)

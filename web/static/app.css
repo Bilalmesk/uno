@@ -1018,6 +1018,25 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-2); font-size: 13px; transition: background .15s, color .15s; }
 .ghost:hover { background: var(--panel-2); color: var(--text); }
 .ghost.danger { border-color: rgba(255, 107, 107, .35); color: var(--danger); }
+/* Active sessions: a list of signed-in devices under Account. Each row is a
+   device name, how to recognise it, when it was last seen, and - for every
+   row that is not this device - the button that ends it. */
+.sessions { padding: 14px 2px; border-top: 1px solid var(--line-soft); }
+.sessions-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sessions-head h4 { margin: 0; font-size: 13.5px; }
+.sessions > p { margin: 4px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
+#sessions-status:empty { display: none; }
+#sessions-status { color: var(--text-2); }
+.sessions-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg-2); }
+.session-row.current { border-color: var(--accent); }
+.session-info { min-inline-size: 0; display: grid; gap: 2px; }
+.session-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.session-this { font-size: 11px; font-weight: 500; color: var(--accent); margin-inline-start: 6px; white-space: nowrap; }
+.session-platform, .session-when { font-size: 11.5px; color: var(--muted); }
+.session-meta { font-size: 11.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.session-end { flex: none; }
+.session-end:disabled { opacity: .55; cursor: default; }
 .soon { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); padding: 4px 8px; border-radius: 7px; }
 .about { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); font-size: 11.8px; color: var(--muted); line-height: 1.6; }
 

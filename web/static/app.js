@@ -323,6 +323,20 @@ const AR = {
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Active sessions': 'الجلسات النشطة',
+  'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
+  'Refresh': 'تحديث',
+  'Reading active sessions from Telegram…': 'جارٍ قراءة الجلسات النشطة من تيليجرام…',
+  'Sign in to see your active sessions.': 'سجّل الدخول لرؤية جلساتك النشطة.',
+  'No active sessions were reported.': 'لم يتم الإبلاغ عن أي جلسات نشطة.',
+  'Could not load active sessions.': 'تعذّر تحميل الجلسات النشطة.',
+  'This device': 'هذا الجهاز',
+  'Device': 'جهاز', 'Last active': 'آخر نشاط', 'Signed in': 'سُجّل الدخول',
+  'End session': 'إنهاء الجلسة',
+  'Ending the session on Telegram…': 'جارٍ إنهاء الجلسة على تيليجرام…',
+  'Session ended.': 'أُنهيت الجلسة.',
+  'That session was already gone.': 'تلك الجلسة انتهت بالفعل.',
+  'Could not end that session.': 'تعذّر إنهاء تلك الجلسة.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
   'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
@@ -6691,6 +6705,8 @@ function closeOverlays() {
   restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
+  sessionsView.request++;
+  sessionsView.busy = false;
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
@@ -6883,6 +6899,113 @@ function bindMyProfile() {
 /* ---------- settings ---------- */
 
 const readTimeSettings = { request: 0, account: '', saved: null };
+const sessionsView = { request: 0, account: '', list: [], busy: false };
+
+// The active-sessions list in Settings: what Telegram says is signed in to
+// this account, which one is this device, and a way to end another one.
+// Ending the current session is Sign out (which clears this profile's cache),
+// so the current row carries no end button.
+async function loadAccountSessions() {
+  const request = ++sessionsView.request;
+  const account = signedInAccount();
+  const list = $('#sessions-list');
+  const status = $('#sessions-status');
+  sessionsView.account = account;
+  sessionsView.list = [];
+  list.innerHTML = '';
+  $('#sessions-refresh').disabled = !account;
+  status.textContent = account ? t('Reading active sessions from Telegram…') : t('Sign in to see your active sessions.');
+  if (!account) return;
+  const isCurrent = () => request === sessionsView.request && signedInAccount() === account;
+  try {
+    const data = await api('/api/account/sessions');
+    if (!isCurrent()) return;
+    if (data.account_id !== account || !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
+    sessionsView.list = data.sessions;
+    status.textContent = data.sessions.length ? '' : t('No active sessions were reported.');
+    renderAccountSessions();
+  } catch (err) {
+    if (isCurrent()) status.textContent = err.message || t('Could not load active sessions.');
+  }
+}
+
+function sessionWhen(ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  return rowTime(ts, {});
+}
+
+function renderAccountSessions() {
+  const list = $('#sessions-list');
+  list.innerHTML = '';
+  // This device leads the list, the rest newest-active first: Telegram's own
+  // order is not promised and one of these is the session the reader is using.
+  const rows = [...sessionsView.list].sort((a, b) =>
+    Number(!!b.current) - Number(!!a.current) || (b.date_active || 0) - (a.date_active || 0));
+  for (const s of rows) {
+    const item = document.createElement('li');
+    item.className = 'session-row' + (s.current ? ' current' : '');
+    const model = (s.device_model || s.app_name || s.platform || t('Device')).trim();
+    const platform = s.platform && s.platform !== model ? s.platform : '';
+    const meta = [
+      s.app_name && s.app_name !== model ? s.app_name : '',
+      s.app_version ? 'v' + s.app_version : '',
+      s.ip || '',
+      s.country || '',
+    ].filter(Boolean).join(' · ');
+    const active = sessionWhen(s.date_active);
+    const created = sessionWhen(s.date_created);
+    const when = [active ? t('Last active') + ' ' + active : '', created ? t('Signed in') + ' ' + created : ''].filter(Boolean).join(' · ');
+    item.innerHTML = '<div class="session-info">' +
+      '<span class="session-name" dir="auto">' + esc(model) + (s.current ? ' <span class="session-this">' + esc(t('This device')) + '</span>' : '') + '</span>' +
+      (platform ? '<span class="session-platform"></span>' : '') +
+      (meta ? '<span class="session-meta" dir="ltr">' + esc(meta) + '</span>' : '') +
+      (when ? '<span class="session-when"></span>' : '') +
+      '</div>';
+    if (platform) item.querySelector('.session-platform').textContent = platform;
+    if (when) item.querySelector('.session-when').textContent = when;
+    if (!s.current) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost danger session-end';
+      button.textContent = t('End session');
+      button.setAttribute('aria-label', t('End session') + ' · ' + model);
+      button.disabled = sessionsView.busy;
+      button.addEventListener('click', () => endAccountSession(s));
+      item.appendChild(button);
+    }
+    list.appendChild(item);
+  }
+}
+
+async function endAccountSession(session) {
+  const account = sessionsView.account;
+  if (!account || sessionsView.busy || signedInAccount() !== account) return;
+  sessionsView.busy = true;
+  renderAccountSessions();
+  const status = $('#sessions-status');
+  status.textContent = t('Ending the session on Telegram…');
+  const isCurrent = () => signedInAccount() === account;
+  try {
+    const data = await api('/api/account/sessions/end', {
+      method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash) }),
+    });
+    if (!isCurrent()) return;
+    sessionsView.busy = false;
+    sessionsView.list = sessionsView.list.filter((s) => s.hash !== session.hash);
+    status.textContent = data && data.ok ? t('Session ended.') : t('That session was already gone.');
+    renderAccountSessions();
+    if (data && data.ok) {
+      // Telegram is the source of truth after an end: re-read the list.
+      void loadAccountSessions();
+    }
+  } catch (err) {
+    sessionsView.busy = false;
+    if (isCurrent()) {
+      status.textContent = err.message || t('Could not end that session.');
+      renderAccountSessions();
+    }
+  }
+}
 
 function signedInAccount() {
   const id = state.status?.self?.id;
@@ -6964,6 +7087,7 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
+  loadAccountSessions();
 }
 
 const downloadPreferences = { value: null, busy: false };
@@ -9601,6 +9725,7 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;

@@ -38,6 +38,7 @@ run node test/ui/peer-profile.js http://127.0.0.1:8901/
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/signout-cache-warning.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/account-sessions.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 kill $p1 2>/dev/null

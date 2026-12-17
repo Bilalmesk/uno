@@ -45,6 +45,8 @@ class FixtureRunnerTest(unittest.TestCase):
         self.trace = self.path / "trace"
         self.nodes = self.path / "nodes"
         self.release = self.path / "release"
+        self.regression = self.path / "test/ui/test_fixture_runner.py"
+        self.npm = self.path / "npm-ran"
         original = (HERE / "run-all.sh").read_text()
         ports = dict.fromkeys(PORTS.findall(original))
         allocations = []
@@ -62,7 +64,7 @@ class FixtureRunnerTest(unittest.TestCase):
         (self.path / "test/ui/run-all.sh").write_text(PORTS.sub(lambda m: ports[m[0]], original))
         for fixture in ("stub.py", "clip.mp4"):
             (self.path / "test/ui" / fixture).symlink_to(HERE / fixture)
-        self.shim("npm", "exit 0")
+        self.shim("npm", 'touch "$UNO_TEST_NPM"')
         self.shim("node", '''
 printf '%s\n' "$1" >> "$UNO_TEST_NODES"
 if [ "$UNO_TEST_SCENARIO" = success ]; then
@@ -73,6 +75,9 @@ if [ "$UNO_TEST_SCENARIO" = success ]; then
 fi
 ''')
         self.shim("python3", f'''
+if [ "$1" = test/ui/test_fixture_runner.py ]; then
+    exec {shlex.quote(SYSTEM_PYTHON)} "$@"
+fi
 if [ "$1" = -m ]; then
     selected_port=$3
 else
@@ -97,15 +102,20 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         executable.write_text("#!/bin/sh\n" + body + "\n")
         executable.chmod(0o755)
 
-    def launch(self, scenario):
+    def launch(self, scenario, *, child=True):
         env = {
             **os.environ, "LC_ALL": "C", "PATH": f"{self.bin}:{os.environ['PATH']}",
             "UNO_TEST_FIRST": str(self.first), "UNO_TEST_TRACE": str(self.trace),
             "UNO_TEST_NODES": str(self.nodes), "UNO_TEST_SCENARIO": scenario,
             "UNO_TEST_RELEASE": str(self.release), "TMPDIR": str(self.path),
+            "UNO_TEST_NPM": str(self.npm),
         }
+        command = ["bash", "test/ui/run-all.sh"]
+        if child:
+            # This copy has no regression module, so it cannot recurse.
+            command.append("--fixture-runner-child")
         process = subprocess.Popen(
-            ["bash", "test/ui/run-all.sh"], cwd=self.path, env=env,
+            command, cwd=self.path, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
         )
         self.addCleanup(self.stop_test_processes, process)
@@ -182,10 +192,34 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
-    def test_starts_ordinary_fixtures_and_the_static_site_then_reaps_them(self):
+    def test_public_entry_stops_when_fixture_regressions_fail(self):
+        self.regression.write_text("raise SystemExit('synthetic regression failed')\n")
+        process = self.launch("success", child=False)
+        output, _ = process.communicate(timeout=12)
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertIn("synthetic regression failed", output)
+        self.assertFalse(self.npm.exists(), output)
+        self.assertFalse(self.nodes.exists(), output)
+        self.assertFalse(self.trace.exists(), output)
+
+    def test_internal_entry_cannot_skip_an_available_regression_module(self):
+        self.regression.write_text("raise SystemExit('unexpected module execution')\n")
         process = self.launch("success")
+        output, _ = process.communicate(timeout=12)
+        self.assertNotEqual(process.returncode, 0, output)
+        self.assertNotIn("unexpected module execution", output)
+        self.assertFalse(self.npm.exists(), output)
+        self.assertFalse(self.trace.exists(), output)
+
+    def test_starts_ordinary_fixtures_and_the_static_site_then_reaps_them(self):
+        # Exercise the public command with a lightweight stand-in regression.
+        self.regression.write_text(
+            "from pathlib import Path\nPath('regression-ran').touch()\n"
+        )
+        process = self.launch("success", child=False)
         output, _ = process.communicate(timeout=24)
         self.assertEqual(process.returncode, 0, output)
+        self.assertTrue((self.path / "regression-ran").exists(), output)
         self.assertIn("test/ui/test.js", self.nodes.read_text())
         self.assertIn("test/ui/site.js", self.nodes.read_text())
         ports = set()

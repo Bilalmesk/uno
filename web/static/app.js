@@ -4229,7 +4229,7 @@ async function playMedia(btn) {
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
     const focused = document.activeElement === btn;
     btn.replaceWith(player);
-    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0);
+    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, audioScrubLabel(btn));
     player.after(scrub);
     if (focused) player.focus({ preventScroll: true });
     player.src = src;
@@ -4245,12 +4245,27 @@ async function playMedia(btn) {
    source of truth: this reads its duration and its currentTime and writes only
    currentTime, so moving the pointer over it fetches nothing and starts
    nothing, and a click sets a position rather than playing. */
-function audioScrubber(player, seed, seconds) {
+/* What the slider is for, in words a screen reader can use: the note is named
+   by whoever sent it and when, because a chat can hold a dozen of them and
+   "seek in the audio" alone says nothing about which. */
+function audioScrubLabel(btn) {
+  const row = btn.closest('.msg');
+  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
+  const chat = sender || ($('#chat-title')?.textContent || '').trim();
+  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
+  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
+  const parts = [t('Seek in the audio')];
+  if (chat) parts.push(chat);
+  if (time) parts.push(time);
+  return parts.join(', ');
+}
+
+function audioScrubber(player, seed, seconds, label) {
   const scrub = document.createElement('div');
   scrub.className = 'audio-scrub';
   scrub.tabIndex = 0;
   scrub.setAttribute('role', 'slider');
-  scrub.setAttribute('aria-label', t('Seek in the audio'));
+  scrub.setAttribute('aria-label', label || t('Seek in the audio'));
   scrub.setAttribute('aria-valuemin', '0');
   scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(seconds))));
   scrub.setAttribute('aria-valuenow', '0');

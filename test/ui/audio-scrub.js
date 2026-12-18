@@ -35,6 +35,36 @@ async function open(page, url, lang) {
     const p = document.querySelector(s);
     return p && Number.isFinite(p.duration) && p.duration > 0;
   }, { timeout: 12000 }, sel.player);
+  // The fixture clip is a couple of seconds long, which clamps every keyboard
+  // step to the end. Thirty seconds of silence is swapped in so the five and
+  // ten second steps can be pinned instead of guessed. Only the media source
+  // changes; the scrubber under test reads the element either way.
+  await page.evaluate((s) => {
+    const rate = 8000, seconds = 30, samples = rate * seconds;
+    const buf = new ArrayBuffer(44 + samples);
+    const view = new DataView(buf);
+    const put = (o, text) => { for (let i = 0; i < text.length; i++) view.setUint8(o + i, text.charCodeAt(i)); };
+    put(0, 'RIFF');
+    view.setUint32(4, 36 + samples, true);
+    put(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    put(36, 'data');
+    view.setUint32(40, samples, true);
+    for (let i = 0; i < samples; i++) view.setUint8(44 + i, 128);
+    const player = document.querySelector(s);
+    player.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    player.load();
+  }, sel.player);
+  await page.waitForFunction((s) => {
+    const p = document.querySelector(s);
+    return p && Math.round(p.duration) === 30;
+  }, { timeout: 12000 }, sel.player);
   await sleep(300);
 }
 
@@ -88,6 +118,14 @@ const state = (page) => page.evaluate((s) => {
         Math.round(first.max) === Math.round(first.duration),
         `max=${first.max} duration=${first.duration}`);
       check('the slider says where it is in words', /\d+:\d\d \/ \d+:\d\d/.test(first.text), first.text);
+      // A screen reader hears which note this is: whoever sent it when the
+      // sender is on screen, the chat when it is not, and the time when the
+      // bubble carries one.
+      const header = await page.$eval('#chat-title', (el) => el.textContent.trim());
+      check('the slider is named by the note it belongs to, not just "audio"',
+        first.label !== 'Seek in the audio' && first.label !== 'التقديم داخل الصوت' &&
+        (first.label.includes(header) || /\d{1,2}:\d{2}/.test(first.label)),
+        `${first.label} (chat title: ${header})`);
       if (rtl) check('the slider follows the window direction', first.direction === 'rtl', first.direction);
       else check('the slider follows the window direction', first.direction === 'ltr', first.direction);
 
@@ -127,6 +165,31 @@ const state = (page) => page.evaluate((s) => {
         Math.abs(clicked.now - clicked.current) <= 1 && parseFloat(clicked.fill) > 0,
         `now=${clicked.now} current=${clicked.current.toFixed(2)} fill=${clicked.fill}`);
 
+      // 2b. The accent sits on the progress edge, which is the side the fill
+      //     grows towards - the right in a left-to-right window, the left in a
+      //     right-to-left one - not on the fixed end where it would read as the
+      //     wrong position.
+      const edge = await page.evaluate((s) => {
+        const fill = document.querySelector(s.fill);
+        const track = document.querySelector(s.scrub);
+        const f = fill.getBoundingClientRect(), t = track.getBoundingClientRect();
+        const cs = getComputedStyle(fill);
+        return {
+          fillLeft: f.left, fillRight: f.right, trackLeft: t.left, trackRight: t.right,
+          trackWidth: t.width, borderLeft: cs.borderLeftWidth, borderRight: cs.borderRightWidth,
+          direction: getComputedStyle(track).direction,
+        };
+      }, sel);
+      const fraction = clicked.current / clicked.duration;
+      const progressX = rtl
+        ? edge.trackRight - edge.trackWidth * fraction
+        : edge.trackLeft + edge.trackWidth * fraction;
+      check('the accent sits on the progress edge, not the fixed end',
+        rtl
+          ? Math.abs(edge.fillLeft - progressX) < 4 && edge.borderLeft === '2px' && edge.borderRight === '0px'
+          : Math.abs(edge.fillRight - progressX) < 4 && edge.borderRight === '2px' && edge.borderLeft === '0px',
+        JSON.stringify(edge));
+
       // 3. Keyboard seeking, in the direction the window reads.
       await page.focus(sel.scrub);
       await page.keyboard.press('Home');
@@ -141,19 +204,35 @@ const state = (page) => page.evaluate((s) => {
         `current=${end.current.toFixed(2)} duration=${end.duration}`);
       await page.keyboard.press('Home');
       await sleep(150);
-      // In a right-to-left window the forward key is the left arrow.
-      await page.keyboard.press(rtl ? 'ArrowLeft' : 'ArrowRight');
-      await sleep(250);
-      const forward = await state(page);
-      check(rtl ? 'the left arrow moves forward in a right-to-left window'
-        : 'the right arrow moves forward in a left-to-right window',
-      forward.current > 0.2 && forward.paused,
-      `current=${forward.current.toFixed(2)} paused=${forward.paused}`);
-      await page.keyboard.press(rtl ? 'ArrowRight' : 'ArrowLeft');
-      await sleep(250);
+      // In a right-to-left window the forward key is the left arrow. On a
+      // thirty second clip each step can be pinned instead of clamped.
+      const forwardKey = rtl ? 'ArrowLeft' : 'ArrowRight';
+      const backKey = rtl ? 'ArrowRight' : 'ArrowLeft';
+      await page.keyboard.press(forwardKey);
+      await sleep(200);
+      const step1 = await state(page);
+      check(rtl ? 'the left arrow moves forward five seconds in a right-to-left window'
+        : 'the right arrow moves forward five seconds in a left-to-right window',
+      Math.abs(step1.current - 5) < 0.4 && step1.paused, `current=${step1.current.toFixed(2)}`);
+      await page.keyboard.press(forwardKey);
+      await sleep(200);
+      const step2 = await state(page);
+      check('a second press moves another five seconds', Math.abs(step2.current - 10) < 0.4,
+        `current=${step2.current.toFixed(2)}`);
+      await page.keyboard.press('PageUp');
+      await sleep(200);
+      const pageUp = await state(page);
+      check('PageUp moves ten seconds', Math.abs(pageUp.current - 20) < 0.4, `current=${pageUp.current.toFixed(2)}`);
+      await page.keyboard.press('PageDown');
+      await sleep(200);
+      const pageDown = await state(page);
+      check('PageDown moves ten seconds back', Math.abs(pageDown.current - 10) < 0.4,
+        `current=${pageDown.current.toFixed(2)}`);
+      await page.keyboard.press(backKey);
+      await sleep(200);
       const back = await state(page);
-      check('the opposite arrow moves back', back.current <= forward.current + 0.05,
-        `${forward.current.toFixed(2)} -> ${back.current.toFixed(2)}`);
+      check('the opposite arrow moves back five seconds', Math.abs(back.current - 5) < 0.4,
+        `current=${back.current.toFixed(2)}`);
 
       // 4. A cancelled pointer leaves the audio where it actually was.
       const committed = await page.evaluate((s) => document.querySelector(s).currentTime, sel.player);

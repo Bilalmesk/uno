@@ -80,7 +80,18 @@ const puppeteer = require('puppeteer-core');
               parent: chip.parentElement.parentElement.id,
               title: chip.title, label: label.textContent, labelDir: m.direction, chipDir: n.direction,
               count: badge.textContent, aria: chip.getAttribute('aria-label'),
-              badgeAtEnd: n.direction === 'rtl' ? b.right <= t.left + 1 : b.left >= t.right - 1,
+              // The count is not drawn any more, so the question is no longer
+              // where the badge sits but whether anything is drawn between the
+              // label and the tab's trailing edge: the tab must size to its label.
+              // Logical, not physical: the leading side may hold an icon, the
+              // trailing side must hold nothing.
+              labelAtEnd: (n.direction === 'rtl'
+                ? Math.round(t.left - inline.left) <= Math.round(inline.right - t.right) + 2
+                : Math.round(inline.right - t.right) <= Math.round(t.left - inline.left) + 2),
+              gaps: n.direction === 'rtl'
+                ? { lead: Math.round(inline.right - t.right), trail: Math.round(t.left - inline.left) }
+                : { lead: Math.round(t.left - inline.left), trail: Math.round(inline.right - t.right) },
+              badgeDrawn: b.width > 1 || b.height > 1,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
               target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
               labelClipped: label.scrollWidth > label.clientWidth,
@@ -102,7 +113,10 @@ const puppeteer = require('puppeteer-core');
           assert.equal(en.chipDir, dir);
           assert.equal(ar.labelDir, 'rtl');
           assert.equal(en.labelDir, 'ltr');
-          assert.ok(ar.badgeAtEnd && en.badgeAtEnd, name + ' unread badges stay at the interface trailing edge');
+          assert.ok(ar.labelAtEnd && en.labelAtEnd,
+            name + ' the tab ends at its label, with nothing drawn after it: ' +
+            JSON.stringify({ ar: ar.gaps, en: en.gaps }));
+          assert.ok(!ar.badgeDrawn && !en.badgeDrawn, name + ' the unread count is not drawn');
           const digits = new Intl.NumberFormat(lang);
           assert.equal(ar.count, digits.format(99) + '+');
           assert.equal(en.count, digits.format(1));

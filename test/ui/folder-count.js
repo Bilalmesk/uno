@@ -47,6 +47,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           return {
             visibility: cs.visibility,
             opacity: cs.opacity,
+            clip: cs.clipPath || cs.clip,
+            box: `${Math.round(r.width)}x${Math.round(r.height)}`,
             text: badge.textContent.trim(),
             hidden: badge.hidden,
             width: Math.round(r.width),
@@ -58,9 +60,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const withCount = drawn.filter((b) => !b.hidden && b.text);
       check(`the fixture draws a folder count (${lang})`, withCount.length > 0,
         JSON.stringify(drawn.map((b) => ({ text: b.text, hidden: b.hidden }))));
-      check(`no folder count is painted (${lang})`,
-        drawn.every((b) => b.visibility === 'hidden' || b.opacity === '0' || !b.width),
-        JSON.stringify(drawn.map((b) => b.visibility)));
+      // Out of flow and clipped to nothing, the way a control is hidden from the
+      // eye but kept for assistive technology: a 1px box the clip removes.
+      const unpainted = (b) => {
+        const [w, h] = String(b.box).split('x').map(Number);
+        return b.visibility === 'hidden' || b.opacity === '0' ||
+          (/inset\(50%\)/.test(b.clip || '') && w <= 1 && h <= 1);
+      };
+      check(`no folder count is painted (${lang})`, drawn.every(unpainted),
+        JSON.stringify(drawn.map((b) => ({ visibility: b.visibility, clip: b.clip, box: b.box }))));
       check(`a pointer at the count's centre lands on something else (${lang})`,
         drawn.every((b) => !b.isBadge), JSON.stringify(drawn.map((b) => b.hit)));
 

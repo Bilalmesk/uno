@@ -1531,6 +1531,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .forward-origin {
+  margin-block-end: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid currentColor;
+  color: var(--accent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bubble .forward-origin bdi { font-weight: 650; }
+.msg.out .forward-origin { color: var(--bubble-out-text, #fff); }
 .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid var(--line-soft); -webkit-app-region: drag; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }

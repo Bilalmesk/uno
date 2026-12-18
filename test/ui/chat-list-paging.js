@@ -142,6 +142,58 @@ function serve() {
     check('Page Up comes back the same distance',
       back.index === 0 && back.scrollTop === 0, JSON.stringify(back));
 
+    // The promised overlap, measured rather than assumed: the step is one row
+    // short of a screen, so the row the reader was looking at is still there.
+    // Asserted at two heights, because a constant step would pass at one.
+    const measure = () => page.evaluate(() => {
+      const list = document.querySelector('#chatlist');
+      const row = list.querySelector('.row[data-peer]');
+      return {
+        clientHeight: list.clientHeight,
+        rowHeight: row.getBoundingClientRect().height,
+        expected: Math.max(1, Math.floor(list.clientHeight / row.getBoundingClientRect().height) - 1),
+      };
+    });
+
+    for (const height of [900, 520]) {
+      await page.setViewport({ width: 1200, height });
+      await sleep(300);
+      await page.evaluate(() => { const l = document.querySelector('#chatlist'); l.scrollTop = 0; l.querySelector('.row[data-peer]').focus(); });
+      const dims = await measure();
+      await page.keyboard.press('PageDown');
+      await sleep(250);
+      const at = await state();
+      check(`Page Down at ${height}px moves exactly one row short of a screen`,
+        at.index === dims.expected, JSON.stringify({ height, dims, index: at.index }));
+      check(`Page Down at ${height}px keeps the row it lands on visible`, at.inView, JSON.stringify({ height, index: at.index, scrollTop: at.scrollTop }));
+    }
+    await page.setViewport({ width: 1200, height: 900 });
+    await sleep(300);
+
+    // Paging must not open anything: the reader is moving through the list, not
+    // choosing a chat.
+    const hashBefore = await page.evaluate(() => location.hash);
+    await page.evaluate(() => { const l = document.querySelector('#chatlist'); l.scrollTop = 0; l.querySelector('.row[data-peer]').focus(); });
+    await page.keyboard.press('PageDown');
+    await sleep(250);
+    check('paging does not open a chat', (await page.evaluate(() => location.hash)) === hashBefore,
+      JSON.stringify({ before: hashBefore, after: await page.evaluate(() => location.hash) }));
+
+    // The composer keeps its own Page Down.
+    const composer = await page.$('textarea, [contenteditable="true"]');
+    if (composer) {
+      await composer.click();
+      const before = await page.evaluate(() => Math.round(document.querySelector('#chatlist').scrollTop));
+      await page.keyboard.press('PageDown');
+      await sleep(250);
+      const after = await page.evaluate(() => ({
+        row: document.activeElement?.classList?.contains('row') ? document.activeElement.dataset.peer : null,
+        scrollTop: Math.round(document.querySelector('#chatlist').scrollTop),
+      }));
+      check('Page Down in the composer leaves the chat list alone',
+        after.row === null && after.scrollTop === before, JSON.stringify({ before, after }));
+    }
+
     // A page key near the end stops at the last row rather than running past it.
     await page.evaluate(() => { document.querySelector('#chatlist .row[data-peer="user:39"]').focus(); });
     await sleep(150);

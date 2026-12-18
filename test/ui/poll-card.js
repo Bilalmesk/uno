@@ -209,6 +209,27 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('a poll whose body never arrived draws no card and no answers',
       emptyPoll && emptyPoll.cards === 0 && emptyPoll.options === 0, JSON.stringify(emptyPoll));
 
+    // Arabic. The poll card is drawn from the same strings the rest of the
+    // interface uses, and nothing here asserted that: the two Arabic poll rows
+    // went with the renderer that was deleted, so the card could have been left
+    // half-translated with every suite green.
+    await page.evaluate(() => { localStorage.setItem('uno-lang', 'ar'); });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.bubble .poll-card');
+    await sleep(500);
+    const arOpen = await cardAt(page, 0);
+    const arAnswered = await cardAt(page, 12);
+    const arRight = arAnswered && arAnswered.answers.find((a) => a.marks.includes('الإجابة الصحيحة'));
+    const arWrong = arAnswered && arAnswered.answers.find((a) => a.marks.includes('إجابة خاطئة'));
+    const arEmpty = await page.evaluate(() => document.querySelector('.msg[data-id="823"] .missing-label')?.textContent || '');
+    check('the poll card is in Arabic', arOpen && /صوت|أصوات/.test(arOpen.meta) && /مجهول|علني/.test(arOpen.meta), arOpen && arOpen.meta);
+    check('the answer marker is Arabic',
+      arAnswered && arAnswered.answers.some((a) => a.marks.includes('إجابتك')), arAnswered && JSON.stringify(arAnswered.answers.map((a) => a.marks)));
+    check('the right and wrong marks are Arabic', !!arRight && !!arWrong,
+      JSON.stringify(arAnswered && arAnswered.answers.map((a) => a.marks)));
+    check('a poll with no body says so in Arabic', /استطلاع/.test(arEmpty), arEmpty);
+    await page.evaluate(() => { localStorage.removeItem('uno-lang'); });
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

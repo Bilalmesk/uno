@@ -129,7 +129,7 @@ client, not a live account.
 | Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
 | Search inside one chat | done | Ctrl/Cmd+F or chat search button filters the local cache |
 | Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
-| Search filters (from, media type, date) | part | Attachment filters in the palette: All, Photos, Videos, Audio, Files, Links (`test/ui/search-filters.js`). They narrow the newest 40 cached matches, which the palette says rather than hides. Filtering by sender or date, and pushing the filter into the SQL, are not there |
+| Search filters (from, media type, date) | part | The palette narrows its matches three ways: by attachment (All, Photos, Videos, Audio, Files, Links), by sender, and by date (Any time, Today, Last 7 days, Last 30 days). All three narrow the newest 40 cached matches, which the palette says rather than hides. The sender chips are built from the people who wrote the rows in the current window, so one sender offers no row at all, and your own messages are one sender. See `test/ui/search-filters.js`. Pushing any of these filters into the SQL is not there, so a match older than the newest 40 is still out of reach |
 | Search results navigation | done | Arrow keys, Home and End walk the results and Enter opens the focused one; the rows stay real buttons, so Tab still works |
 | Jump to the matched message | done | Opens a bounded cached window and highlights the exact result |
 

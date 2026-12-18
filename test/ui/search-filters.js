@@ -49,6 +49,25 @@ const LONG_HITS = Array.from({length: 40}, (_, i) => ({
   ...HITS[0], msg_id: 801 + i, text: 'Synthetic long result ' + (i + 1),
 }));
 
+// Sender and date narrowing need matches from more than one person, spread over
+// time. The timestamps are worked out per request so "Today" means today
+// whenever this file runs, not the day it was written.
+const MIXED_QUERY = 'mixed senders';
+function mixedHits() {
+  const now = new Date();
+  const today = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+  const hit = (msg_id, sender_key, ts, text, out) => ({
+    peer_key: 'user:1', msg_id, sender_key, ts, title: 'Karim El Yaagoubi',
+    text, media_kind: '', out, reply_to: 0, edit_ts: 0,
+  });
+  return [
+    hit(901, 'user:1', today + 5, 'match: karim today', false),
+    hit(902, 'user:2', today + 4, 'match: hamza today', false),
+    hit(903, 'user:2', today - 3 * 86400, 'match: hamza three days ago', false),
+    hit(904, 'user:1', today - 40 * 86400, 'match: mine forty days ago', true),
+  ];
+}
+
 const MESSAGES = [{
   peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701,
   text: 'the chat as it loads', media_kind: '', media_json: '', entities: '',
@@ -90,11 +109,12 @@ function serve() {
     if (p === '/api/messages') {
       const around = url.searchParams.get('around');
       if (around) seen.around.push(around);
-      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 701, read_inbox: 701 });
+      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER, 'user:2': PEER2 }, read_outbox: 701, read_inbox: 701 });
     }
     if (p === '/api/search') {
       seen.search.push(url.searchParams.get('q'));
-      return json(res, { hits: url.searchParams.get('q') === LONG_QUERY ? LONG_HITS : HITS });
+      return json(res, { hits: url.searchParams.get('q') === LONG_QUERY ? LONG_HITS
+        : url.searchParams.get('q') === MIXED_QUERY ? mixedHits() : HITS });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -128,6 +148,13 @@ const snapshot = (page) => page.evaluate(() => ({
   count: document.querySelector('#palette-count').textContent,
   activeId: document.activeElement.getAttribute('data-message') || document.activeElement.id,
   activeFilter: document.activeElement.dataset.filter || null,
+  senders: [...document.querySelectorAll('#palette-senders .palette-chip')].map((c) => c.dataset.sender),
+  senderNames: [...document.querySelectorAll('#palette-senders .palette-chip')].map((c) => c.textContent.trim()),
+  sendersHidden: document.querySelector('#palette-senders').hidden,
+  senderPressed: [...document.querySelectorAll('#palette-senders .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.sender),
+  windows: [...document.querySelectorAll('#palette-dates .palette-chip')].map((c) => c.dataset.window),
+  datesHidden: document.querySelector('#palette-dates').hidden,
+  windowPressed: [...document.querySelectorAll('#palette-dates .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.window),
 }));
 
 (async () => {
@@ -290,8 +317,9 @@ const snapshot = (page) => page.evaluate(() => ({
     await sleep(300);
     const forward = await snapshot(page);
     check('the forward picker hides the attachment filters',
-      forward.chipsHidden && forward.chips.length === 0 && forward.hits.length > 0,
-      `hidden=${forward.chipsHidden} chips=${forward.chips.length} hits=${forward.hits.length}`);
+      forward.chipsHidden && forward.chips.length === 0 && forward.hits.length > 0 &&
+      forward.sendersHidden && forward.datesHidden,
+      `hidden=${forward.chipsHidden} chips=${forward.chips.length} hits=${forward.hits.length} senders=${forward.sendersHidden} dates=${forward.datesHidden}`);
     await page.evaluate(() => closeOverlays());
 
     // 6. Reopening search starts clean: a filter left over from the last query
@@ -332,6 +360,101 @@ const snapshot = (page) => page.evaluate(() => ({
     const farStart = await focusedPosition();
     check('Home brings the focused first match back into view',
       farStart.id === '801' && farStart.scroll < farEnd.scroll && farStart.inside, JSON.stringify(farStart));
+
+    // 7. Sender and date narrowing. Both narrow the rows the palette already
+    //    has, and both are built from what is actually in the window: a sender
+    //    chip is never offered for someone with no row left, and one sender is
+    //    not a choice so the row stays away.
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', 'match');
+    await page.waitForSelector('#palette-results [data-message="701"]');
+    await sleep(250);
+    const oneSender = await snapshot(page);
+    check('one sender in the window offers no sender row',
+      oneSender.sendersHidden && oneSender.senders.length === 0,
+      `hidden=${oneSender.sendersHidden} senders=${oneSender.senders.join(',')}`);
+    check('the date row is there and starts on any time',
+      !oneSender.datesHidden && oneSender.windows.join(',') === '0,1,7,30' &&
+      oneSender.windowPressed.join(',') === '0',
+      `windows=${oneSender.windows.join(',')} pressed=${oneSender.windowPressed.join(',')}`);
+
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', MIXED_QUERY);
+    await page.waitForSelector('#palette-results [data-message="901"]');
+    await sleep(250);
+    const mixed = await snapshot(page);
+    check('every sender in the window gets a chip, named',
+      !mixed.sendersHidden && mixed.senders.slice().sort().join(',') === 'me,user:1,user:2' &&
+      mixed.senderNames.some((n) => n.startsWith('Hamza Amrani')) &&
+      mixed.senderNames.some((n) => n.startsWith('You')),
+      `senders=${mixed.senders.join(',')} names=${mixed.senderNames.join('|')}`);
+
+    const rowSenders = await page.evaluate(() => Object.fromEntries(
+      [...document.querySelectorAll('#palette-results .hit')].map((h) =>
+        [h.dataset.message, h.querySelector('.hit-sender')?.textContent || ''])));
+    check('a match from someone other than the chat names them, the chat\u2019s own sender does not',
+      rowSenders['902'] === 'Hamza Amrani' && rowSenders['901'] === '', JSON.stringify(rowSenders));
+
+    await page.click('#palette-senders [data-sender="user:2"]');
+    await sleep(250);
+    const bySender = await snapshot(page);
+    check('a sender chip leaves only that sender\u2019s matches',
+      bySender.hits.join(',') === '902,903', bySender.hits.join(','));
+    check('the chosen sender is pressed and named in the count',
+      bySender.senderPressed.join(',') === 'user:2' && /Hamza Amrani/.test(bySender.count), bySender.count);
+
+    await page.click('#palette-dates [data-window="1"]');
+    await sleep(250);
+    const today = await snapshot(page);
+    check('Today narrows the same matches to today', today.hits.join(',') === '902', today.hits.join(','));
+    check('the count says which window it narrowed to', /Today/.test(today.count), today.count);
+    await page.click('#palette-dates [data-window="7"]');
+    await sleep(250);
+    check('a week keeps today and three days ago',
+      (await snapshot(page)).hits.join(',') === '902,903');
+
+    await page.click('#palette-dates [data-window="0"]');
+    await sleep(250);
+    await page.click('#palette-senders [data-sender="me"]');
+    await sleep(250);
+    const mine = await snapshot(page);
+    check('the sender row keeps its other names while one is chosen',
+      mine.senders.slice().sort().join(',') === 'me,user:1,user:2', mine.senders.join(','));
+    check('your own messages are one sender, not the chat title',
+      mine.senderPressed.join(',') === 'me' && /You/.test(mine.count) &&
+      mine.hits.join(',') === '904', `pressed=${mine.senderPressed.join(',')} hits=${mine.hits.join(',')} count=${mine.count}`);
+
+    await page.click('#palette-dates [data-window="1"]');
+    await sleep(250);
+    const noneLeft = await snapshot(page);
+    check('a sender and a window with nothing between them says so',
+      noneLeft.hits.length === 0 && await page.$('#palette-results .hit-empty') !== null,
+      `hits=${noneLeft.hits.length}`);
+    check('a chosen sender whose rows are gone can still be taken back',
+      noneLeft.senders.includes('me'), noneLeft.senders.join(','));
+
+    // 8. Reopening search starts clean again: neither the sender nor the
+    //    window may carry over into the next query.
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await sleep(250);
+    await page.type('#palette-input', MIXED_QUERY);
+    await page.waitForSelector('#palette-results [data-message="901"]');
+    await sleep(250);
+    const fresh = await snapshot(page);
+    check('reopening search resets the sender and the window',
+      fresh.senderPressed.length === 0 && fresh.windowPressed.join(',') === '0' &&
+      fresh.hits.length === 4,
+      `sender=${fresh.senderPressed.join(',')} window=${fresh.windowPressed.join(',')} hits=${fresh.hits.join(',')}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

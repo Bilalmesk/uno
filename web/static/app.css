@@ -1043,6 +1043,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   color: var(--text); font-weight: 700;
 }
 .palette-chip:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+/* The sender and date rows sit under the attachment chips and carry a count, so
+   the numbers line up instead of pushing the names around. */
+.palette-narrow { padding-top: 6px; }
+.palette-chip-count { margin-inline-start: 2px; font-weight: 500; opacity: .65; font-variant-numeric: tabular-nums; }
 .palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--muted); }
 .palette-count:empty { display: none; }
 .hit { display: block; width: 100%; text-align: start; padding: 11px 13px; border-radius: 11px; transition: background .14s; }
@@ -1051,6 +1055,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
    the focused one and needs no second highlight state. */
 .hit:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
 .hit-title { font-size: 13px; font-weight: 600; }
+/* A match from someone other than the chat it sits in names them, because the
+   palette can narrow by sender and a row that only said the chat would hide
+   which one of them wrote it. */
+.hit-sender { margin-inline-start: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .hit-text { margin-top: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hit-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
 

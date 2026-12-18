@@ -26,6 +26,8 @@ const state = {
   searchRequest: 0,
   searchTarget: 0,
   searchFilter: 'all',
+  searchSender: '',
+  searchDays: 0,
   searchSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
@@ -417,6 +419,8 @@ const AR = {
   'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
+  'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
+  'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
   'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
   'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
@@ -7323,13 +7327,120 @@ function searchFilterLabel() {
   const found = SEARCH_FILTERS.find(([id]) => id === state.searchFilter);
   return found ? t(found[1]) : t('All');
 }
+
+/* Sender and date narrowing. `SearchHit` carries sender_key, out and ts, so
+   these narrow the same rows the attachment chips do: no new endpoint and no
+   extra request. The sender chips are built from the senders present in the
+   window rather than from a member list, because a search returns matches and
+   not the people who wrote them. */
+const SEARCH_WINDOWS = [[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']];
+const SEARCH_SENDER_LIMIT = 6;
+
+function searchHitSender(hit) {
+  return hit.out ? 'me' : (hit.sender_key || '');
+}
+function searchSenderName(hit) {
+  if (hit.out) return t('You');
+  const peer = peerOf(hit.sender_key);
+  return (peer && peer.title) || hit.title || t('Unknown sender');
+}
+function searchWindowStart(days) {
+  if (!days) return 0;
+  // Calendar days, so Today starts at local midnight rather than 24 hours ago.
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - (days - 1) * 86400000;
+}
+function searchWindowMatches(hit) {
+  const start = searchWindowStart(state.searchDays);
+  return !start || hit.ts * 1000 >= start;
+}
+function searchNarrowMatches(hit) {
+  if (state.searchSender && searchHitSender(hit) !== state.searchSender) return false;
+  return searchWindowMatches(hit);
+}
+function searchWindowLabel() {
+  const found = SEARCH_WINDOWS.find(([days]) => days === state.searchDays);
+  return found ? t(found[1]) : t('Any time');
+}
+function searchSelectedSenderName(view) {
+  const hit = view && view.hits.find((h) => searchHitSender(h) === state.searchSender);
+  return hit ? searchSenderName(hit) : '';
+}
+/* A match can come from someone other than the chat it sits in. Once the
+   palette can narrow by sender, a row that only names the chat hides who
+   actually wrote it, so the sender is named when it is neither the chat nor
+   you. */
+function searchRowSender(hit) {
+  if (hit.out || !hit.sender_key || hit.sender_key === hit.peer_key) return '';
+  const name = searchSenderName(hit);
+  return name ? `<span class="hit-sender">${esc(name)}</span>` : '';
+}
+function clearSearchNarrow() {
+  for (const sel of ['#palette-senders', '#palette-dates']) {
+    const bar = $(sel);
+    if (!bar) continue;
+    bar.hidden = true;
+    bar.replaceChildren();
+  }
+}
+function renderSearchNarrow(view) {
+  const senders = $('#palette-senders');
+  const dates = $('#palette-dates');
+  if (!senders || !dates) return;
+  if (state.forwardID || !view || !searchSnapshotCurrent(view) ||
+      view.phase !== 'ready' || !view.hits.length) {
+    clearSearchNarrow();
+    return;
+  }
+  // Who wrote the rows the attachment chips and the date leave. A sender that
+  // is currently chosen stays on the row even when its own rows are gone, so
+  // the choice can always be taken back.
+  const counts = new Map();
+  for (const hit of view.hits) {
+    if (!searchFilterMatches(hit, state.searchFilter) || !searchWindowMatches(hit)) continue;
+    const id = searchHitSender(hit);
+    const entry = counts.get(id) || { id, name: searchSenderName(hit), n: 0 };
+    entry.n++;
+    counts.set(id, entry);
+  }
+  if (state.searchSender && !counts.has(state.searchSender)) {
+    const name = searchSelectedSenderName(view);
+    if (name) counts.set(state.searchSender, { id: state.searchSender, name, n: 0 });
+  }
+  const list = [...counts.values()]
+    .sort((a, b) => (b.id === state.searchSender) - (a.id === state.searchSender) || b.n - a.n)
+    .slice(0, SEARCH_SENDER_LIMIT);
+  // One sender is not a choice, so the row appears only once there is a second
+  // name to pick.
+  senders.hidden = list.length < 2;
+  senders.innerHTML = list.length < 2 ? '' : list.map((s) =>
+    `<button type="button" class="palette-chip" data-sender="${esc(s.id)}" aria-pressed="${s.id === state.searchSender}">` +
+    `${esc(s.name)} <span class="palette-chip-count">${s.n}</span></button>`).join('');
+  dates.hidden = false;
+  dates.innerHTML = SEARCH_WINDOWS.map(([days, label]) =>
+    `<button type="button" class="palette-chip" data-window="${days}" aria-pressed="${days === state.searchDays}">` +
+    `${esc(t(label))}</button>`).join('');
+  $$('.palette-chip', senders).forEach((chip) => chip.addEventListener('click', () => {
+    const id = chip.dataset.sender;
+    state.searchSender = state.searchSender === id ? '' : id;
+    renderSearchResults();
+    $('#palette-senders').querySelector(`[data-sender="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  }));
+  $$('.palette-chip', dates).forEach((chip) => chip.addEventListener('click', () => {
+    const days = Number(chip.dataset.window);
+    if (days === state.searchDays) return;
+    state.searchDays = days;
+    renderSearchResults();
+    $('#palette-dates').querySelector(`[data-window="${days}"]`)?.focus({ preventScroll: true });
+  }));
+}
 function renderSearchFilters() {
   const bar = $('#palette-filters');
   if (!bar) return;
   // The forward picker reuses this overlay to choose a chat. An attachment
   // filter means nothing there, so the control leaves rather than sitting
   // above a list it cannot apply.
-  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); return; }
+  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); clearSearchNarrow(); return; }
   bar.hidden = false;
   bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
     `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
@@ -7373,7 +7484,8 @@ function renderSearchResults() {
   const view = state.searchSnapshot;
   box.replaceChildren();
   count.textContent = '';
-  if (!searchSnapshotCurrent(view) || !view.query.trim()) return;
+  if (!searchSnapshotCurrent(view) || !view.query.trim()) { clearSearchNarrow(); return; }
+  renderSearchNarrow(view);
   const status = (label) => {
     box.innerHTML = `<div class="hit-empty" role="status">${esc(t(label))}</div>`;
   };
@@ -7390,15 +7502,15 @@ function renderSearchResults() {
     return;
   }
   const filter = state.searchFilter;
-  const hits = view.hits.filter((h) => searchFilterMatches(h, filter));
-  const narrowedWindow = filter !== 'all' && view.full;
+  const hits = view.hits.filter((h) => searchFilterMatches(h, filter) && searchNarrowMatches(h));
+  const narrowedWindow = (filter !== 'all' || state.searchSender || state.searchDays) && view.full;
   if (!hits.length) {
-    status('No cached message of that kind in these matches.');
+    status('No cached message matches those filters.');
     if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
     return;
   }
   box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
-      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
+      <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}${searchRowSender(h)}</div>
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
   $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
@@ -7411,6 +7523,9 @@ function renderSearchResults() {
     openPeer(hit.peer_key, hit.msg_id);
   }));
   const parts = [String(hits.length), searchFilterLabel()];
+  const senderName = state.searchSender ? searchSelectedSenderName(view) : '';
+  if (senderName) parts.push(senderName);
+  if (state.searchDays) parts.push(searchWindowLabel());
   if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
   count.textContent = parts.join(' · ');
 }
@@ -7427,6 +7542,8 @@ function openSearch(peer = null) {
   state.searchPeer = peer;
   state.forwardID = null;
   state.searchFilter = 'all';
+  state.searchSender = '';
+  state.searchDays = 0;
   state.searchSnapshot = null;
   overlay.hidden = false;
   const input = $('#palette-input');

@@ -122,7 +122,8 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.$eval('#chat-header-menu-title', el => el.textContent), 'Bilal Meskine');
   assert.equal(await page.$eval(HEADER_MENU, el => el.getAttribute('aria-label')), `${L.chatActions}: Bilal Meskine`);
   assert.deepEqual(await page.$$eval(`${HEADER_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
-    [L.copyChat, L.profile, L.search, lang === 'ar' ? 'الرسائل المجدولة' : 'Scheduled messages', L.series, L.reload]);
+    [L.copyChat, L.profile, L.search, lang === 'ar' ? 'الرسائل المجدولة' : 'Scheduled messages', L.series,
+      lang === 'ar' ? 'أرشفة المحادثة' : 'Archive chat', L.reload]);
   assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
   assert.equal(await insideViewport(HEADER_MENU), true);
 

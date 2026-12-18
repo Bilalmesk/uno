@@ -15,9 +15,15 @@ config.json
 .idea/
 .vscode/
 node_modules/
+# The harness's dependencies are installed here, and a symlink of the same
+# name is not matched by the directory rule above, so it is named too.
+test/ui/node_modules
 
 # Python bytecode from the interface stub
 __pycache__/
 
 # local browser the interface harness downloads
+# local toolchains and browsers the harnesses download
+.go/
+.gopath/
 .browsers/

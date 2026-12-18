@@ -19,6 +19,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
+from preflight import check as preflight_check
+
 TIMEOUT = 35.0
 BUILD = re.compile(r"^[0-9a-f]{40}$")
 CDP_PATH = re.compile(r"^/devtools/page/[A-Za-z0-9_-]+$")
@@ -679,11 +681,14 @@ def main():
     base, candidate = a.baseline.resolve(strict=True), a.candidate.resolve(strict=True)
     require(base != candidate and sha(base) != sha(candidate), "baseline/candidate executables must be distinct")
     # Fixed Local\uno singleton/event names make a different APPDATA alone unsafe.
-    other = subprocess.run(
+    # A loaded runner can take longer than 8 seconds to start PowerShell, so the
+    # check is retried a bounded number of times and refuses with a message when
+    # it never answers; see preflight.py.
+    other = preflight_check(lambda seconds: subprocess.run(
         [system_powershell(), "-NoProfile", "-NonInteractive", "-Command",
          "if(Get-Process -Name uno,uno-shell -ErrorAction SilentlyContinue){exit 19};exit 0"],
-        timeout=8, capture_output=True
-    )
+        timeout=seconds, capture_output=True
+    ))
     require(other.returncode == 0, "a pre-existing Uno or inaccessible process check makes the session unsafe")
     a.out.mkdir(parents=True, exist_ok=True)
     results = {"baseline_source": a.baseline_sha, "candidate_source": a.candidate_sha,

@@ -59,7 +59,7 @@ client, not a live account.
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
 | Link previews | part | Rendered inside the bubble as a quiet block with the site name and the page title. The preview image is not drawn |
 | Emoji and sticker picker | part | The composer has an emoji picker. Sending a sticker needs the sticker picker |
-| GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker |
+| GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker. A gif in the chat carries pause/play and a speed cycle (1x, 2x, 0.5x) under the picture, with its state kept when you leave the chat and come back; a video sticker is left exactly as it was. See `test/ui/gif-controls.js` |
 | Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length. Once the note is loaded, the waveform under the player scrubs it: a click or a drag sets the position, the arrow keys move five seconds, PageUp and PageDown ten, Home and End go to either end, and the direction follows the window so a right-to-left window seeks the way it reads. The accent sits on the progress edge, not on the fixed end, in either direction. A cancelled pointer puts the marker back where the audio actually is, and the slider is named for the note it belongs to (its sender when the bubble shows one, otherwise the chat) rather than just "audio". The audio element stays the source of truth for the length and the position, and moving the pointer over the waveform fetches and plays nothing. No recorder. See `test/ui/audio-scrub.js` |
 | Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
@@ -204,8 +204,8 @@ something.
 | "All Chats" folder removal | Hides the default folder tab | planned |
 | Message details: sticker/emoji pack author | Shows who made a sticker | planned |
 | Stickerpack author retrieval | Opens the pack owner's profile | planned |
-| GIF media controls | Play, pause, seek, speed | planned |
-| Service message time | Timestamps on "X joined" rows | planned |
+| GIF media controls | Play, pause and speed on a gif in the chat; seeking is not there, because a gif loops and a position in it means nothing | part (play/pause and speed) |
+| Service message time | Timestamps on "X joined" rows | done (they already carry one; measured at main 40eb2852) |
 | Voice and round-video seeking | Scrubbing inside a voice note | part (voice notes; round-video seeking is not built) |
 | Top-centre notifications | Native-feeling toast placement | planned |
 | Read all chats button | One click to mark everything read | planned |

@@ -2011,6 +2011,19 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 /* A playing gif or video sticker sits where the picture would. */
 .inline-anim { display: block; line-height: 0; max-inline-size: min(320px, 70vw); }
 .inline-anim video { display: block; max-inline-size: 100%; height: auto; border-radius: 10px; }
+/* A gif plays by itself; these are the two things a person wants to do about
+   that. They sit under the picture, not over it, so nothing is covered at any
+   size, and they are real buttons so the keyboard reaches them. */
+.inline-anim-controls { display: flex; gap: 6px; padding-block-start: 6px; line-height: normal; }
+.inline-anim-controls[hidden] { display: none; }
+.inline-anim-controls button {
+  min-block-size: 26px; padding: 3px 10px; border: 1px solid var(--line);
+  border-radius: 99px; background: transparent; color: var(--text-2);
+  font-size: 12px; font-weight: 550; line-height: 1.2;
+}
+.inline-anim-controls button:hover { background: var(--panel-2); color: var(--text); }
+.inline-anim-controls button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--control-focus, var(--accent)); color: var(--text); }
+.inline-anim-controls button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }
 .inline-preview-status { font-size: 12px; }
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }

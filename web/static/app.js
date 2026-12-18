@@ -4832,6 +4832,8 @@ const UNSUPPORTED_MEDIA_NAMES = { story: 'Story', giveaway: 'Giveaway', giveaway
   videostream: 'Video stream' };
 
 function unsupportedMediaLabel(kind, info) {
+  const short = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
+  if (kind && short[kind]) return t(short[kind]);
   if (kind && UNSUPPORTED_MEDIA_NAMES[kind]) return t(UNSUPPORTED_MEDIA_NAMES[kind]);
   if (info && typeof info.name === 'string' && Object.hasOwn(UNSUPPORTED_MEDIA_NAMES, info.name)) {
     return t(UNSUPPORTED_MEDIA_NAMES[info.name]);

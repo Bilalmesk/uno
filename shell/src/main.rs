@@ -11,6 +11,7 @@
 
 mod download_preferences;
 mod toast;
+mod toast_activation;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -727,6 +728,23 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // A toast clicked while this app was not running reaches the process through
+    // COM, not through the page: Windows starts this executable and calls the
+    // class object registered here. Registering before the window exists is the
+    // point, because a cold start is exactly when the page is not ready yet, and
+    // the script waits for it rather than assuming it.
+    #[cfg(windows)]
+    {
+        let activation_proxy = proxy.clone();
+        match toast_activation::start(move |launch| {
+            let script = toast_activation::activation_script(&launch);
+            let _ = activation_proxy.send_event(UserEvent::Eval(script));
+        }) {
+            Ok(()) => log_line("toast: activator registered"),
+            Err(err) => log_line(&format!("toast: activator not registered: {err}")),
+        }
+    }
+
     // An upgrade asks a running Uno to leave before it touches the files. The
     // request arrives as an event so the exit happens on the event loop, in the
     // same place and in the same order as the close button.
@@ -1068,6 +1086,48 @@ fn main() {
                                         log_line(&format!("toast: {err}"));
                                         serde_json::json!({ "shown": false, "reason": err })
                                     }
+                                }
+                            }
+                        }
+                        "/__shell/unnotify" => {
+                            // The page withdraws a toast the moment the chat is
+                            // read, or every toast when the account goes away.
+                            // Windows keeps the notification after this process
+                            // drops the object, so this is the only way the
+                            // history stops offering a click the page would
+                            // refuse.
+                            let body = value.get("body");
+                            let all = body
+                                .and_then(|b| b.get("all"))
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let peer = body
+                                .and_then(|b| b.get("peer"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let owner = body
+                                .and_then(|b| b.get("owner"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let msg_id = body
+                                .and_then(|b| b.get("msg_id"))
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0);
+                            let result = if all {
+                                toast::clear()
+                            } else if peer.is_empty() || owner.is_empty() || msg_id <= 0 {
+                                // The account, the chat and the read cursor are
+                                // what make a withdrawal about one toast rather
+                                // than about whatever is in the history now.
+                                Err("a withdrawal needs the peer, the owning account and the read cursor".to_string())
+                            } else {
+                                toast::withdraw(peer, owner, msg_id)
+                            };
+                            match result {
+                                Ok(()) => serde_json::json!({ "ok": true }),
+                                Err(err) => {
+                                    log_line(&format!("toast: {err}"));
+                                    serde_json::json!({ "ok": false, "reason": err })
                                 }
                             }
                         }

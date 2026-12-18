@@ -549,6 +549,9 @@ Object.assign(AR, {
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
   'Viewer actions': 'إجراءات العارض',
+  'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
+  'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
+  'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
 });
 
 function pickLang() {

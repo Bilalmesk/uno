@@ -360,6 +360,10 @@ run node test/ui/chat-hover-preview.js
 # keyboard — the first letters of a name move the list, a repeated letter walks
 # the matches, and accents do not get in the way.
 run node test/ui/chat-typeahead.js
+# Self-contained: it serves web/static itself. Swiping a chat row: a long drag
+# left archives, a short one snaps back, a vertical one scrolls, a mouse never
+# starts one.
+run node test/ui/chat-row-swipe.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

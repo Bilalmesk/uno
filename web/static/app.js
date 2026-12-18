@@ -2483,6 +2483,42 @@ function bindChatList() {
     if (rowOf(event.target)) hideChatHover();
   }, true);
   list.addEventListener('scroll', hideChatHover, { passive: true });
+  // Swipe a chat row to archive it, the way a phone does it. A mouse keeps the
+  // context menu and the archive button, so only a finger or a pen starts one -
+  // a drag with a mouse is a selection gesture, not an archive.
+  let swipe = null;
+  const swipeLimit = 84;
+  list.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' || event.button !== 0) return;
+    const row = rowOf(event.target);
+    if (!row || event.target.closest('[data-row-archive]')) return;
+    swipe = { row, peer: row.dataset.peer, x: event.clientX, y: event.clientY, dx: 0, moved: false };
+  });
+  list.addEventListener('pointermove', (event) => {
+    if (!swipe) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    // A vertical drag is the list scrolling, not a row moving.
+    if (!swipe.moved && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
+    if (dx > 0) { swipe.row.style.transform = ''; swipe.dx = 0; return; }
+    if (Math.abs(dx) > 6) swipe.moved = true;
+    swipe.dx = Math.max(dx, -swipeLimit * 1.6);
+    swipe.row.style.transform = `translateX(${swipe.dx}px)`;
+    swipe.row.classList.toggle('swiping', swipe.moved);
+  });
+  const endSwipe = () => {
+    if (!swipe) return;
+    const { row, peer, dx, moved } = swipe;
+    swipe = null;
+    row.style.transform = '';
+    row.classList.remove('swiping');
+    if (!moved || dx > -swipeLimit) return;
+    // The archive button on the row is the control, so the same scope and the
+    // same call apply: a swipe is a second way to press it, not a second path.
+    void runArchive({ peer, scope: chatMenuScope() }, 'archive', row.querySelector('[data-row-archive]'));
+  };
+  list.addEventListener('pointerup', endSwipe);
+  list.addEventListener('pointercancel', endSwipe);
   list.addEventListener('focusin', (event) => {
     const row = rowOf(event.target);
     if (!row) return;

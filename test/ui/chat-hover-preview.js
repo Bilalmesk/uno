@@ -178,13 +178,23 @@ function serve() {
     const muted = await card();
     check('a muted chat says exactly "Muted"', muted && muted.muted === 'Muted', JSON.stringify(muted && muted.muted));
 
-    // Typing replaces the row's preview, not the chat's last message.
+    // Typing replaces the row's preview, not the chat's last message. The frame
+    // has to carry the sender as well as the conversation: noteTypingPeer returns
+    // early without one, so an event that omits user_key leaves the row exactly
+    // as it was and the check below would pass without ever testing typing.
     await page.mouse.move(5, 5);
     await sleep(250);
     await page.evaluate(() => {
-      window.__unoEvent('typing', { peer_key: 'user:1', action: 'typing' });
+      window.__unoEvent('typing', { peer_key: 'user:1', user_key: 'user:1', action: 'typing' });
     });
-    await sleep(400);
+    await sleep(500);
+    const rowTyping = await page.evaluate(() => {
+      const el = document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview');
+      return el && { text: el.textContent.trim(), typing: el.classList.contains('typing') };
+    });
+    check('the row itself is in the typing state before the card is read',
+      rowTyping && rowTyping.typing && /typing/i.test(rowTyping.text), JSON.stringify(rowTyping));
+
     await hover('user:1');
     const typing = await card();
     check('the card keeps the message typing replaced, and never says typing itself',

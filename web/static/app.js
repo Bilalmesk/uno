@@ -416,6 +416,11 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  'No archived chats.': 'لا توجد محادثات مؤرشفة.',
+  'No chats match this folder.': 'لا توجد محادثات تطابق هذا المجلد.',
+  'Nothing unread.': 'لا توجد محادثات غير مقروءة.',
+  'No groups here yet.': 'لا توجد مجموعات هنا بعد.',
+  'No channels here yet.': 'لا توجد قنوات هنا بعد.',
   /* Polls, shared contacts and pins. */
   'your answer': 'جوابك', 'correct': 'صحيح', 'quiz': 'اختبار', 'closed': 'مغلق',
   'multiple answers': 'أجوبة متعددة', 'members only': 'لأعضاء القناة فقط', 'anonymous': 'مجهول',
@@ -2284,7 +2289,13 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const { rows, pins } = folderRows(folder, now, state.folder);
   if (!rows.length) {
     closeChatRowMenu();
-    list.innerHTML = `<div class="hit-empty">${esc(t('No chats here yet.'))}</div>`;
+    const label = folder ? 'No chats match this folder.'
+      : state.folder === 'archive' ? 'No archived chats.'
+      : state.folder === 'unread' ? 'Nothing unread.'
+      : state.folder === 'groups' ? 'No groups here yet.'
+      : state.folder === 'channels' ? 'No channels here yet.'
+      : 'No chats here yet.';
+    list.innerHTML = `<div class="hit-empty">${esc(t(label))}</div>`;
     return;
   }
   const available = (key) => rows.some((d) => d.peer.key === key);
@@ -2363,7 +2374,8 @@ function bindChatList() {
     if (archive) {
       event.preventDefault();
       event.stopPropagation();
-      void runRowArchive(archive);
+      const peer = rowOf(archive)?.dataset.peer;
+      void runArchive({ peer, scope: chatMenuScope() }, archive.dataset.rowArchive, archive);
       return;
     }
     const row = rowOf(event.target);
@@ -2749,9 +2761,7 @@ function showChatRowMenu(row, point) {
   return true;
 }
 
-// One predicate for both ways into a dialog action, the chat menu and the row's
-// quick button. They differ only in where the scope came from, and two copies of
-// the same guard is how one gets fixed and the other is missed.
+// List, header and quick actions must still belong to the current account.
 function dialogActionCurrent(scope) {
   return !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
 }
@@ -2766,6 +2776,7 @@ async function runChatMenuAction(action) {
     openPeer(target.peer);
     return;
   }
+  if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
     if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
     navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
@@ -2837,20 +2848,17 @@ async function runChatMenuAction(action) {
   }
 }
 
-// The row's one-click archive button shares the chat menu's round-trip and
-// guards, but keeps its own pending set so the two cannot block each other.
-const pendingRowArchives = new Set();
-
-async function runRowArchive(button) {
-  const peer = button.closest('.row[data-peer]')?.dataset.peer || '';
-  const action = button.dataset.rowArchive === 'unarchive' ? 'unarchive' : 'archive';
-  const scope = chatMenuScope();
-  const dialog = state.dialogs.find((entry) => entry.peer.key === peer);
-  const current = () => dialogActionCurrent(scope) && state.dialogs.some((entry) => entry.peer.key === peer);
-  if (!dialog || !current() || pendingRowArchives.has(scope + '|' + peer)) return;
-  if (!chatMenuActions(dialog).includes(action)) return;
-  pendingRowArchives.add(scope + '|' + peer);
-  button.setAttribute('aria-busy', 'true');
+// All three archive controls share one in-flight lock. The original peer,
+// action and scope are checked again even when a menu was open during a sync.
+async function runArchive({ peer, scope }, action, button) {
+  if (!scope || !peer || !['archive', 'unarchive'].includes(action)) return;
+  const dialog = state.dialogs.find(entry => entry.peer.key === peer);
+  const current = () => dialogActionCurrent(scope) && state.dialogs.some(entry => entry.peer.key === peer);
+  if (!dialog || !current() || !chatMenuActions(dialog).includes(action)) return;
+  const actionKey = scope + '|' + peer;
+  pendingChatMenuActions.add(actionKey);
+  let confirmed = false;
+  button?.setAttribute('aria-busy', 'true');
   // Optimistic placement: the list reacts at once, and the snapshot after the
   // round-trip corrects anything Telegram decided differently.
   const before = dialog.dialog.folder;
@@ -2866,11 +2874,26 @@ async function runRowArchive(button) {
     // can be shown, not whether a refused move may be left on screen.
     if (result?.ok !== true) throw new Error('action not confirmed');
     if (!current()) return;
+    confirmed = true;
+    // The placement is Telegram's now, not a guess. A competing list read can
+    // land between the optimistic move and this answer and put the row back
+    // where it was, so the confirmed placement goes back on whatever row object
+    // is on screen. A read that answers after this is newer truth and stands.
+    const shown = state.dialogs.find(entry => entry.peer.key === peer);
+    if (shown) {
+      shown.dialog.folder = action === 'archive' ? 1 : 0;
+      renderDialogs();
+    }
     toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
     // Leaving the archive view when its last chat leaves it reads as breakage;
     // refetch first so the empty state renders with fresh data.
     await fetchDialogSnapshot(current);
   } catch (err) {
+    // A failed refresh cannot undo a successful Telegram write.
+    if (confirmed) {
+      if (current()) toast(t('Chat updated, but the list did not refresh.'), true);
+      return;
+    }
     // Revert by identity, not by key. A scope change can leave a different
     // object under the same peer key in the list, and that one belongs to
     // another account: only the object this click started with may be
@@ -2879,10 +2902,11 @@ async function runRowArchive(button) {
     if (state.dialogs.includes(dialog)) {
       dialog.dialog.folder = before;
       renderDialogs();
-      toast(t('Could not confirm the update. Check the chat list before trying again.'), true);
+      if (current()) toast(t('Could not confirm the update. Check the chat list before trying again.'), true);
     }
   } finally {
-    pendingRowArchives.delete(scope + '|' + peer);
+    pendingChatMenuActions.delete(actionKey);
+    button?.removeAttribute('aria-busy');
   }
 }
 
@@ -3231,6 +3255,8 @@ function menuItemMarkup(attr, action, label, icon) {
 /* ---------- chat header context menu ---------- */
 
 const chatHeaderMenuItems = {
+  archive: [chatMenuLabels.archive, chatMenuIcons.archive],
+  unarchive: [chatMenuLabels.unarchive, chatMenuIcons.unarchive],
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
@@ -3248,7 +3274,13 @@ function chatHeaderMenuModel() {
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   const actions = [];
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
-  actions.push('profile', 'search', 'vault', 'reload');
+  actions.push('profile', 'search', 'vault');
+  const entry = state.dialogs.find(d => d.peer.key === state.active);
+  if (entry && !saved) {
+    const action = entry.dialog.folder === 1 ? 'unarchive' : 'archive';
+    if (chatMenuActions(entry).includes(action)) actions.push(action);
+  }
+  actions.push('reload');
   return { title, actions };
 }
 
@@ -3328,6 +3360,7 @@ function bindChatHeaderMenu() {
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
     if (action === 'vault') { void openVault(state.active); return; }
+    if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));

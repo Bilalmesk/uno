@@ -387,6 +387,10 @@ run node test/ui/gallery-nav.js
 # came from on its own line, a name-only source shows that name, and a
 # message that was not forwarded shows no header.
 run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A message that mixes Arabic and
+# Latin starts each line on the side its own text reads from, measured on the
+# glyphs, and an entity that ends where the next begins leaves no empty span.
+run node test/ui/mixed-direction.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

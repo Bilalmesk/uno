@@ -44,10 +44,15 @@ var (
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg     config.Config
-	dir     string
-	st      *store.Store
-	mgr     *tg.Manager
+	cfg config.Config
+	dir string
+	st  *store.Store
+	mgr *tg.Manager
+	// joinReq is the two join-request calls this server makes. A field rather
+	// than a direct call on mgr so the route's status contract can be driven by
+	// a fake: the mapping from an error to a status is user-visible, and it is
+	// the part that goes wrong quietly.
+	joinReq joinRequestManager
 	hub     *tg.Hub
 	stream  *stream.Server
 	updates *update.Client
@@ -58,7 +63,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -78,6 +83,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
+	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)

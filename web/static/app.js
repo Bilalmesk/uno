@@ -10390,10 +10390,21 @@ function paintViewerMessage(target, m) {
 // photo reloads it, and a message that is gone closes it.
 function refreshOpenViewer() {
   if (!viewerTarget) return;
-  const message = currentViewerMessage(viewerTarget);
-  if (!message) { closeViewer(false); return; }
-  if ($('#viewer-name').textContent !== (message.text || '')) {
-    $('#viewer-name').textContent = message.text || '';
+  const row = viewerContextCurrent(viewerTarget)
+    ? state.messages.find(m => m.msg_id === viewerTarget.id && m.peer_key === viewerTarget.peer) : null;
+  if (!row) { closeViewer(false); return; }
+  if (!currentViewerMessage(viewerTarget)) {
+    // The message is still here but its picture is not the one on screen: the
+    // photo was replaced. Show the one it holds now, with the bytes that go with
+    // it, rather than the old picture under a new caption.
+    if (!viewerImage(row) || !viewerCanNavigate(row)) { closeViewer(false); return; }
+    viewerTarget = viewerTargetFor(row);
+    paintViewerMessage(viewerTarget, row);
+    void loadViewerImage(viewerTarget);
+    return;
+  }
+  if ($('#viewer-name').textContent !== (row.text || '')) {
+    $('#viewer-name').textContent = row.text || '';
   }
   updateViewerNav();
 }

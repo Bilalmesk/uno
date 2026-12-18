@@ -123,15 +123,18 @@ function serve() {
       return json(res, { messages: rows, peers, read_outbox: 999, read_inbox: 999 });
     }
     if (p === '/api/media-b64') {
-      requests.push(url.searchParams.get('rev') || '');
       const id = Number(url.searchParams.get('id'));
+      requests.push(`${id}:${url.searchParams.get('rev') || ''}`);
       // A revision the message no longer holds answers the way a replaced photo
       // does: the old bytes are refused, and the page has to ask again.
       if (url.searchParams.get('rev') === 'stale-rev') {
         res.writeHead(404, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: 'This photo changed.' }));
       }
-      const png = id === 902 ? PNG_B : id === 905 ? PNG_C : id === 950 ? PNG_C : PNG_A;
+      // A replaced picture is served as different bytes, which is how the row
+      // below can tell the new photo from the old one on screen.
+      const png = id === 902 || url.searchParams.get('rev') === 'rev-9100' ? PNG_B
+        : id === 905 || id === 950 ? PNG_C : PNG_A;
       return json(res, { data: png.toString('base64'), mime: 'image/png' });
     }
     if (p === '/api/media') {
@@ -280,7 +283,7 @@ function serve() {
     requests.length = 0;
     await openMessage(900);
     check('the page names the revision of the picture it is showing',
-      requests.length > 0 && requests[requests.length - 1] === 'rev-900', JSON.stringify(requests));
+      requests.includes('900:rev-900'), JSON.stringify(requests));
 
     await page.evaluate(() => closeViewer(false));
     await sleep(200);
@@ -291,9 +294,11 @@ function serve() {
     await openMessage(907);
     await sleep(400);
     const stale = await nav();
+    const staleAsks = requests.filter((r) => r.startsWith('907:'));
     check('a revision the message no longer holds is asked again without it, and the picture shows',
-      requests[0] === 'stale-rev' && requests[1] === '' && stale.zoomBadgeHidden === true && stale.name === 'replaced',
-      JSON.stringify({ requests, stale }));
+      staleAsks[0] === '907:stale-rev' && staleAsks[1] === '907:' && staleAsks.length === 2 &&
+      stale.zoomBadgeHidden === true && stale.name === 'replaced',
+      JSON.stringify({ staleAsks, stale }));
 
     // In a right-to-left page the buttons swap sides, and the keys follow them:
     // the left arrow steps forward.
@@ -313,6 +318,31 @@ function serve() {
     check('in a right-to-left page the left arrow steps forward, as the swapped buttons do',
       rtlForward.count === 'Photo 2 of 3' && rtlBack.count === 'Photo 1 of 3',
       JSON.stringify({ forward: rtlForward.count, back: rtlBack.count }));
+
+    // A photo replaced under the open viewer is shown as the new picture, with
+    // the bytes that go with it: the revision is what notices the replacement.
+    await page.evaluate(() => closeViewer(false));
+    await sleep(200);
+    await page.evaluate(() => openPeer('user:1'));
+    await page.waitForSelector('#messages .msg[data-id="900"]');
+    await sleep(600);
+    await page.evaluate(() => mediaCache.clear());
+    requests.length = 0;
+    await openMessage(900);
+    const beforeReplace = await nav();
+    await page.evaluate(() => {
+      const row = state.messages.find((m) => m.msg_id === 900);
+      row.media_json = JSON.stringify({ kind: 'photo', photo_id: 9100, thumb_type: 'm' });
+      row.photo_revision = 'rev-9100';
+      row.text = 'first, replaced';
+      renderMessages();
+    });
+    await sleep(700);
+    const afterReplace = await nav();
+    check('a photo replaced under the open viewer shows the new picture, not the old bytes',
+      afterReplace.name === 'first, replaced' && afterReplace.src !== beforeReplace.src &&
+      requests.includes('900:rev-9100'),
+      JSON.stringify({ before: beforeReplace.src, after: afterReplace.src, requests, name: afterReplace.name }));
 
     check('no page errors', errors.length === 0, JSON.stringify(errors));
   } catch (err) {

@@ -4228,8 +4228,12 @@ async function playMedia(btn) {
     }, { once: true });
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
     const focused = document.activeElement === btn;
+    // Named before the button leaves the row: after replaceWith the button has
+    // no ancestor, so the sender and the time would both come back empty and
+    // the name would fall back to the chat for every note in it.
+    const label = audioScrubLabel(btn);
     btn.replaceWith(player);
-    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, audioScrubLabel(btn));
+    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, label);
     player.after(scrub);
     if (focused) player.focus({ preventScroll: true });
     player.src = src;

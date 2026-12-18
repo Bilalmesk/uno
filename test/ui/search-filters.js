@@ -44,18 +44,39 @@ const HITS = [
   { peer_key: 'user:1', msg_id: 705, sender_key: 'user:1', ts: 1700000705, title: 'Karim El Yaagoubi', text: 'match: a document', media_kind: 'file', out: false, reply_to: 0, edit_ts: 0 },
 ];
 
+function dayStartSeconds() {
+  const now = new Date();
+  return Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+}
+
 const LONG_QUERY = 'long cached list';
 const LONG_HITS = Array.from({length: 40}, (_, i) => ({
-  ...HITS[0], msg_id: 801 + i, text: 'Synthetic long result ' + (i + 1),
+  ...HITS[0], msg_id: 801 + i, ts: dayStartSeconds() + i, text: 'Synthetic long result ' + (i + 1),
 }));
+
+// Identity cases the sender row has to get right: a group member the page has
+// no peer for, and two people who share a display name. Both used to end up
+// attributed to the chat or to each other.
+const IDENTITY_QUERY = 'identity cases';
+const GROUP = { key: 'chat:9', kind: 'group', id: 9, access_hash: 0, title: 'Team Chat', photo_id: 0, photo_dc: 0 };
+const PEER3 = { ...PEER2, key: 'user:3', id: 3, title: 'Hamza Amrani', username: 'hamza_a' };
+const PEER4 = { ...PEER2, key: 'user:4', id: 4, title: 'Hamza Amrani', username: '' };
+const IDENTITY_HITS = [
+  // A member with no peer object: the key still says which account it was.
+  { peer_key: 'chat:9', msg_id: 951, ts: dayStartSeconds() + 1, sender_key: 'user:4242', title: 'Team Chat', text: 'identity: a member nobody loaded', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
+  // Two senders with one display name, one with a username and one without.
+  { peer_key: 'chat:9', msg_id: 952, ts: dayStartSeconds() + 2, sender_key: 'user:3', title: 'Team Chat', text: 'identity: the first Hamza', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'chat:9', msg_id: 953, ts: dayStartSeconds() + 3, sender_key: 'user:4', title: 'Team Chat', text: 'identity: the second Hamza', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
+  // The chat's own voice: no sender line, because the chat is the sender.
+  { peer_key: 'chat:9', msg_id: 954, ts: dayStartSeconds() + 4, sender_key: 'chat:9', title: 'Team Chat', text: 'identity: the channel itself', media_kind: '', out: false, reply_to: 0, edit_ts: 0 },
+];
 
 // Sender and date narrowing need matches from more than one person, spread over
 // time. The timestamps are worked out per request so "Today" means today
 // whenever this file runs, not the day it was written.
 const MIXED_QUERY = 'mixed senders';
 function mixedHits() {
-  const now = new Date();
-  const today = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+  const today = dayStartSeconds();
   const hit = (msg_id, sender_key, ts, text, out) => ({
     peer_key: 'user:1', msg_id, sender_key, ts, title: 'Karim El Yaagoubi',
     text, media_kind: '', out, reply_to: 0, edit_ts: 0,
@@ -109,12 +130,14 @@ function serve() {
     if (p === '/api/messages') {
       const around = url.searchParams.get('around');
       if (around) seen.around.push(around);
-      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER, 'user:2': PEER2 }, read_outbox: 701, read_inbox: 701 });
+      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER, 'user:2': PEER2, 'user:3': PEER3, 'user:4': PEER4 }, read_outbox: 701, read_inbox: 701 });
     }
     if (p === '/api/search') {
       seen.search.push(url.searchParams.get('q'));
-      return json(res, { hits: url.searchParams.get('q') === LONG_QUERY ? LONG_HITS
-        : url.searchParams.get('q') === MIXED_QUERY ? mixedHits() : HITS });
+      const q = url.searchParams.get('q');
+      return json(res, { hits: q === LONG_QUERY ? LONG_HITS
+        : q === MIXED_QUERY ? mixedHits()
+        : q === IDENTITY_QUERY ? IDENTITY_HITS : HITS });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -152,6 +175,10 @@ const snapshot = (page) => page.evaluate(() => ({
   senderNames: [...document.querySelectorAll('#palette-senders .palette-chip')].map((c) => c.textContent.trim()),
   sendersHidden: document.querySelector('#palette-senders').hidden,
   senderPressed: [...document.querySelectorAll('#palette-senders .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.sender),
+  meta: Object.fromEntries([...document.querySelectorAll('#palette-results .hit')].map((h) =>
+    [h.dataset.message, h.querySelector('.hit-meta')?.textContent || ''])),
+  titles: Object.fromEntries([...document.querySelectorAll('#palette-results .hit')].map((h) =>
+    [h.dataset.message, h.querySelector('.hit-title')?.textContent || ''])),
   windows: [...document.querySelectorAll('#palette-dates .palette-chip')].map((c) => c.dataset.window),
   datesHidden: document.querySelector('#palette-dates').hidden,
   windowPressed: [...document.querySelectorAll('#palette-dates .palette-chip[aria-pressed="true"]')].map((c) => c.dataset.window),
@@ -395,11 +422,8 @@ const snapshot = (page) => page.evaluate(() => ({
       mixed.senderNames.some((n) => n.startsWith('You')),
       `senders=${mixed.senders.join(',')} names=${mixed.senderNames.join('|')}`);
 
-    const rowSenders = await page.evaluate(() => Object.fromEntries(
-      [...document.querySelectorAll('#palette-results .hit')].map((h) =>
-        [h.dataset.message, h.querySelector('.hit-sender')?.textContent || ''])));
-    check('a match from someone other than the chat names them, the chat\u2019s own sender does not',
-      rowSenders['902'] === 'Hamza Amrani' && rowSenders['901'] === '', JSON.stringify(rowSenders));
+    check('a match from someone other than the chat says From them, the chat\u2019s own sender does not',
+      mixed.meta['902'] === 'From Hamza Amrani' && mixed.meta['901'] === '', JSON.stringify(mixed.meta));
 
     await page.click('#palette-senders [data-sender="user:2"]');
     await sleep(250);
@@ -455,6 +479,116 @@ const snapshot = (page) => page.evaluate(() => ({
       fresh.senderPressed.length === 0 && fresh.windowPressed.join(',') === '0' &&
       fresh.hits.length === 4,
       `sender=${fresh.senderPressed.join(',')} window=${fresh.windowPressed.join(',')} hits=${fresh.hits.join(',')}`);
+
+    // 9. The scope note stays in the palette itself, not only in PARITY: a
+    //    narrowed list over the capped window says so next to the count.
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', LONG_QUERY);
+    await page.waitForSelector('#palette-results [data-message="801"]');
+    await page.click('#palette-dates [data-window="7"]');
+    await sleep(250);
+    const capped = await snapshot(page);
+    check('a narrowed list over the capped window still says so in the palette',
+      capped.hits.length === 40 && /Filtered from the newest cached matches only\./.test(capped.count),
+      `${capped.hits.length} hits, count=${capped.count}`);
+
+    // 10. Sender identity. The chat is never the sender: a member nobody
+    //     loaded keeps its account id, two people with one display name are
+    //     told apart by username or by id, and the row says which is which.
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', IDENTITY_QUERY);
+    await page.waitForSelector('#palette-results [data-message="951"]');
+    await page.click('#palette-dates [data-window="0"]');
+    await sleep(250);
+    const ids = await snapshot(page);
+    check('a sender nobody loaded is named by its account id, never by the chat',
+      ids.senders.includes('user:4242') &&
+      ids.senderNames.some((n) => n.startsWith('User 4242')) &&
+      !ids.senderNames.some((n) => n.startsWith('Team Chat')),
+      `senders=${ids.senders.join(',')} names=${ids.senderNames.join('|')}`);
+    check('the row keeps the chat as the title and puts the sender on a From line',
+      ids.titles['951'] === 'Team Chat' && ids.meta['951'] === 'From User 4242',
+      `title=${ids.titles['951']} meta=${ids.meta['951']}`);
+    check('a chat that speaks for itself carries no From line', ids.meta['954'] === '', ids.meta['954']);
+    check('two people with one display name are told apart by username and by id',
+      ids.senderNames.some((n) => n.startsWith('Hamza Amrani @hamza_a')) &&
+      ids.senderNames.some((n) => n.startsWith('Hamza Amrani #4')) &&
+      ids.meta['952'] === 'From Hamza Amrani @hamza_a' && ids.meta['953'] === 'From Hamza Amrani #4',
+      `names=${ids.senderNames.join('|')} meta=${ids.meta['952']} | ${ids.meta['953']}`);
+
+    // 11. Contrast. The count, the From line, the snippet and the scope copy
+    //     carry information, so they are measured against the surface they
+    //     are drawn on in every theme the app ships, not just the default.
+    const measured = await page.evaluate(() => {
+      const parse = (c) => {
+        const m = /rgba?\(([^)]+)\)/.exec(c || '');
+        if (!m) return null;
+        const p = m[1].split(',').map((x) => parseFloat(x));
+        return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+      };
+      const lum = ({ r, g, b }) => {
+        const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const blend = (top, bottom) => ({
+        r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a),
+        b: top.b * top.a + bottom.b * (1 - top.a), a: 1,
+      });
+      const surface = (el) => {
+        const stack = [];
+        for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+          const bg = parse(getComputedStyle(node).backgroundColor);
+          if (!bg || bg.a === 0) continue;
+          stack.push(bg);
+          if (bg.a === 1) break;
+        }
+        let base = { r: 255, g: 255, b: 255, a: 1 };
+        for (let i = stack.length - 1; i >= 0; i--) base = stack[i].a === 1 ? stack[i] : blend(stack[i], base);
+        return base;
+      };
+      const ratio = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const bg = surface(el);
+        const fg = blend(parse(getComputedStyle(el).color), bg);
+        const l1 = lum(fg), l2 = lum(bg);
+        return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+      };
+      const themes = ['telegram-dark', 'telegram-light', 'daylight', 'uno', 'midnight', 'graphite', 'parchment', 'tideline', 'fern'];
+      const before = document.documentElement.dataset.theme;
+      // The chips animate their colour, so a value read during the theme
+      // change is a blend of both themes and measures nothing real.
+      const still = document.createElement('style');
+      still.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}';
+      document.head.appendChild(still);
+      const out = {};
+      for (const theme of themes) {
+        document.documentElement.dataset.theme = theme;
+        out[theme] = {
+          chip: ratio('#palette-filters .palette-chip'),
+          chipIdle: ratio('#palette-filters .palette-chip[data-filter="photo"]'),
+          count: ratio('#palette-senders .palette-chip-count'),
+          scope: ratio('#palette-count'),
+          meta: ratio('#palette-results .hit-meta'),
+          snippet: ratio('#palette-results .hit-text'),
+        };
+      }
+      document.documentElement.dataset.theme = before;
+      still.remove();
+      return out;
+    });
+    const ratios = Object.entries(measured).flatMap(([theme, v]) => Object.entries(v).map(([k, r]) => ({ theme, k, r })));
+    const under = ratios.filter((x) => !(x.r >= 4.5));
+    const lowest = ratios.reduce((a, b) => (b.r < a.r ? b : a));
+    check('the labels, counts and scope copy clear 4.5:1 in every theme',
+      under.length === 0,
+      `lowest ${lowest.theme}.${lowest.k}=${lowest.r}${under.length ? ' under: ' + under.map((x) => `${x.theme}.${x.k}=${x.r}`).join(', ') : ''}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

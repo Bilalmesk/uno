@@ -1046,8 +1046,14 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* The sender and date rows sit under the attachment chips and carry a count, so
    the numbers line up instead of pushing the names around. */
 .palette-narrow { padding-top: 6px; }
-.palette-chip-count { margin-inline-start: 2px; font-weight: 500; opacity: .65; font-variant-numeric: tabular-nums; }
-.palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--muted); }
+/* The count carries information, so it is drawn in the chip's own text colour
+   rather than dimmed below it: at 65% the number measured 3.7:1 on the dark
+   palette and worse on the light one. */
+.palette-chip-count { margin-inline-start: 2px; font-weight: 500; font-variant-numeric: tabular-nums; color: inherit; }
+/* Scope copy says what the list is not showing, so it has to be readable: the
+   old --muted measured 3.3:1 dark and 2.3:1 light. --text-2 clears 4.5:1 in
+   both. */
+.palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--text-2); }
 .palette-count:empty { display: none; }
 .hit { display: block; width: 100%; text-align: start; padding: 11px 13px; border-radius: 11px; transition: background .14s; }
 .hit:hover { background: var(--panel-2); }
@@ -1058,8 +1064,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A match from someone other than the chat it sits in names them, because the
    palette can narrow by sender and a row that only said the chat would hide
    which one of them wrote it. */
-.hit-sender { margin-inline-start: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
-.hit-text { margin-top: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hit-meta { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--text-2); }
+.hit-text { margin-top: 3px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hit-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
 
 .modal { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }

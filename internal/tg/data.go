@@ -46,6 +46,9 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Poll carries a poll's question, answers, votes and hash. A poll is not
+	// drawable from its kind alone, so it travels with the card.
+	Poll *PollInfo `json:"poll,omitempty"`
 	// Pending marks a preview Telegram is still generating. It is not withheld
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
@@ -76,6 +79,27 @@ type MediaInfo struct {
 	CallDirection string `json:"call_direction,omitempty"`
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
+	// Payloads for read-only message cards. Older cache rows have only Kind.
+	// Poll travels above, with the other media facts.
+	Location *LocationInfo `json:"location,omitempty"`
+	Contact  *ContactInfo  `json:"contact,omitempty"`
+}
+
+// LocationInfo always serializes both coordinates, including on the equator
+// and prime meridian. A missing point is a nil *LocationInfo instead.
+type LocationInfo struct {
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
+	// Live marks a shared location that keeps moving for a while.
+	Live   bool `json:"live,omitempty"`
+	Period int  `json:"period,omitempty"`
+}
+
+// ContactInfo is a shared contact card.
+type ContactInfo struct {
+	Name  string `json:"name,omitempty"`
+	Phone string `json:"phone,omitempty"`
+	User  int64  `json:"user,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -837,6 +861,15 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 	return out
 }
 
+// Telegram distinguishes a real point at (0, 0) from GeoPointEmpty.
+func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
+	g, ok := geo.(*tg.GeoPoint)
+	if !ok || g == nil || !(g.Lat >= -90 && g.Lat <= 90 && g.Long >= -180 && g.Long <= 180) {
+		return nil
+	}
+	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
+}
+
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to
@@ -989,12 +1022,30 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
-	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", MediaInfo{Kind: "geo"}
+	case *tg.MessageMediaGeo:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, false, 0)}
+	case *tg.MessageMediaGeoLive:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
 	case *tg.MessageMediaContact:
-		return "contact", MediaInfo{Kind: "contact"}
+		if v == nil {
+			return "contact", MediaInfo{Kind: "contact"}
+		}
+		return "contact", MediaInfo{Kind: "contact", Contact: &ContactInfo{
+			Name:  strings.TrimSpace(strings.Join([]string{v.FirstName, v.LastName}, " ")),
+			Phone: strings.TrimSpace(v.PhoneNumber),
+			User:  v.UserID,
+		}}
 	case *tg.MessageMediaPoll:
-		return "poll", MediaInfo{Kind: "poll"}
+		// A poll is its question, its answers and its votes. Sending only the
+		// kind drew a card that said "Poll", showed nothing from cache and left
+		// no way to vote.
+		return "poll", MediaInfo{Kind: "poll", Poll: pollInfoFromTG(v)}
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the
@@ -1646,6 +1697,27 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	}
 	if cleared && m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
+	}
+	return nil
+}
+
+// PartialMarkRead records a read boundary below the newest message: the reader
+// opened the chat at its first unread message and has not reached the bottom
+// yet. The unread badge is not cleared, it is recounted down to the messages
+// still past the boundary, and the event says so.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
+			"unread_mark": remaining > 0, "partial_read": true,
+		}})
 	}
 	return nil
 }

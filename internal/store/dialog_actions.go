@@ -43,6 +43,37 @@ func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (
 	return n > 0, err
 }
 
+// PartialReadThrough records a read boundary the reader reached while the
+// newest messages of the chat are still unseen. The unread count is not
+// cleared: it becomes the number of incoming cached messages past the
+// boundary, so the badge drains as the reader walks down instead of dropping
+// in one step. A boundary at or past the newest message is refused: that is a
+// whole-chat read and belongs to ConfirmReadThrough, whose mid-flight arrival
+// guard this path must not bypass.
+func (s *Store) PartialReadThrough(ctx context.Context, key string, maxID int) (bool, int, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_inbox = ?2,
+ unread = (SELECT COUNT(*) FROM messages
+  WHERE peer_key = ?1 AND out = 0 AND deleted = 0
+    AND msg_id > ?2 AND msg_id <= top_message AND msg_id <= 2147483647)
+ WHERE peer_key = ?1 AND read_inbox <= ?2 AND ?2 < top_message AND top_message <= 2147483647`, key, maxID)
+	if err != nil {
+		return false, 0, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return false, 0, err
+	}
+	var unread int
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT unread FROM dialogs WHERE peer_key = ?", key).Scan(&unread); err != nil {
+		return true, 0, err
+	}
+	if unread < 0 {
+		unread = 0
+	}
+	return true, unread, nil
+}
+
 // CacheDialogActionPlacement keeps Telegram's archive/pin combination
 // together, since Telegram can unpin a conversation when it moves.
 func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, folder int, pinned bool) error {

@@ -1,0 +1,151 @@
+// Settings has a Keyboard shortcuts page that lists the keys Uno actually
+// answers to. PARITY called this missing; a help page nobody can reach is the
+// same as no page, so the harness opens it the way a person does and checks that
+// two of the listed keys really do what the list says.
+//
+//   node test/ui/settings-shortcuts.js
+//
+// Self-contained like chat-hover-preview.js: it serves web/static itself, so no
+// Python stub and no fixed port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOW = Math.floor(Date.now() / 1000);
+
+const peer = (key, title) => ({
+  key, kind: 'user', id: Number(key.split(':')[1]), access_hash: 0, title,
+  username: '', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: NOW, status: 'online', status_at: NOW,
+});
+
+const PEERS = [peer('user:1', 'Karim El Yaagoubi'), peer('user:2', 'Hamza Amrani')];
+const LAST = {};
+PEERS.forEach((p, i) => {
+  LAST[p.key] = {
+    peer_key: p.key, msg_id: 900 + i, sender_key: p.key, ts: NOW - i * 10,
+    text: `message from ${p.title}`, media_kind: '', media_json: '', entities: '',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  };
+});
+const DIALOGS = PEERS.map((p) => ({
+  peer: p,
+  dialog: {
+    peer_key: p.key, pinned: false, unread: 0, top_message: LAST[p.key].msg_id,
+    read_outbox: LAST[p.key].msg_id, read_inbox: LAST[p.key].msg_id,
+    folder: 0, order_ts: LAST[p.key].ts,
+  },
+  last: LAST[p.key],
+}));
+
+function serve() {
+  const json = (res, obj) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        self: { id: 5012345678, first_name: 'Bilal', last_name: 'Meskine', username: 'bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') return json(res, { dialogs: DIALOGS, chat_folders: { filters: [] } });
+    if (p === '/api/messages') {
+      const key = url.searchParams.get('peer') || 'user:1';
+      return json(res, { messages: [LAST[key]], peers: { [key]: PEERS.find((x) => x.key === key) }, read_outbox: 999, read_inbox: 999 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404); return res.end('not found');
+    }
+    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript'
+      : file.endsWith('.html') ? 'text/html' : 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return { server };
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'],
+    defaultViewport: { width: 1200, height: 900 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer]');
+    await sleep(600);
+
+    // Open Settings the way a person does, then the shortcuts page.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    const tab = await page.$('#settings-tab-shortcuts');
+    check('Settings has a Keyboard shortcuts section', !!tab);
+    await page.click('#settings-tab-shortcuts');
+    await sleep(250);
+
+    const panel = await page.evaluate(() => {
+      const card = document.querySelector('#settings-panel-shortcuts');
+      const rows = Array.from(card?.querySelectorAll('.shortcut-row') || []).map((r) => ({
+        keys: Array.from(r.querySelectorAll('kbd')).map((k) => k.textContent.trim()),
+        plain: r.querySelector('dt').textContent.trim(),
+        what: r.querySelector('dd').textContent.trim(),
+      }));
+      return { hidden: card?.hidden, rows, selected: document.querySelector('#settings-tab-shortcuts').getAttribute('aria-selected') };
+    });
+    check('choosing the section selects it', panel.selected === 'true', JSON.stringify(panel.selected));
+    check('the page is shown, not just present', panel.hidden === false, JSON.stringify(panel.hidden));
+    check('it lists ten shortcuts', panel.rows.length === 10, JSON.stringify(panel.rows.length));
+    check('every row says what the keys do', panel.rows.every((r) => r.what.length > 0), JSON.stringify(panel.rows.map((r) => r.what)));
+    const labels = panel.rows.map((r) => r.plain);
+    check('the list names Ctrl+K, Esc and Enter by their keys',
+      labels.some((l) => /Ctrl\s*\+\s*K/.test(l)) && labels.some((l) => l === 'Esc') && labels.some((l) => l === 'Enter'),
+      JSON.stringify(labels));
+
+    // Two of the listed keys have to do what the list says, or the page is a
+    // promise rather than a description.
+    await page.click('#settings-close');
+    await sleep(250);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await sleep(350);
+    const searchOpen = await page.evaluate(() => !document.querySelector('#overlay').hidden);
+    check('Ctrl+K opens the search, as the page says', searchOpen, JSON.stringify(searchOpen));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    const searchClosed = await page.evaluate(() => document.querySelector('#overlay').hidden);
+    check('Esc closes it again, as the page says', searchClosed, JSON.stringify(searchClosed));
+
+    check('no page errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    await browser.close();
+    app.server.close();
+    const failed = results.filter((r) => !r.ok);
+    for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ' :: ' + r.detail : ''}`);
+    console.log(`\n${results.length - failed.length}/${results.length} passed`);
+    if (failed.length) process.exitCode = 1;
+  }
+})();

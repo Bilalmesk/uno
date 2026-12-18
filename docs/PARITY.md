@@ -117,7 +117,7 @@ client, not a live account.
 | Themes | done | Seven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern. Chosen in Settings and remembered per profile on this device. `test/ui/chat-contrast.js` and `test/ui/theme-state-contrast.js` hold text to 4.5:1 in all seven |
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | part | Per-chat mute is available. The in-app alert list does not configure Windows notifications. |
-| Keyboard shortcut editor | missing | |
+| Keyboard shortcut editor | part | Settings has a **Keyboard shortcuts** page listing the keys the app answers to today - search, close, send, list navigation, type-ahead and the row menu - with what each one does. It is a reference, not an editor: the keys are not rebindable. See `test/ui/settings-shortcuts.js` |
 | Proxy / MTProxy | missing | gotd supports it; no UI |
 | Data and storage | missing | |
 | About screen with author and licence | done | Settings → About |

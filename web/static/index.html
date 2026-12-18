@@ -344,6 +344,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-shortcuts" aria-controls="settings-panel-shortcuts" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">⌨</span><span>Keyboard shortcuts</span></button>
       </div>
       <div class="modal-body settings-body">
         <section class="settings-card" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0">
@@ -504,6 +505,24 @@
           <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
         </div>
           <div class="about" id="about"></div>
+        </section>
+
+        <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-shortcuts">Keyboard shortcuts</h4>
+          <p class="settings-note">These are the keys Uno answers to today. Each one is what the app actually does, not a plan.</p>
+          <dl class="shortcut-list" id="shortcut-list">
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>K</kbd></dt><dd>Search all chats</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Search inside the open chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close the search, cancel a selection, or close what is open</dd></div>
+            <div class="shortcut-row"><dt><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
+            <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>
+            <div class="shortcut-row"><dt>A letter</dt><dd>With the chat list focused, jump to the next chat whose name starts with it</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Open the selected chat's menu</dd></div>
+          </dl>
+          <p class="settings-note">On macOS, <kbd>Command</kbd> works wherever <kbd>Ctrl</kbd> is listed.</p>
         </section>
       </div>
     </div>

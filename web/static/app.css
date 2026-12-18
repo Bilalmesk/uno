@@ -1556,13 +1556,24 @@ body { padding-top: 34px; }
 
 /* Full-size image viewer: keep controls and readable captions out of the artwork. */
 .viewer {
-  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none; max-block-size: none;
+  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none;
+  /* An explicit height: with only insets set, the dialog grew past the window and
+     carried the stage's zoom badge and the caption off screen. */
+  block-size: calc(100vh - 34px); max-block-size: calc(100vh - 34px);
   margin: 0; border: 0; color: #fff; background: rgba(0, 0, 0, .94);
   padding: 62px clamp(12px, 4vw, 40px) 16px;
+  /* The stage takes the room that is left and the caption keeps its own: a photo
+     zoomed inside a stage taller than the window would put the zoom badge and the
+     caption off screen. */
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+  overflow: hidden;
 }
 .viewer[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
 .viewer::backdrop { background: transparent; }
-.viewer-stage { position: relative; min-inline-size: 0; min-block-size: 0; display: grid; place-items: center; }
+.viewer-stage { position: relative; min-inline-size: 0; min-block-size: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 6px;
   transform-origin: center center; transition: transform .12s ease-out; touch-action: none; }
 .viewer img.zoomed { cursor: grab; transition: none; }
@@ -1576,6 +1587,7 @@ body { padding-top: 34px; }
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
   border: 0; color: #fff; line-height: 1; cursor: pointer; display: grid; place-items: center;
+  z-index: 3;
 }
 /* The viewer delegates clicks by target ID. Keep the whole X on its button. */
 .viewer #viewer-close svg { pointer-events: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }

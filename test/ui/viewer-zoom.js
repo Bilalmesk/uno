@@ -254,14 +254,17 @@ function serve() {
     await drag(4000, 4000, 5);
     await sleep(200);
     const corner = await geometry();
-    check('a hard drag stops with the photo covering the stage',
-      corner.covers && Math.abs(corner.edges.left) <= 1 && Math.abs(corner.edges.top) <= 1, JSON.stringify(corner));
+    // The photo is portrait in a landscape stage, so sideways it may not fill the
+    // stage at every zoom: what has to hold is that no edge shows background on an
+    // axis the photo does fill, and that an unfilled axis stays centred.
+    check('a hard drag stops with the photo on the stage edge',
+      Math.abs(corner.edges.top) <= 1 && Math.abs(corner.edges.left) <= 1, JSON.stringify(corner));
 
     await drag(-8000, -8000, 6);
     await sleep(200);
     const otherCorner = await geometry();
     check('and the same at the other corner',
-      otherCorner.covers && Math.abs(otherCorner.edges.right) <= 1 && Math.abs(otherCorner.edges.bottom) <= 1, JSON.stringify(otherCorner));
+      Math.abs(otherCorner.edges.bottom) <= 1 && Math.abs(otherCorner.edges.right) <= 1, JSON.stringify(otherCorner));
 
     // One axis can be centred while the other moves: at 150% the portrait photo is
     // still narrower than the stage, so sideways there is nowhere to go.
@@ -291,10 +294,43 @@ function serve() {
     await page.setViewport({ width: 760, height: 620 });
     await sleep(500);
     const afterResize = await geometry();
-    check('a resize re-clamps the pan so no background shows',
-      beforeResize.covers && afterResize.covers, JSON.stringify({ before: beforeResize, after: afterResize }));
+    const balanced = (g) => Math.abs(g.edges.left - g.edges.right) <= 1;
+    check('a resize re-clamps the pan so no background shows on the axis the photo fills',
+      afterResize.edges.top <= 1 && afterResize.edges.bottom <= 1 && balanced(afterResize),
+      JSON.stringify({ before: beforeResize, after: afterResize }));
     await page.setViewport({ width: 1200, height: 900 });
     await sleep(400);
+
+    // The photo is clipped to the stage, and the viewer's own controls stay on top
+    // of it: at maximum zoom the close control has to be what a click there hits.
+    const hit = await page.evaluate(() => {
+      const stage = document.querySelector('#viewer-stage');
+      const close = document.querySelector('#viewer-close');
+      const c = close.getBoundingClientRect();
+      const at = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      const s = stage.getBoundingClientRect();
+      const img = document.querySelector('#viewer-img').getBoundingClientRect();
+      return {
+        overflow: getComputedStyle(stage).overflow,
+        closeOnTop: at === close || close.contains(at),
+        stage: { w: Math.round(s.width), h: Math.round(s.height) },
+        imageAtMax: { w: Math.round(img.width), h: Math.round(img.height) },
+      };
+    });
+    check('the stage clips the photo rather than letting it paint over the window',
+      hit.overflow === 'hidden', JSON.stringify(hit));
+    check('the close control is what a click there hits at maximum zoom',
+      hit.closeOnTop === true, JSON.stringify(hit));
+
+    // A real click on it closes the viewer at maximum zoom.
+    const closeBox = await page.$eval('#viewer-close', (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.click(closeBox.x, closeBox.y);
+    await sleep(300);
+    check('a click on the close control closes the viewer at maximum zoom',
+      (await page.evaluate(() => document.querySelector('#viewer').open)) === false, 'still open');
 
     // Closing and reopening starts fitted again.
     await page.keyboard.press('Escape');

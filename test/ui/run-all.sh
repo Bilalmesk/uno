@@ -379,6 +379,10 @@ run node test/ui/settings-shortcuts.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js
+# Self-contained: it serves web/static itself. A photo opens with its chat's other
+# pictures beside it: previous and next, a counter, the arrow keys, the ends
+# stopping rather than wrapping, and a one-time or no-forwards row left out.
+run node test/ui/gallery-nav.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

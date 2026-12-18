@@ -4288,43 +4288,6 @@ function missingMediaHTML(kind) {
 // Older cached rows may identify a type without its payload. In that case
 // keep the existing fallback instead of inventing content.
 function namedMediaHTML(kind, info) {
-  if (kind === 'poll' && info.poll) {
-    const poll = info.poll;
-    const options = Array.isArray(poll.options) ? poll.options.filter(o => o && typeof o.text === 'string') : [];
-    if (!poll.question && !options.length) return '';
-    const hidden = poll.results_hidden && !poll.closed;
-    const votes = (o) => !hidden && Number.isSafeInteger(o.count) && o.count > 0 ? o.count : 0;
-    const top = options.reduce((n, o) => Math.max(n, votes(o)), 1);
-    const marks = options.map((o) => {
-      const count = votes(o);
-      const correct = !hidden && o.correct;
-      const notes = [];
-      if (o.chosen) notes.push(t('your answer'));
-      if (correct) notes.push(t('correct'));
-      return `<li class="poll-option${o.chosen ? ' chosen' : ''}${correct ? ' correct' : ''}">
-        <span class="poll-option-text">${esc(String(o.text || ''))}</span>
-        ${count ? `<span class="poll-bar" style="--poll-pct:${Math.round((count / top) * 100)}%"></span>
-          <bdi class="poll-count">${count}</bdi>` : ''}
-        ${notes.length ? `<span class="poll-note">${esc(notes.join(' · '))}</span>` : ''}
-      </li>`;
-    }).join('');
-    const tags = [];
-    if (poll.quiz) tags.push(t('quiz'));
-    if (poll.closed) tags.push(t('closed'));
-    if (poll.multiple) tags.push(t('multiple answers'));
-    if (poll.members_only) tags.push(t('members only'));
-    if (poll.anonymous) tags.push(t('anonymous'));
-    if (hidden) tags.push(t('Results hidden until closed'));
-    const voters = !hidden && Number.isSafeInteger(poll.voters) && poll.voters > 0 ? poll.voters : 0;
-    return `<div class="poll-card">
-      <div class="poll-question">${esc(String(poll.question || t('Poll')))}</div>
-      <ul class="poll-options">${marks}</ul>
-      <div class="poll-meta">
-        ${voters ? `<bdi>${esc(t('{count} votes').replace('{count}', voters))}</bdi>` : ''}
-        ${tags.length ? `<span>${esc(tags.join(' · '))}</span>` : ''}
-      </div>
-    </div>`;
-  }
   if (kind === 'contact' && info.contact && (info.contact.name || info.contact.phone)) {
     const c = info.contact;
     // Contact cards display the number without opening a dialer.

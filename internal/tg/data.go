@@ -85,30 +85,6 @@ type MediaInfo struct {
 	Contact  *ContactInfo  `json:"contact,omitempty"`
 }
 
-// PollInfo is a poll as the window needs it: the question, the options with
-// their counts, and the flags that decide what the card has to say out loud —
-// a quiz is not a poll, a closed poll takes no more votes, and an anonymous poll
-// must not be drawn as if it named its voters.
-type PollInfo struct {
-	ID            int64        `json:"id,omitempty"`
-	Question      string       `json:"question,omitempty"`
-	Options       []PollOption `json:"options,omitempty"`
-	Voters        int64        `json:"voters,omitempty"`
-	Quiz          bool         `json:"quiz,omitempty"`
-	Multiple      bool         `json:"multiple,omitempty"`
-	Closed        bool         `json:"closed,omitempty"`
-	Anonymous     bool         `json:"anonymous,omitempty"`
-	ResultsHidden bool         `json:"results_hidden,omitempty"`
-	MembersOnly   bool         `json:"members_only,omitempty"`
-}
-
-type PollOption struct {
-	Text    string `json:"text"`
-	Count   int64  `json:"count,omitempty"`
-	Chosen  bool   `json:"chosen,omitempty"`
-	Correct bool   `json:"correct,omitempty"`
-}
-
 // LocationInfo always serializes both coordinates, including on the equator
 // and prime meridian. A missing point is a nil *LocationInfo instead.
 type LocationInfo struct {

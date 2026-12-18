@@ -2141,7 +2141,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* A hover card for a chat row: the facts the list already holds. Positioned by
    script so it never leaves the window, and pointer-events none so resting on
    the card cannot keep it open or steal the row's own hover. */
-.chat-hover { position: fixed; z-index: 60; width: 280px; padding: 10px 12px; border-radius: 10px;
+.chat-hover { position: fixed; z-index: 60; width: 280px; max-width: calc(100vw - 24px); padding: 10px 12px; border-radius: 10px;
   background: var(--panel, #1d1f24); border: 1px solid var(--line, #2f333b); box-shadow: 0 8px 24px rgba(0,0,0,.35);
   pointer-events: none; }
 .chat-hover-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

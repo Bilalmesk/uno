@@ -9,6 +9,8 @@ const puppeteer = require('puppeteer-core');
   });
   const page = await b.newPage();
   let current = '0.1.50';
+  let holdNextLatest = false;
+  let heldLatest = null;
   const requested = [];
   try {
     await page.setRequestInterception(true);
@@ -18,7 +20,10 @@ const puppeteer = require('puppeteer-core');
       if (p === '/api/about') body = { name: 'Uno', version: current };
       else if (p === '/api/updates/latest') {
         requested.push('latest');
-        body = current === '0.1.50'
+        if (holdNextLatest) {
+          holdNextLatest = false;
+          body = await new Promise(resolve => { heldLatest = resolve; });
+        } else body = current === '0.1.50'
           ? { current, available: { version: '0.1.51', notes: '<img src=example> New layout', url: 'https://example.invalid/' } }
           : { current };
       } else if (p === '/api/updates/current') {
@@ -41,6 +46,7 @@ const puppeteer = require('puppeteer-core');
     await page.click('#update-release-page');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.51');
     await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement.id === 'update-notice-open');
     await page.click('#update-dismiss');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
@@ -55,7 +61,7 @@ const puppeteer = require('puppeteer-core');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
     assert.ok(requested.includes('installed'));
-        // The daily check has an off switch, and it is on until someone turns it off.
+    // The daily check has an off switch, and it is on until someone turns it off.
     await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
@@ -74,6 +80,90 @@ const puppeteer = require('puppeteer-core');
     await page.click('#update-auto');
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '1');
-console.log('Update notice: checks once, safe release link, plain-text notes, dismiss and installed-version changelog passed.');
+    const beginCheck = async () => {
+      holdNextLatest = true;
+      await page.focus('#update-check');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#update-check').disabled);
+    };
+    const answerCheck = async (version) => {
+      // Browser interception runs in Node, not inside the page.
+      for (let i = 0; !heldLatest && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(typeof heldLatest, 'function', 'manual check reached the mocked network');
+      const reply = heldLatest;
+      heldLatest = null;
+      reply({ current, available: { version, notes: 'Synthetic update available' } });
+      await page.waitForFunction(() => !document.querySelector('#update-check').disabled);
+    };
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    const noUnexpectedDialog = async (version, focusBefore, expectedStatus = '') => {
+      await page.waitForFunction(v => document.querySelector('#update-notice-title').textContent.includes(v) ||
+        document.querySelector('#update-details').open, {}, version);
+      assert.equal(await page.$eval('#update-details', el => el.open), false, 'a retired Settings check must not open a modal');
+      assert.ok(await page.$eval('#update-notice', el => !el.hidden), 'late result belongs in the available-update notice');
+      assert.equal(await page.$eval('#update-check-status', el => el.textContent), expectedStatus, 'the late response leaves any newer Settings feedback intact');
+      assert.equal(await focused(), focusBefore, 'a late nonmodal notice must not move focus');
+    };
+    // Exercise navigation first so the red control reports a direct assertion
+    // instead of timing out while waiting for the broken return-focus behavior.
+    await beginCheck();
+    await page.click('#settings-tab-appearance');
+    await page.click('#settings-tab-updates');
+    const tabFocus = await focused();
+    await answerCheck('0.1.52');
+    await noUnexpectedDialog('0.1.52', tabFocus);
+
+    await beginCheck();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings:not([open])');
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-updates');
+    const reopenFocus = await focused();
+    await answerCheck('0.1.53');
+    await noUnexpectedDialog('0.1.53', reopenFocus);
+
+    // Keep Settings and the Updates tab open while a keyboard user moves to
+    // another control and changes a preference. This check no longer owns focus.
+    await beginCheck();
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    assert.equal(await focused(), 'update-auto', 'backward Tab moves off the disabled Check button');
+    await page.keyboard.press('Space');
+    assert.equal(await auto(), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0');
+    await answerCheck('0.1.54');
+    await noUnexpectedDialog('0.1.54', 'update-auto', 'Daily check off. The button still works.');
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0', 'late result leaves the saved preference unchanged');
+
+    for (const dismiss of ['Escape', 'close-button']) {
+      await beginCheck();
+      await answerCheck('0.1.54');
+      await page.waitForSelector('#update-details[open]');
+      assert.ok(await page.$eval('#update-details', el => el.contains(document.activeElement)), 'dialog receives the keyboard');
+      if (dismiss === 'Escape') await page.keyboard.press('Escape');
+      else await page.click('#update-close');
+      await page.waitForFunction(() => document.activeElement.id === 'update-check', { timeout: 4000 });
+      assert.equal(await page.$eval('#settings', el => el.open), true, 'only release details closed');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await focused(), 'update-auto', 'ordinary backward Tab resumes inside Updates');
+      await page.keyboard.press('Tab');
+      assert.equal(await focused(), 'update-check', 'ordinary forward Tab resumes inside Updates');
+    }
+    await beginCheck();
+    await answerCheck('0.1.55');
+    await page.waitForSelector('#update-details[open]');
+    await page.evaluate(async () => {
+      const dlg = document.querySelector('#update-details');
+      const closed = new Promise(resolve => dlg.addEventListener('close', resolve, { once: true }));
+      dlg.close();
+      document.querySelector('#update-auto').focus();
+      await closed;
+    });
+    assert.equal(await focused(), 'update-auto', 'a newer focus decision wins over dialog return');
+    assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'late or manual results never launch a browser');
+    console.log('Update notices: safe release links, changelog, saved preference, retired Settings requests and keyboard return focus passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

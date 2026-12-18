@@ -44,10 +44,15 @@ var (
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg     config.Config
-	dir     string
-	st      *store.Store
-	mgr     *tg.Manager
+	cfg config.Config
+	dir string
+	st  *store.Store
+	mgr *tg.Manager
+	// joinReq is the two join-request calls this server makes. A field rather
+	// than a direct call on mgr so the route's status contract can be driven by
+	// a fake: the mapping from an error to a status is user-visible, and it is
+	// the part that goes wrong quietly.
+	joinReq joinRequestManager
 	hub     *tg.Hub
 	stream  *stream.Server
 	updates *update.Client
@@ -58,7 +63,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -78,6 +83,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
+	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
@@ -86,6 +93,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/read-partial", s.handleReadPartial)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
@@ -717,6 +725,31 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusServiceUnavailable
 		}
 		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleReadPartial records a read boundary below the chat's newest message.
+// Opening an unread chat lands the reader on the first unread message; until
+// they scroll to the bottom the chat stays unread with a badge that counts
+// down, so this route moves the floor without clearing the chat.
+func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MaxID int    `json:"max_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
+		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

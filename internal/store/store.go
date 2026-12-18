@@ -239,6 +239,16 @@ CREATE TABLE IF NOT EXISTS vault_items (
   UNIQUE(peer_key, msg_id, quality)
 );
 CREATE INDEX IF NOT EXISTS vault_items_series ON vault_items(series_key, season, episode);
+CREATE TABLE IF NOT EXISTS join_requests (
+  account      TEXT NOT NULL,
+  channel      TEXT NOT NULL,
+  user_key     TEXT NOT NULL,
+  user_id      INTEGER NOT NULL DEFAULT 0,
+  name         TEXT NOT NULL DEFAULT '',
+  username     TEXT NOT NULL DEFAULT '',
+  requested_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (account, channel, user_key)
+);
 CREATE TABLE IF NOT EXISTS vault_matches (
   series_key TEXT PRIMARY KEY,
   tmdb_id    INTEGER NOT NULL DEFAULT 0,

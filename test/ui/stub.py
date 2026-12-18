@@ -1,6 +1,7 @@
 import base64
 import json
 import os, re, sys, time as _t, http.server, socketserver
+from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..', 'web', 'static')
@@ -415,6 +416,25 @@ LIVE_NEW_PEER = "user:77"
 LIVE_NEW_MESSAGE = {**msg(900, now, "arrived while you were elsewhere", sender=LIVE_NEW_PEER), "peer_key": LIVE_NEW_PEER}
 LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender="user:1")
 
+# The unread-jump fixture: a chat whose dialog carries a read floor far below
+# its top message, so opening it must land on the first unseen message and the
+# messages past the floor stay on the badge until they are scrolled into view.
+UNREAD_DIALOG = {
+  "peer": P["user:2"],
+  "dialog": {"peer_key": "user:2", "pinned": False, "unread": 6, "unread_mark": False,
+             "top_message": 640, "read_inbox": 600, "folder": 0, "order_ts": now-30},
+  "last": {"peer_key": "user:2", "msg_id": 640, "sender_key": "user:2", "ts": now-30,
+           "text": "the last of the unread ones", "media_kind": "", "media_json": "",
+           "out": False, "reply_to": 0, "edit_ts": 0},
+}
+UNREAD_MESSAGES = [
+  {**msg(i, now - (640 - i) * 60, "seen history %d" % i, out=(i % 4 == 0), sender="user:1"), "peer_key": "user:2"}
+  for i in range(595, 601)
+] + [
+  {**msg(i, now - (640 - i) * 30, "unread message %d" % i, sender="user:2"), "peer_key": "user:2"}
+  for i in range(601, 641)
+]
+
 # One message per entity type the vendored package carries, so the harness can
 # assert the exact span each one renders as. Offsets are UTF-16 code units, the
 # unit the page slices with.
@@ -561,6 +581,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
+             'app-unread': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -589,6 +610,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                     dialogs.append(dict(entry, dialog=dict(entry["dialog"], top_message=msg_id),
                                         last=dict(result, peer_key=key, sender_key=key)))
                 return self._json({"dialogs": dialogs})
+            if MODE == 'app-unread':
+                # user:2 with a read floor at 600 and the top at 640: opening
+                # it must land on 601, not the bottom.
+                return self._json({"dialogs": [UNREAD_DIALOG] + DIALOGS})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})
             # The first list is what the app loads with. After that the chat a
@@ -625,6 +650,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(BLANK_MESSAGES)
             if MODE == 'app-calls':
                 msgs = list(CALL_MESSAGES)
+            if MODE == 'app-unread':
+                msgs = list(UNREAD_MESSAGES)
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-dice':
@@ -652,7 +679,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
-            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
+            read_inbox = 600 if MODE == 'app-unread' else 404
+            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": read_inbox})
         if p == '/api/emoji':
             # The core answers by document id; two ids in one request is the
             # batch the page is supposed to make.
@@ -719,7 +747,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     self.wfile.flush()
                 _t.sleep(0.2)
             return
-        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"]})
+        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
+            "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.
@@ -777,6 +806,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/read-partial' and MODE == 'app-unread':
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("partial_reads", []).append(body)
+            # The core recounts: unread becomes the incoming messages past the
+            # boundary. The fixture's unread run is 601..640, all incoming.
+            boundary = int(body.get("max_id") or 0)
+            remaining = max(0, 640 - boundary)
+            return self._json({"ok": True, "unread": remaining})
+        if route == '/api/read' and MODE == 'app-unread':
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("full_reads", []).append(body)
+            return self._json({"ok": True})
         if route == '/api/edit':
             body = json.loads(raw or b'{}')
             for row in MESSAGES:
@@ -879,5 +920,14 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 port = int(sys.argv[1])
-with socketserver.ThreadingTCPServer(("127.0.0.1", port), H) as httpd:
+handler = H
+if MODE == 'site':
+    handler = partial(http.server.SimpleHTTPRequestHandler, directory=os.path.join(HERE, '..', '..', 'docs'))
+with socketserver.ThreadingTCPServer(("127.0.0.1", port), handler) as httpd:
+    ready = os.environ.get("UNO_UI_FIXTURE_READY")
+    if ready:
+        # Construction already bound and activated this process's loopback socket.
+        # The receipt is exclusive to this invocation; standalone use needs none.
+        with open(ready, "x", encoding="ascii") as receipt:
+            print(os.getpid(), httpd.server_address[1], file=receipt)
     httpd.serve_forever()

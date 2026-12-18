@@ -512,8 +512,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
 /* Wide enough for "99+" at every count, so the name never moves when the
-   number gains a digit: the count changes, the name should not. */
+   number gains a digit: the count changes, the name should not. The count is
+   not drawn - AyuGram's folder-counter removal takes the number out of the tab
+   - and the space it holds stays, so nothing shifts when it changes. The count
+   still reaches a screen reader through the chip's own name. */
 .folder-badge {
+  visibility: hidden;
   flex: none;
   min-inline-size: 2.4em;
   padding: 2px 4px;

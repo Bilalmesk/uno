@@ -200,7 +200,7 @@ something.
 | Context menu customisation | Choose which actions appear | planned |
 | Colourful replies removal | Drops the coloured quote background | planned |
 | Similar channels removal | Hides that block in profiles | planned |
-| Folder counter removal | Hides per-folder unread counts | planned |
+| Folder counter removal | Hides per-folder unread counts | done (not drawn; the count stays in the tab's accessible name) |
 | "All Chats" folder removal | Hides the default folder tab | planned |
 | Message details: sticker/emoji pack author | Shows who made a sticker | planned |
 | Stickerpack author retrieval | Opens the pack owner's profile | planned |

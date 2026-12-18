@@ -504,7 +504,7 @@ const AR = {
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
-  'Pause': 'إيقاف مؤقت', 'Play': 'تشغيل', 'Playback speed': 'سرعة التشغيل', '1x': '١x',
+  'Pause': 'إيقاف مؤقت', 'Play': 'تشغيل', 'Playback speed': 'سرعة التشغيل',
   'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
@@ -1011,7 +1011,10 @@ function animControls(card, video) {
   bar.dataset.wired = '1';
   const toggle = $('[data-anim-toggle]', bar);
   const speed = $('[data-anim-speed]', bar);
-  const key = video.dataset.media || '';
+  // A media url carries a peer and a message id but no account, and the same
+  // pair means a different message on another account, so the account is part
+  // of the key.
+  const key = `${signedInAccount()}|${video.dataset.media || ''}`;
   const remembered = animChoices.get(key);
   if (remembered) {
     if (remembered.rate) video.playbackRate = remembered.rate;
@@ -1024,7 +1027,14 @@ function animControls(card, video) {
       toggle.textContent = paused ? t('Play') : t('Pause');
       toggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
     }
-    if (speed) speed.textContent = t(animSpeedLabel(video.playbackRate));
+    if (speed) {
+      // The rate is written the same way in every language, and it is in the
+      // name as well as on the button: a label that only said "Playback speed"
+      // would leave a screen reader with no idea what the speed currently is.
+      const label = animSpeedLabel(video.playbackRate);
+      speed.textContent = label;
+      speed.setAttribute('aria-label', `${t('Playback speed')}: ${label}`);
+    }
   };
   // The controls sit inside the bubble, so a press must not reach whatever the
   // bubble does with a click.
@@ -1046,7 +1056,6 @@ function animControls(card, video) {
       const at = ANIM_SPEEDS.indexOf(video.playbackRate);
       const next = ANIM_SPEEDS[(at + 1) % ANIM_SPEEDS.length];
       video.playbackRate = next;
-      speed.textContent = t(animSpeedLabel(next));
       remember();
       paint();
     });
@@ -8690,6 +8699,8 @@ function handleEvent(name, payload) {
         closeFolderPreview();
         retireNotifications();
         clearTypingPeers();
+        // What a gif was paused at belongs to the account that paused it.
+        animChoices.clear();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');

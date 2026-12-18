@@ -235,6 +235,13 @@ const sticker = '#messages .msg[data-id="704"]';
       const back = await read();
       check('the third press returns to normal', Math.abs(back.rate - 1) < 0.001, `rate=${back.rate}`);
 
+      check('the speed button names the rate it is set to',
+        !!faster.speedLabel && faster.speedLabel.includes(faster.speed) &&
+        !!slower.speedLabel && slower.speedLabel.includes(slower.speed),
+        `${faster.speedLabel} / ${slower.speedLabel}`);
+      check('the rate is written the same way in every language',
+        [faster.speed, slower.speed, back.speed].every((label) => /^[0-9.]+x$/.test(label)),
+        `${faster.speed}, ${slower.speed}, ${back.speed}`);
       check('the controls opened nothing', back.overlay === true && back.selected === 0,
         `overlay hidden=${back.overlay} selected=${back.selected}`);
       check('the controls asked for nothing over the network', app.mediaRequests.length === requestsBefore,
@@ -300,6 +307,41 @@ const sticker = '#messages .msg[data-id="704"]';
       check('leaving the chat and coming back brings the gif back as the reader left it',
         reopened.paused === true && Math.abs(reopened.rate - 0.5) < 0.001,
         `paused=${reopened.paused} rate=${reopened.rate}`);
+
+      // What a gif was paused at belongs to the account that paused it. A
+      // media url carries a peer and a message id but no account, so without
+      // the account in the key the same pair on another account would come
+      // back paused at someone else's speed.
+      await page.evaluate((sel) => {
+        const video = document.querySelector(`${sel} video`);
+        video.playbackRate = 0.5;
+        video.pause();
+        document.querySelector(`${sel} [data-anim-toggle]`).dispatchEvent(new Event('play'));
+      }, gif);
+      await sleep(200);
+      app.push('state', {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        self: { id: 5099999999, first_name: 'Someone', last_name: 'Else', username: 'someoneelse', phone: '', photo_id: 0 },
+      });
+      await sleep(600);
+      await page.evaluate(() => openPeer('user:2'));
+      await page.waitForSelector('#messages .msg[data-id="801"]', { timeout: 10000 });
+      await sleep(300);
+      await page.evaluate(() => openPeer('user:1'));
+      await page.waitForSelector(`${gif} video[data-media]`, { timeout: 15000 });
+      await page.evaluate((sel) => {
+        const box = document.querySelector('#messages');
+        document.querySelector(sel).scrollIntoView({ block: 'center' });
+        box.dispatchEvent(new Event('scroll'));
+      }, gif);
+      await page.waitForFunction((sel) => {
+        const card = document.querySelector(`${sel} .inline-anim`);
+        return card && card.dataset.state === 'ready';
+      }, { timeout: 15000 }, gif);
+      await sleep(400);
+      const otherAccount = await read();
+      check('another account does not inherit a gif paused on the first',
+        otherAccount.rate === 1, `rate=${otherAccount.rate} paused=${otherAccount.paused}`);
 
       check(`no uncaught page errors (${lang})`, errors.length === 0, errors.slice(0, 2).join(' | '));
       await context.close();

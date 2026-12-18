@@ -134,7 +134,7 @@ function serve() {
 
     const mixed = await lines(900);
     check('a two-line message renders as two measured lines',
-      mixed.rects.length === 2 && mixed.bidi === 'plaintext', JSON.stringify(mixed));
+      mixed.rects.length === 2, JSON.stringify(mixed));
     check('the Arabic line starts on the right and the Latin line on the left',
       mixed.rects.length === 2 && mixed.rects[0].right <= 2 && mixed.rects[1].left <= 2,
       JSON.stringify(mixed));

@@ -634,6 +634,18 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	sm := m.messageForCache(peerKey, msg)
 	_ = m.st.UpsertMessage(sm)
+	return m.withForwardTitle(sm)
+}
+
+// A live event does not go through the history query that resolves a forwarded
+// message's origin, so the title is read here from local storage. Only an
+// explicit original peer is looked up: a name-only attribution is text.
+func (m *Manager) withForwardTitle(sm store.Message) store.Message {
+	if sm.ForwardKey != "" {
+		if peer, err := m.st.GetPeer(sm.ForwardKey); err == nil {
+			sm.ForwardName = peer.Title
+		}
+	}
 	return sm
 }
 
@@ -647,6 +659,16 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
+	}
+	// The original source, not the sharer. SavedFrom* can name an intermediate
+	// chat and a signed post names its author, so neither is the origin; an
+	// imported or PSA post has no source a person can point at.
+	if f, ok := msg.GetFwdFrom(); ok && !f.Imported && f.PsaType == "" {
+		if name := strings.TrimSpace(f.FromName); name != "" {
+			sm.ForwardName = name
+		} else {
+			sm.ForwardKey, _ = PeerKey(f.FromID)
+		}
 	}
 	if msg.EditDate != 0 {
 		sm.EditTS = int64(msg.EditDate)
@@ -2201,7 +2223,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
 	return nil
 }
 

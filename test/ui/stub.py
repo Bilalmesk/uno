@@ -276,6 +276,125 @@ MEDIA_MESSAGES = [
 # MessageMediaDice.Emoticon is the emoji character itself, as TDLib documents it.
 # The fixture serves what Telegram sends, not a name the page happens to accept:
 # a stub that agrees with the code proves nothing about the real payload.
+def _poll(i, poll):
+  return {**msg(i, now - 100 + i, "", sender="user:1"), "media_kind": "poll",
+          "media_json": json.dumps({"kind": "poll", "poll": poll})}
+
+
+def _option(n):
+  return base64.b64encode(bytes([n, 0x40 + n])).decode()
+
+
+POLL_OPEN = {
+  "id": 9001,
+  "question": "Where do we eat?",
+  "answers": [{"text": "Café", "option": _option(1)},
+              {"text": "Home", "option": _option(2)},
+              {"text": "Street food", "option": _option(3)},
+              {"text": "Skip lunch", "option": _option(4)}],
+  "results": {"total": 4, "answers": [{"option": _option(1), "voters": 1},
+                                      {"option": _option(2), "voters": 1},
+                                      {"option": _option(3), "voters": 1},
+                                      {"option": _option(4), "voters": 1}]},
+  "public_voters": False,
+}
+POLL_CHOSEN = {
+  "id": 9003,
+  "question": "Tea or coffee?",
+  "answers": [{"text": "Tea", "option": _option(5)}, {"text": "Coffee", "option": _option(6)}],
+  "results": {"total": 5, "answers": [{"option": _option(5), "voters": 4, "chosen": True},
+                                      {"option": _option(6), "voters": 1}]},
+  "public_voters": True,
+}
+POLL_CLOSED = {
+  "id": 9002,
+  "question": "Where did we eat?",
+  "answers": [{"text": "Café", "option": _option(7)}, {"text": "Home", "option": _option(8)}],
+  "results": {"total": 9, "answers": [{"option": _option(7), "voters": 6}, {"option": _option(8), "voters": 3}]},
+  "closed": True,
+}
+# Three equal answers are where rounding shows: floor alone gives 33/33/33 and
+# loses a point, so the bars have to be handed the missing point back.
+POLL_THIRDS = {
+  "id": 9004,
+  "question": "Which day?",
+  "answers": [{"text": "Friday", "option": _option(9)},
+              {"text": "Saturday", "option": _option(10)},
+              {"text": "Sunday", "option": _option(11)}],
+  "results": {"total": 3, "answers": [{"option": _option(9), "voters": 1},
+                                      {"option": _option(10), "voters": 1},
+                                      {"option": _option(11), "voters": 1}]},
+}
+POLL_QUIZ = {
+  "id": 9005,
+  "question": "Which one is a colour?",
+  "quiz": True,
+  "answers": [{"text": "Tuesday", "option": _option(12)}, {"text": "Green", "option": _option(13)}],
+  "results": {"total": 2, "answers": [{"option": _option(12), "voters": 1}, {"option": _option(13), "voters": 1}]},
+}
+POLL_MULTI = {
+  "id": 9006,
+  "question": "Pick any you like",
+  "multiple_choice": True,
+  "answers": [{"text": "One", "option": _option(14)}, {"text": "Two", "option": _option(15)}],
+  "results": {"total": 4, "answers": [{"option": _option(14), "voters": 2}, {"option": _option(15), "voters": 2}]},
+}
+# A partial result omits the account's own answer, so nothing may be marked
+# chosen and the card must not claim the account has not voted.
+POLL_PARTIAL = {
+  "id": 9007,
+  "question": "Lunch?",
+  "answers": [{"text": "Soup", "option": _option(16)}, {"text": "Salad", "option": _option(17)}],
+  "results": {"total": 6, "min": True, "answers": [{"option": _option(16), "voters": 4}, {"option": _option(17), "voters": 2}]},
+}
+# An answer whose text carries a link: clicking the link must navigate, not vote.
+POLL_LINK = {
+  "id": 9008,
+  "question": "Read more?",
+  "answers": [{"text": "https://core.telegram.org/api/poll", "option": _option(18),
+               "entities": json.dumps([{"t": "url", "o": 0, "l": 31}])},
+              {"text": "No", "option": _option(19)}],
+  "results": {"total": 1, "answers": [{"option": _option(18), "voters": 1}, {"option": _option(19), "voters": 0}]},
+}
+# One answer and no changes. A full, empty result knows there is no vote yet, so
+# the first answer is allowed; the same poll with a partial result is not.
+POLL_NOREVOTE_EMPTY = {
+  "id": 9009,
+  "question": "One answer only",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(20)}, {"text": "No", "option": _option(21)}],
+  "results": {"total": 2, "answers": [{"option": _option(20), "voters": 1}, {"option": _option(21), "voters": 1}]},
+}
+POLL_NOREVOTE_PARTIAL = {
+  "id": 9010,
+  "question": "One answer, unknown state",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(22)}, {"text": "No", "option": _option(23)}],
+  "results": {"total": 4, "min": True, "answers": [{"option": _option(22), "voters": 2}, {"option": _option(23), "voters": 2}]},
+}
+# A subscribers-only poll is drawn and left alone.
+POLL_RESTRICTED = {
+  "id": 9011,
+  "question": "Members only",
+  "subscribers_only": True,
+  "answers": [{"text": "In", "option": _option(24)}, {"text": "Out", "option": _option(25)}],
+  "results": {"total": 2, "answers": [{"option": _option(24), "voters": 1}, {"option": _option(25), "voters": 1}]},
+}
+# A partial result that does carry the account's own answer: the mark is
+# evidence even though the counts are not final, so the vote must be drawn.
+POLL_PARTIAL_CHOSEN = {
+  "id": 9012,
+  "question": "Soup or salad?",
+  "answers": [{"text": "Soup", "option": _option(26)}, {"text": "Salad", "option": _option(27)}],
+  "results": {"total": 5, "min": True, "answers": [{"option": _option(26), "voters": 3, "chosen": True},
+                                                   {"option": _option(27), "voters": 2}]},
+}
+POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
+                 _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
+                 _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
+                 _poll(821, POLL_PARTIAL_CHOSEN)]
+VOTES = []
+
 DICE_MESSAGES = [
   {**_media(490, "dice", {"emoticon": "\U0001F3B2", "value": 4}), "text": ""},
   {**_media(491, "dice", {"emoticon": "\U0001F3AF", "value": 3}), "text": ""},
@@ -453,11 +572,13 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         p = self.path.split('?')[0]
+        if p == '/test/votes':
+            return self._json({'votes': list(VOTES)})
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
-             'app-dice': STATE_READY,
+             'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY,
@@ -535,6 +656,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-dice':
                 msgs = list(DICE_MESSAGES)
+            if MODE == 'app-polls':
+                msgs = list(POLL_MESSAGES)
             if MODE == 'app-live':
                 query = parse_qs(urlparse(self.path).query)
                 peer = (query.get('peer') or ['user:1'])[0]
@@ -701,6 +824,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 if row.get('peer_key') == body.get('peer') and row.get('msg_id') == body.get('id') and row.get('out'):
                     return self._json({'message': dict(row, text=body['text'], edit_ts=row['ts'] + 1)})
             return self._json({'error': 'Unknown message'})
+        if route == '/api/vote':
+            body = json.loads(raw or b'{}')
+            VOTES.append(body)
+            time.sleep(0.25)
+            return self._json({'ok': True, 'votes': len(VOTES)})
         if route == '/test/bot-answer':
             # Test-only: what the next bot answer says, and whether Telegram
             # marked it as a dialog. Set per press so the shared keyboard

@@ -122,7 +122,7 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.$eval('#chat-header-menu-title', el => el.textContent), 'Bilal Meskine');
   assert.equal(await page.$eval(HEADER_MENU, el => el.getAttribute('aria-label')), `${L.chatActions}: Bilal Meskine`);
   assert.deepEqual(await page.$$eval(`${HEADER_MENU} [role="menuitem"]`, els => els.map(el => el.textContent.trim())),
-    [L.copyChat, L.profile, L.search, L.series, L.reload]);
+    [L.copyChat, L.profile, L.search, L.series, lang === 'ar' ? 'أرشفة المحادثة' : 'Archive chat', L.reload]);
   assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
   assert.equal(await insideViewport(HEADER_MENU), true);
 
@@ -178,6 +178,21 @@ async function testLanguage(context, root, lang, width, height) {
   await visible(HEADER_MENU);
   assert.equal(await insideViewport(HEADER_MENU), true, 'header menu clamps inside the viewport at the edge');
   await page.click('#composer');
+  await hidden(HEADER_MENU);
+
+  // A chat load that lands under the open header menu takes the menu with it:
+  // every item is gated on the chat and its load, so leaving it open would
+  // show items that silently do nothing when activated.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.evaluate(() => openPeer('user:1'));
+  await hidden(HEADER_MENU);
+
+  // A ready status for a different account takes the menu with it: the target
+  // names the account, so every item would silently do nothing.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.evaluate(() => handleEvent('state', { ...state.status, self: { ...state.status.self, id: 88771 } }));
   await hidden(HEADER_MENU);
 
   // A right-click on an editable field keeps the browser's own menu.

@@ -44,10 +44,15 @@ var (
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg     config.Config
-	dir     string
-	st      *store.Store
-	mgr     *tg.Manager
+	cfg config.Config
+	dir string
+	st  *store.Store
+	mgr *tg.Manager
+	// joinReq is the two join-request calls this server makes. A field rather
+	// than a direct call on mgr so the route's status contract can be driven by
+	// a fake: the mapping from an error to a status is user-visible, and it is
+	// the part that goes wrong quietly.
+	joinReq joinRequestManager
 	hub     *tg.Hub
 	stream  *stream.Server
 	updates *update.Client
@@ -58,7 +63,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -78,6 +83,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
+	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
@@ -86,6 +93,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/read-partial", s.handleReadPartial)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
@@ -96,6 +104,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
+	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
 	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
@@ -336,6 +345,14 @@ type DialogView struct {
 	Last   *store.Message `json:"last,omitempty"`
 }
 
+// A row preview needs only a display name, not a full peer or its contact data.
+type dialogSender struct {
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
 func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	dialogs, err := s.st.Dialogs()
 	if err != nil {
@@ -344,6 +361,12 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DialogView, 0, len(dialogs))
 	unresolved := 0
+	// A group row names the person who spoke last, and the chat list is painted
+	// long before that group's history is ever opened. Without the sender here
+	// the name is unknowable for every chat the person has not opened, so the
+	// row falls back to showing no speaker at all.
+	senders := map[string]dialogSender{}
+	seenSender := map[string]bool{}
 	for _, d := range dialogs {
 		peer, err := s.st.GetPeer(d.PeerKey)
 		if err != nil {
@@ -355,10 +378,20 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		view := DialogView{Peer: peer, Dialog: d}
 		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
 			view.Last = &last[0]
+			group := peer.Kind == store.KindChat || peer.Group
+			if key := last[0].SenderKey; group && !last[0].Out && key != "" && key != d.PeerKey && !seenSender[key] {
+				seenSender[key] = true
+				if sender, err := s.st.GetPeer(key); err == nil {
+					senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
+				}
+			}
 		}
 		out = append(out, view)
 	}
 	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
+	if len(senders) > 0 {
+		payload["senders"] = senders
+	}
 	if folders, err := s.st.ChatFolders(); err != nil {
 		log.Printf("uno: could not read cached Telegram folders: %v", err)
 	} else {
@@ -662,10 +695,18 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("message is empty"))
 		return
 	}
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
@@ -692,6 +733,31 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusServiceUnavailable
 		}
 		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleReadPartial records a read boundary below the chat's newest message.
+// Opening an unread chat lands the reader on the first unread message; until
+// they scroll to the bottom the chat stays unread with a badge that counts
+// down, so this route moves the floor without clearing the chat.
+func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MaxID int    `json:"max_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
+		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -809,6 +875,46 @@ func messageActionFailure(w http.ResponseWriter, err error) {
 	fail(w, status, err)
 }
 
+// handleVote casts or retracts one answer. The page sends the option tokens the
+// core handed it, never an index: Telegram identifies an answer by those bytes.
+func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		// A pointer, so a body that never mentions options is refused: a missing
+		// field must not read as an empty list, which would retract a vote.
+		Options *[]string `json:"options"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.MsgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	if req.Options == nil {
+		fail(w, http.StatusBadRequest, errors.New("options is required; send an empty list to retract"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, *req.Options); err != nil {
+		switch {
+		case errors.Is(err, tg.ErrPollClosed):
+			fail(w, http.StatusConflict, err)
+		case errors.Is(err, tg.ErrPollVoteRejected), errors.Is(err, tg.ErrPollUnsupported):
+			fail(w, http.StatusForbidden, err)
+		case errors.Is(err, tg.ErrMessageActionStale):
+			fail(w, http.StatusConflict, err)
+		default:
+			messageActionFailure(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer string `json:"peer"`
@@ -823,6 +929,10 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
 		messageActionFailure(w, err)
@@ -1237,9 +1347,13 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 	thumb := r.URL.Query().Get("thumb") == "1"
+	// rev is the picture the page is showing. When the message now holds a
+	// different one, the request fails rather than handing back the old bytes,
+	// and the page asks again for the current picture.
+	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
 		fail(w, http.StatusNotFound, err)

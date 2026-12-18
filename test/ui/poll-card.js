@@ -192,6 +192,23 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('the right answer is not marked as the account answer',
       right && !right.chosen && !right.marks.includes('Your answer'), JSON.stringify(right));
 
+    // A poll Telegram named and never sent the body for: the sentence has to say
+    // what it was, and no card may be built out of nothing. Nothing asserted
+    // this after the poll fallback was removed.
+    const emptyPoll = await page.evaluate(() => {
+      const el = document.querySelector('.msg[data-id="823"]');
+      if (!el) return null;
+      return {
+        label: el.querySelector('.missing-label')?.textContent || '',
+        cards: el.querySelectorAll('.poll-card').length,
+        options: el.querySelectorAll('.poll-option, .poll-answer').length,
+      };
+    });
+    check('a poll whose body never arrived says what it was',
+      emptyPoll && /Poll/.test(emptyPoll.label) && /cannot show/.test(emptyPoll.label), JSON.stringify(emptyPoll));
+    check('a poll whose body never arrived draws no card and no answers',
+      emptyPoll && emptyPoll.cards === 0 && emptyPoll.options === 0, JSON.stringify(emptyPoll));
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

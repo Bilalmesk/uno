@@ -319,6 +319,23 @@ function serve() {
       rtlForward.count === 'Photo 2 of 3' && rtlBack.count === 'Photo 1 of 3',
       JSON.stringify({ forward: rtlForward.count, back: rtlBack.count }));
 
+    // The counter and the button names are part of the interface, so they are
+    // translated with the rest of it rather than left in English.
+    const arabic = await page.evaluate(() => {
+      LANG = 'ar';
+      applyLocale();
+      updateViewerNav();
+      return {
+        counter: document.querySelector('#viewer-count').textContent.trim(),
+        prev: document.querySelector('#viewer-prev').getAttribute('aria-label'),
+        next: document.querySelector('#viewer-next').getAttribute('aria-label'),
+      };
+    });
+    await page.evaluate(() => { LANG = 'en'; applyLocale(); updateViewerNav(); });
+    check('the counter and the button names are translated with the rest of the interface',
+      arabic.counter === 'الصورة 1 من 3' && arabic.prev === 'الصورة السابقة' && arabic.next === 'الصورة التالية',
+      JSON.stringify(arabic));
+
     // A photo replaced under the open viewer is shown as the new picture, with
     // the bytes that go with it: the revision is what notices the replacement.
     await page.evaluate(() => closeViewer(false));

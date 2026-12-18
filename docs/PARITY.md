@@ -4,9 +4,10 @@ This table compares Uno with Telegram Desktop. `done` means the described
 behavior has been exercised, `part` means only some of it is available, and
 `missing` means it is not implemented.
 
-**17 December 2026 · [Windows v0.1.68](../releases/v0.1.68.md).** The album,
-join and notification notes below refer to this release. These checks use
-synthetic conversations and a stub Telegram client, not a live account.
+**18 December 2026 · main, unreleased since [Windows v0.1.68](../releases/v0.1.68.md).**
+The rows below describe main, which carries work merged after that release and
+not yet tagged. These checks use synthetic conversations and a stub Telegram
+client, not a live account.
 
 ## 1. Account and sign-in
 
@@ -30,12 +31,12 @@ synthetic conversations and a stub Telegram client, not a live account.
 | --- | --- | --- |
 | Chat list with last message and time | done | Sorted by activity, pinned first |
 | Unread counters | done | Tabs count unread chats. **Mark all as read** applies to the current tab without a confirmation prompt. The All tab excludes archived chats. See `test/ui/mark-all-read.js`. |
-| In-app notifications | part | The panel in the chat-list header keeps the latest 30 alerts, excluding muted chats and the open chat. Selecting an entry opens its chat, not the exact message. This panel is separate from Windows notifications. See `test/ui/notifications.js`. |
+| In-app notifications | done | The panel in the chat-list header keeps the latest 30 alerts, excluding muted chats and the open chat, and names the account each one came from. Selecting an entry opens that chat at the exact message, after checking the entry belongs to the signed-in account, and a switch or a sign-out empties the panel and withdraws the Windows toasts that went with it. See `test/ui/notifications.js`. |
 | Folders (All / Unread / Groups / Channels) | done | Telegram's own folders are read through `messages.getDialogFilters` (`internal/tg/folders.go`), kept current by folder updates, drawn either above the chat list or in the side rail, with folder links and the Add Folder dialog (`internal/server/folder_link.go`, `test/ui/chat-folders.js`, `test/ui/folder-presentation.js`) |
 | Pinned chats | done | Displayed, ordered, and pinned or unpinned from the chat menu through `messages.toggleDialogPin` (`internal/tg/dialog_actions.go`, `test/ui/folder-context-menu.js`) |
 | Avatars | done | Downloaded once, cached, initials as fallback |
 | Mute / unmute | done | The chat menu changes the Telegram notification setting for that chat via `account.updateNotifySettings`. See `internal/tg/dialog_actions.go` and `test/ui/chat-actions.js`. |
-| Archive | done | Archive and unarchive from the chat menu, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`) |
+| Archive | done | Archive and unarchive from the chat menu and from a row quick action without opening the chat, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`). Archive is always in the chat-list strip with its own unread badge, its section has a header back button, and a placement survives a refresh landing at the same moment. See `test/ui/archive-section.js`. |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
 | Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, pin/unpin outside custom folders, and mute/unmute. Clear history, delete and leave require confirmation where offered. |
 | Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
@@ -63,8 +64,8 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
 | Albums | part | Received photos and videos with the same `grouped_id` appear together with an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
-| Polls, quizzes | missing | Received as a placeholder that names what it was |
-| Location and contact sharing | missing | Received as a placeholder that names what it was |
+| Polls, quizzes | part | A poll draws its question, its answers with voter counts and shares, and says when it is a quiz, closed, multiple-choice, subscriber-only, or only partially published. You can vote from the card and retract your vote. **Gap:** a poll whose results are hidden until it closes reads as "0 votes" instead of saying the results are withheld (#264), and no real poll with withheld results has been captured. See `test/ui/poll-card.js`. |
+| Location and contact sharing | done | A shared contact shows the name and number. A location shows its coordinates including a zero, says when it is a live location being shared for a while, and links to a map only when the coordinates are complete. A venue shows its title and address. A dice message shows the game and the number it landed on. A chat row draws the detail; the notification preview keeps it out and says "Attachment". See `test/ui/media-cards.js`. |
 | Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
 | Silent messages | missing | Flag exists on the request |
 | Message effects | missing | `setEffect` |

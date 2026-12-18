@@ -150,6 +150,8 @@ const AR = {
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
+  'Shortcuts available in Uno.': 'الاختصارات المتاحة في أونو.',
+  'More shortcuts below': 'مزيد من الاختصارات أدناه',
   'These are the keys Uno answers to today. Each one is what the app actually does, not a plan.': 'هذه هي المفاتيح التي يستجيب لها أونو اليوم. كل واحد منها هو ما يفعله التطبيق فعلاً، لا خطة.',
   'The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.': 'اختصارا البحث يعملان بعد إغلاق الإعدادات: ما دامت نافذة مثل هذه مفتوحة، يترك أونو لوحة المفاتيح لها.',
   'Search all chats': 'البحث في كل المحادثات',
@@ -7746,11 +7748,18 @@ function selectSettingsTab(id, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
+  if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
 }
 
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
   $('#settings-tab-downloads').hidden = !useBridge();
+  const shortcutList = $('#shortcut-list');
+  if (shortcutList && !shortcutList.dataset.overflowBound) {
+    shortcutList.dataset.overflowBound = '1';
+    shortcutList.addEventListener('scroll', updateShortcutOverflow, { passive: true });
+    window.addEventListener('resize', updateShortcutOverflow);
+  }
   const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
@@ -7780,6 +7789,20 @@ function bindSettingsTabs() {
     event.preventDefault();
     selectSettingsTab(tabs[(next + tabs.length) % tabs.length].id, true);
   });
+}
+
+// The shortcuts page says so, in words, when there are more rows than fit. A
+// scrollbar is invisible on platforms that draw overlay bars, and a fade over the
+// last row dims text that is perfectly readable, so the cue is a sentence that
+// appears only while there is something below it.
+function updateShortcutOverflow() {
+  const scroll = $('#shortcut-scroll');
+  const list = $('#shortcut-list');
+  const cue = $('#shortcut-more');
+  if (!scroll || !list || !cue) return;
+  const more = list.scrollHeight - list.clientHeight - list.scrollTop > 4;
+  scroll.classList.toggle('has-more', more);
+  cue.hidden = !more;
 }
 
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {

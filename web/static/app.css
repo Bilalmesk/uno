@@ -1881,10 +1881,17 @@ body { padding-top: 34px; }
    the scrollbar it paints - which is how the previous version ended up with a
    bar that existed in CSS and nowhere on screen. */
 .shortcut-scroll { position: relative; min-block-size: 0; display: flex; }
-.shortcut-scroll::after {
-  content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 20px;
+/* Nothing is dimmed while everything fits: the cue only exists when there is
+   something below the fold, and then it is a sentence rather than a gradient. */
+.shortcut-scroll.has-more::after {
+  content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 14px;
   background: linear-gradient(to bottom, transparent, var(--panel));
   pointer-events: none;
+}
+.shortcut-more {
+  position: absolute; inset-inline: 0; bottom: 0; margin: 0; padding: 4px 0 2px;
+  text-align: center; font-size: 12px; color: var(--settings-copy);
+  background: var(--panel); pointer-events: none;
 }
 #settings-panel-shortcuts .shortcut-list { overflow-y: auto; min-block-size: 0; flex: 1; }
 #settings-panel-shortcuts .shortcut-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }

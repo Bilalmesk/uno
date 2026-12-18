@@ -158,6 +158,8 @@ function serve() {
       return Number(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2));
     });
     check('the descriptions meet the contrast the rest of settings meets', contrast >= 4.5, JSON.stringify(contrast));
+    const cueAtFull = await page.evaluate(() => document.querySelector('#shortcut-more').hidden);
+    check('at the standard height nothing claims there is more below', cueAtFull === true, JSON.stringify(cueAtFull));
 
     // Settings was closed for the Ctrl+K check above, so open it again.
     await page.click('#btn-settings');
@@ -186,6 +188,31 @@ function serve() {
     });
     check('the keyboard reaches the last row in a short window',
       afterEnd.focused === 'shortcut-list' && afterEnd.lastVisible && afterEnd.scrollTop > 0, JSON.stringify(afterEnd));
+
+    // The overflow cue is a sentence, not a gradient: it is there while there is
+    // something below the fold and gone when the last row is reached.
+    // The rows above left the list scrolled to the bottom, where there is
+    // nothing below it; start from the top to see the cue.
+    await page.evaluate(() => { document.querySelector('#shortcut-list').scrollTop = 0; });
+    await sleep(300);
+    const cue = await page.evaluate(() => {
+      const c = document.querySelector('#shortcut-more');
+      return { hidden: c.hidden, text: c.textContent.trim() };
+    });
+    check('a short window says there are more shortcuts below',
+      cue.hidden === false && /More shortcuts below/.test(cue.text), JSON.stringify(cue));
+    await page.evaluate(() => { const l = document.querySelector('#shortcut-list'); l.scrollTop = l.scrollHeight; });
+    await sleep(300);
+    const cueAtEnd = await page.evaluate(() => {
+      const c = document.querySelector('#shortcut-more');
+      const list = document.querySelector('#shortcut-list');
+      const rows = Array.from(list.querySelectorAll('.shortcut-row'));
+      const last = rows[rows.length - 1].getBoundingClientRect();
+      const lb = list.getBoundingClientRect();
+      return { hidden: c.hidden, lastVisible: last.bottom <= lb.bottom + 1 };
+    });
+    check('at the bottom the cue is gone and the last row is fully visible',
+      cueAtEnd.hidden === true && cueAtEnd.lastVisible, JSON.stringify(cueAtEnd));
 
     // Wheel: the same list scrolls under the wheel.
     await page.evaluate(() => { document.querySelector('#chatlist'); const l = document.querySelector('#settings-panel-shortcuts .shortcut-list'); l.scrollTop = 0; l.focus(); });

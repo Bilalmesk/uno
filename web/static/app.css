@@ -1277,6 +1277,16 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
 .bubble .spoiler.revealed { background: none; color: inherit; }
+/* Telegram's edit diff: inserted text reads as an addition, deleted text as a
+   removal, and a replacement combines both (the old spelling struck out
+   beside the new one). Colours are the theme's own ok/danger text tokens so
+   contrast holds in every palette; the tinted background keeps the span
+   readable on the outgoing bubble as well. */
+.bubble ins.diff-add { text-decoration: none; color: var(--ok); background: rgba(0, 199, 62, .14); border-radius: 3px; padding: 0 2px; }
+.bubble del.diff-del { text-decoration: line-through; color: var(--danger); background: rgba(255, 107, 107, .14); border-radius: 3px; padding: 0 2px; }
+.bubble .diff-replace { background: rgba(255, 159, 67, .16); border-radius: 3px; padding: 0 2px; text-decoration: underline dotted; }
+.msg.out .bubble ins.diff-add, .msg.out .bubble del.diff-del { color: inherit; }
+.msg.out .bubble ins.diff-add { text-decoration: underline; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }

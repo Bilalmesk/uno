@@ -80,7 +80,7 @@ type MediaInfo struct {
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
 	// Payloads for read-only message cards. Older cache rows have only Kind.
-	Poll     *PollInfo     `json:"poll,omitempty"`
+	// Poll travels above, with the other media facts.
 	Location *LocationInfo `json:"location,omitempty"`
 	Contact  *ContactInfo  `json:"contact,omitempty"`
 }

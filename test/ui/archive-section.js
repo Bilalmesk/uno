@@ -29,17 +29,14 @@ const puppeteer = require('puppeteer-core');
       // A held action, for the row that moves the scope while it is in flight.
       let holdPeer = '';
       let heldAction = null;
-      // Holds the dialog list refresh, so a row can replace the list and know
-      // nothing else replaces it underneath the assertion.
-      let holdDialogs = false;
-      let heldDialogs = null;
+      let failRefresh = false;
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       await page.setRequestInterception(true);
       page.on('request', req => {
         const url = new URL(req.url());
         if (url.pathname !== '/api/dialogs' && url.pathname !== '/api/dialog/action') return req.continue();
         if (url.pathname === '/api/dialogs') {
-          if (holdDialogs) { heldDialogs = req; return; }
+          if (failRefresh) return req.respond({ status: 503, contentType: 'application/json', body: '{}' });
           return req.respond({ status: 200, contentType: 'application/json',
             body: JSON.stringify({ dialogs }) });
         }
@@ -78,9 +75,11 @@ const puppeteer = require('puppeteer-core');
         }, selector);
       };
 
+      const settled = () => page.waitForFunction(() => pendingChatMenuActions.size === 0);
       // The strip always offers the archive, even with only one archived chat.
       const chip = '.chip[data-folder="archive"]';
       await page.waitForSelector(chip);
+      assert.equal(await page.$$eval('#folders .chip', els => els.at(-1).dataset.folder), 'archive');
       assert.equal(await page.$eval(chip, el => el.title), lang === 'ar' ? 'الأرشيف' : 'Archive');
 
       // The main list hides archived chats; the archive chip shows its unread.
@@ -101,7 +100,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval(archiveBtn('user:2'), el => el.dataset.rowArchive), 'unarchive');
       await page.hover(row('user:2'));
       await press(archiveBtn('user:2'));
-      await page.waitForFunction(() => !document.querySelector('[data-row-archive][aria-busy="true"]'));
+      await settled();
       await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:2');
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }]);
 
@@ -126,6 +125,7 @@ const puppeteer = require('puppeteer-core');
       // Clicking the button never opens the chat: reading is the row's job.
       assert.equal(await page.$eval('#chat-pane', el => el.hidden), true);
 
+      await settled();
       // Back into the archive: Layla's chat is there with its unread badge.
       await press(chip);
       await page.waitForSelector(row('user:1'));
@@ -133,9 +133,10 @@ const puppeteer = require('puppeteer-core');
       // Taking it back out empties the archive, which then says so.
       await page.hover(row('user:1'));
       await press(archiveBtn('user:1'));
+      await settled();
       await page.waitForFunction(() => document.querySelector('#chatlist .hit-empty'));
       assert.equal(await page.$eval('#chatlist .hit-empty', el => el.textContent.trim()),
-        lang === 'ar' ? 'لا توجد محادثات هنا بعد.' : 'No chats here yet.');
+        lang === 'ar' ? 'لا توجد محادثات مؤرشفة.' : 'No archived chats.');
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }, { peer: 'user:1', action: 'archive' },
         { peer: 'user:1', action: 'unarchive' }]);
 
@@ -160,6 +161,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(actions.length, beforeTab + 1);
       assert.deepEqual(actions.at(-1), { peer: 'user:3', action: 'archive' });
 
+      await settled();
       // The button's own guards refuse before any request goes out: a switch in
       // flight, and a status that is not ready. Both are set, not raced.
       const beforeGuards = actions.length;
@@ -237,9 +239,132 @@ const puppeteer = require('puppeteer-core');
         'the replacement row is still the one in the list');
       failPeer = '';
 
+      // Empty groups, channels, unread, and Telegram filters identify the tab.
+      const labels = await page.evaluate(() => {
+        const empty = tab => {
+          state.folder = tab;
+          renderDialogs();
+          return document.querySelector('#chatlist .hit-empty')?.textContent;
+        };
+        const saved = state.dialogs;
+        state.dialogs = state.dialogs.map(d => ({ ...d, dialog: { ...d.dialog, unread: 0, unread_mark: false } }));
+        const names = ['groups', 'channels', 'unread'].map(empty);
+        state.dialogs = [];
+        names.push(empty('all'));
+        state.chatFolders.filters = [{ id: 42, title: 'Bots', bots: true }];
+        names.push(empty('telegram:42'));
+        state.dialogs = saved;
+        state.chatFolders.filters = [];
+        state.folder = 'all';
+        renderDialogs();
+        return names;
+      });
+      assert.deepEqual(labels, lang === 'ar'
+        ? ['لا توجد مجموعات هنا بعد.', 'لا توجد قنوات هنا بعد.', 'لا توجد محادثات غير مقروءة.', 'لا توجد محادثات هنا بعد.', 'لا توجد محادثات تطابق هذا المجلد.']
+        : ['No groups here yet.', 'No channels here yet.', 'Nothing unread.', 'No chats here yet.', 'No chats match this folder.']);
+
+      await page.click(row('user:1'));
+      await page.waitForSelector('#btn-peer-profile', { visible: true });
+      const openHeader = async () => {
+        await page.focus('#btn-peer-profile');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('F10');
+        await page.keyboard.up('Shift');
+        await page.waitForSelector('#chat-header-menu', { visible: true });
+      };
+      const archive = '[data-chat-header-action="archive"]';
+      const unarchive = '[data-chat-header-action="unarchive"]';
+      const beforeHeader = actions.length;
+      assert.deepEqual(await page.evaluate(() => {
+        const { active, dialogs } = state;
+        const hasMove = () => chatHeaderMenuModel().actions.some(a => a === 'archive' || a === 'unarchive');
+        state.active = savedMessagesKey();
+        state.dialogs = [{ peer: peerOf(state.active), dialog: { folder: 0 } }];
+        const saved = hasMove();
+        state.active = active;
+        state.dialogs = [];
+        const preview = hasMove();
+        state.dialogs = dialogs;
+        return {saved, preview};
+      }), {saved: false, preview: false}, 'Saved Messages and non-dialog previews cannot be archived from the header');
+      await openHeader();
+      await page.$eval(archive, el => el.click());
+      assert.equal(actions.length, beforeHeader, 'synthetic activation cannot archive');
+      await page.evaluate(() => { state.dialogs.find(d => d.peer.key === state.active).dialog.folder = 1; });
+      await page.click(archive);
+      await page.waitForSelector('#chat-header-menu', { hidden: true });
+      assert.equal(actions.length, beforeHeader, 'a stale header action is not a new request');
+      await page.evaluate(() => { state.dialogs.find(d => d.peer.key === state.active).dialog.folder = 0; });
+
+      // A confirmed write and a failed refresh are not a failed write.
+      failRefresh = true;
+      await openHeader();
+      await page.focus(archive);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')].some(el =>
+        el.textContent === t('Chat updated, but the list did not refresh.')));
+      await settled();
+      assert.equal(await page.$(row('user:1')), null, 'confirmed archive survives refresh failure');
+      await press(chip);
+      assert.ok(await page.$(row('user:1')), 'confirmed archive is in the archive tab');
+      await press('#archive-back');
+      assert.deepEqual(actions.slice(beforeHeader), [{peer: 'user:1', action: 'archive'}]);
+      failRefresh = false;
+      await openHeader();
+      assert.equal(await page.$eval(unarchive, el => el.textContent.trim()),
+        lang === 'ar' ? 'إخراج المحادثة من الأرشيف' : 'Unarchive chat');
+      holdPeer = 'user:1';
+      await page.click(unarchive);
+      await page.waitForSelector(row('user:1'));
+      // A second, opposite action through either the row or header is refused.
+      await press(archiveBtn('user:1'));
+      await openHeader();
+      assert.equal(await page.$(archive), null);
+      assert.equal(await page.$(unarchive), null);
+      await page.keyboard.press('Escape');
+      assert.deepEqual(actions.slice(beforeHeader), [
+        {peer: 'user:1', action: 'archive'}, {peer: 'user:1', action: 'unarchive'}]);
+      dialogs[0].dialog.folder = 0;
+      await heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await settled();
+      assert.ok(await page.$(row('user:1')), 'confirmed unarchive returns the original chat');
+      assert.equal(await page.evaluate(() => state.active), 'user:1');
+
+      // The interleaving the archive row got wrong: a competing list read lands
+      // between the optimistic move and Telegram's answer, so the row is back in
+      // the inbox when the confirmation arrives, and the refresh after it then
+      // fails. The confirmed placement has to survive both, or the toast says
+      // archived while the chat sits in the inbox offering Archive again.
+      const livePeer = await page.evaluate(() => {
+        const row = [...document.querySelectorAll('#chatlist .row[data-peer]')]
+          .find(node => node.querySelector('[data-row-archive="archive"]'));
+        return row?.dataset.peer || '';
+      });
+      assert.notEqual(livePeer, '', 'the interleaving row needs a chat in the inbox');
+      const folderOf = peer => page.evaluate(p => state.dialogs.find(d => d.peer.key === p)?.dialog.folder ?? 'gone', peer);
+      holdPeer = livePeer;
+      await press(archiveBtn(livePeer));
+      assert.equal(await folderOf(livePeer), 1, 'the optimistic move lands at once');
+      // The competing read: the list as it was before the move, applied while
+      // the answer is still held.
+      await page.evaluate(() => { void refreshDialogs().catch(() => {}); });
+      await page.waitForFunction(peer => state.dialogs.find(d => d.peer.key === peer)?.dialog.folder === 0, {}, livePeer);
+      failRefresh = true;
+      await heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')].some(el =>
+        el.textContent === t('Chat updated, but the list did not refresh.')));
+      await settled();
+      assert.equal(await folderOf(livePeer), 1,
+        'a confirmed placement must survive a competing read and a failed refresh');
+      assert.equal(await page.$(row(livePeer)), null,
+        'the archived chat stays out of the inbox after the failed refresh');
+      failRefresh = false;
+      holdPeer = '';
+      heldAction = null;
+
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }
-    console.log('Archive is always in the strip with an unread badge, the header titles it and offers a way back, row buttons move chats in and out without opening them, and an emptied archive says so; English and Arabic/RTL.');
+    console.log('Archive is always in the strip with an unread badge, the header and row actions share pending and refresh guards, and empty tabs name the selection; English and Arabic/RTL.');
   } finally {
     await browser.close();
   }

@@ -894,7 +894,6 @@ func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
 	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
 }
 
-
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to

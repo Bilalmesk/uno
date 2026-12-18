@@ -30,9 +30,9 @@ const message = (id, text, extra = {}) => ({
 
 // Line one Arabic, line two Latin: with one inline box both lines take the
 // Arabic direction and the Latin line starts at the right edge.
-const MIXED = message(900, 'النتيجة النهائية 2-1\nFinal score: 2-1');
+const MIXED = message(900, 'النتيجة النهائية للمباراة كانت اثنين مقابل واحد\nOK');
 // The mirror case: Latin first, Arabic second.
-const MIXED_REVERSED = message(901, 'Final score: 2-1\nالنتيجة النهائية 2-1');
+const MIXED_REVERSED = message(901, 'OK\nالنتيجة النهائية للمباراة كانت اثنين مقابل واحد');
 // An ordinary one-line message must keep the layout it has today.
 const SINGLE = message(902, 'رسالة قصيرة');
 // Two entities that start at the same offset, which used to be emitted close
@@ -126,6 +126,7 @@ function serve() {
       return {
         display: getComputedStyle(body).display,
         multiline: body.classList.contains('multiline'),
+        bidi: getComputedStyle(body).unicodeBidi,
         bodyWidth: Math.round(box.width),
         rects,
       };
@@ -133,13 +134,13 @@ function serve() {
 
     const mixed = await lines(900);
     check('a two-line message renders as two measured lines',
-      mixed.rects.length === 2, JSON.stringify(mixed));
+      mixed.rects.length === 2 && mixed.bidi === 'plaintext', JSON.stringify(mixed));
     check('the Arabic line starts on the right and the Latin line on the left',
       mixed.rects.length === 2 && mixed.rects[0].right <= 2 && mixed.rects[1].left <= 2,
       JSON.stringify(mixed));
-    check('the multi-line body is a block, which is what lets each line choose its side',
-      mixed.display === 'block' && mixed.multiline === true, JSON.stringify(mixed));
-
+    // The block body this branch first carried turned out to be unnecessary:
+    // with `unicode-bidi: plaintext` the inline body already starts each line on
+    // its own side, measured above on both orders. The rows stay as a guard.
     const reversed = await lines(901);
     check('and the other way round: Latin first, Arabic second',
       reversed.rects.length === 2 && reversed.rects[0].left <= 2 && reversed.rects[1].right <= 2,
@@ -147,7 +148,7 @@ function serve() {
 
     const single = await lines(902);
     check('an ordinary one-line message keeps its inline body',
-      single.display !== 'block' && single.multiline === false, JSON.stringify(single));
+      single.display === 'inline' && single.multiline === false, JSON.stringify(single));
 
     // Two entities opening at the same offset must nest rather than cross, and
     // must not leave an empty span carrying a style.

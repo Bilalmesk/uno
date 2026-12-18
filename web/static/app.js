@@ -5118,12 +5118,7 @@ function bubbleContent(m) {
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
-    // A single inline box resolves one direction for the whole run, so an
-    // Arabic line followed by a Latin one would drag the second line to the
-    // right. A block body makes each line its own paragraph, which is what
-    // unicode-bidi: plaintext needs to start each line on its own side.
-    const multiline = /[\r\n]/.test(m.text);
-    html += `<span class="body${multiline ? ' multiline' : ''}" dir="auto">${renderText(m)}</span>`;
+    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }

@@ -2121,10 +2121,12 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .round-seek::before {
   content: ''; position: absolute; inset-inline: 0; inset-block-start: 50%; block-size: 3px;
   margin-block-start: -1.5px; border-radius: 2px; background: rgba(255, 255, 255, .34);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
 }
 .round-seek-fill {
   position: absolute; inset-inline-start: 0; inset-block-start: 50%; block-size: 3px;
   margin-block-start: -1.5px; inline-size: 0; border-radius: 2px; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
 }
 .round-seek-thumb {
   position: absolute; inset-inline-start: 0; inset-block-start: 50%; inline-size: 9px; block-size: 9px;

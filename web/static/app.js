@@ -231,7 +231,7 @@ const AR = {
   'That video is no longer available to save.': 'لم يعد هذا الفيديو متاحًا للحفظ.',
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
-  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Venue': 'مكان', 'Dice': 'نرد',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -2126,7 +2126,7 @@ function refreshRowPreview(key) {
   const typing = liveTyping(key);
   let draft = false;
   try { draft = !!localStorage.getItem(profileKey('uno-draft:' + key))?.trim(); } catch { /* unavailable */ }
-  const text = previewOf(entry, { draft, typing });
+  const text = previewOf(entry, { draft, typing, chatList: true });
   if (text !== preview.textContent || preview.classList.contains('draft') !== draft ||
       preview.classList.contains('typing') !== !!typing) {
     preview.textContent = text;
@@ -2177,6 +2177,42 @@ function clearTypingPeers() {
   for (const chat of [...state.typingPeers.keys()]) clearTypingConversation(chat);
 }
 
+function mediaSummaryText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function pollQuestionForPreview(poll) {
+  if (!poll) return '';
+  const entities = poll.question_entities;
+  if (entities != null && entities !== '') {
+    try {
+      const parsed = JSON.parse(entities);
+      if (!Array.isArray(parsed) || parsed.some(e => !e || typeof e.t !== 'string' || e.t === 'spoiler')) return '';
+    } catch { return ''; }
+  }
+  return mediaSummaryText(poll.question);
+}
+
+function namedMediaPreview(m) {
+  const { media_kind: kind } = m;
+  if (kind !== 'geo' && kind !== 'contact' && kind !== 'poll') return '';
+  const info = mediaInfoOf(m);
+  const available = info.missing !== true;
+  let label, detail;
+  if (kind === 'geo') {
+    label = available && mapPoint(info.location)?.live === true ? 'Live location snapshot' : 'Location';
+    detail = available && (mediaSummaryText(info.venue?.title) || mediaSummaryText(info.venue?.address));
+  } else if (kind === 'contact') {
+    label = 'Contact';
+    detail = available && mediaSummaryText(info.contact?.name);
+  } else {
+    label = 'Poll';
+    // A preview is a name, never an account's vote or result count.
+    detail = available && pollQuestionForPreview(info.poll);
+  }
+  return detail ? `${t(label)} · ${detail}` : t(label);
+}
+
 function previewOf(d, context = {}) {
   const typing = context.typing ?? '';
   if (typing) return typing;
@@ -2197,6 +2233,11 @@ function previewOf(d, context = {}) {
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
+  }
+  // Named media belongs in the chat list, not in a notification preview.
+  if (context.chatList === true) {
+    const named = namedMediaPreview(m);
+    if (named) return prefix + named;
   }
   if (m.media_kind) {
     const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
@@ -2333,7 +2374,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing }))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing, chatList: true }))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;
@@ -4372,6 +4413,11 @@ function missingMediaHTML(kind) {
 
 // Older cached rows may identify a type without its payload. In that case
 // keep the existing fallback instead of inventing content.
+function mapPoint(location) {
+  return location && Number.isFinite(location.lat) && Number.isFinite(location.long) &&
+    Math.abs(location.lat) <= 90 && Math.abs(location.long) <= 180 ? location : null;
+}
+
 function namedMediaHTML(kind, info) {
   if (kind === 'contact' && info.contact && (info.contact.name || info.contact.phone)) {
     const c = info.contact;
@@ -4382,15 +4428,27 @@ function namedMediaHTML(kind, info) {
       ${c.phone ? `<bdi class="contact-phone">${esc(String(c.phone))}</bdi>` : ''}
     </div>`;
   }
-  if (kind === 'geo' && info.location && Number.isFinite(info.location.lat) && Number.isFinite(info.location.long)) {
-    const l = info.location;
-    if (Math.abs(l.lat) > 90 || Math.abs(l.long) > 180) return '';
-    const coords = `${l.lat.toFixed(5)}, ${l.long.toFixed(5)}`;
-    const href = `https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.long}#map=15/${l.lat}/${l.long}`;
+  if (kind === 'geo') {
+    const point = mapPoint(info.location);
+    const title = mediaSummaryText(info.venue?.title);
+    const address = mediaSummaryText(info.venue?.address);
+    if (!point && !title && !address) return '';
+    const venue = title || address;
+    const label = `<span class="location-label">${esc(t(venue ? 'Venue' : point.live ? 'Live location snapshot' : 'Location'))}</span>`;
+    const details = venue ? `<div class="location-venue">${label}
+      ${title ? `<span class="location-venue-name" dir="auto">${esc(title)}</span>` : ''}
+      ${address ? `<span class="location-venue-address" dir="auto">${esc(address)}</span>` : ''}
+    </div>` : label;
+    let map = '';
+    if (point) {
+      const { lat, long } = point;
+      const coords = `${lat.toFixed(5)}, ${long.toFixed(5)}`;
+      const href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${long}#map=15/${lat}/${long}`;
+      map = `${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>`;
+    }
     return `<div class="location-card">
       <span class="location-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
-      <span class="location-label">${esc(l.live ? t('Live location snapshot') : t('Location'))}</span>
-      ${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>
+      ${details}${map}
     </div>`;
   }
   return '';

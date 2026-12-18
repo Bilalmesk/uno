@@ -389,10 +389,21 @@ POLL_PARTIAL_CHOSEN = {
   "results": {"total": 5, "min": True, "answers": [{"option": _option(26), "voters": 3, "chosen": True},
                                                    {"option": _option(27), "voters": 2}]},
 }
+# A quiz the account has already answered: Telegram says which answer is right
+# and which one this account picked. The card has to show both marks, and the
+# wrong one has to look wrong rather than merely unchosen.
+POLL_QUIZ_ANSWERED = {
+  "id": 9012,
+  "question": "Which one is a colour?",
+  "quiz": True,
+  "answers": [{"text": "Tuesday", "option": _option(28)}, {"text": "Green", "option": _option(29)}],
+  "results": {"total": 2, "answers": [{"option": _option(28), "voters": 1, "chosen": True},
+                                      {"option": _option(29), "voters": 1, "correct": True}]},
+}
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
                  _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
                  _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
-                 _poll(821, POLL_PARTIAL_CHOSEN)]
+                 _poll(821, POLL_PARTIAL_CHOSEN), _poll(822, POLL_QUIZ_ANSWERED)]
 VOTES = []
 
 DICE_MESSAGES = [

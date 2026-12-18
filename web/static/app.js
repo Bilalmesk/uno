@@ -4798,7 +4798,7 @@ function pollCardHTML(m, peer) {
       marks.push(`<span class="poll-mark correct" aria-label="${esc(t('Correct answer'))}">✓</span>`);
     }
     if (poll.quiz === true && row.option === chosen && !row.correct && choiceKnown) {
-      marks.push(`<span class="poll-mark wrong" aria-label="${esc(t('Wrong answer'))}">✗</span>`);
+
     }
     // The row is not the control. The text keeps its links and its own clicks,
     // and the vote is its own button, reachable by keyboard.

@@ -177,6 +177,21 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('a partial result that marks the account answer still draws the vote',
       partialChosen && partialChosen.answers.filter((a) => a.chosen).length === 1,
       partialChosen && JSON.stringify(partialChosen.answers.map((a) => a.chosen)));
+    // A quiz the account has answered: the right answer and the wrong one are
+    // both marked, and they are told apart. Nothing else in this file asserts
+    // the quiz marks, so the code path that draws them had no row at all.
+    const answeredQuiz = await cardAt(page, 12);
+    const wrong = answeredQuiz && answeredQuiz.answers.find((a) => a.label === 'Tuesday');
+    const right = answeredQuiz && answeredQuiz.answers.find((a) => a.label === 'Green');
+    check('an answered quiz marks the answer this account picked',
+      wrong && wrong.chosen && wrong.marks.includes('Your answer'), JSON.stringify(wrong));
+    check('an answered quiz marks the answer it picked as wrong',
+      wrong && wrong.marks.includes('Wrong answer'), JSON.stringify(wrong && wrong.marks));
+    check('an answered quiz marks the right answer as right',
+      right && right.marks.includes('Correct answer'), JSON.stringify(right && right.marks));
+    check('the right answer is not marked as the account answer',
+      right && !right.chosen && !right.marks.includes('Your answer'), JSON.stringify(right));
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

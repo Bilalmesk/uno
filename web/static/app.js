@@ -8926,6 +8926,9 @@ function handleEvent(name, payload) {
       if (signedInAccount() !== previousSupportOwner) {
         cancelUnknownChatRefresh();
         closeViewer(false);
+        // The header menu's target names the account as well as the chat, so a
+        // ready status for another account leaves it open with dead items.
+        closeChatHeaderMenu(false);
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();

@@ -4376,7 +4376,10 @@ async function playVideo(btn) {
   const hadFocus = document.activeElement === opener;
   opener.replaceWith(player);
   if (hadFocus) player.focus({ preventScroll: true });
-  if (round) attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+  if (round) {
+    ui.classList.add('is-round');
+    attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+  }
   player.src = source;
 }
 

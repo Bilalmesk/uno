@@ -111,6 +111,7 @@ const sel = (id) => ({
   fill: `${row(id)} .round-seek-fill`,
   thumb: `${row(id)} .round-seek-thumb`,
   clock: `${row(id)} .round-seek-time`,
+  toggle: `${row(id)} .video-playback-toggle`,
   surface: `${row(id)} .video-surface`,
 });
 
@@ -206,6 +207,45 @@ const sel = (id) => ({
         JSON.stringify({ strip: stripBox, player: playerBox, surface: surfaceBox }));
 
       check('the clock is hidden while nothing is being dragged', Number(opened.clockOpacity) === 0, `opacity=${opened.clockOpacity}`);
+
+      // The play/pause control is there for the keyboard, not for the eye: a
+      // round video at rest must look like Telegram, not like a debug panel.
+      const rest = await page.evaluate((s) => {
+        const t = document.querySelector(s.toggle);
+        const r = t.getBoundingClientRect();
+        return { w: r.width, h: r.height, text: t.textContent, name: t.getAttribute('aria-label'), hidden: t.hidden };
+      }, sel(601));
+      check('the play button is out of the way while nothing needs it',
+        !rest.hidden && rest.w <= 2 && rest.h <= 2 && !!rest.text, JSON.stringify(rest));
+      await page.focus(sel(601).strip);
+      await page.keyboard.press('Tab');
+      await sleep(150);
+      const focused = await page.evaluate((s) => {
+        const t = document.querySelector(s.toggle);
+        const r = t.getBoundingClientRect();
+        const cs = getComputedStyle(t);
+        return { focused: document.activeElement === t, visible: t.matches(':focus-visible'), w: r.width, h: r.height, radius: cs.borderRadius, text: t.textContent };
+      }, sel(601));
+      check('tabbing to the play button brings it back as a pill',
+        focused.focused && focused.w > 40 && focused.h >= 24 && parseFloat(focused.radius) >= 20,
+        JSON.stringify(focused));
+
+      // The clock has to stay readable over whatever the clip shows, so its
+      // background is opaque and the two colours are measured against it.
+      const contrast = await page.evaluate((s) => {
+        const el = document.querySelector(s.clock);
+        const cs = getComputedStyle(el);
+        const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number);
+        const [r, g, b, a = 1] = parse(cs.backgroundColor);
+        const [tr, tg, tb] = parse(cs.color);
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        const l = (R, G, B) => 0.2126 * lin(R) + 0.7152 * lin(G) + 0.0722 * lin(B);
+        const one = l(r, g, b), two = l(tr, tg, tb);
+        const ratio = (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
+        return { alpha: a, ratio: Math.round(ratio * 10) / 10, background: cs.backgroundColor, color: cs.color };
+      }, sel(601));
+      check('the clock stays readable over any clip: opaque background, contrast at least 4.5',
+        contrast.alpha === 1 && contrast.ratio >= 4.5, JSON.stringify(contrast));
 
       await page.evaluate((s) => document.querySelector(s).pause(), sel(601).player);
       await sleep(200);

@@ -30,6 +30,9 @@ const PEERS = [
   peer('user:1', 'Karim El Yaagoubi', 'user'),
   peer('user:2', 'Hamza Amrani', 'user'),
   peer('user:3', 'Hicham Bennani', 'user'),
+  // Enough chats that the list really scrolls: a two-row list cannot tell a
+  // vertical drag from a horizontal one, because there is nowhere to scroll.
+  ...Array.from({ length: 24 }, (_, i) => peer(`user:${100 + i}`, `Filler chat ${String(i + 1).padStart(2, '0')}`, 'user')),
 ];
 
 const LAST = {};
@@ -169,6 +172,96 @@ function serve() {
       JSON.stringify(app.actions));
     check('the archived chat leaves the list', !(await rowPeers()).includes('user:2'), JSON.stringify(await rowPeers()));
     check('the row does not stay dragged', long.end === '', JSON.stringify(long));
+
+    // A gesture that started on one account must not land on another.
+    const beforeSwitch = app.actions.length;
+    const switched = await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      const box = row.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const fire = (name, cx) => row.dispatchEvent(new PointerEvent(name, {
+        bubbles: true, cancelable: true, pointerType: 'touch', button: 0, buttons: 1,
+        clientX: cx, clientY: y, pointerId: 11, isPrimary: true,
+      }));
+      fire('pointerdown', x);
+      fire('pointermove', x - 60);
+      fire('pointermove', x - 140);
+      // The account changes between the drag starting and the finger lifting.
+      accountView.snapshot = { scope: 'different fixture account' };
+      fire('pointerup', x - 140);
+      return row.style.transform;
+    });
+    await sleep(400);
+    check('a swipe that crosses an account switch archives nothing',
+      app.actions.length === beforeSwitch, JSON.stringify({ actions: app.actions.length, transform: switched }));
+    await page.evaluate(() => { accountView.snapshot = null; });
+
+    // Everything above dispatches PointerEvents straight at a row, which never
+    // runs the browser's own gesture arbitration - the part that decides on a
+    // device whether a horizontal drag belongs to the page or the scroller. This
+    // block drives Chrome's real touch pipeline instead.
+    const client = await page.createCDPSession();
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer]');
+    await sleep(600);
+
+    const rowBox = (key) => page.evaluate((k) => {
+      const row = document.querySelector(`#chatlist .row[data-peer="${k}"]`);
+      if (!row) return null;
+      const b = row.getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2, touchAction: getComputedStyle(row).touchAction };
+    }, key);
+
+    const touchDrag = async (from, dx, dy, steps = 8) => {
+      const point = (x, y) => [{ x, y, id: 1, radiusX: 2, radiusY: 2, force: 1 }];
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(from.x, from.y) });
+      for (let i = 1; i <= steps; i += 1) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: point(from.x + (dx * i) / steps, from.y + (dy * i) / steps),
+        });
+        await sleep(16);
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(400);
+    };
+
+    const start = await rowBox('user:3');
+    check('the row tells the browser a horizontal drag belongs to the page',
+      start && start.touchAction === 'pan-y', JSON.stringify(start && start.touchAction));
+
+    // A real touch drag up scrolls the list and archives nothing.
+    await page.evaluate(() => { document.querySelector('#chatlist').scrollTop = 0; });
+    const beforeVertical = app.actions.length;
+    const scroller = await rowBox('user:1');
+    await touchDrag(scroller, 0, -240);
+    const scrolled = await page.evaluate(() => Math.round(document.querySelector('#chatlist').scrollTop));
+    check('a real touch drag up scrolls the list and archives nothing',
+      app.actions.length === beforeVertical && scrolled > 0, JSON.stringify({ actions: app.actions.length, scrolled }));
+
+    // A real tap still opens the chat.
+    const tapAt = await rowBox('user:1');
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tapAt.x, y: tapAt.y, id: 2, force: 1 }] });
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(500);
+    const opened = await page.evaluate(() => state.active);
+    check('a real tap opens the chat it lands on', opened === 'user:1', JSON.stringify(opened));
+
+    // A real touch drag left archives that chat, and nothing else.
+    const beforeHorizontal = app.actions.length;
+    // Back to the top: the vertical drag above left the list scrolled, and a row
+    // above the fold cannot be swiped.
+    await page.evaluate(() => { document.querySelector('#chatlist').scrollTop = 0; });
+    await sleep(200);
+    const swipeFrom = await rowBox('user:3');
+    await touchDrag(swipeFrom, -160, 0);
+    const added = app.actions.slice(beforeHorizontal);
+    check('a real touch drag archives that chat',
+      added.length === 1 && added[0].peer === 'user:3' && added[0].action === 'archive',
+      JSON.stringify(added));
+    check('and the chat leaves the list', !(await rowPeers()).includes('user:3'), JSON.stringify(await rowPeers()));
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

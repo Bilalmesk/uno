@@ -2488,34 +2488,52 @@ function bindChatList() {
   // a drag with a mouse is a selection gesture, not an archive.
   let swipe = null;
   const swipeLimit = 84;
+  const resetSwipeRow = (row) => {
+    row.style.transform = '';
+    row.classList.remove('swiping');
+  };
   list.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' || event.button !== 0) return;
     const row = rowOf(event.target);
     if (!row || event.target.closest('[data-row-archive]')) return;
-    swipe = { row, peer: row.dataset.peer, x: event.clientX, y: event.clientY, dx: 0, moved: false };
+    // A second contact starts clean: whatever row the first one was moving goes
+    // back, and this gesture owns the pointer from here.
+    if (swipe) resetSwipeRow(swipe.row);
+    swipe = {
+      row, peer: row.dataset.peer, scope: chatMenuScope(), id: event.pointerId,
+      x: event.clientX, y: event.clientY, dx: 0, moved: false,
+    };
   });
   list.addEventListener('pointermove', (event) => {
-    if (!swipe) return;
+    if (!swipe || event.pointerId !== swipe.id) return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
-    // A vertical drag is the list scrolling, not a row moving.
-    if (!swipe.moved && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
-    if (dx > 0) { swipe.row.style.transform = ''; swipe.dx = 0; return; }
+    // A vertical drag is the list scrolling, not a row moving. A diagonal start
+    // may already have moved the row a few pixels, so it is put back rather than
+    // left hanging off its place.
+    if (!swipe.moved && Math.abs(dy) > Math.abs(dx)) {
+      resetSwipeRow(swipe.row);
+      swipe = null;
+      return;
+    }
+    if (dx > 0) { resetSwipeRow(swipe.row); swipe.dx = 0; return; }
     if (Math.abs(dx) > 6) swipe.moved = true;
     swipe.dx = Math.max(dx, -swipeLimit * 1.6);
     swipe.row.style.transform = `translateX(${swipe.dx}px)`;
     swipe.row.classList.toggle('swiping', swipe.moved);
   });
-  const endSwipe = () => {
-    if (!swipe) return;
-    const { row, peer, dx, moved } = swipe;
+  const endSwipe = (event) => {
+    if (!swipe || (event.pointerId !== undefined && event.pointerId !== swipe.id)) return;
+    const { row, peer, dx, moved, scope } = swipe;
     swipe = null;
-    row.style.transform = '';
-    row.classList.remove('swiping');
+    resetSwipeRow(row);
     if (!moved || dx > -swipeLimit) return;
+    // The gesture belongs to the row and the account it started on: a switch
+    // mid-swipe must not archive a chat in the account now on screen.
+    if (!scope || chatMenuScope() !== scope) return;
     // The archive button on the row is the control, so the same scope and the
     // same call apply: a swipe is a second way to press it, not a second path.
-    void runArchive({ peer, scope: chatMenuScope() }, 'archive', row.querySelector('[data-row-archive]'));
+    void runArchive({ peer, scope }, 'archive', row.querySelector('[data-row-archive]'));
   };
   list.addEventListener('pointerup', endSwipe);
   list.addEventListener('pointercancel', endSwipe);

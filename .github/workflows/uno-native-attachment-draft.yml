@@ -1,0 +1,114 @@
+name: Uno native attachment staging (draft PR 199)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+
+jobs:
+  native-attachment-draft:
+    name: Native attachment staging (draft PR 199)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'Bilalmesk/uno' &&
+      github.event.pull_request.number == 199 &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.repo.id == github.event.repository.id &&
+      github.head_ref == 'auto/review-telegram-attachment-windows-proof' &&
+      github.base_ref == 'main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact draft merge tree
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$PR_NUMBER" != 199 || "$PR_HEAD_REF" != auto/review-telegram-attachment-windows-proof || "$PR_BASE_REF" != main ]]; then
+            echo 'Unexpected pull request identity or branch' >&2
+            exit 1
+          fi
+          for sha in "$GITHUB_SHA" "$PR_BASE_SHA" "$PR_HEAD_SHA"; do
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo 'Expected three exact commit SHAs' >&2
+              exit 1
+            fi
+          done
+          read -r -a commits <<< "$(git rev-list --parents -n 1 HEAD)"
+          if [[ ${#commits[@]} -ne 3 || "${commits[0]}" != "$GITHUB_SHA" ||
+                "${commits[1]}" != "$PR_BASE_SHA" || "${commits[2]}" != "$PR_HEAD_SHA" ]]; then
+            echo 'Checkout is not the event merge commit with its exact base and head' >&2
+            exit 1
+          fi
+          actual_tree=$(git rev-parse HEAD^{tree})
+          expected_tree=$(git merge-tree --write-tree "$PR_BASE_SHA" "$PR_HEAD_SHA")
+          if [[ "$actual_tree" != "$expected_tree" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
+            echo 'Checkout does not match the independently merged clean tree' >&2
+            exit 1
+          fi
+          printf 'Attachment proof: base=%s head=%s merge=%s tree=%s\n' \
+            "$PR_BASE_SHA" "$PR_HEAD_SHA" "$GITHUB_SHA" "$actual_tree"
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+        with:
+          toolchain: 1.100.1
+      - name: Test the shell
+        run: cargo test --locked --manifest-path shell/Cargo.toml
+      - name: Build the shell
+        run: cargo build --locked --release --manifest-path shell/Cargo.toml
+      - name: Stage the shell built by this draft check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $built = "shell/target/release/uno-shell.exe"
+          $proof = "pipe/uno-shell.exe"
+          New-Item -ItemType Directory -Path pipe | Out-Null
+          Copy-Item -LiteralPath $built -Destination $proof
+          $hash = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash
+          if ((Get-FileHash -LiteralPath $proof -Algorithm SHA256).Hash -cne $hash) {
+            throw 'Staged shell did not match this job’s release build'
+          }
+          Write-Host "Attachment proof shell SHA256: $hash (built in this job; not a shipping artifact)"
+      - name: Prove native attachment staging with isolated Windows fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          go test -p 2 ./internal/server -run '^TestKilledUploadStageOwnerLeavesNoFile$' -count=1 -v
+          if ($LASTEXITCODE -ne 0) { throw 'Win32 stage handle deletion test failed' }
+          $dir = Join-Path $env:RUNNER_TEMP "uno-native-attachment"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item -LiteralPath "pipe\uno-shell.exe" -Destination $dir
+          go build -p 2 -o "$dir\uno.exe" ./test/pipe/attachment
+          if ($LASTEXITCODE -ne 0) { throw 'The synthetic attachment core did not build' }
+          powershell.exe -NoProfile -STA -File test/windows/attachment-pipe.ps1 -Shell "$dir\uno-shell.exe" -FixtureDir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Native attachment fixture failed' }
+      - name: Verify the exercised shell’s identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $built = "shell/target/release/uno-shell.exe"
+          $exercised = Join-Path $env:RUNNER_TEMP "uno-native-attachment/uno-shell.exe"
+          $hash = (Get-FileHash -LiteralPath $exercised -Algorithm SHA256).Hash
+          if ((Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash -cne $hash) {
+            throw 'The fixture shell was not this job’s release build'
+          }
+          Write-Host "Exercised attachment proof shell SHA256: $hash"

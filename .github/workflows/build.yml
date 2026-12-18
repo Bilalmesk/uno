@@ -1270,20 +1270,6 @@ jobs:
           if (-not $ok) { exit 1 }
           Write-Host "the page asked the core for a profile picture and for a photo, over the shell's own pipe"
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-      - name: Prove native attachment staging with isolated Windows fixtures
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'auto/review-telegram-attachment-windows-proof'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          go test -p 2 ./internal/server -run '^TestKilledUploadStageOwnerLeavesNoFile$' -count=1 -v
-          if ($LASTEXITCODE -ne 0) { throw 'Win32 stage handle deletion test failed' }
-          $dir = Join-Path $env:RUNNER_TEMP "uno-native-attachment"
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          Copy-Item -LiteralPath "pipe\uno-shell.exe" -Destination $dir
-          go build -p 2 -o "$dir\uno.exe" ./test/pipe/attachment
-          if ($LASTEXITCODE -ne 0) { throw 'The synthetic attachment core did not build' }
-          powershell.exe -NoProfile -STA -File test/windows/attachment-pipe.ps1 -Shell "$dir\uno-shell.exe" -FixtureDir $dir
-          if ($LASTEXITCODE -ne 0) { throw 'Native attachment fixture failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

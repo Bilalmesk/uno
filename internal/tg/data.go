@@ -1784,13 +1784,10 @@ func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID i
 		cacheID = fmt.Sprintf("%s:%d:thumb", peerKey, msgID)
 	}
 	tag := cacheTag(thumb)
-	if msg.MediaKind == "photo" {
-		if msg.PhotoRevision == "" {
-			return "", "", ErrNoMediaThumbnail
-		}
-		// A legacy entry names only the message, so it cannot establish
-		// which photo's bytes it holds. Keep it for the existing cache
-		// cleanup, but never serve it as a replacement photo.
+	// Only a photo that knows its own revision gets a revisioned key. A row
+	// cached before the revision existed has none, and keeps the key and the
+	// download it has always had rather than failing to render at all.
+	if msg.MediaKind == "photo" && msg.PhotoRevision != "" {
 		cacheID += ":" + msg.PhotoRevision
 		tag += "_" + msg.PhotoRevision
 	}

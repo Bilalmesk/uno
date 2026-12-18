@@ -46,6 +46,9 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Poll carries a poll's question, answers, votes and hash. A poll is not
+	// drawable from its kind alone, so it travels with the card.
+	Poll *PollInfo `json:"poll,omitempty"`
 	// Pending marks a preview Telegram is still generating. It is not withheld
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
@@ -891,43 +894,6 @@ func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
 	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
 }
 
-func pollFromTG(poll *tg.Poll, results *tg.PollResults) *PollInfo {
-	info := &PollInfo{
-		ID:            poll.ID,
-		Question:      strings.TrimSpace(poll.Question.Text),
-		Quiz:          poll.Quiz,
-		Multiple:      poll.MultipleChoice,
-		Closed:        poll.Closed,
-		Anonymous:     !poll.PublicVoters,
-		ResultsHidden: poll.HideResultsUntilClose && !poll.Closed,
-		MembersOnly:   poll.SubscribersOnly,
-	}
-	// Results can arrive in a different order. The opaque option bytes are
-	// the key, not the text or the position of the answer.
-	byOption := make(map[string]tg.PollAnswerVoters, len(results.Results))
-	for _, v := range results.Results {
-		byOption[string(v.Option)] = v
-	}
-	for _, answer := range poll.Answers {
-		a, ok := answer.(*tg.PollAnswer)
-		if !ok || a == nil {
-			continue
-		}
-		option := PollOption{Text: strings.TrimSpace(a.Text.Text)}
-		if v, found := byOption[string(a.Option)]; found {
-			option.Chosen = v.Chosen
-			if !info.ResultsHidden {
-				option.Count = int64(v.Voters)
-				option.Correct = v.Correct
-			}
-		}
-		info.Options = append(info.Options, option)
-	}
-	if !info.ResultsHidden {
-		info.Voters = int64(results.TotalVoters)
-	}
-	return info
-}
 
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
@@ -1101,10 +1067,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			User:  v.UserID,
 		}}
 	case *tg.MessageMediaPoll:
-		if v == nil {
-			return "poll", MediaInfo{Kind: "poll"}
-		}
-		return "poll", MediaInfo{Kind: "poll", Poll: pollFromTG(&v.Poll, &v.Results)}
+		// A poll is its question, its answers and its votes. Sending only the
+		// kind drew a card that said "Poll", showed nothing from cache and left
+		// no way to vote.
+		return "poll", MediaInfo{Kind: "poll", Poll: pollInfoFromTG(v)}
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the
@@ -1756,6 +1722,27 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	}
 	if cleared && m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
+	}
+	return nil
+}
+
+// PartialMarkRead records a read boundary below the newest message: the reader
+// opened the chat at its first unread message and has not reached the bottom
+// yet. The unread badge is not cleared, it is recounted down to the messages
+// still past the boundary, and the event says so.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
+			"unread_mark": remaining > 0, "partial_read": true,
+		}})
 	}
 	return nil
 }

@@ -76,7 +76,10 @@ function serve() {
     if (p === '/api/dialogs') return json(res, { dialogs: dialogs(), chat_folders: { filters: [] } });
     if (p === '/api/messages') {
       const peerKey = url.searchParams.get('peer') || 'user:1';
-      return json(res, { messages: [msg(peerKey, 900, `the last message in ${peerKey}`)], peers: {}, read_outbox: 999, read_inbox: 999 });
+      const exactAlert = peerKey === 'user:2' && url.searchParams.get('around') === '1640';
+      const rows = exactAlert ? [msg(peerKey, 1640, 'The message named in the in-app alert.')]
+        : [msg(peerKey, 900, `the last message in ${peerKey}`)];
+      return json(res, { messages: rows, peers: {}, read_outbox: 999, read_inbox: 999 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -407,14 +410,19 @@ async function open(browser, port, lang) {
     await page.keyboard.press('Escape');
     await sleep(300);
 
-    // 12. The page decides, the shell displays. A fake bridge stands in for the
-    //     shell: it records the toast request and forwards every other request
-    //     to the stub, so the page behaves exactly as it does with a real one.
+    // 12. Use the shell bridge so this arrival could publish a native preview.
+    //     The bridge records preview requests and forwards API requests normally.
     await page.evaluate(() => {
       window.__toasts = [];
+      window.__unnotify = [];
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
+        if (req.path === '/__shell/unnotify') {
+          window.__unnotify.push(req.body);
+          window.__unoReply(req.id, 200, { ok: !window.__unnotifyFails }, '');
+          return;
+        }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
         if (req.body != null) init.body = JSON.stringify(req.body);
         fetch(req.path, init).then(async (r) => {
@@ -430,16 +438,27 @@ async function open(browser, port, lang) {
     await page.evaluate(async () => { state.dialogs = (await api('/api/dialogs')).dialogs; });
     await pushArrival(page, app, { peer: 'user:2', id: 1640 });
     await page.waitForFunction(() => state.notifications.some(n => n.msg_id === 1640));
-    const handed = await page.evaluate(() => ({ toasts: window.__toasts.slice(), owner: signedInAccount() }));
-    check('a message that is news hands the shell one toast, owned by this account',
-      handed.toasts.length === 1 && handed.toasts[0].peer === 'user:2' &&
-      handed.toasts[0].msg_id === 1640 && handed.toasts[0].owner === handed.owner &&
-      handed.toasts[0].title === 'Hamza Amrani', JSON.stringify(handed));
+    const eligible = await page.evaluate(() => ({
+      native: window.__toasts.slice(),
+      owner: signedInAccount(),
+      entry: state.notifications.find(n => n.msg_id === 1640),
+      bridge: useBridge(),
+    }));
+    check('a normally eligible arrival still enters the in-app bell',
+      eligible.bridge && eligible.entry?.peer_key === 'user:2' &&
+      eligible.entry.owner === eligible.owner && eligible.entry.title === 'Hamza Amrani' &&
+      !eligible.entry.service, JSON.stringify(eligible.entry));
+    check('the default sends no native preview IPC for an eligible arrival',
+      eligible.native.length === 0, JSON.stringify(eligible.native));
     await pushArrival(page, app, { peer: 'user:3', id: 1641 });
     await pushArrival(page, app, { peer: 'user:2', id: 1642, out: true });
     await sleep(600);
-    const quiet = await page.evaluate(() => window.__toasts.length);
-    check('a muted chat and your own message hand the shell nothing', quiet === 1, String(quiet));
+    const quiet = await page.evaluate(() => ({
+      nativeCount: window.__toasts.length,
+      mutedOrOwn: state.notifications.some(n => n.msg_id === 1641 || n.msg_id === 1642),
+    }));
+    check('a muted chat and your own message add neither an alert nor a preview',
+      quiet.nativeCount === eligible.native.length && !quiet.mutedOrOwn, JSON.stringify(quiet));
 
     const serviceArrival = await page.evaluate((message) => {
       window.__unoEvent('service_added', { peer_key: message.peer_key, message }, accountView.snapshot?.scope || '');
@@ -453,6 +472,22 @@ async function open(browser, port, lang) {
     }));
     check('a service action with no known timer remains in-app and never reaches the native bridge',
       serviceArrival.inApp && !serviceArrival.native, JSON.stringify(serviceArrival));
+
+    await page.evaluate(() => { window.__hist = []; });
+    await page.click('#btn-notifications');
+    await page.click('#notifications-list .notification-row[data-msg-id="1640"]');
+    await page.waitForSelector('#messages .msg[data-id="1640"].linked', { timeout: 5000 });
+    const bell = await page.evaluate(() => ({
+      open: document.querySelector('#notifications').open,
+      text: document.querySelector('#messages .msg[data-id="1640"]')?.textContent,
+      exactHistory: window.__hist.some((href) => {
+        const url = new URL(href, location.href);
+        return url.searchParams.get('peer') === 'user:2' && url.searchParams.get('around') === '1640';
+      }),
+    }));
+    check('the in-app bell opens and renders the exact message through the shell bridge',
+      !bell.open && bell.exactHistory && bell.text?.includes('The message named in the in-app alert.'),
+      JSON.stringify(bell));
 
     // The shell reports an activation back with the three facts it was given,
     // and the page applies the same owning-account rule as the panel.
@@ -496,6 +531,48 @@ async function open(browser, port, lang) {
     await page.evaluate(() => fetch('/test/select-release'));
     await toastDuringSwitch;
 
+    // Dropping the object is not the same as taking the toast off the screen,
+    // and navigation is not the same as reading. Opening a chat changes
+    // nothing; the confirmed read cursor is what withdraws the toast, with the
+    // account and the message it belongs to.
+    await page.evaluate(() => { window.__unnotify = []; });
+    await page.evaluate(() => dropNotificationsFor('user:2'));
+    await sleep(200);
+    const onNavigation = await page.evaluate(() => window.__unnotify.slice());
+    check('opening a chat withdraws nothing on its own',
+      onNavigation.length === 0, JSON.stringify(onNavigation));
+
+    const readWithdrawal = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unoEvent('dialog_meta', { peer_key: 'user:2', read_inbox: 901 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { sent: window.__unnotify.slice(), owner: signedInAccount() };
+    });
+    check('a confirmed read cursor withdraws that chat toast, with its account and message',
+      readWithdrawal.sent.length === 1 && readWithdrawal.sent[0].peer === 'user:2' &&
+      readWithdrawal.sent[0].owner === readWithdrawal.owner && readWithdrawal.sent[0].msg_id === 901,
+      JSON.stringify(readWithdrawal));
+
+    const refused = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unnotifyFails = true;
+      window.__unoEvent('dialog_meta', { peer_key: 'user:1', read_inbox: 950 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const shown = [...document.querySelectorAll('.toast, #toast')].map((n) => n.textContent).join(' ');
+      window.__unnotifyFails = false;
+      return { sent: window.__unnotify.length, shown };
+    });
+    check('a withdrawal the shell refuses is said, not swallowed',
+      refused.sent === 1 && /Could not remove that notification/.test(refused.shown), JSON.stringify(refused));
+
+    // Signing out takes the toasts with it. Kept last on this page because it
+    // empties the panel, and the rows above click into it.
+    await page.evaluate(() => retireNotifications());
+    await sleep(200);
+    const withdrewAll = await page.evaluate(() => window.__unnotify.slice());
+    check('signing out withdraws every toast, not only the panel rows',
+      withdrewAll.some((b) => b && b.all === true), JSON.stringify(withdrewAll));
+
     // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
@@ -515,6 +592,80 @@ async function open(browser, port, lang) {
       JSON.stringify(arText));
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
+    // Two rows, because there are two behaviours. A toast can land before the
+    // page knows which account is open, which is the stash, and after it, which
+    // is the ordinary path. Waiting for the account in both rows would buy
+    // determinism by never entering the stash at all.
+    const stash = await browser.newPage();
+    await stash.setRequestInterception(true);
+    let stashState;
+    const stashRequested = new Promise(resolve => { stashState = resolve; });
+    const stashHistory = [];
+    let stashSaw;
+    const stashSeen = new Promise(resolve => { stashSaw = resolve; });
+    stash.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') { stashHistory.push(url); stashSaw(); }
+      if (url.pathname === '/api/state') stashState(request);
+      else void request.continue();
+    });
+    await stash.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldStash = await stashRequested;
+    // The owner is the account the core is about to report, and the activation
+    // lands while /api/state is still held: this is the page that does not know
+    // its account yet, so the toast has to be held rather than dropped.
+    await stash.evaluate(() => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '7' }));
+    });
+    const stashed = await stash.evaluate(() => ({
+      pending: toastStartupPending === true,
+      held: !!startupToast,
+      owner: startupToast ? startupToast.owner : '',
+      history: 0,
+    }));
+    check('a toast that lands before the account is known is held, not dropped',
+      stashed.pending && stashed.held && stashed.owner === '7', JSON.stringify(stashed));
+    await heldStash.continue();
+    const stashOpened = await Promise.race([stashSeen.then(() => true), sleep(5000).then(() => false)]);
+    const stashActive = await stash.evaluate(() => state.active);
+    const stashCleared = await stash.evaluate(() => ({ pending: toastStartupPending, held: startupToast }));
+    check('the held toast is replayed once the account lands, opening the exact chat and message',
+      stashOpened && stashHistory.length > 0 && stashActive === 'user:2' && stashCleared.held === null,
+      `opened=${stashOpened} history=${stashHistory.length} active=${stashActive} held=${JSON.stringify(stashCleared.held)}`);
+    await stash.close();
+
+    const cold = await browser.newPage();
+    await cold.setRequestInterception(true);
+    let stateRequest;
+    const coldHistory = [];
+    const requested = new Promise(resolve => { stateRequest = resolve; });
+    let sawHistory;
+    const historySeen = new Promise(resolve => { sawHistory = resolve; });
+    cold.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') { coldHistory.push(url); sawHistory(); }
+      if (url.pathname === '/api/state') stateRequest(request);
+      else void request.continue();
+    });
+    await cold.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldState = await requested;
+    await heldState.continue();
+    // The other case: the page already knows its account, so the activation goes
+    // straight through the owner guard. The owner is read from the page rather
+    // than written as a literal, which is what made this row disagree with the
+    // stub's account in the first place.
+    await cold.waitForFunction(() => String(signedInAccount()) !== '', { timeout: 5000 });
+    const coldOwner = await cold.evaluate(() => String(signedInAccount()));
+    await cold.evaluate(owner => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner }));
+    }, coldOwner);
+    const replayed = await Promise.race([historySeen.then(() => true), sleep(5000).then(() => false)]);
+    const coldActive = await cold.evaluate(() => state.active);
+    check('a toast on a page that already knows its account opens the exact chat and message',
+      replayed && coldHistory.length > 0 && coldActive === 'user:2',
+      `opened=${replayed} history=${coldHistory.length} active=${coldActive}`);
+    await cold.close();
+
   } catch (err) {
     check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
   } finally {

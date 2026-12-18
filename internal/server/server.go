@@ -93,6 +93,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/read-partial", s.handleReadPartial)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
@@ -699,6 +700,31 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusServiceUnavailable
 		}
 		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleReadPartial records a read boundary below the chat's newest message.
+// Opening an unread chat lands the reader on the first unread message; until
+// they scroll to the bottom the chat stays unread with a badge that counts
+// down, so this route moves the floor without clearing the chat.
+func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MaxID int    `json:"max_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
+		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

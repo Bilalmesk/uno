@@ -103,8 +103,12 @@ function serve() {
     await page.waitForSelector('#settings[open]');
     const tab = await page.$('#settings-tab-shortcuts');
     check('Settings has a Keyboard shortcuts section', !!tab);
-    await page.click('#settings-tab-shortcuts');
-    await sleep(250);
+    // Without the tab the rest of the run reports what is missing rather than
+    // dying on a click, so a missing page shows up as failed rows.
+    if (tab) {
+      await page.click('#settings-tab-shortcuts');
+      await sleep(250);
+    }
 
     const panel = await page.evaluate(() => {
       const card = document.querySelector('#settings-panel-shortcuts');
@@ -113,7 +117,7 @@ function serve() {
         plain: r.querySelector('dt').textContent.trim(),
         what: r.querySelector('dd').textContent.trim(),
       }));
-      return { hidden: card?.hidden, rows, selected: document.querySelector('#settings-tab-shortcuts').getAttribute('aria-selected') };
+      return { hidden: card?.hidden, rows, selected: document.querySelector('#settings-tab-shortcuts')?.getAttribute('aria-selected') ?? null };
     });
     check('choosing the section selects it', panel.selected === 'true', JSON.stringify(panel.selected));
     check('the page is shown, not just present', panel.hidden === false, JSON.stringify(panel.hidden));

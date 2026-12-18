@@ -62,3 +62,43 @@ func TestNamedMediaKeepsItsPayload(t *testing.T) {
 	// A named media type Telegram sent without its body must not become a card
 	// full of invented detail.
 }
+
+func TestVenueCachePreservesNameAndAddressWithoutInventingAPoint(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		point     tg.GeoPointClass
+		wantPoint bool
+	}{
+		{"zero is a real point", &tg.GeoPoint{}, true},
+		{"empty is not a point", &tg.GeoPointEmpty{}, false},
+		{"invalid is not a point", &tg.GeoPoint{Lat: 91}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := (&Manager{}).messageForCache("user:7", &tg.Message{ID: 12, Media: &tg.MessageMediaVenue{
+				Geo: tc.point, Title: "  Atlas Library ", Address: " 8 Cedar Walk ",
+				Provider: "not a link", VenueID: "provider metadata is not needed",
+			}})
+			var wire struct {
+				Location map[string]float64               `json:"location"`
+				Venue    *struct{ Title, Address string } `json:"venue"`
+			}
+			if row.MediaKind != "geo" || json.Unmarshal([]byte(row.MediaJSON), &wire) != nil {
+				t.Fatalf("venue payload not cached as geo: %q %q", row.MediaKind, row.MediaJSON)
+			}
+			if wire.Venue == nil || wire.Venue.Title != "Atlas Library" || wire.Venue.Address != "8 Cedar Walk" {
+				t.Fatalf("cache lost the venue's presentation facts: %+v", wire.Venue)
+			}
+			if !tc.wantPoint {
+				if wire.Location != nil {
+					t.Fatalf("cache invented a point: %+v", wire.Location)
+				}
+				return
+			}
+			lat, hasLat := wire.Location["lat"]
+			long, hasLong := wire.Location["long"]
+			if !hasLat || !hasLong || lat != 0 || long != 0 {
+				t.Fatalf("cache dropped an actual zero coordinate: %+v", wire.Location)
+			}
+		})
+	}
+}

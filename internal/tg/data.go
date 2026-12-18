@@ -82,6 +82,7 @@ type MediaInfo struct {
 	// Payloads for read-only message cards. Older cache rows have only Kind.
 	// Poll travels above, with the other media facts.
 	Location *LocationInfo `json:"location,omitempty"`
+	Venue    *VenueInfo    `json:"venue,omitempty"`
 	Contact  *ContactInfo  `json:"contact,omitempty"`
 }
 
@@ -93,6 +94,12 @@ type LocationInfo struct {
 	// Live marks a shared location that keeps moving for a while.
 	Live   bool `json:"live,omitempty"`
 	Period int  `json:"period,omitempty"`
+}
+
+// VenueInfo describes a place, even if Telegram sent no usable coordinates.
+type VenueInfo struct {
+	Title   string `json:"title,omitempty"`
+	Address string `json:"address,omitempty"`
 }
 
 // ContactInfo is a shared contact card.
@@ -1032,6 +1039,16 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			return "geo", MediaInfo{Kind: "geo"}
 		}
 		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
+	case *tg.MessageMediaVenue:
+		info := MediaInfo{Kind: "geo"}
+		if v != nil {
+			info.Location = locationFromTG(v.Geo, false, 0)
+			venue := VenueInfo{Title: strings.TrimSpace(v.Title), Address: strings.TrimSpace(v.Address)}
+			if venue.Title != "" || venue.Address != "" {
+				info.Venue = &venue
+			}
+		}
+		return "geo", info
 	case *tg.MessageMediaContact:
 		if v == nil {
 			return "contact", MediaInfo{Kind: "contact"}

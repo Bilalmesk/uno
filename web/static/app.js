@@ -6737,6 +6737,10 @@ async function openPeer(key, around = 0, linked = null) {
   } : null;
   discardAttachment();
   if (state.selectMode) stopSelect();
+  // A header menu opened on the chat being left targets a load that is about
+  // to stop being current, and every item in it would silently do nothing.
+  // Close it with the chat it belongs to, as the viewer and the profile are.
+  closeChatHeaderMenu(false);
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,

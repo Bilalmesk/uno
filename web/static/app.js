@@ -2590,9 +2590,16 @@ function bindChatList() {
     const rows = $$('.row[data-peer]', list);
     const i = rows.indexOf(row);
     let next;
+    // A screenful at a time, counted in rows rather than in pixels: one row is
+    // kept on screen so the list does not jump past what the reader was looking
+    // at, which is the same step a page key takes in a text view.
+    const rowHeight = rows[0]?.getBoundingClientRect().height || 72;
+    const step = Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
     switch (event.key) {
       case 'ArrowUp': next = Math.max(0, i - 1); break;
       case 'ArrowDown': next = Math.min(rows.length - 1, i + 1); break;
+      case 'PageUp': next = Math.max(0, i - step); break;
+      case 'PageDown': next = Math.min(rows.length - 1, i + step); break;
       case 'Home': next = 0; break;
       case 'End': next = rows.length - 1; break;
       default: return;

@@ -199,7 +199,7 @@ something.
 | Application icon picker | Swaps the window icon | planned |
 | Context menu customisation | Choose which actions appear | planned |
 | Colourful replies removal | Drops the coloured quote background | done (a reply is a bar, a name and the text; a faint tint only on hover) |
-| Similar channels removal | Hides that block in profiles | planned |
+| Similar channels removal | Hides that block in profiles | done (nothing to hide: the peer profile dialog draws a name, a kind, a photo and its rows, and no recommendations request is made anywhere in `web/static` or `internal/`) |
 | Folder counter removal | Hides per-folder unread counts | done (not drawn; the count stays in the tab's accessible name) |
 | "All Chats" folder removal | Hides the default folder tab | planned |
 | Message details: sticker/emoji pack author | Shows who made a sticker | planned |

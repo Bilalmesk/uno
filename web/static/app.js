@@ -8920,6 +8920,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        cancelUnknownChatRefresh();
         closeViewer(false);
         invalidateSupportView();
         closeFolderPreview();
@@ -8937,6 +8938,7 @@ function handleEvent(name, payload) {
       if (folderAdd && !folderAdd.current()) closeFolderAdd();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
+        cancelUnknownChatRefresh();
         pendingDialogSnapshot = null;
         if (wasReady) { state.peers = {}; resetConversation(); resetCustomEmojiCache(); }
         else discardAttachment();
@@ -9035,6 +9037,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      cancelUnknownChatRefresh();
       ++linkNavigation;
       closeChannelJoin();
       closeChatInvite();
@@ -9099,6 +9102,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'reset':
+      cancelUnknownChatRefresh();
       retireNotifications();
       clearTypingPeers();
       pendingDialogSnapshot = null;
@@ -9213,18 +9217,57 @@ function sortDialogActivity() {
     ((b.dialog.order_ts || 0) - (a.dialog.order_ts || 0)));
 }
 
-// requestUnknownChatRefresh asks for the chat list when a message arrives for a
-// chat that has no row yet. One request at a time, and not more often than a
-// burst of messages needs.
-let unknownChatRefreshAt = 0;
-let unknownChatRefreshBusy = false;
+// First messages for unknown peers are already in the core. Coalesce list
+// reads, but keep an arrival that the current snapshot may not contain.
+const UNKNOWN_CHAT_REFRESH_MS = 5000;
+let unknownChatRefresh = null;
+
+function cancelUnknownChatRefresh() {
+  if (unknownChatRefresh?.timer != null) clearTimeout(unknownChatRefresh.timer);
+  unknownChatRefresh = null;
+}
+
 function requestUnknownChatRefresh() {
-  if (unknownChatRefreshBusy) return;
-  const now = Date.now();
-  if (unknownChatRefreshAt && now - unknownChatRefreshAt < 5000) return;
-  unknownChatRefreshAt = now;
-  unknownChatRefreshBusy = true;
-  void fetchDialogSnapshot(() => true).finally(() => { unknownChatRefreshBusy = false; });
+  const scope = chatMenuScope(), account = signedInAccount();
+  if (!scope || !account || accountView.changing) return;
+  if (unknownChatRefresh?.scope !== scope || unknownChatRefresh?.account !== account) {
+    cancelUnknownChatRefresh();
+    unknownChatRefresh = { scope, account, busy: false, queued: false, timer: null, nextAt: 0, retry: 0 };
+  }
+  const job = unknownChatRefresh;
+  job.queued = true;
+  job.retry = 1;
+  flushUnknownChatRefresh(job);
+}
+
+function flushUnknownChatRefresh(job) {
+  const current = () => unknownChatRefresh === job && !accountView.changing &&
+    job.scope === chatMenuScope() && job.account === signedInAccount();
+  if (!current() || !job.queued || job.busy || job.timer !== null) return;
+  const wait = job.nextAt - Date.now();
+  if (wait > 0) {
+    job.timer = setTimeout(() => {
+      job.timer = null;
+      flushUnknownChatRefresh(job);
+    }, wait);
+    return;
+  }
+  const retry = job.retry;
+  job.queued = false;
+  job.busy = true;
+  job.nextAt = Date.now() + UNKNOWN_CHAT_REFRESH_MS;
+  const finish = loaded => {
+    job.busy = false;
+    if (!current()) return;
+    // A newer arrival already owns a trailing read. Otherwise retry a failed
+    // or superseded snapshot once, without starting a permanent poll.
+    if (!loaded && !job.queued && retry > 0) {
+      job.queued = true;
+      job.retry = retry - 1;
+    }
+    flushUnknownChatRefresh(job);
+  };
+  void fetchDialogSnapshot(current).then(finish, () => finish(false));
 }
 
 function applyDialogMessage({ msg, edited, unread }) {
@@ -11586,7 +11629,10 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
-  if (busy) closeViewer(false);
+  if (busy) {
+    cancelUnknownChatRefresh();
+    closeViewer(false);
+  }
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;

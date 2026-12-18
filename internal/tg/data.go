@@ -1294,6 +1294,22 @@ type fileSend struct {
 	duration                        int
 }
 
+// attachmentBasename keeps only the selected filename. Callers can supply
+// Windows or POSIX path syntax, regardless of the host that stages the bytes.
+func attachmentBasename(name string) string {
+	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
+		name = name[i+1:]
+	}
+	if len(name) >= 2 && name[1] == ':' &&
+		(name[0] >= 'A' && name[0] <= 'Z' || name[0] >= 'a' && name[0] <= 'z') {
+		name = name[2:]
+	}
+	if name == "." || name == ".." || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
+		return "file"
+	}
+	return name
+}
+
 func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, error) {
 	canSend := func() bool { return ctx.Err() == nil && (req.allowed == nil || req.allowed()) }
 	if !canSend() {
@@ -1320,6 +1336,8 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	if !req.document && size > SingleRequestUploadLimit {
 		return store.Message{}, &UploadSizeLimit{Bytes: SingleRequestUploadLimit}
 	}
+	// Use the same safe name in Telegram’s input file, its attributes, and the local preview.
+	req.name = attachmentBasename(req.name)
 	up := uploader.NewUploader(req.client.API())
 	if req.document {
 		up = req.client.Uploader().WithPartSize(uploader.MaximumPartSize)

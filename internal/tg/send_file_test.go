@@ -44,21 +44,33 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 	if err := png.Encode(&raw, img); err != nil {
 		t.Fatal(err)
 	}
-	filename := filepath.Join(dir, "sample.png")
-	if err := os.WriteFile(filename, raw.Bytes(), 0o600); err != nil {
+	// Both attachment routes pass a temporary file with no user-facing name
+	// or extension to SendFile, rather than a path from the file picker.
+	stage, err := os.CreateTemp(dir, "upload-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stage.Write(raw.Bytes()); err != nil {
+		stage.Close()
+		t.Fatal(err)
+	}
+	if err := stage.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	cases := []struct {
-		name, peer string
-		wantSelf   bool
-		cacheSelf  bool
-		wantError  bool
+		name, peer   string
+		selectedName string
+		wantName     string
+		wantSelf     bool
+		cacheSelf    bool
+		wantError    bool
 	}{
-		{name: "uncached own chat", peer: "user:30", wantSelf: true},
-		{name: "own cached chat without access hash", peer: "user:30", wantSelf: true, cacheSelf: true},
-		{name: "cached other user", peer: "user:31"},
-		{name: "unknown other user", peer: "user:32", wantError: true},
+		{name: "uncached own chat", peer: "user:30", selectedName: "sample.png", wantName: "sample.png", wantSelf: true},
+		{name: "own cached chat without access hash", peer: "user:30", selectedName: "folder/sample.png", wantName: "sample.png", wantSelf: true, cacheSelf: true},
+		{name: "cached other user", peer: "user:31", selectedName: `C:\folder\sample.png`, wantName: "sample.png"},
+		{name: "control characters fall back", peer: "user:31", selectedName: "bad\nname.png", wantName: "file"},
+		{name: "unknown other user", peer: "user:32", selectedName: "sample.png", wantError: true},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,8 +102,16 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 						} else if user, ok := req.Peer.(*tg.InputPeerUser); !ok || user.UserID != 31 || user.AccessHash != 17 {
 							return fmt.Errorf("sent to %#v; want cached user 31 and its access hash", req.Peer)
 						}
-						if _, ok := req.Media.(*tg.InputMediaUploadedPhoto); !ok || req.Message != "synthetic caption" {
+						photo, ok := req.Media.(*tg.InputMediaUploadedPhoto)
+						if !ok || req.Message != "synthetic caption" {
 							return fmt.Errorf("unexpected media or caption: %T, %q", req.Media, req.Message)
+						}
+						file, ok := photo.File.(*tg.InputFile)
+						if !ok {
+							return fmt.Errorf("expected photo input file; got %T", photo.File)
+						}
+						if file.Name != tt.wantName {
+							return fmt.Errorf("Telegram received photo name %q; want only the original basename %q", file.Name, tt.wantName)
 						}
 						out.(*tg.UpdatesBox).Updates = &tg.Updates{}
 						return nil
@@ -102,7 +122,7 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 			})
 			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
 			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-			msg, err := m.SendFile(t.Context(), tt.peer, filename, "sample.png", "image/png", "synthetic caption")
+			msg, err := m.SendFile(t.Context(), tt.peer, stage.Name(), tt.selectedName, "image/png", "synthetic caption")
 			if tt.wantError {
 				if err == nil || sent != 0 || len(parts) != 0 {
 					t.Fatalf("unknown peer must fail before any RPC; err=%v sent=%d parts=%d", err, sent, len(parts))
@@ -133,7 +153,7 @@ func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	path := filepath.Join(dir, "Nightcall.mp3")
+	path := filepath.Join(dir, "upload-audio-stage")
 	if err := os.WriteFile(path, bytes.Repeat([]byte("mp3"), 1024), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +180,7 @@ func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
 	})
 	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
 	m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-	msg, err := m.SendAudio(t.Context(), "user:30", path, "Nightcall.mp3", "audio/mpeg", "caption", 200)
+	msg, err := m.SendAudio(t.Context(), "user:30", path, "C:Nightcall.mp3", "audio/mpeg", "caption", 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +190,10 @@ func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
 	name, ok := got.Attributes[0].(*tg.DocumentAttributeFilename)
 	if !ok || name.FileName != "Nightcall.mp3" {
 		t.Fatalf("first attribute = %#v, want filename", got.Attributes[0])
+	}
+	file, ok := got.File.(*tg.InputFile)
+	if !ok || file.Name != "Nightcall.mp3" {
+		t.Fatalf("audio input file = %#v, want original basename Nightcall.mp3", got.File)
 	}
 	track, ok := got.Attributes[1].(*tg.DocumentAttributeAudio)
 	if !ok || track.Voice || track.Duration != 200 || track.Title != "Nightcall" {
@@ -202,6 +226,7 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 		t.Fatal(err)
 	}
 	const name, mime = "fixture.apk", "application/vnd.android.package-archive"
+	const selectedName = `C:\private\fixture.apk`
 
 	for _, phase := range []string{"upload_part", "final_rpc", "accepted"} {
 		t.Run(phase, func(t *testing.T) {
@@ -249,7 +274,8 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 							return fmt.Errorf("unexpected document type: %T", req.Media)
 						}
 						filename, ok := doc.Attributes[0].(*tg.DocumentAttributeFilename)
-						if !ok || filename.FileName != name || req.Message != "caption" {
+						file, small := doc.File.(*tg.InputFile)
+						if !ok || filename.FileName != name || req.Message != "caption" || !small || file.Name != name {
 							return errors.New("original document name or caption was not kept")
 						}
 						if phase == "final_rpc" {
@@ -265,7 +291,7 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 			// The middleware answers every RPC without a connection.
 			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{middleware}})
 			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-			msg, err := m.SendFile(ctx, "user:30", path, name, mime, "caption")
+			msg, err := m.SendFile(ctx, "user:30", path, selectedName, mime, "caption")
 			total := int64(len(raw))
 			if len(updates) < 2 || updates[0] != (UploadProgress{Stage: "uploading", Total: total}) {
 				t.Fatalf("expected upload start, got %+v", updates)
@@ -298,5 +324,22 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 				}
 			}
 		})
+	}
+}
+
+func TestAttachmentBasename(t *testing.T) {
+	for input, want := range map[string]string{
+		"لقطة الشاشة.PNG":                  "لقطة الشاشة.PNG",
+		"/private/screenshots/photo.png":   "photo.png",
+		`C:\private\screenshots\photo.png`: "photo.png",
+		"C:relative.webp":                  "relative.webp",
+		"..":                               "file",
+		"/":                                "file",
+		"":                                 "file",
+		"bad\x00name.png":                  "file",
+	} {
+		if got := attachmentBasename(input); got != want {
+			t.Errorf("attachmentBasename(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

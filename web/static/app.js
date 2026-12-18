@@ -2409,6 +2409,48 @@ function renderDialogs({ selectionOnly = false } = {}) {
   if (focused) tab.focus({ preventScroll: true });
 }
 
+// A hover card for a chat row: the five facts the list already holds, so that
+// resting on a row tells you what the row is without opening it. Nothing here
+// asks the core for anything - a hover that costs a request is worse than no
+// card on a slow connection, and the list already has the last message, its
+// time, the unread count and the mute state.
+function chatHoverHTML(d) {
+  const unread = Number(d.dialog?.unread) || 0;
+  const muted = chatMenuMuted(d);
+  const last = d.last;
+  const rows = [
+    `<div class="chat-hover-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>`,
+    `<div class="chat-hover-preview">${esc(previewOf(d, { draft: draftPeerKeys().has(d.peer.key), chatList: true }))}</div>`,
+  ];
+  const facts = [];
+  if (last) facts.push(`<span class="chat-hover-time">${esc(rowTime(last.ts))}</span>`);
+  facts.push(`<span class="chat-hover-unread">${esc(unread > 0 ? t('{count} unread').replace('{count}', String(unread)) : t('No unread'))}</span>`);
+  facts.push(`<span class="chat-hover-muted">${esc(muted ? t('Muted') : t('Not muted'))}</span>`);
+  rows.push(`<div class="chat-hover-facts">${facts.join('')}</div>`);
+  return rows.join('');
+}
+
+function showChatHover(row) {
+  const card = $('#chat-hover');
+  const key = row?.dataset.peer;
+  const dialog = key ? state.dialogs.find((d) => d.peer.key === key) : null;
+  if (!card || !dialog) return hideChatHover();
+  card.innerHTML = chatHoverHTML(dialog);
+  card.hidden = false;
+  const box = row.getBoundingClientRect();
+  const size = card.getBoundingClientRect();
+  // Beside the row, inside the window: above it when there is no room below.
+  const left = Math.min(box.right + 12, window.innerWidth - size.width - 12);
+  const top = Math.min(Math.max(12, box.top), Math.max(12, window.innerHeight - size.height - 12));
+  card.style.left = `${Math.max(12, left)}px`;
+  card.style.top = `${top}px`;
+}
+
+function hideChatHover() {
+  const card = $('#chat-hover');
+  if (card) card.hidden = true;
+}
+
 function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
@@ -2425,6 +2467,16 @@ function bindChatList() {
     const row = rowOf(event.target);
     if (row) openPeer(row.dataset.peer);
   });
+  // Pointer only: a keyboard user has the row's own name and preview already,
+  // and a card that appears without a pointer would cover what they are reading.
+  list.addEventListener('pointerenter', (event) => {
+    const row = rowOf(event.target);
+    if (row && event.pointerType !== 'touch') showChatHover(row);
+  }, true);
+  list.addEventListener('pointerleave', (event) => {
+    if (rowOf(event.target)) hideChatHover();
+  }, true);
+  list.addEventListener('scroll', hideChatHover, { passive: true });
   list.addEventListener('focusin', (event) => {
     const row = rowOf(event.target);
     if (!row) return;

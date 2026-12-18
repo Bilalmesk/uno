@@ -353,6 +353,9 @@ run node test/ui/mark-all-read.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js
+# Self-contained: resting on a chat row shows what the list already knows, and
+# asks the core for nothing.
+run node test/ui/chat-hover-preview.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

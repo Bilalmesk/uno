@@ -403,7 +403,11 @@ POLL_QUIZ_ANSWERED = {
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
                  _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
                  _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
-                 _poll(821, POLL_PARTIAL_CHOSEN), _poll(822, POLL_QUIZ_ANSWERED)]
+                 _poll(821, POLL_PARTIAL_CHOSEN), _poll(822, POLL_QUIZ_ANSWERED),
+                 # Telegram named a poll and never sent its body. The card must say what it
+                 # was rather than draw an empty one built out of nothing.
+                 {**msg(823, now - 100 + 23, "", sender="user:1"), "media_kind": "poll",
+                  "media_json": json.dumps({"kind": "poll"})}]
 VOTES = []
 
 DICE_MESSAGES = [

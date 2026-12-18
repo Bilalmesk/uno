@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -1821,8 +1822,11 @@ func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID i
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	path, err := containedIn(dir, filepath.Join(dir,
-		fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, tag, extFor(info))))
+	// The file name is a hash of the peer key rather than the key itself: it
+	// keeps two chats' files apart without a key choosing any part of a path.
+	// Clearing a chat still works from the media row's id, not from the name.
+	sum := sha256.Sum256([]byte(peerKey))
+	path, err := containedIn(dir, filepath.Join(dir, fmt.Sprintf("%x_%d_%s%s", sum[:16], msgID, tag, extFor(info))))
 	if err != nil {
 		return "", "", err
 	}

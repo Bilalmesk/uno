@@ -77,6 +77,7 @@ type Message struct {
 	Text          string `json:"text"`
 	MediaKind     string `json:"media_kind"`
 	MediaJSON     string `json:"media_json"`
+	PhotoRevision string `json:"photo_revision,omitempty"` // Derived from MediaJSON, not stored separately.
 	Entities      string `json:"entities"`
 	InlineButtons string `json:"inline_buttons,omitempty"`
 	Out           bool   `json:"out"`
@@ -665,6 +666,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
+		m.StampPhotoRevision()
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -681,6 +683,7 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKe
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
+	m.StampPhotoRevision()
 	return m, err
 }
 

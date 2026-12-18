@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -677,6 +678,7 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {
 			sm.MediaJSON = string(b)
+			sm.StampPhotoRevision()
 		}
 	}
 	// A link or a button that goes missing on a real account has to be traceable
@@ -1764,9 +1766,23 @@ func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloade
 
 // MediaFile makes sure one attachment is on disk and returns its path and mime.
 func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thumb bool) (string, string, error) {
+	return m.MediaFileRevision(ctx, peerKey, msgID, thumb, "")
+}
+
+var errPhotoChanged = errors.New("This photo changed. Reopen the message to see the latest photo.")
+
+// MediaFileRevision requires the renderer's picture to still be that message's
+// photo. Callers without a revision get the current media as before.
+func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	if err := safePeerKey(peerKey); err != nil {
+		return "", "", err
+	}
 	msg, err := m.st.GetMessage(peerKey, msgID)
 	if err != nil {
 		return "", "", fmt.Errorf("message not cached")
+	}
+	if expected != "" && expected != msg.PhotoRevision {
+		return "", "", errPhotoChanged
 	}
 	if msg.MediaJSON == "" {
 		return "", "", fmt.Errorf("message has no media")
@@ -1778,6 +1794,14 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if thumb {
 		cacheID = fmt.Sprintf("%s:%d:thumb", peerKey, msgID)
+	}
+	tag := cacheTag(thumb)
+	// Only a photo that knows its own revision gets a revisioned key. A row
+	// cached before the revision existed has none, and keeps the key and the
+	// download it has always had rather than failing to render at all.
+	if msg.MediaKind == "photo" && msg.PhotoRevision != "" {
+		cacheID += ":" + msg.PhotoRevision
+		tag += "_" + msg.PhotoRevision
 	}
 	if path, ok := m.st.MediaPath(cacheID); ok {
 		if _, err := os.Stat(path); err == nil {
@@ -1798,9 +1822,18 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
+	// The file name is a hash of the peer key rather than the key itself: it
+	// keeps two chats' files apart without a key choosing any part of a path.
+	// Clearing a chat still works from the media row's id, not from the name.
+	sum := sha256.Sum256([]byte(peerKey))
+	path, err := containedIn(dir, filepath.Join(dir, fmt.Sprintf("%x_%d_%s%s", sum[:16], msgID, tag, extFor(info))))
+	if err != nil {
+		return "", "", err
+	}
 	started, generation := time.Now(), m.SupportGeneration()
-	if thumb && recoverableVideoPreview(msg, info) {
+	if msg.PhotoRevision != "" {
+		err = m.writePhotoRevision(ctx, msg, loc, build, dir, path)
+	} else if thumb && recoverableVideoPreview(msg, info) {
 		err = m.downloadVideoPreview(ctx, client, build, msg, info, path)
 	} else {
 		var builder *downloader.Builder

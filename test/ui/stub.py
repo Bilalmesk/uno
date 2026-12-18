@@ -400,6 +400,21 @@ POLL_QUIZ_ANSWERED = {
   "results": {"total": 2, "answers": [{"option": _option(28), "voters": 1, "chosen": True},
                                       {"option": _option(29), "voters": 1, "correct": True}]},
 }
+POLL_HIDDEN_OPEN = {
+  "id": 9013,
+  "question": "Hidden until close?",
+  "hide_results_until_close": True,
+  "answers": [{"text": "Yes", "option": _option(30)}, {"text": "No", "option": _option(31)}],
+  "results": {"total": 0, "answers": [{"option": _option(30), "voters": 0}, {"option": _option(31), "voters": 0}]},
+}
+POLL_HIDDEN_CLOSED = {
+  "id": 9014,
+  "question": "What was hidden?",
+  "hide_results_until_close": True,
+  "closed": True,
+  "answers": [{"text": "Alpha", "option": _option(32)}, {"text": "Beta", "option": _option(33)}],
+  "results": {"total": 7, "answers": [{"option": _option(32), "voters": 5}, {"option": _option(33), "voters": 2}]},
+}
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
                  _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
                  _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
@@ -407,7 +422,8 @@ POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL
                  # Telegram named a poll and never sent its body. The card must say what it
                  # was rather than draw an empty one built out of nothing.
                  {**msg(823, now - 100 + 23, "", sender="user:1"), "media_kind": "poll",
-                  "media_json": json.dumps({"kind": "poll"})}]
+                  "media_json": json.dumps({"kind": "poll"})},
+                 _poll(824, POLL_HIDDEN_OPEN), _poll(825, POLL_HIDDEN_CLOSED)]
 VOTES = []
 
 DICE_MESSAGES = [

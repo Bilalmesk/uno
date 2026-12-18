@@ -33,6 +33,11 @@ const state = {
   readInbox: 0,
   folder: 'all',
   chatFocus: null,
+  // peer key -> transient typing label and expiry for this session.
+  typingPeers: new Map(),
+  // "peer:msg_id" -> the option a vote in flight is for, so a double click
+  // cannot send twice. Cleared when the answer arrives either way.
+  pollVotes: new Map(),
   replyTo: null,
   about: null,
   // New messages from chats you are not reading, newest first.
@@ -265,6 +270,32 @@ const AR = {
   'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
   'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
+  /* Chat-row and header states. Every one of these is painted after boot, so
+     applyLocale never sees it: it reaches Arabic only if t() is called AND the
+     identical English sentence is a key in this table. */
+  'You': 'أنت', 'you': 'أنت', 'them': 'طرف آخر',
+  'Replying to {who}': 'ردّ على {who}',
+  'No messages yet': 'لا رسائل بعد', 'Attachment': 'مرفق',
+  'Draft': 'مسودة', 'Not sent': 'لم تُرسل', 'You were mentioned': 'تم ذكرك',
+  'Marked as unread': 'معلَّم كغير مقروء',
+  'online': 'متصل', 'offline': 'غير متصل',
+  'last seen recently': 'آخر ظهور قريبًا',
+  'last seen within a week': 'آخر ظهور خلال أسبوع',
+  'last seen within a month': 'آخر ظهور خلال شهر',
+  'last seen just now': 'آخر ظهور الآن',
+  'last seen {n} min ago': 'آخر ظهور قبل {n} دقيقة',
+  'last seen {n} h ago': 'آخر ظهور قبل {n} ساعة',
+  'last seen': 'آخر ظهور',
+  'typing…': 'يكتب…', 'several people are typing…': 'عدة أشخاص يكتبون…',
+  'Your answer': 'إجابتك', 'Correct answer': 'الإجابة الصحيحة', 'Wrong answer': 'إجابة خاطئة',
+  'Vote for': 'صوّت لـ', 'Retract your vote': 'اسحب صوتك', 'Quiz': 'اختبار',
+  'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
+  'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
+  'Closed': 'مغلق', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'recording a voice message…': 'يسجّل رسالة صوتية…',
+  'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
+  'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
+  'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
   'Manage your Uno experience': 'خصّص تجربة Uno',
   'Settings sections': 'أقسام الإعدادات', 'Appearance': 'المظهر', 'Privacy': 'الخصوصية',
   'Account and device': 'الحساب والجهاز', 'Media Vault': 'خزنة الوسائط',
@@ -1395,8 +1426,7 @@ function matchesFolder(d, folder, now, tab = state.folder) {
   if (folder.include?.includes(key) || folder.pinned?.includes(key)) return true;
   if (folder.exclude_archived && archived) return false;
   if (folder.exclude_read && !dialogUnread(d.dialog)) return false;
-  const until = d.dialog.mute_until ?? state.chatFolders.mute_default?.[category];
-  if (folder.exclude_muted && until > now && !(d.dialog.unread_mentions > 0 && !archived)) return false;
+  if (folder.exclude_muted && chatMenuMuted(d, now) && !(d.dialog.unread_mentions > 0 && !archived)) return false;
   if (category === 'group') return !!folder.groups;
   if (category === 'channel') return !!folder.broadcasts;
   if (d.peer.bot) return !!folder.bots;
@@ -2022,26 +2052,141 @@ function bindSelectionHistory() {
   }, true);
 }
 
-function previewOf(d) {
+/* A chat row has to answer the same three questions every other client answers:
+   who spoke, what they sent, and whether you have something unsent waiting in
+   that chat. The cached sender label only helps identify a group message;
+   draft contents stay local and out of notifications. */
+const PREVIEW_MEDIA = { photo: 'Photo', video: 'Video', voice: 'Voice message',
+  audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
+
+// A private chat is already named after the person who spoke, so only your own
+// message needs a prefix there. A group names its speaker, because one row is
+// not one person. A channel post is written by the channel itself, and printing
+// the channel's own name inside the channel's own row reads as a mistake.
+function previewPrefix(d, m) {
+  const kind = folderCategory(d.peer);
+  if (kind === 'user') return m.out ? `${t('You')}: ` : '';
+  if (kind === 'channel') return '';
+  const senderKey = m.sender_key || '';
+  if (m.out || (senderKey && senderKey === savedMessagesKey())) return `${t('You')}: `;
+  if (!senderKey || senderKey === d.peer.key) return '';
+  // A new message may have a different speaker from the cached snapshot.
+  const known = state.peers[senderKey];
+  const hint = d.speaker?.key === senderKey ? d.speaker : null;
+  const who = peerTitle(isDeletedPeer(known) ? known : hint || known);
+  return who ? `${who}: ` : '';
+}
+
+// Which chats hold an unsent draft. Drafts are stored per peer under a profile
+// prefix, so one scan answers for the whole list.
+function draftPeerKeys() {
+  const found = new Set();
+  const marker = profileKey('uno-draft:');
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(marker)) continue;
+      if ((localStorage.getItem(key) || '').trim()) found.add(key.slice(marker.length));
+    }
+  } catch (e) { /* storage can be full or blocked; drafts are best effort */ }
+  return found;
+}
+
+// Each speaker expires independently. Patch only the affected preview: a
+// typing event must not replace hundreds of rows or steal keyboard focus.
+// Typing belongs to a conversation and to a speaker inside it. Keyed by the
+// speaker alone, a group's typing landed on that person's private-chat row and
+// one speaker's cancel cleared another speaker's indicator.
+function liveTyping(conversation) {
+  const speakers = state.typingPeers.get(conversation);
+  if (!speakers || !speakers.size) return '';
+  if (speakers.size === 1) return [...speakers.values()][0].label || '';
+  return t('several people are typing…');
+}
+
+function refreshRowPreview(key) {
+  const row = chatMenuRow(key);
+  if (!row) return;
+  const entry = state.dialogs.find(d => d.peer.key === key);
+  if (!entry) return;
+  const preview = $('.row-preview', row);
+  const typing = liveTyping(key);
+  let draft = false;
+  try { draft = !!localStorage.getItem(profileKey('uno-draft:' + key))?.trim(); } catch { /* unavailable */ }
+  const text = previewOf(entry, { draft, typing });
+  if (text !== preview.textContent || preview.classList.contains('draft') !== draft ||
+      preview.classList.contains('typing') !== !!typing) {
+    preview.textContent = text;
+    preview.classList.toggle('typing', !!typing);
+    preview.classList.toggle('draft', draft);
+    // The next selection must not reuse the pre-edit snapshot as an exact match.
+    renderedDialogs.delete(row.parentElement.firstElementChild);
+  }
+}
+
+function noteTypingPeer(conversation, sender, action) {
+  // A private chat may report only the sender, and then the sender is the
+  // conversation. That fallback is what the old keying relied on everywhere.
+  const chat = conversation || sender;
+  if (!chat || !sender) return;
+  // Saved Messages is the chat with yourself: no frame can describe anyone
+  // typing there, and a stray one must not relabel your own notes.
+  if (chat === savedMessagesKey()) return;
+  // Even a pending switch that ultimately fails must let a previous timer expire.
+  if (action !== 'cancel' && (!signedInAccount() || accountView.changing || draftSignOutPending)) return;
+  const peer = state.peers[chat];
+  const label = action && !isDeletedPeer(peer) ? typingLabel(action) : '';
+  let speakers = state.typingPeers.get(chat);
+  if (!speakers) { speakers = new Map(); state.typingPeers.set(chat, speakers); }
+  const previous = speakers.get(sender);
+  if (previous) clearTimeout(previous.timer);
+  if (!label) speakers.delete(sender);
+  else {
+    const timer = setTimeout(() => noteTypingPeer(chat, sender, 'cancel'), 5000);
+    speakers.set(sender, { label, timer });
+  }
+  if (!speakers.size) state.typingPeers.delete(chat);
+  const now = liveTyping(chat);
+  if (state.active === chat) $('#chat-sub').textContent = now || peerSubtitle(peerOf(chat));
+  refreshRowPreview(chat);
+}
+
+function clearTypingConversation(chat) {
+  const speakers = state.typingPeers.get(chat);
+  if (!speakers) return;
+  for (const entry of speakers.values()) clearTimeout(entry.timer);
+  state.typingPeers.delete(chat);
+  if (state.active === chat) $('#chat-sub').textContent = peerSubtitle(peerOf(chat));
+  refreshRowPreview(chat);
+}
+
+function clearTypingPeers() {
+  for (const chat of [...state.typingPeers.keys()]) clearTypingConversation(chat);
+}
+
+function previewOf(d, context = {}) {
+  const typing = context.typing ?? '';
+  if (typing) return typing;
   const m = d.last;
-  if (!m) return 'No messages yet';
-  const prefix = m.out ? 'You: ' : '';
+  if (!m) return context.draft ? t('Draft') : t('No messages yet');
+  // The draft marker says the composer is holding something unsent, so it
+  // belongs on every preview, a call's included: a row that looks the same with
+  // and without an unsent draft hides the draft. The speaker prefix does not
+  // belong on a call, because the sentence already says who called whom.
+  const marker = context.draft ? `${t('Draft')}: ${t('Not sent')} · ` : '';
   if (m.media_kind === 'service') {
-    // A call names itself in the list with the same sentence the bubble uses.
-    // The sentence already says who called whom, so the "You:" prefix the
-    // other previews carry would say it twice.
     const info = mediaInfoOf(m);
     if (info.call_direction || info.call_reason || info.video) {
-      return [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
+      return marker + [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
     }
   }
+  const prefix = marker + previewPrefix(d, m);
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
   }
   if (m.media_kind) {
-    const map = { photo: 'Photo', video: 'Video', voice: 'Voice message', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', file: 'File', page: 'Link' };
-    const label = map[m.media_kind] || 'Attachment';
+    const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
     return prefix + (m.text ? `${label} · ${m.text}` : label);
   }
   return prefix + m.text;
@@ -2139,10 +2284,20 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
   // One formatter per date shape per pass, not one per conversation.
   const formats = {};
+  const drafts = draftPeerKeys();
   const html = rows.map((d) => {
-    const badge = d.dialog.unread > 0 ? `<span class="badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>` : '';
+    const typing = liveTyping(d.peer.key);
+    const isMuted = chatMenuMuted(d, now);
+    const mention = d.dialog.unread_mentions > 0
+      ? `<span class="badge mention" role="img" aria-label="${esc(t('You were mentioned'))}">@</span>` : '';
+    const count = d.dialog.unread > 0
+      ? `<span class="badge${isMuted ? ' muted' : ''}">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</span>`
+      : d.dialog.unread_mark
+        ? `<span class="row-dot" role="img" aria-label="${esc(t('Marked as unread'))}"></span>`
+        : '';
+    const badge = mention && count ? `<span class="row-badges">${mention}${count}</span>` : mention || count;
     const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
-    const muted = chatMenuMuted(d, now) ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
+    const muted = isMuted ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     // A one-click way to tidy a chat into or out of the archive, beside the
     // context menu action. Hover-only on pointers, always visible on touch.
@@ -2155,11 +2310,11 @@ function renderDialogs({ selectionOnly = false } = {}) {
       aria-pressed="${archived}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
     </button>`;
-    return `<div class="row" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
+    return `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview">${esc(previewOf(d))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing }))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;
@@ -2287,7 +2442,7 @@ function closeChatRowMenu(restore = false) {
 }
 
 function chatMenuMuted(dialog, now = Date.now() / 1000) {
-  const until = dialog.dialog.mute_until;
+  const until = dialog.dialog.mute_until ?? state.chatFolders.mute_default?.[folderCategory(dialog.peer)];
   return typeof until === 'number' && until > now;
 }
 
@@ -3144,11 +3299,11 @@ function maybeSendTyping() {
 // typingLabel turns a typing update into the subtitle shown in the chat header.
 function typingLabel(action) {
   switch (action) {
-    case 'recording': return 'recording a voice message…';
-    case 'uploading': return 'sending a file…';
-    case 'sticker': return 'choosing a sticker…';
+    case 'recording': return t('recording a voice message…');
+    case 'uploading': return t('sending a file…');
+    case 'sticker': return t('choosing a sticker…');
     case 'cancel': return '';
-    default: return 'typing…';
+    default: return t('typing…');
   }
 }
 
@@ -3190,6 +3345,7 @@ function saveDraft() {
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
     else localStorage.removeItem(draftKey());
+    if (!accountView.changing) refreshRowPreview(state.active);
   } catch (e) { /* storage can be full or blocked; drafts are best effort */ }
 }
 
@@ -3272,10 +3428,9 @@ function showDeletedPeer(key, redrawDialogs = true) {
   if (peerProfileView?.peer === key) closePeerProfile();
   const title = peerTitle(peer);
   const row = state.dialogs.find(d => d.peer.key === key);
-  if (row) {
-    row.peer = peer;
-    if (redrawDialogs) renderDialogs();
-  }
+  if (row) row.peer = peer;
+  clearTypingConversation(key);
+  if (redrawDialogs && (row || state.dialogs.some(d => d.last?.sender_key === key))) renderDialogs();
   if (state.active === key) renderChatHead(peer);
   if (chatMenuTarget?.peer === key) $('#chat-row-menu-title').textContent = title;
   if (pendingAttachment?.target.peer === key) $('#attachment-destination').textContent = title;
@@ -3309,19 +3464,22 @@ function showDeletedPeer(key, redrawDialogs = true) {
 
 function statusLabel(peer) {
   if (!peer || peer.kind !== 'user' || isDeletedPeer(peer)) return '';
+  // A locale-aware number, because "last seen 7 min ago" is read by the same
+  // person who reads the unread badge in Arabic numerals.
+  const count = (n) => new Intl.NumberFormat(dateLocale()).format(n);
   switch (peer.status) {
-    case 'online': return 'online';
-    case 'recently': return 'last seen recently';
-    case 'last_week': return 'last seen within a week';
-    case 'last_month': return 'last seen within a month';
+    case 'online': return t('online');
+    case 'recently': return t('last seen recently');
+    case 'last_week': return t('last seen within a week');
+    case 'last_month': return t('last seen within a month');
     case 'offline': {
-      if (!peer.status_at) return 'offline';
+      if (!peer.status_at) return t('offline');
       const when = new Date(peer.status_at * 1000);
       const mins = Math.round((Date.now() - when.getTime()) / 60000);
-      if (mins < 1) return 'last seen just now';
-      if (mins < 60) return `last seen ${mins} min ago`;
-      if (mins < 1440) return `last seen ${Math.round(mins / 60)} h ago`;
-      return 'last seen ' + dayOf(peer.status_at).toLowerCase();
+      if (mins < 1) return t('last seen just now');
+      if (mins < 60) return t('last seen {n} min ago').replace('{n}', count(mins));
+      if (mins < 1440) return t('last seen {n} h ago').replace('{n}', count(Math.round(mins / 60)));
+      return `${t('last seen')} ${dayOf(peer.status_at).toLowerCase()}`;
     }
     default: return '';
   }
@@ -3329,6 +3487,12 @@ function statusLabel(peer) {
 
 function peerSubtitle(peer) {
   if (!peer || isDeletedPeer(peer)) return '';
+  // Typing outranks the kind for every ordinary chat, not just a private one:
+  // the row already shows it for a group, so a header that kept saying "group"
+  // until the next frame arrived contradicted the list beside it. Saved
+  // Messages is the one chat where nobody else can be typing.
+  const typing = peer.key === savedMessagesKey() ? '' : liveTyping(peer.key);
+  if (typing) return typing;
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
@@ -4207,6 +4371,8 @@ function bubbleContent(m) {
       <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
+  } else if (m.media_kind === 'poll' && pollInfoOf(m)) {
+    html += pollCardHTML(m, m.peer_key);
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
@@ -4336,6 +4502,208 @@ function tagFor(e) {
 // renderText applies Telegram's entity spans to a message body. Offsets are
 // UTF-16 code units, which is exactly how JavaScript indexes strings, so the
 // spans can be applied directly. Everything is escaped as it is emitted.
+/* A poll card has to be readable and votable. The poll itself travels in
+   media_json: the question with its entities, every answer with the vote token
+   to send back, and the results keyed by the same tokens. The bars are rounded
+   by largest remainder, so four equal answers read 25/25/25/25 rather than
+   24/25/25/26, and a vote is one in flight per message so a double click cannot
+   send twice. */
+function pollInfoOf(m) {
+  const info = mediaInfoOf(m);
+  const poll = info && typeof info.poll === 'object' && info.poll ? info.poll : null;
+  return poll && Array.isArray(poll.answers) && poll.answers.length ? poll : null;
+}
+
+function pollRows(poll) {
+  const results = poll && poll.results && Array.isArray(poll.results.answers) ? poll.results.answers : [];
+  const byOption = new Map(results.map((r) => [String(r.option || ''), r]));
+  return (poll.answers || []).map((a) => {
+    const option = String(a.option || '');
+    const row = byOption.get(option) || {};
+    return {
+      option,
+      text: String(a.text || ''),
+      entities: String(a.entities || ''),
+      voters: Math.max(0, Number(row.voters) || 0),
+      chosen: row.chosen === true,
+      correct: row.correct === true,
+    };
+  });
+}
+
+// Largest remainder: floor every share, then hand the missing points to the
+// answers with the biggest fractions, in answer order on a tie.
+function pollPercents(rows) {
+  const voters = rows.map((r) => Math.max(0, Number(r.voters) || 0));
+  const total = voters.reduce((a, b) => a + b, 0);
+  if (!total) return rows.map(() => 0);
+  const exact = voters.map((v) => (v * 100) / total);
+  const out = exact.map((v) => Math.floor(v));
+  let left = 100 - out.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((v, i) => ({ i, rem: v - Math.floor(v) }))
+    .sort((a, b) => (b.rem - a.rem) || (a.i - b.i));
+  for (let k = 0; k < order.length && left > 0; k += 1, left -= 1) out[order[k].i] += 1;
+  return out;
+}
+
+function pollClosed(poll, now = Date.now()) {
+  if (!poll) return true;
+  if (poll.closed === true) return true;
+  const close = Number(poll.close_date) || 0;
+  return close > 0 && close * 1000 <= now;
+}
+
+function pollKeyOf(peer, msgID) {
+  return `${peer}:${msgID}`;
+}
+
+// A partial result omits the account's own answer, so "no marks" there means
+// unknown, not "you have not voted". Reading it as no vote is what makes the
+// next click do the wrong thing.
+function pollChoice(poll) {
+  const results = poll && poll.results;
+  if (!results) return ['', false];
+  const chosen = (results.answers || []).find((a) => a.chosen === true);
+  // A partial result can still mark the answer this account chose, and that
+  // mark is evidence even when the counts around it are not final.
+  if (chosen) return [String(chosen.option || ''), true];
+  if (results.min === true) return ['', false];
+  return ['', true];
+}
+
+// A poll whose rules this build does not implement is drawn and left alone:
+// open answers, a subscribers-only audience and a country list have no control
+// here, and the core refuses them too.
+function pollRestricted(poll) {
+  if (!poll) return true;
+  if (poll.open_answers === true || poll.subscribers_only === true) return true;
+  return Array.isArray(poll.countries_iso2) && poll.countries_iso2.length > 0;
+}
+
+// Only the single-choice, open, unclosed poll can be answered in this build.
+// Everything else is drawn and left alone, here and at the core boundary.
+function pollVotable(poll) {
+  if (!poll || pollClosed(poll)) return false;
+  if (poll.multiple_choice === true || poll.quiz === true || pollRestricted(poll)) return false;
+  const [chosen, choiceKnown] = pollChoice(poll);
+  // "A vote is cast" is not "the choice is known": a full, empty result knows
+  // there is no vote and still allows the first one. An unknown result
+  // authorizes nothing, because the next click cannot be taken back.
+  const voted = choiceKnown && chosen !== '';
+  if (poll.revoting_disabled === true && (voted || !choiceKnown)) return false;
+  return true;
+}
+
+function pollCardHTML(m, peer) {
+  const poll = pollInfoOf(m);
+  if (!poll) return '';
+  const rows = pollRows(poll);
+  const percents = pollPercents(rows);
+  const closed = pollClosed(poll);
+  const sending = state.pollVotes.has(pollKeyOf(peer, m.msg_id));
+  const total = Number(poll.results && poll.results.total) || rows.reduce((n, r) => n + r.voters, 0);
+  const [chosen, choiceKnown] = pollChoice(poll);
+  const votable = pollVotable(poll) && !sending;
+  const meta = [];
+  meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
+  meta.push(poll.public_voters === true ? t('Public') : t('Anonymous'));
+  if (closed) meta.push(t('Closed'));
+  if (poll.quiz === true) meta.push(t('Quiz'));
+  if (poll.multiple_choice === true) meta.push(t('Multiple answers'));
+  if (!closed && (poll.quiz === true || poll.multiple_choice === true || pollRestricted(poll))) meta.push(t('Display only'));
+  if (poll.results && poll.results.min === true) meta.push(t('Partial results'));
+  const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
+  const answers = rows.map((row, i) => {
+    const marks = [];
+    if (choiceKnown && row.option === chosen) {
+      marks.push(`<span class="poll-mark" aria-label="${esc(t('Your answer'))}">✓</span>`);
+    }
+    if (poll.quiz === true && row.correct && choiceKnown) {
+      marks.push(`<span class="poll-mark correct" aria-label="${esc(t('Correct answer'))}">✓</span>`);
+    }
+    if (poll.quiz === true && row.option === chosen && !row.correct && choiceKnown) {
+      marks.push(`<span class="poll-mark wrong" aria-label="${esc(t('Wrong answer'))}">✗</span>`);
+    }
+    // The row is not the control. The text keeps its links and its own clicks,
+    // and the vote is its own button, reachable by keyboard.
+    const picked = choiceKnown && row.option === chosen;
+    const control = votable
+      ? `<button type="button" class="poll-vote${picked ? ' picked' : ''}" data-poll-vote="${esc(row.option)}"`
+        + ` aria-pressed="${picked ? 'true' : 'false'}"`
+        + ` aria-label="${esc(picked ? t('Retract your vote') : `${t('Vote for')} ${row.text}`)}">`
+        + `${picked ? '✓' : '○'}</button>`
+      : '';
+    const label = { text: row.text, entities: row.entities };
+    return `<li class="poll-answer${picked ? ' chosen' : ''}${votable ? '' : ' locked'}" data-poll-option="${esc(row.option)}"`
+      + `${votable ? '' : ' aria-disabled="true"'}>`
+      + `<span class="poll-bar" style="width:${percents[i]}%"></span>`
+      + `<span class="poll-label">${renderText(label)}</span>`
+      + `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
+      + `<span class="poll-voters" dir="ltr">${row.voters}</span>`
+      + `${marks.join('')}${control}</li>`;
+  }).join('');
+  return `<div class="poll-card${closed ? ' closed' : ''}" data-poll-id="${esc(String(poll.id || ''))}">`
+    + `<div class="poll-question">${renderText(question)}</div>`
+    + `<ul class="poll-answers">${answers}</ul>`
+    + `<div class="poll-meta">${meta.map((x) => `<span>${esc(x)}</span>`).join(' · ')}</div>`
+    + `</div>`;
+}
+
+// One vote in flight per message, painted before the request so a double click
+// cannot send twice, and cleared when the answer arrives. An empty list
+// retracts, which is what Telegram's sendVote means by no options.
+async function sendPollVote(peer, msgID, option) {
+  const key = pollKeyOf(peer, msgID);
+  if (state.pollVotes.has(key)) return;
+  const m = state.messages.find((x) => x.msg_id === msgID && x.peer_key === peer);
+  const poll = m && pollInfoOf(m);
+  if (!poll || !pollVotable(poll)) return;
+  const rows = pollRows(poll);
+  // The option has to be one of this poll's own answers, not merely a string
+  // that arrived in a click.
+  if (!rows.some((r) => r.option === option)) return;
+  const [chosenOption, choiceKnown] = pollChoice(poll);
+  const retract = choiceKnown && chosenOption === option;
+  const already = choiceKnown && chosenOption !== '' ? { option: chosenOption } : null;
+  const options = retract ? [] : [option];
+  const before = m.media_json;
+  // Optimistic paint: the chosen answer moves now, and comes back if the vote
+  // is refused.
+  const painted = { ...poll, results: { ...(poll.results || { total: 0 }), answers: rows.map((r) => ({
+    option: r.option, voters: Math.max(0, r.voters + (retract ? (r.chosen ? -1 : 0) : (r.option === option ? 1 : (r.chosen ? -1 : 0)))),
+    chosen: retract ? false : r.option === option,
+    correct: r.correct,
+  })) } };
+  painted.results.total = Math.max(0, (Number(poll.results && poll.results.total) || 0) + (retract ? -1 : (already ? 0 : 1)));
+  m.media_json = JSON.stringify({ ...mediaInfoOf(m), poll: painted });
+  state.pollVotes.set(key, option);
+  renderMessages();
+  try {
+    await api('/api/vote', { method: 'POST', body: JSON.stringify({ peer, msg_id: msgID, options }) });
+  } catch (err) {
+    m.media_json = before;
+    toast(err && err.message ? err.message : t('Could not vote'));
+  } finally {
+    state.pollVotes.delete(key);
+    renderMessages();
+  }
+}
+
+function bindPollVotes() {
+  // Only the vote control votes. A link inside an answer is a link, and it has
+  // to navigate rather than send a vote.
+  $('#messages').addEventListener('click', (event) => {
+    const control = event.target.closest('[data-poll-vote]');
+    if (!control) return;
+    const message = control.closest('.msg');
+    if (!message || !state.active) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sendPollVote(state.active, Number(message.dataset.id), control.dataset.pollVote);
+  });
+}
+
 function renderText(m) {
   const text = m.text || '';
   let ents = [];
@@ -4664,8 +5032,8 @@ function startReply(msgID) {
 }
 
 function renderReplyText(target) {
-  const who = target.out ? 'you' : peerTitle(peerOf(target.sender_key), 'them');
-  $('#reply-text').textContent = `Replying to ${who}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  const who = target.out ? t('you') : peerTitle(peerOf(target.sender_key), t('them'));
+  $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', () => who)}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
 }
 
 function startForward(msgID) {
@@ -4677,7 +5045,7 @@ function startForward(msgID) {
   state.forwardID = state.forwardIDs[0];
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
-  $('#palette-input').placeholder = 'Forward to which chat?';
+  $('#palette-input').placeholder = t('Forward to which chat?');
   // A chat picker has no attachment filters and no message count.
   state.searchSnapshot = null;
   renderSearchFilters();
@@ -6065,6 +6433,7 @@ async function sendMessage() {
   const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
+  refreshRowPreview(peer);
   box.style.height = 'auto';
   const pending = {
     peer_key: peer,
@@ -6716,7 +7085,7 @@ function openSearch(peer = null) {
   const input = $('#palette-input');
   renderSearchFilters();
   renderSearchResults();
-  const label = peer ? 'Search cached messages in this chat' : 'Search every message you have cached';
+  const label = peer ? t('Search cached messages in this chat') : t('Search every message you have cached');
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   input.focus();
@@ -7549,6 +7918,7 @@ function handleEvent(name, payload) {
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();
+        clearTypingPeers();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
@@ -7718,6 +8088,7 @@ function handleEvent(name, payload) {
     }
     case 'reset':
       retireNotifications();
+      clearTypingPeers();
       pendingDialogSnapshot = null;
       state.dialogs = [];
       state.peers = {};
@@ -7780,23 +8151,9 @@ function handleEvent(name, payload) {
       if (payload.peer_key === state.active && state.messages.length) renderMessages();
       break;
     }
-    case 'typing': {
-      if (!payload || !state.active || payload.user_key !== state.active || isDeletedPeer(peerOf(state.active))) break;
-      const label = typingLabel(payload.action);
-      const sub = $('#chat-sub');
-      if (!label) {
-        const peer = peerOf(state.active);
-        sub.textContent = peer ? peerSubtitle(peer) : '';
-        break;
-      }
-      sub.textContent = label;
-      clearTimeout(state.typingTimer);
-      state.typingTimer = setTimeout(() => {
-        const peer = peerOf(state.active);
-        sub.textContent = peer ? peerSubtitle(peer) : '';
-      }, 5000);
+    case 'typing':
+      noteTypingPeer(payload?.peer_key, payload?.user_key, payload?.action);
       break;
-    }
     case 'status': {
       if (!payload) break;
       const peer = state.peers[payload.peer_key];
@@ -7889,7 +8246,17 @@ function applyDialogs(data, changes = []) {
   for (const { peer } of dialogs) {
     if (isDeletedPeer(peer)) showDeletedPeer(peer.key, false);
   }
-  state.dialogs = dialogs.map(d => ({ ...d, last: hiddenTimedService(d.last) ? null : d.last, peer: rememberPeer(d.peer) }));
+  // Sender labels are a preview-only hint. A partial label must not overwrite
+  // a complete peer already fetched by a profile or an open conversation. A
+  // timed service message is dropped from the preview but its sender still
+  // resolves, so the row and the chat agree once the notice expires.
+  state.dialogs = dialogs.map(d => {
+    const last = hiddenTimedService(d.last) ? null : d.last;
+    const key = last?.sender_key;
+    const speaker = key && data.senders?.[key];
+    if (speaker?.key === key && isDeletedPeer(speaker)) showDeletedPeer(key, false);
+    return { ...d, last, peer: rememberPeer(d.peer), speaker: speaker?.key === key ? speaker : null };
+  });
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
@@ -9340,6 +9707,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindPollVotes();
   const playBox = $('#messages');
   if (playBox) {
     // A receipt or newly cached message may redraw a row while Telegram is
@@ -9744,6 +10112,7 @@ function bindApp() {
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       retireNotifications();
+      clearTypingPeers();
       state.status = status;
       closeOverlays();
       state.dialogs = [];
@@ -9961,6 +10330,7 @@ async function chooseAccount(id) {
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       retireNotifications();
+      clearTypingPeers();
       location.reload();
       return;
     }

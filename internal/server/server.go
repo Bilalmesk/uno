@@ -104,6 +104,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
+	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
 	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
@@ -344,6 +345,14 @@ type DialogView struct {
 	Last   *store.Message `json:"last,omitempty"`
 }
 
+// A row preview needs only a display name, not a full peer or its contact data.
+type dialogSender struct {
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
 func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	dialogs, err := s.st.Dialogs()
 	if err != nil {
@@ -352,6 +361,12 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DialogView, 0, len(dialogs))
 	unresolved := 0
+	// A group row names the person who spoke last, and the chat list is painted
+	// long before that group's history is ever opened. Without the sender here
+	// the name is unknowable for every chat the person has not opened, so the
+	// row falls back to showing no speaker at all.
+	senders := map[string]dialogSender{}
+	seenSender := map[string]bool{}
 	for _, d := range dialogs {
 		peer, err := s.st.GetPeer(d.PeerKey)
 		if err != nil {
@@ -363,10 +378,20 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		view := DialogView{Peer: peer, Dialog: d}
 		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
 			view.Last = &last[0]
+			group := peer.Kind == store.KindChat || peer.Group
+			if key := last[0].SenderKey; group && !last[0].Out && key != "" && key != d.PeerKey && !seenSender[key] {
+				seenSender[key] = true
+				if sender, err := s.st.GetPeer(key); err == nil {
+					senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
+				}
+			}
 		}
 		out = append(out, view)
 	}
 	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
+	if len(senders) > 0 {
+		payload["senders"] = senders
+	}
 	if folders, err := s.st.ChatFolders(); err != nil {
 		log.Printf("uno: could not read cached Telegram folders: %v", err)
 	} else {
@@ -840,6 +865,46 @@ func messageActionFailure(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	}
 	fail(w, status, err)
+}
+
+// handleVote casts or retracts one answer. The page sends the option tokens the
+// core handed it, never an index: Telegram identifies an answer by those bytes.
+func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		// A pointer, so a body that never mentions options is refused: a missing
+		// field must not read as an empty list, which would retract a vote.
+		Options *[]string `json:"options"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.MsgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	if req.Options == nil {
+		fail(w, http.StatusBadRequest, errors.New("options is required; send an empty list to retract"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, *req.Options); err != nil {
+		switch {
+		case errors.Is(err, tg.ErrPollClosed):
+			fail(w, http.StatusConflict, err)
+		case errors.Is(err, tg.ErrPollVoteRejected), errors.Is(err, tg.ErrPollUnsupported):
+			fail(w, http.StatusForbidden, err)
+		case errors.Is(err, tg.ErrMessageActionStale):
+			fail(w, http.StatusConflict, err)
+		default:
+			messageActionFailure(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {

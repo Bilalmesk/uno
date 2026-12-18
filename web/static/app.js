@@ -90,7 +90,7 @@ const AR = {
   'An admin must approve your request before you can open this chat.': 'يجب أن يوافق مشرف على طلبك قبل أن تتمكن من فتح هذه المحادثة.',
   'Sending to Telegram… Closing this card will not cancel the request.': 'جارٍ الإرسال إلى تيليجرام… لن يؤدي إغلاق البطاقة إلى إلغاء الطلب.',
   'Request sent. A Telegram admin needs to approve it.': 'أُرسل الطلب. يحتاج إلى موافقة مشرف في تيليجرام.',
-  'Joined on Telegram.': 'تم الانضمام في تيليجرام.',
+  
   'Telegram could not check this invite.': 'تعذّر على تيليجرام التحقق من هذه الدعوة.',
   'This Telegram invite is invalid or has expired.': 'دعوة تيليجرام هذه غير صالحة أو انتهت صلاحيتها.',
   'This invite needs a Telegram step Uno does not support.': 'تتطلب هذه الدعوة خطوة في تيليجرام لا يدعمها أونو.',
@@ -234,7 +234,7 @@ const AR = {
   'That video is no longer available to save.': 'لم يعد هذا الفيديو متاحًا للحفظ.',
   'Connect to Telegram to verify that this video can be saved.': 'اتصل بتيليجرام للتحقق من إمكانية حفظ هذا الفيديو.',
   'Video message': 'رسالة فيديو', 'GIF': 'صورة متحركة', 'Link preview': 'معاينة الرابط',
-  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Dice': 'نرد',
+  'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Venue': 'مكان', 'Dice': 'نرد',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
@@ -322,7 +322,7 @@ const AR = {
   'was:': 'كان:',
   'The other person deleted this message. Uno kept its own copy.': 'حذف الطرف الآخر هذه الرسالة، واحتفظ Uno بنسخته منها.',
   'What this message said before it was edited': 'ما كانت تقوله هذه الرسالة قبل تعديلها',
-  'Media Vault': 'خزنة الوسائط',
+  
   'Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.':
     'ابحث عن الأفلام والمسلسلات بالعنوان. لا يرسل Uno عنوان البحث إلى TMDB إلا عند اختيارك «بحث». ولا تُرسل رسائلك وملفاتك في تيليجرام.',
   'TMDB API key or Read Access Token': 'مفتاح TMDB أو رمز الوصول للقراءة',
@@ -334,7 +334,7 @@ const AR = {
   'Licensed': 'الرخصة',
   'Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.':
     'Uno غير تابع لتيليجرام. يستخدم واجهة تيليجرام وهو جزء من منظومته. تحتاج إلى api_id خاص بك من my.telegram.org لتسجيل الدخول.',
-  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Uno could not remove this profile’s saved sign-in, so signing in cannot start until it is gone. Retry here; do not restart or switch accounts first.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي، لذا لا يمكن بدء تسجيل الدخول قبل زواله. أعد المحاولة من هنا، ولا تعد التشغيل ولا تبدّل الحساب أولًا.','Signing in is blocked until the saved sign-in is removed. Use the retry above.': 'تسجيل الدخول موقوف حتى تُزال بيانات الدخول المحفوظة. استخدم زر إعادة المحاولة أعلاه.','Use the number your Telegram account is registered to, in international format.': 'استخدم الرقم المسجّل به حسابك في تيليجرام، بالصيغة الدولية.','This number has no Telegram account yet. Enter the name to use and Telegram will create one.': 'لا يوجد حساب تيليجرام لهذا الرقم بعد. أدخل الاسم الذي تريد استخدامه وسينشئ تيليجرام حسابًا.','Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.': 'أونو غير تابع لتيليجرام. يستخدم واجهة برمجة تيليجرام وهو جزء من منظومته.','Telegram gives every third-party client its own API credentials. Create them once and paste them here. They never leave this machine.': 'يمنح تيليجرام كل عميل خارجي بيانات اعتماد خاصة به. أنشئها مرة واحدة وألصقها هنا. ولا تغادر هذا الجهاز أبدًا.','Your account has two-step verification on. This is the password you set in Telegram under Settings, Privacy and Security. It is typed here and sent straight to Telegram.': 'التحقّق بخطوتين مفعّل في حسابك. هذه هي كلمة المرور التي ضبطتها في تيليجرام ضمن الإعدادات والخصوصية والأمان. تُكتب هنا وتُرسل إلى تيليجرام مباشرة.','Copy diagnostics': 'نسخ معلومات التشخيص',
+  'A paste holds the last failed upload and thumbnail, the last fifty warnings and errors, a short sample of your messages and the log. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة، وآخر خمسين تحذيرًا وخطأً، ومقتطف قصير من رسائلك، والسجل. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Uno was away too long to replay what happened, so your chats were reloaded. Anything sent before that may not be here.': 'غاب Uno وقتًا طويلًا بحيث تعذّرت إعادة ما حدث، لذا أُعيد تحميل محادثاتك. قد لا يكون كل ما أُرسل قبل ذلك موجودًا هنا.','Also include the last 200 lines of the log. It can contain chat names and the text of recent messages.': 'أضف أيضًا آخر ٢٠٠ سطر من السجل. قد تحتوي على أسماء المحادثات ونص الرسائل الأخيرة.','A paste holds the last failed upload and thumbnail and the last fifty warnings and errors, and nothing else about your messages. Links, file references and session strings are masked.': 'تحتوي نسخة التشخيص على آخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة وعلى آخر خمسين تحذيرًا وخطأً، ولا شيء غير ذلك عن رسائلك. تُحجب الروابط ومراجع الملفات ونصوص الجلسات.','Copied with the log, so the paste includes chat names and the text of recent messages.': 'نُسخت مع السجل، لذا تتضمن النسخة أسماء المحادثات ونص الرسائل الأخيرة.','Copied without the log, so the paste holds the failures and the kept warnings only.': 'نُسخت دون السجل، لذا تحتوي النسخة على الأعطال والتحذيرات المحفوظة فقط.','Signed out on this device. Telegram could not be told, so the session may still be listed on your account.': 'سُجّل الخروج على هذا الجهاز. تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.','Uno could not remove this profile’s saved sign-in, so signing in cannot start until it is gone. Retry here; do not restart or switch accounts first.': 'لم يتمكّن أونو من إزالة تسجيل الدخول المحفوظ لهذا الملف الشخصي، لذا لا يمكن بدء تسجيل الدخول قبل زواله. أعد المحاولة من هنا، ولا تعد التشغيل ولا تبدّل الحساب أولًا.','Signing in is blocked until the saved sign-in is removed. Use the retry above.': 'تسجيل الدخول موقوف حتى تُزال بيانات الدخول المحفوظة. استخدم زر إعادة المحاولة أعلاه.','Use the number your Telegram account is registered to, in international format.': 'استخدم الرقم المسجّل به حسابك في تيليجرام، بالصيغة الدولية.','This number has no Telegram account yet. Enter the name to use and Telegram will create one.': 'لا يوجد حساب تيليجرام لهذا الرقم بعد. أدخل الاسم الذي تريد استخدامه وسينشئ تيليجرام حسابًا.','Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem.': 'أونو غير تابع لتيليجرام. يستخدم واجهة برمجة تيليجرام وهو جزء من منظومته.','Telegram gives every third-party client its own API credentials. Create them once and paste them here. They never leave this machine.': 'يمنح تيليجرام كل عميل خارجي بيانات اعتماد خاصة به. أنشئها مرة واحدة وألصقها هنا. ولا تغادر هذا الجهاز أبدًا.','Your account has two-step verification on. This is the password you set in Telegram under Settings, Privacy and Security. It is typed here and sent straight to Telegram.': 'التحقّق بخطوتين مفعّل في حسابك. هذه هي كلمة المرور التي ضبطتها في تيليجرام ضمن الإعدادات والخصوصية والأمان. تُكتب هنا وتُرسل إلى تيليجرام مباشرة.',
   'Privacy extras': 'خيارات الخصوصية الإضافية',
   "These go against Telegram's API terms. Section 1.4 of core.telegram.org/api/terms forbids interfering with basic functionality, and names hiding last seen and online status, tampering with read statuses (for example a ghost mode) and preventing typing statuses from being sent. Telegram can limit or ban an account that uses them. They are off until you turn them on, and the risk is yours, not Uno's.":
     'هذه الخيارات تخالف شروط واجهة برمجة تيليجرام. تنص المادة 1.4 من core.telegram.org/api/terms على حظر التدخّل في الوظائف الأساسية، وتذكر صراحةً إخفاء آخر ظهور وحالة الاتصال، والتلاعب بحالة القراءة (ومن أمثلتها وضع الشبح)، ومنع إرسال حالة الكتابة. قد تحدّ تيليجرام من حساب يستخدمها أو تحظره. وهي متوقفة حتى تشغّلها بنفسك، والمسؤولية عليك لا على Uno.',
@@ -389,7 +389,7 @@ const AR = {
   'Open at login': 'التشغيل عند الدخول', 'soon': 'قريبًا',
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Remove this download from the list?': 'إزالة هذا التنزيل من القائمة؟',
-  'Nothing queued.': 'لا شيء في قائمة الانتظار.', 'Pause': 'إيقاف مؤقت', 'Resume': 'استئناف', 'Remove': 'إزالة',
+  'Nothing queued.': 'لا شيء في قائمة الانتظار.', 'Pause': 'إيقاف مؤقت', 'Resume': 'استئناف', 
   'queued': 'في الانتظار', 'running': 'جارٍ التنزيل', 'paused': 'متوقف مؤقتًا', 'done': 'تم', 'failed': 'فشل', 'canceled': 'أُلغي',
   'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
   'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
@@ -481,7 +481,7 @@ const AR = {
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
-  'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
+  'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
@@ -498,9 +498,9 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
-  'View chat profile': 'عرض ملف المحادثة', 'Chat profile': 'ملف المحادثة',
+  'Chat profile': 'ملف المحادثة',
   'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
-  'Mutual contact': 'جهة اتصال مشتركة', 'Telegram bot': 'بوت تيليجرام',
+  'Mutual contact': 'جهة اتصال مشتركة', 
   'Basic group': 'مجموعة أساسية', 'Supergroup': 'مجموعة فائقة', 'Telegram channel': 'قناة تيليجرام',
   'Your account': 'حسابك', 'Verified': 'موثّق', 'Deleted account': 'حساب محذوف',
   'Biography': 'النبذة', 'Description': 'الوصف',
@@ -2129,7 +2129,7 @@ function refreshRowPreview(key) {
   const typing = liveTyping(key);
   let draft = false;
   try { draft = !!localStorage.getItem(profileKey('uno-draft:' + key))?.trim(); } catch { /* unavailable */ }
-  const text = previewOf(entry, { draft, typing });
+  const text = previewOf(entry, { draft, typing, chatList: true });
   if (text !== preview.textContent || preview.classList.contains('draft') !== draft ||
       preview.classList.contains('typing') !== !!typing) {
     preview.textContent = text;
@@ -2180,6 +2180,42 @@ function clearTypingPeers() {
   for (const chat of [...state.typingPeers.keys()]) clearTypingConversation(chat);
 }
 
+function mediaSummaryText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function pollQuestionForPreview(poll) {
+  if (!poll) return '';
+  const entities = poll.question_entities;
+  if (entities != null && entities !== '') {
+    try {
+      const parsed = JSON.parse(entities);
+      if (!Array.isArray(parsed) || parsed.some(e => !e || typeof e.t !== 'string' || e.t === 'spoiler')) return '';
+    } catch { return ''; }
+  }
+  return mediaSummaryText(poll.question);
+}
+
+function namedMediaPreview(m) {
+  const { media_kind: kind } = m;
+  if (kind !== 'geo' && kind !== 'contact' && kind !== 'poll') return '';
+  const info = mediaInfoOf(m);
+  const available = info.missing !== true;
+  let label, detail;
+  if (kind === 'geo') {
+    label = available && mapPoint(info.location)?.live === true ? 'Live location snapshot' : 'Location';
+    detail = available && (mediaSummaryText(info.venue?.title) || mediaSummaryText(info.venue?.address));
+  } else if (kind === 'contact') {
+    label = 'Contact';
+    detail = available && mediaSummaryText(info.contact?.name);
+  } else {
+    label = 'Poll';
+    // A preview is a name, never an account's vote or result count.
+    detail = available && pollQuestionForPreview(info.poll);
+  }
+  return detail ? `${t(label)} · ${detail}` : t(label);
+}
+
 function previewOf(d, context = {}) {
   const typing = context.typing ?? '';
   if (typing) return typing;
@@ -2200,6 +2236,11 @@ function previewOf(d, context = {}) {
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
+  }
+  // Named media belongs in the chat list, not in a notification preview.
+  if (context.chatList === true) {
+    const named = namedMediaPreview(m);
+    if (named) return prefix + named;
   }
   if (m.media_kind) {
     const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
@@ -2336,7 +2377,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing }))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing, chatList: true }))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;
@@ -4375,6 +4416,11 @@ function missingMediaHTML(kind) {
 
 // Older cached rows may identify a type without its payload. In that case
 // keep the existing fallback instead of inventing content.
+function mapPoint(location) {
+  return location && Number.isFinite(location.lat) && Number.isFinite(location.long) &&
+    Math.abs(location.lat) <= 90 && Math.abs(location.long) <= 180 ? location : null;
+}
+
 function namedMediaHTML(kind, info) {
   if (kind === 'contact' && info.contact && (info.contact.name || info.contact.phone)) {
     const c = info.contact;
@@ -4385,15 +4431,27 @@ function namedMediaHTML(kind, info) {
       ${c.phone ? `<bdi class="contact-phone">${esc(String(c.phone))}</bdi>` : ''}
     </div>`;
   }
-  if (kind === 'geo' && info.location && Number.isFinite(info.location.lat) && Number.isFinite(info.location.long)) {
-    const l = info.location;
-    if (Math.abs(l.lat) > 90 || Math.abs(l.long) > 180) return '';
-    const coords = `${l.lat.toFixed(5)}, ${l.long.toFixed(5)}`;
-    const href = `https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.long}#map=15/${l.lat}/${l.long}`;
+  if (kind === 'geo') {
+    const point = mapPoint(info.location);
+    const title = mediaSummaryText(info.venue?.title);
+    const address = mediaSummaryText(info.venue?.address);
+    if (!point && !title && !address) return '';
+    const venue = title || address;
+    const label = `<span class="location-label">${esc(t(venue ? 'Venue' : point.live ? 'Live location snapshot' : 'Location'))}</span>`;
+    const details = venue ? `<div class="location-venue">${label}
+      ${title ? `<span class="location-venue-name" dir="auto">${esc(title)}</span>` : ''}
+      ${address ? `<span class="location-venue-address" dir="auto">${esc(address)}</span>` : ''}
+    </div>` : label;
+    let map = '';
+    if (point) {
+      const { lat, long } = point;
+      const coords = `${lat.toFixed(5)}, ${long.toFixed(5)}`;
+      const href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${long}#map=15/${lat}/${long}`;
+      map = `${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>`;
+    }
     return `<div class="location-card">
       <span class="location-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
-      <span class="location-label">${esc(l.live ? t('Live location snapshot') : t('Location'))}</span>
-      ${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>
+      ${details}${map}
     </div>`;
   }
   return '';

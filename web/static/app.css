@@ -759,16 +759,19 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
-.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: transparent; display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
+.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--quote-colour, var(--accent)); border-radius: 6px; background: transparent; display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
 /* The quote keeps a hover tint as its only pointer affordance, and no fill at
    rest: a reply in Telegram is a bar, a name and the text, nothing behind it. */
 .quote:hover { background: var(--fill-1); }
 .quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.quote-name { font-size: 11.5px; font-weight: 600; color: var(--accent); }
+.quote-name { font-size: 11.5px; font-weight: 600; color: var(--quote-colour, var(--accent)); }
 .quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }
-.msg.out .quote-name { color: var(--bubble-out-text, #fff); }
+/* The bar and the name are one colour, taken from the bubble they sit in: with
+   the fill gone the bar is what marks where the quote starts, so it has to read
+   on my own bubble as well as on someone else's. */
+.msg.out .quote { --quote-colour: var(--bubble-out-text, #fff); }
 .bubble .meta { float: inline-end; margin-block: 6px -2px; margin-inline: 10px 0; font-size: 10.5px; color: var(--bubble-in-time, var(--text-2)); }
 .msg.out .bubble .meta { color: var(--bubble-out-time, var(--bubble-out-text)); background: var(--bubble-out-time-bg, transparent); border-radius: 3px; }
 .bubble.media { padding: 5px; }

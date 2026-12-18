@@ -95,10 +95,34 @@ function serve() {
 
       const measured = await page.evaluate(() => {
         const rows = Array.from(document.querySelectorAll('.quote'));
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+        const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number);
+        // The bubble behind the quote, composited over the page so a translucent
+        // bubble still gives a real colour to measure against.
+        const bubbleColour = (el) => {
+          let node = el.parentElement;
+          while (node && !node.classList.contains('bubble')) node = node.parentElement;
+          if (!node) return [0, 0, 0];
+          const parts = [];
+          for (let n = node; n; n = n.parentElement) {
+            const c = parse(getComputedStyle(n).backgroundColor);
+            if (c.length >= 3 && (c[3] === undefined || c[3] > 0)) { parts.push([c[0], c[1], c[2], c[3] === undefined ? 1 : c[3]]); if (c[3] === undefined || c[3] === 1) break; }
+          }
+          let out = parts.length ? parts[parts.length - 1].slice(0, 3) : [0, 0, 0];
+          for (let i = parts.length - 2; i >= 0; i--) {
+            const [r, g, b, a] = parts[i];
+            out = [r * a + out[0] * (1 - a), g * a + out[1] * (1 - a), b * a + out[2] * (1 - a)];
+          }
+          return out;
+        };
         return rows.map((q) => {
           const cs = getComputedStyle(q);
           const name = q.querySelector('.quote-name');
           const ncs = name ? getComputedStyle(name) : null;
+          const bar = parse(cs.borderInlineStartColor);
+          const bubble = bubbleColour(q);
+          const one = lum(bar.slice(0, 3)), two = lum(bubble);
           return {
             background: cs.backgroundColor,
             barWidth: cs.borderInlineStartWidth,
@@ -106,6 +130,8 @@ function serve() {
             barColour: cs.borderInlineStartColor,
             nameColour: ncs ? ncs.color : '',
             out: !!q.closest('.msg.out'),
+            bubble: `rgb(${bubble.map((n) => Math.round(n)).join(', ')})`,
+            contrast: Math.round(((Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05)) * 10) / 10,
           };
         });
       });
@@ -120,6 +146,15 @@ function serve() {
       check(`every quote keeps its bar and its coloured name (${lang}/${theme})`,
         measured.every((q) => parseFloat(q.barWidth) >= 2 && q.barStyle === 'solid' && !!q.barColour && !!q.nameColour),
         JSON.stringify(measured.map((q) => ({ bar: q.barWidth, colour: q.barColour, name: q.nameColour }))));
+
+      // The bar is the only thing marking where the quote starts now, so it has
+      // to be the name's colour and it has to read against its own bubble.
+      check(`the bar is the same colour as the name (${lang}/${theme})`,
+        measured.every((q) => q.barColour === q.nameColour),
+        measured.map((q) => `${q.barColour} vs ${q.nameColour}`).join(' | '));
+      check(`the bar reads against the bubble it sits in (${lang}/${theme})`,
+        measured.every((q) => q.contrast >= 3),
+        measured.map((q) => `${q.barColour} on ${q.bubble} = ${q.contrast}`).join(' | '));
 
       // A fill that appears on hover is the same background, one state later.
       const box = await page.evaluate(() => {

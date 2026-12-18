@@ -18,11 +18,38 @@ const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detai
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOW = Math.floor(Date.now() / 1000);
 
-// A real 1x1 PNG: the app decodes what it fetches, so the bytes have to be a
-// valid image or the viewer reports the photo unavailable.
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1sAAAAASUVORK5CYII=',
-  'base64');
+// A real PNG of an exact size, generated here so the fixture needs no binary
+// file: 600x900 is portrait, so its aspect ratio differs from the stage's and an
+// axis where the zoomed photo still does not fill the stage can be tested.
+const zlib = require('zlib');
+function makePng(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * (w * 3 + 1);
+    for (let x = 0; x < w; x += 1) {
+      raw[row + 1 + x * 3] = rgb[0];
+      raw[row + 2 + x * 3] = rgb[1];
+      raw[row + 3 + x * 3] = rgb[2];
+    }
+  }
+  const table = [];
+  for (let n = 0; n < 256; n += 1) { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    let crc = 0xffffffff;
+    for (const b of body) crc = table[(crc ^ b) & 0xff] ^ (crc >>> 8);
+    const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+    return Buffer.concat([len, body, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+const PNG = makePng(600, 900, [90, 140, 200]);
 
 const peer = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi',
   username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false,
@@ -174,29 +201,100 @@ function serve() {
       const m = /scale\(([\d.]+)\)/.exec(img.style.transform || '');
       return { transform: img.style.transform, scale: m ? Number(m[1]) : 1 };
     });
-    // A drag cannot throw the photo off the stage: the pan stops at the edge of
-    // what the zoomed image covers.
-    const clamp = await page.evaluate(() => {
+    // The badge says the size, and it has to be on screen: it sits over the photo
+    // when the photo is zoomed, which is exactly when it is needed.
+    const badge = await page.evaluate(() => {
+      const b = document.querySelector('#viewer-zoom');
+      const s = document.querySelector('#viewer-stage').getBoundingClientRect();
+      const r = b.getBoundingClientRect();
+      return {
+        hidden: b.hidden,
+        text: b.textContent.trim(),
+        inside: r.left >= s.left - 1 && r.right <= s.right + 1 && r.top >= s.top - 1 && r.bottom <= s.bottom + 1,
+        size: { w: Math.round(r.width), h: Math.round(r.height) },
+      };
+    });
+    check('the zoom badge is on screen while the photo is zoomed',
+      badge.hidden === false && badge.inside && badge.size.w > 0, JSON.stringify(badge));
+
+    // The pan stops where the zoomed photo stops covering the stage, measured from
+    // the image's own edges rather than from the code's idea of them.
+    const geometry = () => page.evaluate(() => {
       const stage = document.querySelector('#viewer-stage');
       const img = document.querySelector('#viewer-img');
-      const fire = (name, x, y) => stage.dispatchEvent(new PointerEvent(name, {
+      const sb = stage.getBoundingClientRect();
+      const ib = img.getBoundingClientRect();
+      return {
+        stage: { w: Math.round(sb.width), h: Math.round(sb.height) },
+        image: { w: Math.round(ib.width), h: Math.round(ib.height) },
+        edges: {
+          left: Math.round(ib.left - sb.left), right: Math.round(sb.right - ib.right),
+          top: Math.round(ib.top - sb.top), bottom: Math.round(sb.bottom - ib.bottom),
+        },
+        covers: ib.left <= sb.left + 1 && ib.right >= sb.right - 1 && ib.top <= sb.top + 1 && ib.bottom >= sb.bottom - 1,
+        transform: img.style.transform || '',
+      };
+    });
+    const drag = (dx, dy, id) => page.evaluate((x, y, pid) => {
+      const stage = document.querySelector('#viewer-stage');
+      const fire = (name, cx, cy) => stage.dispatchEvent(new PointerEvent(name, {
         bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1,
-        clientX: x, clientY: y, pointerId: 4, isPrimary: true,
+        clientX: cx, clientY: cy, pointerId: pid, isPrimary: true,
       }));
       fire('pointerdown', 300, 300);
-      fire('pointermove', 3000, 3000);
-      fire('pointerup', 3000, 3000);
-      const m = /translate\((-?\d+)px, (-?\d+)px\) scale\(([\d.]+)\)/.exec(img.style.transform || '');
-      const limit = Math.max(0, (stage.clientWidth * ((m ? Number(m[3]) : 1) - 1)) / 2);
-      return { x: m ? Number(m[1]) : 0, y: m ? Number(m[2]) : 0, limit: Math.round(limit) };
-    });
-    check('a drag stops at the edge of the zoomed photo',
-      Math.abs(clamp.x) <= clamp.limit + 1 && Math.abs(clamp.y) <= clamp.limit + 1, JSON.stringify(clamp));
+      fire('pointermove', 300 + x, 300 + y);
+      fire('pointerup', 300 + x, 300 + y);
+    }, dx, dy, id);
 
-    check('a zoomed photo can be dragged',
-      beforeDrag.scale > 1 && pan.scale === beforeDrag.scale
-        && /translate\((-?\d+)px, (-?\d+)px\)/.test(pan.transform) && pan.transform !== beforeDrag.transform,
-      JSON.stringify({ before: beforeDrag.transform, after: pan }));
+    // At 200% the portrait photo is wider and taller than the stage, so both axes
+    // can pan - and both have to stop with the photo's edge on the stage's edge.
+    await page.keyboard.press('Equal');
+    await page.keyboard.press('Equal');
+    await sleep(250);
+    await drag(4000, 4000, 5);
+    await sleep(200);
+    const corner = await geometry();
+    check('a hard drag stops with the photo covering the stage',
+      corner.covers && Math.abs(corner.edges.left) <= 1 && Math.abs(corner.edges.top) <= 1, JSON.stringify(corner));
+
+    await drag(-8000, -8000, 6);
+    await sleep(200);
+    const otherCorner = await geometry();
+    check('and the same at the other corner',
+      otherCorner.covers && Math.abs(otherCorner.edges.right) <= 1 && Math.abs(otherCorner.edges.bottom) <= 1, JSON.stringify(otherCorner));
+
+    // One axis can be centred while the other moves: at 150% the portrait photo is
+    // still narrower than the stage, so sideways there is nowhere to go.
+    await page.keyboard.press('0');
+    await sleep(150);
+    await page.keyboard.press('Equal');
+    await sleep(250);
+    const beforeSideways = await geometry();
+    await drag(4000, 0, 7);
+    await sleep(200);
+    const sideways = await geometry();
+    check('an axis the zoomed photo does not fill stays centred',
+      beforeSideways.image.w < beforeSideways.stage.w && /translate\(0px/.test(sideways.transform)
+        && sideways.edges.top <= 0 && sideways.edges.bottom <= 0,
+      JSON.stringify({ before: beforeSideways, after: sideways }));
+
+    // Shrinking the window changes the room available, so the pan is put back
+    // inside it rather than left showing background.
+    await page.keyboard.press('0');
+    await sleep(150);
+    await page.keyboard.press('Equal');
+    await page.keyboard.press('Equal');
+    await sleep(200);
+    await drag(4000, 4000, 8);
+    await sleep(200);
+    const beforeResize = await geometry();
+    await page.setViewport({ width: 760, height: 620 });
+    await sleep(500);
+    const afterResize = await geometry();
+    check('a resize re-clamps the pan so no background shows',
+      beforeResize.covers && afterResize.covers, JSON.stringify({ before: beforeResize, after: afterResize }));
+    await page.setViewport({ width: 1200, height: 900 });
+    await sleep(400);
 
     // Closing and reopening starts fitted again.
     await page.keyboard.press('Escape');

@@ -9749,6 +9749,7 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';
   feedback.hidden = true;
@@ -9794,15 +9795,41 @@ function stepViewerZoom(direction) {
   // Zooming back out re-centres: a pan that only made sense at 4x leaves the
   // photo somewhere odd at 1.5x.
   if (zoom.scale === 1) { zoom.x = 0; zoom.y = 0; }
-  else { zoom.x = clampViewerPan(zoom.x, zoom.scale); zoom.y = clampViewerPan(zoom.y, zoom.scale); }
+  else clampViewerPan();
   applyViewerZoom();
 }
 
-function clampViewerPan(value, scale) {
+// How far the photo can be panned on each axis: half of whatever the zoomed image
+// sticks out past the stage. An axis where the image does not fill the stage has
+// no room to pan at all, and stays centred rather than sliding into background.
+function viewerPanLimits(scale = viewerZoomState().scale) {
   const stage = $('#viewer-stage');
-  if (!stage) return value;
-  const limit = Math.max(0, (stage.clientWidth * (scale - 1)) / 2);
-  return Math.max(-limit, Math.min(limit, value));
+  const img = $('#viewer-img');
+  if (!stage || !img) return { x: 0, y: 0 };
+  // offsetWidth is the layout box - the size the photo is drawn at before the
+  // transform - so the rendered size is that box times the zoom.
+  const renderedW = img.offsetWidth * scale;
+  const renderedH = img.offsetHeight * scale;
+  return {
+    x: Math.max(0, (renderedW - stage.clientWidth) / 2),
+    y: Math.max(0, (renderedH - stage.clientHeight) / 2),
+  };
+}
+
+function clampViewerPan() {
+  const zoom = viewerZoomState();
+  const limits = viewerPanLimits();
+  zoom.x = Math.max(-limits.x, Math.min(limits.x, zoom.x));
+  zoom.y = Math.max(-limits.y, Math.min(limits.y, zoom.y));
+  return limits;
+}
+
+// A resize, a different photo or a new zoom all change the room available, so the
+// pan is put back inside it rather than left showing background.
+function reclampViewerZoom() {
+  if (!$('#viewer').open) return;
+  clampViewerPan();
+  applyViewerZoom();
 }
 
 function bindViewerZoom() {
@@ -9834,8 +9861,9 @@ function bindViewerZoom() {
   stage.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.id) return;
     const zoom = viewerZoomState();
-    zoom.x = clampViewerPan(drag.ox + (event.clientX - drag.x), zoom.scale);
-    zoom.y = clampViewerPan(drag.oy + (event.clientY - drag.y), zoom.scale);
+    zoom.x = drag.ox + (event.clientX - drag.x);
+    zoom.y = drag.oy + (event.clientY - drag.y);
+    clampViewerPan();
     applyViewerZoom();
   });
   const endDrag = (event) => {
@@ -9845,6 +9873,11 @@ function bindViewerZoom() {
   };
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(() => reclampViewerZoom());
+    observer.observe(stage);
+  }
+  window.addEventListener('resize', reclampViewerZoom);
   document.addEventListener('keydown', (event) => {
     if (!$('#viewer').open) return;
     if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }

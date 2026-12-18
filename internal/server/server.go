@@ -1347,9 +1347,13 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 	thumb := r.URL.Query().Get("thumb") == "1"
+	// rev is the picture the page is showing. When the message now holds a
+	// different one, the request fails rather than handing back the old bytes,
+	// and the page asks again for the current picture.
+	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
 		fail(w, http.StatusNotFound, err)

@@ -1620,6 +1620,21 @@ body { padding-top: 34px; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
 .viewer #viewer-name:empty { display: none; }
+.viewer .viewer-nav {
+  position: absolute; inset-block-start: 50%; translate: 0 -50%; z-index: 2;
+  display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(42, 50, 64, .72); color: #fff; cursor: pointer;
+}
+.viewer .viewer-nav[hidden] { display: none; }
+.viewer .viewer-nav:hover:not(:disabled) { background: rgba(42, 50, 64, .9); }
+.viewer .viewer-nav:active:not(:disabled) { transform: scale(.94); }
+.viewer .viewer-nav:disabled { opacity: .28; cursor: default; }
+.viewer .viewer-nav svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.viewer .viewer-prev { inset-inline-start: clamp(8px, 2vw, 22px); }
+.viewer .viewer-next { inset-inline-end: clamp(8px, 2vw, 22px); }
+html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
+.viewer #viewer-count { margin: -6px 0 0; color: #aeb6c4; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.viewer #viewer-count:empty { display: none; }
 .viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
 .viewer-feedback p { margin: 0; color: #e9edf5; }
 .viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }

@@ -54,7 +54,7 @@ client, not a live account.
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
-| Forwarded source on a message | done | A forwarded post says where it came from on its own line above the text, never inside it: the original channel or person's name, resolved from the local peer cache so a rename shows up, a hidden author's name as plain text, and a bare "Forwarded message" when Telegram gives no source. A message that was not forwarded shows no header. See `test/ui/forwarded.js` |
+| Forwarded source on a message | done | A forwarded post says where it came from on its own line above the text, never inside it: the original channel or person's name, resolved from the local peer cache so a rename shows up, a hidden author's name as plain text, and a bare "Forwarded message" when the source cannot be named. A message that was not forwarded shows no header. See `test/ui/forwarded.js` |
 | Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |

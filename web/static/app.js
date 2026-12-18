@@ -10317,20 +10317,129 @@ function currentViewerMessage(target) {
     !!m.ttl === target.ttl && !!m.deleted === target.deleted);
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+function viewerTargetFor(m) {
+  return { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
     scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
-  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
-  viewerTarget = target;
+}
+
+// Only a still image the full-size viewer can draw belongs in the run: a video
+// sticker plays inline and a missing payload has nothing to show.
+function viewerImage(m, info = mediaInfoOf(m)) {
+  if (m.media_kind !== 'photo' && m.media_kind !== 'sticker') return false;
+  const mime = String(info.mime || '').split(';')[0].trim();
+  return !info.missing && (!mime || /^image\/(?:jpeg|png|webp|gif|avif|bmp)$/i.test(mime));
+}
+
+// The run a person steps through: the pictures of this chat, in the order the
+// chat holds them. A one-time, removed or no-forwards item is left out because
+// it needs its own opener, not because it is not a picture.
+function viewerCanNavigate(m) {
+  if (!m || m.ttl || m.deleted || m.noforwards ||
+      !Number.isSafeInteger(m.msg_id) || m.msg_id <= 0 || m.msg_id > 2147483647) return false;
+  return viewerImage(m);
+}
+
+function viewerGallery(target) {
+  const current = target && currentViewerMessage(target);
+  if (!current || !viewerCanNavigate(current)) return [];
+  return state.messages.filter(m => m.peer_key === target.peer && viewerCanNavigate(m));
+}
+
+function viewerGalleryIndex(target, gallery) {
+  return target ? gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer) : -1;
+}
+
+function updateViewerNav() {
+  const box = $('#viewer');
+  const prev = $('#viewer-prev');
+  const next = $('#viewer-next');
+  const count = $('#viewer-count');
+  if (!box || !prev || !next || !count) return;
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  const index = viewerGalleryIndex(target, gallery);
+  if (!box.open || index < 0 || gallery.length <= 1) {
+    prev.hidden = next.hidden = count.hidden = true;
+    prev.disabled = next.disabled = true;
+    count.textContent = '';
+    return;
+  }
+  const before = gallery[index - 1];
+  const after = gallery[index + 1];
+  prev.hidden = next.hidden = count.hidden = false;
+  prev.disabled = !before;
+  next.disabled = !after;
+  prev.setAttribute('aria-label', t(before?.media_kind === 'sticker' ? 'Previous sticker' : 'Previous photo'));
+  next.setAttribute('aria-label', t(after?.media_kind === 'sticker' ? 'Next sticker' : 'Next photo'));
+  count.textContent = t(target.kind === 'photo' ? 'Photo {n} of {total}' : 'Sticker {n} of {total}')
+    .replace('{n}', String(index + 1)).replace('{total}', String(gallery.length));
+}
+
+function paintViewerMessage(target, m) {
+  const box = $('#viewer');
   box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
   $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
   $('#viewer-name').textContent = m.text || '';
+  updateViewerNav();
+}
+
+// The open photo follows the chat: a caption edit repaints it, a replacement
+// photo reloads it, and a message that is gone closes it.
+function refreshOpenViewer() {
+  if (!viewerTarget) return;
+  const message = currentViewerMessage(viewerTarget);
+  if (!message) { closeViewer(false); return; }
+  if ($('#viewer-name').textContent !== (message.text || '')) {
+    $('#viewer-name').textContent = message.text || '';
+  }
+  updateViewerNav();
+}
+
+function showViewerMessage(m) {
+  const box = $('#viewer');
+  if (!box.open) return false;
+  const target = viewerTargetFor(m);
+  if (!target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !viewerCanNavigate(m) || !currentViewerMessage(target)) return false;
+  closeViewerMenu(false);
+  viewerTarget = target;
+  paintViewerMessage(target, m);
+  resetViewerZoom();
+  void loadViewerImage(target);
+  return true;
+}
+
+// One step through the chat's pictures. The ends stop rather than wrap, so a
+// held arrow key cannot spin through the chat.
+function stepViewer(delta) {
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  const index = viewerGalleryIndex(target, gallery);
+  if (index < 0) return false;
+  const next = gallery[index + delta];
+  if (!next) return false;
+  const focused = document.activeElement;
+  const moved = showViewerMessage(next);
+  if (moved && focused?.matches?.('#viewer-prev, #viewer-next') && focused.disabled) {
+    const other = focused.id === 'viewer-prev' ? $('#viewer-next') : $('#viewer-prev');
+    (other && !other.disabled ? other : $('#viewer-close')).focus({ preventScroll: true });
+  }
+  return moved;
+}
+
+function openViewer(m) {
+  const box = $('#viewer');
+  const target = viewerTargetFor(m);
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !viewerImage(m) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  paintViewerMessage(target, m);
   box.hidden = false;
   box.showModal();
   bindViewerZoom();
   resetViewerZoom();
+  // showModal flips box.open, which updateViewerNav checks.
+  updateViewerNav();
   void loadViewerImage(target);
 }
 
@@ -10498,6 +10607,8 @@ function bindViewerZoom() {
     if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
     else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
     else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
+    else if (event.key === 'ArrowLeft') { if (stepViewer(-1)) event.preventDefault(); }
+    else if (event.key === 'ArrowRight') { if (stepViewer(1)) event.preventDefault(); }
   });
 }
 
@@ -10672,6 +10783,8 @@ function bindPhotoViewer() {
     if (!event.isTrusted) return;
     if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
     if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+    if (event.target.closest('#viewer-prev')) stepViewer(-1);
+    if (event.target.closest('#viewer-next')) stepViewer(1);
   });
   viewer.addEventListener('cancel', event => {
     event.preventDefault();
@@ -10679,12 +10792,7 @@ function bindPhotoViewer() {
   });
   // A reloaded or edited row can revoke or replace what the viewer opened.
   // Never show the old response under a newer caption or in another account.
-  new MutationObserver(() => {
-    if (!viewerTarget) return;
-    const message = currentViewerMessage(viewerTarget);
-    if (!message) closeViewer(false);
-    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
-  }).observe(history, { childList: true, subtree: true });
+  new MutationObserver(() => refreshOpenViewer()).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link

@@ -503,6 +503,7 @@ const AR = {
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
+  'Seek in the audio': 'التقديم داخل الصوت',
   'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
@@ -4210,9 +4211,11 @@ async function playMedia(btn) {
     player.tabIndex = 0;
     player.setAttribute('aria-label', btn.getAttribute('aria-label'));
     const visible = () => current() && player.isConnected;
+    let scrub = null;
     player.addEventListener('error', () => {
       if (!visible()) return;
       const focused = document.activeElement === player;
+      if (scrub && scrub.isConnected) scrub.remove();
       player.replaceWith(btn);
       player.removeAttribute('src');
       player.load();
@@ -4231,7 +4234,13 @@ async function playMedia(btn) {
     }, { once: true });
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
     const focused = document.activeElement === btn;
+    // Named before the button leaves the row: after replaceWith the button has
+    // no ancestor, so the sender and the time would both come back empty and
+    // the name would fall back to the chat for every note in it.
+    const label = audioScrubLabel(btn);
     btn.replaceWith(player);
+    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, label);
+    player.after(scrub);
     if (focused) player.focus({ preventScroll: true });
     player.src = src;
   } catch (_) {
@@ -4240,6 +4249,106 @@ async function playMedia(btn) {
     delete btn.dataset.busy;
     btn.removeAttribute('aria-disabled');
   }
+}
+
+/* Scrubbing inside a voice note or an audio track. The audio element stays the
+   source of truth: this reads its duration and its currentTime and writes only
+   currentTime, so moving the pointer over it fetches nothing and starts
+   nothing, and a click sets a position rather than playing. */
+/* What the slider is for, in words a screen reader can use: the note is named
+   by whoever sent it and when, because a chat can hold a dozen of them and
+   "seek in the audio" alone says nothing about which. */
+function audioScrubLabel(btn) {
+  const row = btn.closest('.msg');
+  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
+  const chat = sender || ($('#chat-title')?.textContent || '').trim();
+  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
+  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
+  const parts = [t('Seek in the audio')];
+  if (chat) parts.push(chat);
+  if (time) parts.push(time);
+  return parts.join(', ');
+}
+
+function audioScrubber(player, seed, seconds, label) {
+  const scrub = document.createElement('div');
+  scrub.className = 'audio-scrub';
+  scrub.tabIndex = 0;
+  scrub.setAttribute('role', 'slider');
+  scrub.setAttribute('aria-label', label || t('Seek in the audio'));
+  scrub.setAttribute('aria-valuemin', '0');
+  scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(seconds))));
+  scrub.setAttribute('aria-valuenow', '0');
+  scrub.innerHTML = `<span class="wave" aria-hidden="true">${waveform(seed, seconds)}</span><i class="audio-scrub-fill"></i>`;
+  const fill = $('.audio-scrub-fill', scrub);
+  const clock = (value) => mediaDuration(Math.round(value)) || '0:00';
+  let dragging = false;
+  const length = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : seconds);
+  const paint = (value) => {
+    const total = length();
+    const fraction = total > 0 ? Math.min(1, Math.max(0, value / total)) : 0;
+    fill.style.width = (fraction * 100) + '%';
+    scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(total))));
+    scrub.setAttribute('aria-valuenow', String(Math.max(0, Math.round(value))));
+    scrub.setAttribute('aria-valuetext', `${clock(value)} / ${clock(total)}`);
+  };
+  const seek = (value) => {
+    const total = length();
+    if (!(total > 0)) return;
+    player.currentTime = Math.min(total, Math.max(0, value));
+  };
+  const rtl = () => getComputedStyle(scrub).direction === 'rtl';
+  const at = (event) => {
+    const rect = scrub.getBoundingClientRect();
+    if (!rect.width) return 0;
+    const raw = (event.clientX - rect.left) / rect.width;
+    return Math.min(1, Math.max(0, rtl() ? 1 - raw : raw)) * length();
+  };
+  const preview = (value) => { fill.dataset.preview = String(value); paint(value); };
+  const finish = (commit) => {
+    if (!dragging) return;
+    dragging = false;
+    const value = Number(fill.dataset.preview || player.currentTime || 0);
+    delete fill.dataset.preview;
+    if (commit) seek(value);
+    paint(player.currentTime || 0);
+  };
+  scrub.addEventListener('pointerdown', (event) => {
+    if (!(length() > 0)) return;
+    dragging = true;
+    try { scrub.setPointerCapture(event.pointerId); } catch (_) { /* capture is a convenience */ }
+    preview(at(event));
+    event.preventDefault();
+  });
+  scrub.addEventListener('pointermove', (event) => { if (dragging) preview(at(event)); });
+  scrub.addEventListener('pointerup', () => finish(true));
+  // A cancelled pointer, or one the window took away, puts the marker back
+  // where the audio actually is instead of leaving a position nothing
+  // committed.
+  scrub.addEventListener('pointercancel', () => finish(false));
+  scrub.addEventListener('lostpointercapture', () => finish(false));
+  scrub.addEventListener('keydown', (event) => {
+    const total = length();
+    if (!(total > 0)) return;
+    let value = player.currentTime || 0;
+    const forward = rtl() ? 'ArrowLeft' : 'ArrowRight';
+    const back = rtl() ? 'ArrowRight' : 'ArrowLeft';
+    if (event.key === forward) value += 5;
+    else if (event.key === back) value -= 5;
+    else if (event.key === 'PageUp') value += 10;
+    else if (event.key === 'PageDown') value -= 10;
+    else if (event.key === 'Home') value = 0;
+    else if (event.key === 'End') value = total;
+    else return;
+    event.preventDefault();
+    seek(value);
+    paint(player.currentTime || value);
+  });
+  for (const name of ['timeupdate', 'loadedmetadata', 'seeked', 'durationchange']) {
+    player.addEventListener(name, () => { if (!dragging) paint(player.currentTime || 0); });
+  }
+  paint(player.currentTime || 0);
+  return scrub;
 }
 
 // The build's playback probe: play a two second clip the core serves, seek in
@@ -4668,7 +4777,7 @@ function bubbleContent(m) {
       const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
-          data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
           <span class="play-ico">${ico}</span>${bars}
           <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
         </button>

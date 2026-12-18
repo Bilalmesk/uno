@@ -79,6 +79,27 @@ type MediaInfo struct {
 	CallDirection string `json:"call_direction,omitempty"`
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
+	// Payloads for read-only message cards. Older cache rows have only Kind.
+	// Poll travels above, with the other media facts.
+	Location *LocationInfo `json:"location,omitempty"`
+	Contact  *ContactInfo  `json:"contact,omitempty"`
+}
+
+// LocationInfo always serializes both coordinates, including on the equator
+// and prime meridian. A missing point is a nil *LocationInfo instead.
+type LocationInfo struct {
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
+	// Live marks a shared location that keeps moving for a while.
+	Live   bool `json:"live,omitempty"`
+	Period int  `json:"period,omitempty"`
+}
+
+// ContactInfo is a shared contact card.
+type ContactInfo struct {
+	Name  string `json:"name,omitempty"`
+	Phone string `json:"phone,omitempty"`
+	User  int64  `json:"user,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -840,6 +861,15 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 	return out
 }
 
+// Telegram distinguishes a real point at (0, 0) from GeoPointEmpty.
+func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
+	g, ok := geo.(*tg.GeoPoint)
+	if !ok || g == nil || !(g.Lat >= -90 && g.Lat <= 90 && g.Long >= -180 && g.Long <= 180) {
+		return nil
+	}
+	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
+}
+
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to
@@ -992,10 +1022,25 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
-	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", MediaInfo{Kind: "geo"}
+	case *tg.MessageMediaGeo:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, false, 0)}
+	case *tg.MessageMediaGeoLive:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
 	case *tg.MessageMediaContact:
-		return "contact", MediaInfo{Kind: "contact"}
+		if v == nil {
+			return "contact", MediaInfo{Kind: "contact"}
+		}
+		return "contact", MediaInfo{Kind: "contact", Contact: &ContactInfo{
+			Name:  strings.TrimSpace(strings.Join([]string{v.FirstName, v.LastName}, " ")),
+			Phone: strings.TrimSpace(v.PhoneNumber),
+			User:  v.UserID,
+		}}
 	case *tg.MessageMediaPoll:
 		// A poll is its question, its answers and its votes. Sending only the
 		// kind drew a card that said "Poll", showed nothing from cache and left

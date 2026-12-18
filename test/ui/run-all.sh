@@ -334,6 +334,8 @@ run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1
 run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 stop_fixture
 
+# Read-only polls, contacts and pins, including cached rows without a payload.
+run node test/ui/media-cards.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same

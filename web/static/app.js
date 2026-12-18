@@ -413,6 +413,11 @@ const AR = {
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
+  /* Polls, shared contacts and pins. */
+  'your answer': 'جوابك', 'correct': 'صحيح', 'quiz': 'اختبار', 'closed': 'مغلق',
+  'multiple answers': 'أجوبة متعددة', 'members only': 'لأعضاء القناة فقط', 'anonymous': 'مجهول',
+  '{count} votes': '{count} صوت', 'Live location snapshot': 'لقطة من الموقع المباشر',
+  'Results hidden until closed': 'النتائج مخفية حتى الإغلاق',
   /* Folder preview: the rules behind a Telegram folder, read back in words. */
   'Preview folder': 'معاينة المجلد', 'Close folder preview': 'إغلاق معاينة المجلد',
   'Contacts': 'جهات الاتصال', 'Non-contacts': 'غير جهات الاتصال', 'Bots': 'بوتات',
@@ -4280,6 +4285,32 @@ function missingMediaHTML(kind) {
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(missingMediaLabel(kind))}</span></div>`;
 }
 
+// Older cached rows may identify a type without its payload. In that case
+// keep the existing fallback instead of inventing content.
+function namedMediaHTML(kind, info) {
+  if (kind === 'contact' && info.contact && (info.contact.name || info.contact.phone)) {
+    const c = info.contact;
+    // Contact cards display the number without opening a dialer.
+    return `<div class="contact-card">
+      <span class="contact-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span>
+      <span class="contact-name">${esc(String(c.name || t('Contact')))}</span>
+      ${c.phone ? `<bdi class="contact-phone">${esc(String(c.phone))}</bdi>` : ''}
+    </div>`;
+  }
+  if (kind === 'geo' && info.location && Number.isFinite(info.location.lat) && Number.isFinite(info.location.long)) {
+    const l = info.location;
+    if (Math.abs(l.lat) > 90 || Math.abs(l.long) > 180) return '';
+    const coords = `${l.lat.toFixed(5)}, ${l.long.toFixed(5)}`;
+    const href = `https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.long}#map=15/${l.lat}/${l.long}`;
+    return `<div class="location-card">
+      <span class="location-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+      <span class="location-label">${esc(l.live ? t('Live location snapshot') : t('Location'))}</span>
+      ${messageLinkTag(safeHref(href), 'location-coords')}${esc(coords)}</a>
+    </div>`;
+  }
+  return '';
+}
+
 function bubbleContent(m) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
@@ -4377,7 +4408,7 @@ function bubbleContent(m) {
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
-    html += unsupportedMediaHTML(m.media_kind);
+    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind);
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
@@ -4469,12 +4500,13 @@ function safeHref(raw) {
   return '';
 }
 
-function messageLinkTag(href) {
+function messageLinkTag(href, className = '') {
   // Even a middle-click must not pass a Telegram command to the OS. An
   // inert hash anchors these links; the app routes the actual URL itself.
+  const cls = className ? ` class="${esc(className)}"` : '';
   return /^tg:/i.test(href)
-    ? `<a href="#telegram-link" data-telegram-link="${esc(href)}">`
-    : `<a href="${esc(href)}" target="_blank" rel="noreferrer">`;
+    ? `<a href="#telegram-link"${cls} data-telegram-link="${esc(href)}">`
+    : `<a href="${esc(href)}"${cls} target="_blank" rel="noreferrer">`;
 }
 
 function tagFor(e) {

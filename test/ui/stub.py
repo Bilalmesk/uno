@@ -419,6 +419,9 @@ LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender=
 # The unread-jump fixture: a chat whose dialog carries a read floor far below
 # its top message, so opening it must land on the first unseen message and the
 # messages past the floor stay on the badge until they are scrolled into view.
+# There are rows on both sides of the bounded around window (radius 20 around
+# 601: 581..621), so the paging checks walk up through loadOlder and down
+# through loadNewer (after=) against the same fixture.
 UNREAD_DIALOG = {
   "peer": P["user:2"],
   "dialog": {"peer_key": "user:2", "pinned": False, "unread": 6, "unread_mark": False,
@@ -429,7 +432,7 @@ UNREAD_DIALOG = {
 }
 UNREAD_MESSAGES = [
   {**msg(i, now - (640 - i) * 60, "seen history %d" % i, out=(i % 4 == 0), sender="user:1"), "peer_key": "user:2"}
-  for i in range(595, 601)
+  for i in range(561, 601)
 ] + [
   {**msg(i, now - (640 - i) * 30, "unread message %d" % i, sender="user:2"), "peer_key": "user:2"}
   for i in range(601, 641)
@@ -570,6 +573,13 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def _json_error(self, status, message):
+        body = json.dumps({"error": message}).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def do_GET(self):
         p = self.path.split('?')[0]
         if p == '/test/votes':
@@ -652,6 +662,35 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(CALL_MESSAGES)
             if MODE == 'app-unread':
                 msgs = list(UNREAD_MESSAGES)
+                query = parse_qs(urlparse(self.path).query)
+                around = int((query.get('around') or ['0'])[0] or 0)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                after = int((query.get('after') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                STATS.setdefault("message_requests", []).append(
+                    {"around": around, "before": before, "after": after, "limit": limit})
+                if around:
+                    # The production shape: a bounded window (radius 20, so at
+                    # most 41 rows), newest-first over the wire like the core.
+                    earlier = [m for m in UNREAD_MESSAGES if m["msg_id"] < around][-20:]
+                    later = [m for m in UNREAD_MESSAGES if m["msg_id"] >= around][:21]
+                    window = earlier + later
+                    if not any(m["msg_id"] == around for m in UNREAD_MESSAGES):
+                        # Missing anchor: the core answers 404 for a jump whose
+                        # boundary is gone.
+                        return self._json_error(404, "that message is no longer in the cache")
+                    return self._json({"messages": list(reversed(window)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                if after:
+                    rows = [m for m in UNREAD_MESSAGES if m["msg_id"] > after][:limit]
+                    return self._json({"messages": list(reversed(rows)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                if before:
+                    rows = [m for m in UNREAD_MESSAGES if m["msg_id"] < before][-limit:]
+                    return self._json({"messages": list(reversed(rows)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                return self._json({"messages": list(reversed(UNREAD_MESSAGES[-limit:])), "peers": P,
+                                   "read_outbox": 404, "read_inbox": 600})
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-dice':
@@ -748,7 +787,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 _t.sleep(0.2)
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
-            "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", [])})
+            "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
+            "message_requests": STATS.get("message_requests", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.
@@ -809,11 +849,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/read-partial' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("partial_reads", []).append(body)
-            # The core recounts: unread becomes the incoming messages past the
-            # boundary. The fixture's unread run is 601..640, all incoming.
-            boundary = int(body.get("max_id") or 0)
-            remaining = max(0, 640 - boundary)
-            return self._json({"ok": True, "unread": remaining})
+            # Production keeps provisional viewport progress separate from the
+            # confirmed cursor and the badge: this only records how far the
+            # reader looked and leaves the unread count for Telegram's own read
+            # update (delivered in the harness as a dialog_meta event).
+            return self._json({"ok": True})
         if route == '/api/read' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("full_reads", []).append(body)

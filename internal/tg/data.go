@@ -1291,6 +1291,81 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 	return m.st.Messages(peerKey, before, limit)
 }
 
+// HistoryAfter loads the page of messages newer than afterID, caches it, and
+// returns it oldest-first from the cache. A reader who landed on an unread
+// boundary walks downward with this; Telegram's getHistory reads newest-first,
+// so OffsetID=afterID with AddOffset=-limit starts the window at the messages
+// immediately newer than afterID.
+func (m *Manager) HistoryAfter(ctx context.Context, peerKey string, afterID, limit int) ([]store.Message, error) {
+	client, current := m.linkReadSession(ctx)
+	if client == nil {
+		return nil, errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	return m.historyAfterPage(ctx, client.API(), peerKey, afterID, limit, current)
+}
+
+func (m *Manager) historyAfterPage(ctx context.Context, rpc historyReadRPC, peerKey string, afterID, limit int,
+	current func() bool,
+) ([]store.Message, error) {
+	ip, err := m.messagePeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if afterID <= 0 {
+		afterID = 1
+	}
+	refill := m.st.CollectRefillEpoch()
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+		Peer: ip, OffsetID: afterID, AddOffset: -limit, Limit: limit, MinID: afterID,
+	}, current)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
+		m.absorbEntities(users, chats)
+		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			if _, channel := ip.(*tg.InputPeerChannel); channel {
+				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+					continue
+				}
+			}
+			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+		}
+		for _, svc := range services {
+			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, ErrHistoryRefillStale
+	}
+	return m.st.MessagesAfter(peerKey, afterID, limit)
+}
+
 // HistoryAround opens an exact linked message not already in the local cache.
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
@@ -1701,22 +1776,71 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	return nil
 }
 
-// PartialMarkRead records a read boundary below the newest message: the reader
-// opened the chat at its first unread message and has not reached the bottom
-// yet. The unread badge is not cleared, it is recounted down to the messages
-// still past the boundary, and the event says so.
+// PartialMarkRead records how far the reader has looked while walking an
+// unread chat from its first unseen message. It keeps two things apart:
+//
+//   - Provisional viewport progress (read_provisional) is local only and never
+//     changes the unread count, the manual unread mark or the confirmed cursor.
+//     The cache can be incomplete, so cached rows are not evidence of what
+//     Telegram still counts as unread.
+//   - Telegram's own read (messages.readHistory / channels.readHistory) is the
+//     authoritative evidence. Its updateReadHistoryInbox reply carries the
+//     remaining count and advances the cursor through the normal update
+//     handler, which publishes the confirmed dialog_meta.
+//
+// Ghost mode's hidden read stays local-only and sends Telegram nothing.
 func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
 	if maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("invalid Telegram read marker")
 	}
-	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
+	}
+	return m.partialMarkRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) partialMarkRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	// Validate the boundary against the cached chat before telling Telegram
+	// anything: a boundary at or past the newest message is a whole-chat read
+	// (ConfirmReadThrough's job), and a stale or unknown boundary must not
+	// make Telegram mark more as read than the reader actually saw.
+	readInbox, provisional, top, found, err := m.st.DialogReadCursors(ctx, peerKey)
+	if err != nil {
+		return err
+	}
+	if !found || maxID <= readInbox || maxID <= provisional || top <= 0 || top > 2147483647 || maxID >= top {
+		return nil
+	}
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return humanError(err)
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	changed, provisional, err := m.st.ProvisionalReadThrough(ctx, peerKey, maxID)
 	if err != nil || !changed {
 		return err
 	}
 	if m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
-			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
-			"unread_mark": remaining > 0, "partial_read": true,
+			"peer_key": peerKey, "read_provisional": provisional, "provisional_read": true,
 		}})
 	}
 	return nil

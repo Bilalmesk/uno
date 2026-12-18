@@ -22,7 +22,7 @@ func putIncoming(t *testing.T, st *Store, peerKey string, id int, text string) {
 func putOutgoing(t *testing.T, st *Store, peerKey string, id int, text string) {
 	t.Helper()
 	err := st.UpsertMessage(Message{
-		PeerKey: peerKey, MsgID: id, TS: int64(1700000000 + id), Text: text,
+		PeerKey: peerKey, MsgID: id, TS: int64(1700000100 + id), Text: text,
 		SenderKey: "user:1", Out: true,
 	})
 	if err != nil {
@@ -30,61 +30,137 @@ func putOutgoing(t *testing.T, st *Store, peerKey string, id int, text string) {
 	}
 }
 
-// Opening an unread chat lands the reader on the first unread message. The
-// boundary moves and the badge counts only what is left past it; the chat is
-// not cleared while newer messages are still unseen.
-func TestPartialReadThroughDrainsTheBadge(t *testing.T) {
+// Walking an unread chat records provisional viewport progress only. The
+// server-confirmed cursor, the unread count and the manual unread mark are
+// untouched: only Telegram's own read update may move those.
+func TestProvisionalReadThroughNeverReplacesTheServerUnread(t *testing.T) {
 	st := openTest(t)
 	ctx := context.Background()
-	// Five incoming and two outgoing cached messages; the dialog carries an
-	// unread count of 5 and a floor at 100.
-	for _, id := range []int{101, 102, 103, 105, 107} {
-		putIncoming(t, st, "user:1", id, "incoming")
-	}
-	for _, id := range []int{104, 106} {
-		putOutgoing(t, st, "user:1", id, "outgoing")
-	}
+	// The server says 5 unread, but the cache holds only two of them (101 and
+	// 107): a cached-row count would wrongly say 0 or 1 remain.
+	putIncoming(t, st, "user:1", 101, "incoming")
+	putIncoming(t, st, "user:1", 107, "incoming")
 	if err := st.TouchDialog("user:1", 107, 1700001070, 5); err != nil {
 		t.Fatal(err)
 	}
-
-	// The reader saw up to 103: two incoming messages (105, 107) remain.
-	changed, unread, err := st.PartialReadThrough(ctx, "user:1", 103)
-	if err != nil || !changed {
-		t.Fatalf("partial read: %v %v", changed, err)
+	if err := st.SetDialogUnreadMark("user:1", true); err != nil {
+		t.Fatal(err)
 	}
-	if unread != 2 {
-		t.Fatalf("unread after partial read: %d, want 2", unread)
+
+	changed, provisional, err := st.ProvisionalReadThrough(ctx, "user:1", 103)
+	if err != nil || !changed || provisional != 103 {
+		t.Fatalf("provisional read: changed=%v provisional=%d err=%v", changed, provisional, err)
 	}
 	row := dialogRow(t, st, "user:1")
-	if row.ReadInbox != 103 || row.Unread != 2 || row.TopMessage != 107 {
-		t.Fatalf("row after partial read: %+v", row)
+	if row.ReadProvisional != 103 {
+		t.Fatalf("provisional floor: %+v", row)
+	}
+	if row.ReadInbox != 0 || row.Unread != 5 || !row.UnreadMark {
+		t.Fatalf("provisional read touched confirmed state: %+v", row)
 	}
 
 	// A boundary the reader already passed changes nothing.
-	changed, _, err = st.PartialReadThrough(ctx, "user:1", 101)
+	changed, _, err = st.ProvisionalReadThrough(ctx, "user:1", 101)
 	if err != nil || changed {
-		t.Fatalf("stale boundary: %v %v", changed, err)
+		t.Fatalf("stale boundary: changed=%v err=%v", changed, err)
 	}
 
-	// Walking to 105 leaves one message on the badge.
-	_, unread, err = st.PartialReadThrough(ctx, "user:1", 105)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unread != 1 {
-		t.Fatalf("unread near the bottom: %d, want 1", unread)
-	}
-
-	// A boundary at the top of the chat is a whole-chat read, not a partial
-	// one: it belongs to ConfirmReadThrough and its arrival guards.
-	changed, _, err = st.PartialReadThrough(ctx, "user:1", 107)
-	if err != nil || changed {
-		t.Fatalf("boundary at the top must be refused: %v %v", changed, err)
+	// Walking further moves only the provisional floor.
+	if _, provisional, err = st.ProvisionalReadThrough(ctx, "user:1", 105); err != nil || provisional != 105 {
+		t.Fatalf("further walk: provisional=%d err=%v", provisional, err)
 	}
 	row = dialogRow(t, st, "user:1")
-	if row.ReadInbox != 105 || row.Unread != 1 {
-		t.Fatalf("refused boundary changed state: %+v", row)
+	if row.ReadProvisional != 105 || row.ReadInbox != 0 || row.Unread != 5 || !row.UnreadMark {
+		t.Fatalf("state after further walk: %+v", row)
+	}
+
+	// A boundary at the top of the chat is a whole-chat read, not provisional.
+	if changed, _, err = st.ProvisionalReadThrough(ctx, "user:1", 107); err != nil || changed {
+		t.Fatalf("boundary at the top must be refused: changed=%v err=%v", changed, err)
+	}
+	if row = dialogRow(t, st, "user:1"); row.ReadProvisional != 105 {
+		t.Fatalf("refused boundary changed the provisional floor: %+v", row)
+	}
+}
+
+// Telegram's authoritative read update sets the cursor and remaining count; a
+// delayed or older update must not move either backwards, and it keeps the
+// provisional floor at least at the confirmed cursor.
+func TestAuthoritativeReadKeepsProvisionalAtLeastTheConfirmedCursor(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	for _, id := range []int{101, 102, 103} {
+		putIncoming(t, st, "user:1", id, "incoming")
+	}
+	if err := st.TouchDialog("user:1", 103, 1700001030, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ProvisionalReadThrough(ctx, "user:1", 102); err != nil {
+		t.Fatal(err)
+	}
+	// The authoritative update arrives for a boundary past the provisional.
+	if err := st.SetDialogReadInbox("user:1", 103, 0); err != nil {
+		t.Fatal(err)
+	}
+	row := dialogRow(t, st, "user:1")
+	if row.ReadInbox != 103 || row.Unread != 0 || row.ReadProvisional < 103 {
+		t.Fatalf("authoritative read: %+v", row)
+	}
+	// A delayed older update is refused by the monotonic guard.
+	if err := st.SetDialogReadInbox("user:1", 101, 2); err != nil {
+		t.Fatal(err)
+	}
+	if row = dialogRow(t, st, "user:1"); row.ReadInbox != 103 || row.Unread != 0 {
+		t.Fatalf("older authoritative update moved the cursor back: %+v", row)
+	}
+}
+
+// A confirmed whole-chat read keeps the provisional floor at the cursor.
+func TestConfirmReadThroughKeepsProvisionalWithTheCursor(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	putIncoming(t, st, "user:1", 201, "incoming")
+	putOutgoing(t, st, "user:1", 202, "outgoing")
+	if err := st.TouchDialog("user:1", 202, 1700002020, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ProvisionalReadThrough(ctx, "user:1", 201); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := st.ConfirmReadThrough(ctx, "user:1", 202)
+	if err != nil || !cleared {
+		t.Fatalf("confirm read: cleared=%v err=%v", cleared, err)
+	}
+	row := dialogRow(t, st, "user:1")
+	if row.ReadInbox != 202 || row.Unread != 0 || row.ReadProvisional < 202 {
+		t.Fatalf("whole-chat read: %+v", row)
+	}
+}
+
+// A provisional walk never changes the badge even when the cache holds no
+// incoming rows past the old floor at all.
+func TestProvisionalReadThroughWithEmptyCachePreservesUnread(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	if err := st.TouchDialog("user:1", 300, 1700003000, 9); err != nil {
+		t.Fatal(err)
+	}
+	if changed, provisional, err := st.ProvisionalReadThrough(ctx, "user:1", 250); err != nil || !changed || provisional != 250 {
+		t.Fatalf("provisional on empty cache: changed=%v provisional=%d err=%v", changed, provisional, err)
+	}
+	row := dialogRow(t, st, "user:1")
+	if row.Unread != 9 || row.ReadInbox != 0 || row.UnreadMark {
+		t.Fatalf("empty-cache provisional read changed confirmed state: %+v", row)
+	}
+}
+
+// An unknown chat is refused, not half-applied.
+func TestProvisionalReadThroughRefusesUnknownChat(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	changed, _, err := st.ProvisionalReadThrough(ctx, "user:9", 10)
+	if err != nil || changed {
+		t.Fatalf("unknown chat: changed=%v err=%v", changed, err)
 	}
 }
 
@@ -101,37 +177,4 @@ func dialogRow(t *testing.T, st *Store, key string) Dialog {
 	}
 	t.Fatalf("no dialog row for %s", key)
 	return Dialog{}
-}
-
-// A deleted incoming message between the old floor and the boundary must not
-// sit on the badge: the count is what the reader still has to walk through.
-func TestPartialReadThroughSkipsDeletedRows(t *testing.T) {
-	st := openTest(t)
-	ctx := context.Background()
-	for _, id := range []int{201, 202, 203} {
-		putIncoming(t, st, "user:1", id, "incoming")
-	}
-	if err := st.TouchDialog("user:1", 203, 1700002030, 3); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteMessage("user:1", 202); err != nil {
-		t.Fatal(err)
-	}
-	_, unread, err := st.PartialReadThrough(ctx, "user:1", 201)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unread != 1 {
-		t.Fatalf("unread counting a deleted row: %d, want 1", unread)
-	}
-}
-
-// An unknown chat or a boundary above its top is refused, not half-applied.
-func TestPartialReadThroughRefusesUnknownChat(t *testing.T) {
-	st := openTest(t)
-	ctx := context.Background()
-	changed, _, err := st.PartialReadThrough(ctx, "user:9", 10)
-	if err != nil || changed {
-		t.Fatalf("unknown chat: %v %v", changed, err)
-	}
 }

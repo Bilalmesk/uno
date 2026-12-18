@@ -1531,6 +1531,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+/* One paragraph per line, so a message that mixes Arabic and Latin starts each
+   line on the side its own text reads from. */
+.bubble .body.multiline { display: block; line-height: 1.6; }
 .bubble .forward-origin {
   margin-block-end: 6px;
   padding-inline-start: 8px;

@@ -5118,7 +5118,12 @@ function bubbleContent(m) {
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
-    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    // A single inline box resolves one direction for the whole run, so an
+    // Arabic line followed by a Latin one would drag the second line to the
+    // right. A block body makes each line its own paragraph, which is what
+    // unicode-bidi: plaintext needs to start each line on its own side.
+    const multiline = /[\r\n]/.test(m.text);
+    html += `<span class="body${multiline ? ' multiline' : ''}" dir="auto">${renderText(m)}</span>`;
     if (m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
@@ -5429,6 +5434,9 @@ function renderText(m) {
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
   if (!ents.length) return esc(text);
 
+  // Open the longer entity first when two start at the same offset, so nested
+  // spans cannot cross, and close before opening at a shared point.
+  ents.sort((a, b) => a.o - b.o || b.l - a.l);
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
@@ -5451,8 +5459,8 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
-    out += mk.open.join('');
     out += mk.close.reverse().join('');
+    out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));

@@ -59,6 +59,14 @@ const puppeteer = require('puppeteer-core');
       const hidden = () => page.waitForSelector(menu, {hidden:true});
       const action = data => page.$eval(buttons + '[data-chat-action="' + data + '"]', b => b.textContent.trim());
       const openKeyboard = async () => {
+        // The row menu deliberately offers only "open" while an action for that
+        // chat is still in flight (`chatMenuActions` returns early on
+        // `pendingChatMenuActions`). The row hides optimistically, before the
+        // action has settled, so a harness that reopens the menu straight after
+        // an archive races that round trip: sometimes the menu is the full one,
+        // sometimes it is the pending one, and "unarchive" is then missing.
+        // Wait for the action to settle, then open.
+        await page.waitForFunction(() => pendingChatMenuActions.size === 0);
         await page.focus(row);
         await page.keyboard.down('Shift');
         await page.keyboard.press('F10');

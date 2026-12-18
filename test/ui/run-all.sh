@@ -370,6 +370,9 @@ run node test/ui/chat-list-paging.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. A photo in the viewer zooms with a
+# double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
+run node test/ui/viewer-zoom.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

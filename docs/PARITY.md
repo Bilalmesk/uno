@@ -80,7 +80,7 @@ client, not a live account.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Photo viewer with zoom | part | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. There is no zoom control |
+| Photo viewer with zoom | done | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. A double-click zooms to 200%, the wheel and the + and - keys step between 100% and 400%, a zoomed photo can be dragged, and 0 fits it back; a zoom badge says the current size and the next photo opens fitted. See `test/ui/viewer-zoom.js` |
 | Inline video playback | done | A video is a poster card until you press it, then plays in the bubble with seeking and volume |
 | Audio playback | done | Plays in the bubble; nothing is downloaded until it is pressed |
 | Streaming while downloading | missing | Files download whole, then play |

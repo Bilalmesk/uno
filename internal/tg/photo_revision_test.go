@@ -175,3 +175,53 @@ func (f *heldPhoto) UploadGetFile(ctx context.Context, req *tg.UploadGetFileRequ
 	}
 	return f.memoryFile.UploadGetFile(ctx, req)
 }
+
+// A photo row whose media json yields no revision has to keep the key and the
+// file it already has. Rejecting it at the key is what made such a photo stop
+// rendering: the entry was on disk and the caller never saw it.
+func TestPhotoWithoutRevisionKeepsItsCacheEntry(t *testing.T) {
+	const peer = "channel:5"
+	m, _ := mediaFileFixture(t, nil)
+	// No ids at all, which is a photo Telegram named but did not send.
+	if err := m.st.UpsertMessage(store.Message{PeerKey: peer, MsgID: 7, SenderKey: peer,
+		MediaKind: "photo", MediaJSON: `{"kind":"photo","thumb_type":"m"}`}); err != nil {
+		t.Fatal(err)
+	}
+	cached := filepath.Join(m.dir, "photo-before-revisions.jpg")
+	if err := os.WriteFile(cached, []byte("bytes cached before revisions"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.SetMediaPath(peer+":7:thumb", cached, "image/jpeg", 28); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		calls++
+		return downloader.NewDownloader().Download(&memoryFile{data: []byte("downloaded")}, loc), nil
+	}
+	path, mime, err := m.MediaFileRevision(t.Context(), peer, 7, true, "")
+	if err != nil || path != cached || mime != "image/jpeg" || calls != 0 {
+		t.Fatalf("revision-less photo: path %q want %q mime %q calls %d err %v", path, cached, mime, calls, err)
+	}
+	// With nothing cached it takes the path main takes: it reaches the download
+	// stage and fails there for want of an id, rather than being refused at the
+	// key before the file is even looked for.
+	if _, _, err := m.MediaFileRevision(t.Context(), peer, 7, false, ""); err == nil || errors.Is(err, ErrNoMediaThumbnail) {
+		t.Fatalf("revision-less photo with no cache entry: %v", err)
+	}
+}
+
+// A peer key that could choose a directory is refused before a cache path is
+// built from it, in both entry points.
+func TestPeerKeyCannotChooseTheMediaDirectory(t *testing.T) {
+	m, _ := mediaFileFixture(t, nil)
+	for _, peer := range []string{"user:1/../../etc", "user/1", `user\1`, "user:1..2"} {
+		if _, _, err := m.MediaFileRevision(t.Context(), peer, 7, true, ""); !errors.Is(err, errPeerKey) {
+			t.Fatalf("peer key %q was accepted: %v", peer, err)
+		}
+	}
+	prior := store.Message{PeerKey: "user:1/../../etc", MsgID: 7}
+	if err := m.writePhotoRevision(t.Context(), prior, nil, nil, filepath.Join(m.dir, "media", "escape.jpg")); !errors.Is(err, errPeerKey) {
+		t.Fatalf("writePhotoRevision accepted an escaping key: %v", err)
+	}
+}

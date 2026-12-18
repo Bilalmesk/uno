@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
@@ -14,10 +15,28 @@ import (
 
 var errPhotoCache = errors.New("Uno could not cache this photo")
 
+// errPeerKey refuses a peer key that cannot be part of a file path. Every key
+// reaching here was produced by PeerKey from a Telegram peer, so this is
+// defence in depth: it keeps a key from choosing a directory if one ever
+// arrives from somewhere else, rather than fixing a hole that exists today.
+var errPeerKey = errors.New("Uno could not cache this attachment")
+
+// safePeerKey rejects a separator or a parent reference in a peer key before
+// the key is turned into a cache path.
+func safePeerKey(peerKey string) error {
+	if peerKey == "" || strings.ContainsAny(peerKey, `/\`) || strings.Contains(peerKey, "..") {
+		return errPeerKey
+	}
+	return nil
+}
+
 // Stage a complete image outside its visible name. Both variants and each
 // replacement photo have distinct paths, even if the first download ends late.
 func (m *Manager) writePhotoRevision(ctx context.Context, prior store.Message, loc tg.InputFileLocationClass,
 	build func(tg.InputFileLocationClass) (*downloader.Builder, error), path string) error {
+	if err := safePeerKey(prior.PeerKey); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".photo-*")
 	if err != nil {
 		return errPhotoCache

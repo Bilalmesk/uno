@@ -1765,6 +1765,9 @@ var errPhotoChanged = errors.New("This photo changed. Reopen the message to see 
 // MediaFileRevision requires the renderer's picture to still be that message's
 // photo. Callers without a revision get the current media as before.
 func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	if err := safePeerKey(peerKey); err != nil {
+		return "", "", err
+	}
 	msg, err := m.st.GetMessage(peerKey, msgID)
 	if err != nil {
 		return "", "", fmt.Errorf("message not cached")

@@ -1391,6 +1391,9 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 
 // SendText sends a message and returns the cached copy.
 func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1464,6 +1467,11 @@ func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, capt
 }
 
 func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int) (store.Message, error) {
+	// Before anything is uploaded: a caption over the ceiling costs the whole
+	// file and is refused by Telegram only after it arrives.
+	if err := ValidCaption(caption); err != nil {
+		return store.Message{}, err
+	}
 	client := m.connectedClient()
 	if client == nil {
 		return store.Message{}, ErrUploadOffline

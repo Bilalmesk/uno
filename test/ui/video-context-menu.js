@@ -88,7 +88,9 @@ async function testVideoMenu(browser, base, lang) {
     await page.click(poster(15), {button:'right'});
     await page.waitForSelector(action, {visible:true});
     assert.equal(await page.$(menu + ' [data-message-menu-action="copy"]'), null, 'do not add a media-caption clipboard action');
-    assert.equal(await page.$(menu + ' [data-message-menu-action="edit"]'), null, 'do not add a media-caption edit action');
+    // A media message's text is its caption: Telegram edits it through the
+    // same messages.editMessage call, so an own caption offers Edit.
+    assert.notEqual(await page.$(menu + ' [data-message-menu-action="edit"]'), null, 'an own media caption offers Edit');
     await page.keyboard.press('Escape');
 
     await scrollTo(poster(12));

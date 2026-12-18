@@ -2496,6 +2496,8 @@ function bindChatList() {
     // Shift is a modifier for arrows and a capital letter for typing: a name
     // starting with "H" needs the same key as one starting with "h".
     if (event.shiftKey && event.key.length !== 1) return;
+    // An IME composition is the user building a character, not choosing a chat.
+    if (event.isComposing) return;
     // A row action is a control of its own: Enter or Space on the archive
     // button belongs to the button, not to the row it sits in. Without this the
     // row's own activation swallowed it and opened the chat instead.

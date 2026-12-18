@@ -114,6 +114,13 @@ go vet ./... && go test ./...
 bash test/ui/run-all.sh
 ```
 
+**Before tagging, in the same commit as the tag's tree:**
+
+1. The version in all six places: `internal/server/server.go`, `internal/tg/manager.go`, `shell/Cargo.toml`, `shell/Cargo.lock` (the `uno-shell` package only), `packaging/uno.wxs` and `packaging/bundle.wxs`, including its `MsiPackage` source name.
+2. The artifact names in `.github/workflows/build.yml`, which are written out seven times (`dist/uno-<version>-x64.msi` and `dist/Uno-Setup-<version>.exe`). The bundle looks for the MSI under its versioned name, so a bumped `.wxs` with unbumped workflow names fails on a missing source.
+3. `docs/PARITY.md`'s header, which names the release it describes and links to its notes. A stale header is a stale claim in the one file whose purpose is to be accurate.
+4. `releases/v<version>.md`, the notes the update notice links to.
+
 Pushing a version tag such as `v0.1.68` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
 
 To check a download, compare its SHA-256 hash with the entry for that filename in `release-manifest.txt` on the same release. The manifest also identifies the commit and links to the build run.

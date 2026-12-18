@@ -5429,6 +5429,9 @@ function renderText(m) {
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
   if (!ents.length) return esc(text);
 
+  // Open the longer entity first when two start at the same offset, so nested
+  // spans cannot cross, and close before opening at a shared point.
+  ents.sort((a, b) => a.o - b.o || b.l - a.l);
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
@@ -5451,8 +5454,8 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
-    out += mk.open.join('');
     out += mk.close.reverse().join('');
+    out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));

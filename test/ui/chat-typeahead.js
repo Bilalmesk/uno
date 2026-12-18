@@ -1,0 +1,189 @@
+// A desktop chat list answers the keyboard: type the first letters of a name and
+// the list moves to that chat, without reaching for the search box. Before this
+// change the list moved only with the arrow keys, so a hundred chats meant a
+// hundred presses.
+//
+//   node test/ui/chat-typeahead.js
+//
+// Self-contained like chat-hover-preview.js: it serves web/static itself, so no
+// Python stub and no fixed port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOW = Math.floor(Date.now() / 1000);
+
+const peer = (key, title, kind, extra = {}) => ({
+  key, kind, id: Number(key.split(':')[1]), access_hash: 0, title,
+  username: '', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: NOW, status: 'online', status_at: NOW, ...extra,
+});
+
+// Ordered newest first, which is the order the list paints: Karim, Hamza,
+// Hicham, Ecole, Zineb.
+const PEERS = [
+  peer('user:1', 'Karim El Yaagoubi', 'user'),
+  peer('user:2', 'Hamza Amrani', 'user'),
+  peer('user:3', 'Hicham Bennani', 'user'),
+  peer('user:4', 'École des Beaux-Arts', 'chat', { group: true }),
+  peer('user:5', 'Zineb Alaoui', 'user'),
+];
+
+const LAST = {};
+PEERS.forEach((p, i) => {
+  LAST[p.key] = {
+    peer_key: p.key, msg_id: 900 + i, sender_key: p.key, ts: NOW - i * 10,
+    text: `message from ${p.title}`, media_kind: '', media_json: '', entities: '',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  };
+});
+
+const DIALOGS = PEERS.map((p) => ({
+  peer: p,
+  dialog: {
+    peer_key: p.key, pinned: false, unread: 0, top_message: LAST[p.key].msg_id,
+    read_outbox: LAST[p.key].msg_id, read_inbox: LAST[p.key].msg_id,
+    folder: 0, order_ts: LAST[p.key].ts,
+  },
+  last: LAST[p.key],
+}));
+
+function serve() {
+  const json = (res, obj) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        self: { id: 5012345678, first_name: 'Bilal', last_name: 'Meskine', username: 'bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') return json(res, { dialogs: DIALOGS, chat_folders: { filters: [] } });
+    if (p === '/api/messages') {
+      const key = url.searchParams.get('peer') || 'user:1';
+      return json(res, { messages: [LAST[key]], peers: { [key]: PEERS.find((x) => x.key === key) }, read_outbox: 999, read_inbox: 999 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404); return res.end('not found');
+    }
+    const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript'
+      : file.endsWith('.html') ? 'text/html' : 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return { server };
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'],
+    defaultViewport: { width: 1200, height: 900 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer]');
+    await sleep(600);
+
+    const focused = () => page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || !el.classList.contains('row')) return null;
+      return { peer: el.dataset.peer, name: el.querySelector('.row-name')?.textContent?.trim() || '' };
+    });
+    const names = await page.evaluate(() => Array.from(document.querySelectorAll('#chatlist .row-name')).map((n) => n.textContent.trim()));
+    check('the list paints all five chats', names.length === 5, JSON.stringify(names));
+
+    // Focus the first row, the way a keyboard user arrives.
+    await page.evaluate(() => document.querySelector('#chatlist .row[data-peer]').focus());
+    const first = await focused();
+    check('the first row takes focus', first && first.name === names[0], JSON.stringify(first));
+
+    // One letter jumps to the first name that starts with it.
+    await page.keyboard.press('h');
+    await sleep(200);
+    const afterH = await focused();
+    check('typing "h" jumps to the first chat starting with h',
+      afterH && afterH.name === 'Hamza Amrani', JSON.stringify(afterH));
+
+    // The same letter again walks to the next one rather than staying put.
+    await page.keyboard.press('h');
+    await sleep(200);
+    const afterHH = await focused();
+    check('typing "h" again walks to the next chat starting with h',
+      afterHH && afterHH.name === 'Hicham Bennani', JSON.stringify(afterHH));
+
+    // Letters accumulate: a pause starts over, so "hi" from the top finds Hicham.
+    await sleep(1200);
+    await page.evaluate(() => document.querySelector('#chatlist .row[data-peer]').focus());
+    await page.keyboard.type('hi', { delay: 40 });
+    await sleep(200);
+    const afterHi = await focused();
+    check('typing "hi" narrows to the chat those two letters name',
+      afterHi && afterHi.name === 'Hicham Bennani', JSON.stringify(afterHi));
+
+    // Accents do not get in the way: "e" reaches École.
+    await sleep(1200);
+    await page.evaluate(() => document.querySelector('#chatlist .row[data-peer]').focus());
+    await page.keyboard.press('e');
+    await sleep(200);
+    const afterE = await focused();
+    check('typing "e" reaches a name that starts with É',
+      afterE && afterE.name === 'École des Beaux-Arts', JSON.stringify(afterE));
+
+    // A capital works the same as a lower-case letter.
+    await sleep(1200);
+    await page.evaluate(() => document.querySelector('#chatlist .row[data-peer]').focus());
+    await page.keyboard.press('Z');
+    await sleep(200);
+    const afterZ = await focused();
+    check('a capital letter finds the name too',
+      afterZ && afterZ.name === 'Zineb Alaoui', JSON.stringify(afterZ));
+
+    // Nothing matches: the list stays where it was instead of jumping to the top.
+    await sleep(1200);
+    const beforeMiss = await focused();
+    await page.keyboard.press('q');
+    await sleep(200);
+    const afterMiss = await focused();
+    check('a letter nothing starts with leaves the focus alone',
+      afterMiss && beforeMiss && afterMiss.peer === beforeMiss.peer, JSON.stringify({ before: beforeMiss, after: afterMiss }));
+
+    // The arrow keys still work, and the search box still owns its own typing.
+    await page.keyboard.press('ArrowUp');
+    await sleep(200);
+    const afterUp = await focused();
+    check('the arrow keys still move the list', afterUp && afterUp.peer !== afterMiss.peer, JSON.stringify(afterUp));
+
+    check('no page errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    await browser.close();
+    app.server.close();
+    const failed = results.filter((r) => !r.ok);
+    for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ' :: ' + r.detail : ''}`);
+    console.log(`\n${results.length - failed.length}/${results.length} passed`);
+    if (failed.length) process.exitCode = 1;
+  }
+})();

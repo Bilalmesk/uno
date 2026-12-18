@@ -2448,9 +2448,18 @@ function hideChatHover() {
   if (card) card.hidden = true;
 }
 
+// A name folded for type-ahead: case and accents both stop mattering, so "e"
+// reaches "Ecole" and "École" alike, which is what a person typing expects.
+function foldForTypeAhead(text) {
+  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
+  // Type-ahead keeps its own little state: the letters so far and when the last
+  // one arrived. A pause starts a new search rather than extending the old one.
+  const typeAhead = { text: '', at: 0 };
   list.addEventListener('click', (event) => {
     // The archive button is a row action, not a way into the chat.
     const archive = event.target.closest('[data-row-archive]');
@@ -2483,7 +2492,10 @@ function bindChatList() {
   });
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
-    if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
+    // Shift is a modifier for arrows and a capital letter for typing: a name
+    // starting with "H" needs the same key as one starting with "h".
+    if (event.shiftKey && event.key.length !== 1) return;
     // A row action is a control of its own: Enter or Space on the archive
     // button belongs to the button, not to the row it sits in. Without this the
     // row's own activation swallowed it and opened the chat instead.
@@ -2491,6 +2503,31 @@ function bindChatList() {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (!event.repeat) openPeer(row.dataset.peer);
+      return;
+    }
+    // Type-ahead, the way a desktop chat list has always worked: typing letters
+    // moves to the next chat whose name starts with them. The letters accumulate
+    // for a moment so "ha" is one jump rather than two, and the same letter
+    // pressed again walks the chats that share it instead of sitting on the
+    // first match.
+    if (event.key.length === 1) {
+      const at = Date.now();
+      const fresh = at - typeAhead.at > 900;
+      typeAhead.text = fresh ? event.key : typeAhead.text + event.key;
+      typeAhead.at = at;
+      const cycling = !fresh && typeAhead.text.length === 2
+        && typeAhead.text[0].toLowerCase() === typeAhead.text[1].toLowerCase();
+      const needle = foldForTypeAhead(cycling ? typeAhead.text[0] : typeAhead.text);
+      const rows = $$('.row[data-peer]', list);
+      const names = rows.map((r) => foldForTypeAhead($('.row-name', r)?.textContent));
+      const start = Math.max(0, rows.indexOf(row));
+      let found = -1;
+      for (let step = cycling ? 1 : 0; step < rows.length + 1; step += 1) {
+        const idx = (start + step) % rows.length;
+        if (names[idx].startsWith(needle)) { found = idx; break; }
+      }
+      event.preventDefault();
+      if (found >= 0) rows[found].focus();
       return;
     }
     const rows = $$('.row[data-peer]', list);

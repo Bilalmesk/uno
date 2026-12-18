@@ -39,7 +39,7 @@ client, not a live account.
 | Archive | done | Archive and unarchive from the chat menu and from a row quick action without opening the chat, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`). Archive is always in the chat-list strip with its own unread badge, its section has a header back button, and a placement survives a refresh landing at the same moment. See `test/ui/archive-section.js`. |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
 | Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, pin/unpin outside custom folders, and mute/unmute. Clear history, delete and leave require confirmation where offered. |
-| Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
+| Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, Enter/Space, and type-ahead by name (letters accumulate, a repeated letter walks the matches); swipe not implemented |
 | Chat preview on hover | missing | Desktop-only nicety |
 | Online / last-seen status | done | Online, last seen recently, within a week, within a month, and an absolute last-seen time, in the chat header and the list; live `status` events from `internal/tg/data.go` |
 

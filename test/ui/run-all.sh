@@ -236,6 +236,7 @@ run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
+run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1

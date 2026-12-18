@@ -76,7 +76,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         cards.every((c) => c.label && (c.label.includes('·'))), JSON.stringify(cards.map((c) => c.label)));
 
       // The chat-list preview says the game and the number, not "Attachment":
-      // the stub serves a bowling six as the dice chat's last message.
+      // the stub serves a bowling six as the dice chat's last message. The stub
+      // also has that peer typing, and a typing row is supposed to say so
+      // instead of the last message, so the typing state is cleared first.
+      await page.evaluate(() => noteTypingPeer('user:1', 'cancel'));
+      await page.waitForFunction(() => !document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview').classList.contains('typing'));
       const preview = await page.$eval('#chatlist .row[data-peer="user:1"] .row-preview', (el) => el.textContent);
       check('the chat-list preview says the game and the number',
         en ? /Bowling throw · 6/.test(preview) : /رمي البولينج · 6/.test(preview), preview);

@@ -46,6 +46,9 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Poll carries a poll's question, answers, votes and hash. A poll is not
+	// drawable from its kind alone, so it travels with the card.
+	Poll *PollInfo `json:"poll,omitempty"`
 	// Pending marks a preview Telegram is still generating. It is not withheld
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
@@ -996,7 +999,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	case *tg.MessageMediaContact:
 		return "contact", MediaInfo{Kind: "contact"}
 	case *tg.MessageMediaPoll:
-		return "poll", MediaInfo{Kind: "poll"}
+		// A poll is its question, its answers and its votes. Sending only the
+		// kind drew a card that said "Poll", showed nothing from cache and left
+		// no way to vote.
+		return "poll", MediaInfo{Kind: "poll", Poll: pollInfoFromTG(v)}
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the
@@ -1648,6 +1654,27 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	}
 	if cleared && m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
+	}
+	return nil
+}
+
+// PartialMarkRead records a read boundary below the newest message: the reader
+// opened the chat at its first unread message and has not reached the bottom
+// yet. The unread badge is not cleared, it is recounted down to the messages
+// still past the boundary, and the event says so.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
+			"unread_mark": remaining > 0, "partial_read": true,
+		}})
 	}
 	return nil
 }

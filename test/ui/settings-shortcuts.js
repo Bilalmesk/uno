@@ -143,6 +143,61 @@ function serve() {
     const searchClosed = await page.evaluate(() => document.querySelector('#overlay').hidden);
     check('Esc closes it again, as the page says', searchClosed, JSON.stringify(searchClosed));
 
+    // The descriptions have to meet the contrast the rest of the settings copy
+    // meets, and a short window has to be able to reach the last row with the
+    // keyboard and with the wheel.
+    const contrast = await page.evaluate(() => {
+      const dd = document.querySelector('#settings-panel-shortcuts .shortcut-row dd');
+      const toRgb = (v) => v.match(/\d+/g).slice(0, 3).map(Number);
+      const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+      const card = getComputedStyle(document.querySelector('#settings-panel-shortcuts')).backgroundColor;
+      const bg = toRgb(card === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.body).backgroundColor : card);
+      const fg = toRgb(getComputedStyle(dd).color);
+      const a = lum(fg); const b = lum(bg);
+      return Number(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2));
+    });
+    check('the descriptions meet the contrast the rest of settings meets', contrast >= 4.5, JSON.stringify(contrast));
+
+    // Settings was closed for the Ctrl+K check above, so open it again.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    await page.click('#settings-tab-shortcuts');
+    await sleep(250);
+    await page.setViewport({ width: 1200, height: 520 });
+    await sleep(300);
+    const shortStart = await page.evaluate(() => {
+      const list = document.querySelector('#settings-panel-shortcuts .shortcut-list');
+      return { hidden: Math.round(list.scrollHeight - list.clientHeight), scrollTop: Math.round(list.scrollTop) };
+    });
+    check('a short window has more rows than it can show, which is what scrolling is for',
+      shortStart.hidden > 0 && shortStart.scrollTop === 0, JSON.stringify(shortStart));
+
+    // Keyboard: the list takes focus, and End reaches the last row.
+    await page.focus('#shortcut-list');
+    await page.keyboard.press('End');
+    await sleep(300);
+    const afterEnd = await page.evaluate(() => {
+      const list = document.querySelector('#settings-panel-shortcuts .shortcut-list');
+      const rows = Array.from(list.querySelectorAll('.shortcut-row'));
+      const last = rows[rows.length - 1].getBoundingClientRect();
+      const lb = list.getBoundingClientRect();
+      return { scrollTop: Math.round(list.scrollTop), lastVisible: last.bottom <= lb.bottom + 1, focused: document.activeElement?.id || '' };
+    });
+    check('the keyboard reaches the last row in a short window',
+      afterEnd.focused === 'shortcut-list' && afterEnd.lastVisible && afterEnd.scrollTop > 0, JSON.stringify(afterEnd));
+
+    // Wheel: the same list scrolls under the wheel.
+    await page.evaluate(() => { document.querySelector('#chatlist'); const l = document.querySelector('#settings-panel-shortcuts .shortcut-list'); l.scrollTop = 0; l.focus(); });
+    const before = await page.evaluate(() => Math.round(document.querySelector('#settings-panel-shortcuts .shortcut-list').scrollTop));
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel({ deltaY: 400 });
+    await sleep(300);
+    const afterWheel = await page.evaluate(() => Math.round(document.querySelector('#settings-panel-shortcuts .shortcut-list').scrollTop));
+    check('the wheel scrolls the list too', afterWheel > before, JSON.stringify({ before, afterWheel }));
+    await page.setViewport({ width: 1200, height: 900 });
+    await sleep(250);
+
     // The page has to be usable in Arabic too: translated, and mirrored.
     const arabic = await browser.newPage();
     arabic.setDefaultTimeout(8000);

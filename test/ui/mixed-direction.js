@@ -46,10 +46,16 @@ const SAME_START = message(903, 'abcdef', { entities: JSON.stringify([
 const ADJACENT = message(904, 'abcdef', { entities: JSON.stringify([
   { t: 'bold', o: 0, l: 3 }, { t: 'italic', o: 3, l: 3 },
 ]) });
+// The same two entities the other way round in the array: the shorter one
+// first. Without ordering by start then length these cross instead of nesting,
+// so this is the row that gives the sort its teeth.
+const SHORT_FIRST = message(905, 'abcdef', { entities: JSON.stringify([
+  { t: 'italic', o: 0, l: 3 }, { t: 'bold', o: 0, l: 6 },
+]) });
 
-const MESSAGES = [MIXED, MIXED_REVERSED, SINGLE, SAME_START, ADJACENT];
-const DIALOGS = [{ peer, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 904,
-  read_outbox: 904, read_inbox: 904, folder: 0, order_ts: MESSAGES[0].ts }, last: MESSAGES[0] }];
+const MESSAGES = [MIXED, MIXED_REVERSED, SINGLE, SAME_START, ADJACENT, SHORT_FIRST];
+const DIALOGS = [{ peer, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 905,
+  read_outbox: 905, read_inbox: 905, folder: 0, order_ts: MESSAGES[0].ts }, last: MESSAGES[0] }];
 
 function serve() {
   const json = (res, obj) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -178,6 +184,54 @@ function serve() {
     check('an entity that ends where the next begins leaves no empty styled span',
       adjacent.empty === 0 && adjacent.text === 'abcdef' && /<b>abc<\/b>|<b>abc<\/b><i>def<\/i>/.test(adjacent.html),
       JSON.stringify(adjacent));
+
+    const shortFirst = await page.evaluate(() => {
+      const row = document.querySelector('#messages .msg[data-id="905"]');
+      const body = row ? row.querySelector('.body') : null;
+      if (!body) return { missing: true };
+      const empty = Array.from(body.querySelectorAll('b, i, u, s, code, span')).filter((el) => el.textContent.trim() === '');
+      return { html: body.innerHTML, text: body.textContent, empty: empty.length };
+    });
+    check('the longer entity opens first even when it is listed second',
+      shortFirst.empty === 0 && shortFirst.html === '<b><i>abc</i>def</b>' && shortFirst.text === 'abcdef',
+      JSON.stringify(shortFirst));
+
+    // In an Arabic window the bubble starts on the right, and a short Latin line
+    // sits there too: the line follows the bubble, not its own script. Pinned so
+    // nobody later "fixes" it toward a left-aligned Latin line.
+    const rtl = await page.evaluate(() => {
+      LANG = 'ar';
+      applyLocale();
+      renderMessages();
+      const row = document.querySelector('#messages .msg[data-id="900"]');
+      const body = row ? row.querySelector('.body') : null;
+      if (!body) return { missing: true };
+      const box = body.getBoundingClientRect();
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const starts = [];
+      let node;
+      let atLineStart = true;
+      while ((node = walker.nextNode())) {
+        const text = node.nodeValue || '';
+        for (let i = 0; i < text.length; i += 1) {
+          if (text[i] === '\n') { atLineStart = true; continue; }
+          if (atLineStart && text[i].trim() !== '') { starts.push({ node, index: i }); atLineStart = false; }
+        }
+      }
+      const rects = starts.map((start) => {
+        const range = document.createRange();
+        range.setStart(start.node, start.index);
+        range.setEnd(start.node, Math.min(start.index + 1, (start.node.nodeValue || '').length));
+        const r = range.getBoundingClientRect();
+        return { left: Math.round(r.left - box.left), right: Math.round(box.right - r.right) };
+      });
+      return { dir: document.documentElement.dir, width: Math.round(box.width), rects };
+    });
+    await page.evaluate(() => { LANG = 'en'; applyLocale(); renderMessages(); });
+    check('in an Arabic window both lines start on the bubble\'s right side',
+      rtl.dir === 'rtl' && rtl.rects.length === 2 && rtl.rects[0].right <= 2 &&
+      rtl.rects[1].left > rtl.width / 2,
+      JSON.stringify(rtl));
 
     check('no page errors', errors.length === 0, JSON.stringify(errors));
   } catch (err) {

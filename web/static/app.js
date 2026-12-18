@@ -285,6 +285,7 @@ const AR = {
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Message is too long': 'الرسالة طويلة جدًا',
   'Send message': 'إرسال الرسالة',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
@@ -3294,7 +3295,9 @@ function messageMenuActions(row, message) {
   const actions = ['reply', 'react'];
   // Don't add clipboard actions: the cache doesn't retain Telegram's
   // content-protection flags. The existing editor still checks Telegram on save.
-  if (message.out === true && !message.media_kind && !message.ttl &&
+  // A media message's text is its caption, and Telegram edits captions through
+  // the same messages.editMessage call as a plain text message.
+  if (message.out === true && !message.ttl &&
       typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
     actions.push('edit');
   }
@@ -5863,6 +5866,7 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
   $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
+  updateComposerCount();
 }
 
 function cancelEdit() {
@@ -5874,6 +5878,7 @@ function cancelEdit() {
   // The cancel control disappears. Hand focus back before hiding it.
   if (document.activeElement === $('#edit-cancel')) composer.focus({ preventScroll: true });
   $('#edit-bar').hidden = true;
+  updateComposerCount();
 }
 
 async function saveEdit() {
@@ -5888,6 +5893,7 @@ async function saveEdit() {
   const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
     account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
   if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
     const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text }) });
@@ -7164,12 +7170,43 @@ function textSendView(peer) {
     state.active === peer && state.chatLoad === load;
 }
 
+// Telegram's message and caption ceiling, in UTF-16 code units (what
+// String.length counts: an emoji outside the BMP is two units). Mirrors
+// MaxMessageTextUnits in internal/tg/message_limit.go and the server refuses
+// anything longer before it reaches Telegram.
+const MESSAGE_UNIT_LIMIT = 4096;
+const COUNTER_FROM = 3800;
+
+function messageTextUnits(text) {
+  return String(text || '').length;
+}
+
+// updateComposerCount shows the quiet counter only near the limit and marks
+// the overflow state the Send handler also refuses.
+function updateComposerCount() {
+  const box = $('#composer');
+  const count = $('#composer-count');
+  if (!box || !count) return;
+  const units = messageTextUnits(box.value);
+  const over = units > MESSAGE_UNIT_LIMIT;
+  count.hidden = units < COUNTER_FROM;
+  count.classList.toggle('over', over);
+  count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
+  const send = $('#btn-send');
+  if (send) {
+    send.disabled = over;
+    send.setAttribute('aria-disabled', String(over));
+    send.title = over ? t('Message is too long') : t('Send (Enter)');
+  }
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
   const peer = state.active;
   const current = textSendView(peer);
   if (!text || !current || state.selectMode) return;
+  if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   if (state.editing) { await saveEdit(); return; }
   const replyTo = state.replyTo || 0;
   box.value = '';
@@ -10920,9 +10957,11 @@ function bindApp() {
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    updateComposerCount();
     scheduleDraftSave();
     maybeSendTyping();
   });
+  updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)

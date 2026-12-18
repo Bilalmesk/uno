@@ -163,6 +163,9 @@ func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*
 // EditMessage accepts only the edit for this exact peer and message. It never
 // fabricates a timestamp, a replacement message or a copy of stale entities.
 func (m *Manager) EditMessage(ctx context.Context, key string, id int, text string) (store.Message, error) {
+	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
 	client, current := m.linkReadSession(ctx)
 	if !current() {
 		return store.Message{}, ErrMessageActionOffline

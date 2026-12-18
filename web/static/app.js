@@ -4264,7 +4264,12 @@ function attachRoundSeek(player, surface, key) {
   }
   player.addEventListener('pause', remember);
   player.addEventListener('ended', () => { roundVideoPositions.delete(key); paint(0); });
-  surface.append(strip);
+  // The strip rides on the picture, so it needs a box the picture fills. Left
+  // in the surface it would sit below the picture, over the status row.
+  const frame = document.createElement('div');
+  frame.className = 'round-frame';
+  player.after(frame);
+  frame.append(player, strip);
   paint(player.currentTime || 0);
   return strip;
 }

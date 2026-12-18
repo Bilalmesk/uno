@@ -2113,6 +2113,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* The transport of a round video message: a strip over the bottom edge of the
    picture, a marker that grows while dragged, and the clock shown only while
    dragging so the picture stays clean at rest. */
+.round-frame { position: relative; display: block; }
 .round-seek {
   position: absolute; inset-inline: 10px; inset-block-end: 9px; block-size: 16px;
   display: flex; align-items: center; cursor: pointer; touch-action: none; border-radius: 8px;

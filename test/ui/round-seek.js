@@ -200,9 +200,9 @@ const sel = (id) => ({
       const stripBox = await box(sel(601).strip);
       const playerBox = await box(sel(601).player);
       const surfaceBox = await box(sel(601).surface);
-      check('the strip sits along the bottom edge of the picture',
-        stripBox.top > playerBox.top + playerBox.h * 0.6 && stripBox.bottom <= surfaceBox.bottom + 1 &&
-        stripBox.w > playerBox.w * 0.6,
+      check('the strip sits inside the picture, along its bottom edge',
+        stripBox.top > playerBox.top + playerBox.h * 0.6 && stripBox.bottom <= playerBox.bottom + 1 &&
+        stripBox.top >= playerBox.top && stripBox.w > playerBox.w * 0.6,
         JSON.stringify({ strip: stripBox, player: playerBox, surface: surfaceBox }));
 
       check('the clock is hidden while nothing is being dragged', Number(opened.clockOpacity) === 0, `opacity=${opened.clockOpacity}`);
@@ -244,6 +244,17 @@ const sel = (id) => ({
       check('a drag previews the position without moving the clip',
         Math.abs(dragging.current - before.current) < 0.05 && dragging.now === Math.round(dragging.duration * fraction),
         `current=${dragging.current.toFixed(2)} now=${dragging.now} expected≈${(dragging.duration * fraction).toFixed(2)}`);
+      const cover = await page.evaluate((s) => {
+        const clock = document.querySelector(s.clock);
+        const toggle = document.querySelector(`${s.surface} .video-playback-toggle`);
+        const c = clock.getBoundingClientRect();
+        const hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+        const t = toggle ? toggle.getBoundingClientRect() : null;
+        const overlap = t && !(t.right <= c.left || t.left >= c.right || t.bottom <= c.top || t.top >= c.bottom);
+        return { covered: hit !== clock, hit: hit ? hit.className : '', overlap: !!overlap };
+      }, sel(601));
+      check('the clock is not covered by the player button or anything else',
+        !cover.covered && !cover.overlap, JSON.stringify(cover));
       check('the clock shows both times while dragging',
         dragging.dragging && Number(dragging.clockOpacity) === 1 && /\d+:\d\d \/ \d+:\d\d/.test(dragging.clockText),
         `${dragging.clockText} opacity=${dragging.clockOpacity}`);

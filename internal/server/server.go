@@ -695,10 +695,18 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("message is empty"))
 		return
 	}
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
@@ -921,6 +929,10 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
 		messageActionFailure(w, err)

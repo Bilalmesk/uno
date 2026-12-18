@@ -197,6 +197,7 @@ run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1
 stop_fixture
 
 SEND_MODE=settle start_fixture 8903 app || exit 1

@@ -26,6 +26,9 @@ const state = {
   searchRequest: 0,
   searchTarget: 0,
   searchFilter: 'all',
+  searchSender: '',
+  searchSenderEntry: null,
+  searchDays: 0,
   searchSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
@@ -417,6 +420,9 @@ const AR = {
   'Retry full image': 'إعادة محاولة تحميل الصورة الكاملة',
   // dynamic strings
   'Today': 'اليوم', 'Yesterday': 'أمس', 'Unread messages': 'رسائل غير مقروءة', 'Loading…': 'جارٍ التحميل…',
+  'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
+  'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
+  'From': 'من', 'User': 'مستخدم', 'Channel': 'قناة', 'Chat': 'محادثة',
   'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
   'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
   'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
@@ -7323,13 +7329,202 @@ function searchFilterLabel() {
   const found = SEARCH_FILTERS.find(([id]) => id === state.searchFilter);
   return found ? t(found[1]) : t('All');
 }
+
+/* Sender and date narrowing. `SearchHit` carries sender_key, out and ts, so
+   these narrow the same rows the attachment chips do: no new endpoint and no
+   extra request. The sender chips are built from the senders present in the
+   window rather than from a member list, because a search returns matches and
+   not the people who wrote them. */
+const SEARCH_WINDOWS = [[0, 'Any time'], [1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']];
+const SEARCH_SENDER_LIMIT = 6;
+
+function searchHitSender(hit) {
+  return hit.out ? 'me' : (hit.sender_key || '');
+}
+/* Who wrote a match. The hit's own title is the chat, never the sender, so it
+   is not a fallback here: a group whose member has no peer loaded would
+   otherwise have that member's message attributed to the group. When the
+   sender is not loaded the key still says which account wrote it, so the
+   identity survives and only the name is missing. */
+const SEARCH_SENDER_KINDS = { user: 'User', channel: 'Channel', chat: 'Chat' };
+
+function searchSenderParts(key) {
+  const m = /^(user|channel|chat):(\d+)$/.exec(key || '');
+  return m ? { kind: m[1], id: m[2] } : null;
+}
+function searchSenderName(hit) {
+  if (hit.out) return t('You');
+  const key = hit.sender_key || '';
+  if (!key) return t('Unknown sender');
+  const peer = peerOf(key);
+  const title = peer && !isDeletedPeer(peer) ? String(peer.title || '').trim() : '';
+  if (title) return title;
+  const parts = searchSenderParts(key);
+  if (parts) return `${t(SEARCH_SENDER_KINDS[parts.kind])} ${parts.id}`;
+  return t('Unknown sender');
+}
+/* A username is what Telegram itself uses to tell two people with the same
+   display name apart. Where there is none, the account id does the same job
+   without inventing a name. */
+function searchSenderHint(hit) {
+  const peer = peerOf(hit.sender_key);
+  if (peer && peer.username) return '@' + peer.username;
+  const parts = searchSenderParts(hit.sender_key);
+  return parts ? '#' + parts.id : '';
+}
+function searchSenderLabel(entry) {
+  if (!entry) return '';
+  // The hint is only shown where it separates two people who would otherwise
+  // read the same; a lone sender keeps the plain name the rest of the window
+  // shows.
+  return entry.shared && entry.hint ? `${entry.name} ${entry.hint}` : entry.name;
+}
+/* One entry per sender among these hits, with a hint added only where two
+   senders share a name, so the chips and the rows can be told apart. */
+function searchSenderIndex(hits) {
+  const index = new Map();
+  for (const hit of hits) {
+    const id = searchHitSender(hit);
+    if (!index.has(id)) {
+      index.set(id, { id, name: searchSenderName(hit), hint: searchSenderHint(hit) });
+    }
+  }
+  const byName = new Map();
+  for (const entry of index.values()) {
+    if (entry.id === 'me') continue;
+    const list = byName.get(entry.name) || [];
+    list.push(entry);
+    byName.set(entry.name, list);
+  }
+  for (const list of byName.values()) {
+    if (list.length < 2) continue;
+    for (const entry of list) {
+      entry.shared = true;
+      if (entry.hint) continue;
+      const parts = searchSenderParts(entry.id);
+      entry.hint = parts ? '#' + parts.id : entry.id;
+    }
+  }
+  return index;
+}
+let searchSenderByID = new Map();
+function searchWindowStart(days) {
+  if (!days) return 0;
+  // Calendar days, so Today starts at local midnight rather than 24 hours ago.
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - (days - 1) * 86400000;
+}
+function searchWindowMatches(hit) {
+  const start = searchWindowStart(state.searchDays);
+  return !start || hit.ts * 1000 >= start;
+}
+function searchNarrowMatches(hit) {
+  if (state.searchSender && searchHitSender(hit) !== state.searchSender) return false;
+  return searchWindowMatches(hit);
+}
+function searchWindowLabel() {
+  const found = SEARCH_WINDOWS.find(([days]) => days === state.searchDays);
+  return found ? t(found[1]) : t('Any time');
+}
+/* The chosen sender is remembered with the label it had when it was chosen.
+   A new query can return nothing from them, and the chip still has to be there
+   to be taken back: a filter that hides the results and itself is a trap. */
+function searchSelectedSender(view) {
+  if (!state.searchSender) return null;
+  const known = searchSenderByID.get(state.searchSender) || state.searchSenderEntry;
+  if (known) return known;
+  const hit = view && view.hits.find((h) => searchHitSender(h) === state.searchSender);
+  return hit ? { id: state.searchSender, name: searchSenderName(hit), hint: searchSenderHint(hit) } : null;
+}
+function searchSelectedSenderName(view) {
+  const entry = searchSelectedSender(view);
+  return entry ? searchSenderLabel(entry) : '';
+}
+/* A match can come from someone other than the chat it sits in. Once the
+   palette can narrow by sender, a row that only names the chat hides who
+   actually wrote it, and reads as if the chat itself had spoken. The row says
+   which is which: the chat in the title, the sender on a line that starts with
+   From. */
+function searchRowSender(hit) {
+  if (hit.out || !hit.sender_key || hit.sender_key === hit.peer_key) return '';
+  const entry = searchSenderByID.get(searchHitSender(hit));
+  const name = entry ? searchSenderLabel(entry) : searchSenderName(hit);
+  if (!name) return '';
+  return `<div class="hit-meta">${esc(t('From'))} ${esc(name)}</div>`;
+}
+function clearSearchNarrow() {
+  for (const sel of ['#palette-senders', '#palette-dates']) {
+    const bar = $(sel);
+    if (!bar) continue;
+    bar.hidden = true;
+    bar.replaceChildren();
+  }
+}
+function renderSearchNarrow(view) {
+  const senders = $('#palette-senders');
+  const dates = $('#palette-dates');
+  if (!senders || !dates) return;
+  if (state.forwardID || !view || !searchSnapshotCurrent(view) || view.phase !== 'ready') {
+    clearSearchNarrow();
+    return;
+  }
+  // Who wrote the rows the attachment chips and the date leave. A sender that
+  // is currently chosen stays on the row even when its own rows are gone, so
+  // the choice can always be taken back.
+  const counts = new Map();
+  for (const hit of view.hits) {
+    if (!searchFilterMatches(hit, state.searchFilter) || !searchWindowMatches(hit)) continue;
+    const id = searchHitSender(hit);
+    const known = searchSenderByID.get(id);
+    const entry = counts.get(id) || {
+      id, name: known ? known.name : searchSenderName(hit),
+      hint: known ? known.hint : searchSenderHint(hit),
+      shared: known ? !!known.shared : false, n: 0,
+    };
+    entry.n++;
+    counts.set(id, entry);
+  }
+  if (state.searchSender && !counts.has(state.searchSender)) {
+    const chosen = searchSelectedSender(view);
+    if (chosen) counts.set(state.searchSender, { ...chosen, n: 0 });
+  }
+  const list = [...counts.values()]
+    .sort((a, b) => (b.id === state.searchSender) - (a.id === state.searchSender) || b.n - a.n)
+    .slice(0, SEARCH_SENDER_LIMIT);
+  // One sender is not a choice, so the row appears only once there is a second
+  // name to pick - or once one has been picked and has to be takeable back.
+  const showSenders = list.length >= 2 || !!state.searchSender;
+  senders.hidden = !showSenders;
+  senders.innerHTML = !showSenders ? '' : list.map((s) =>
+    `<button type="button" class="palette-chip" data-sender="${esc(s.id)}" aria-pressed="${s.id === state.searchSender}">` +
+    `${esc(searchSenderLabel(s))} <span class="palette-chip-count">${s.n}</span></button>`).join('');
+  dates.hidden = false;
+  dates.innerHTML = SEARCH_WINDOWS.map(([days, label]) =>
+    `<button type="button" class="palette-chip" data-window="${days}" aria-pressed="${days === state.searchDays}">` +
+    `${esc(t(label))}</button>`).join('');
+  $$('.palette-chip', senders).forEach((chip) => chip.addEventListener('click', () => {
+    const id = chip.dataset.sender;
+    const chosen = counts.get(id) || null;
+    state.searchSender = state.searchSender === id ? '' : id;
+    state.searchSenderEntry = state.searchSender && chosen ? { ...chosen } : null;
+    renderSearchResults();
+    $('#palette-senders').querySelector(`[data-sender="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  }));
+  $$('.palette-chip', dates).forEach((chip) => chip.addEventListener('click', () => {
+    const days = Number(chip.dataset.window);
+    if (days === state.searchDays) return;
+    state.searchDays = days;
+    renderSearchResults();
+    $('#palette-dates').querySelector(`[data-window="${days}"]`)?.focus({ preventScroll: true });
+  }));
+}
 function renderSearchFilters() {
   const bar = $('#palette-filters');
   if (!bar) return;
   // The forward picker reuses this overlay to choose a chat. An attachment
   // filter means nothing there, so the control leaves rather than sitting
   // above a list it cannot apply.
-  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); return; }
+  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); clearSearchNarrow(); return; }
   bar.hidden = false;
   bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
     `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
@@ -7354,6 +7549,18 @@ function searchSnapshotCurrent(view) {
 }
 
 function beginSearch(query) {
+  // A sender chosen in one account or one palette scope does not carry into
+  // another: the ids mean different people there, so the filter starts clean.
+  // The scope is the account plus the chat the palette searches in, which is
+  // what a search actually ranges over; the account-scope string the menu uses
+  // can still be settling right after the window opens, and resetting a filter
+  // the person just chose because of that would be worse than the stale id.
+  const previous = state.searchSnapshot;
+  if (previous && (previous.account !== signedInAccount() || previous.peer !== state.searchPeer)) {
+    state.searchSender = '';
+    state.searchSenderEntry = null;
+    state.searchDays = 0;
+  }
   // Retire the previous snapshot immediately, including during the debounce.
   // A media chip can re-filter a completed snapshot, never give old hits a
   // new request identity or read data while their replacement is pending.
@@ -7373,7 +7580,9 @@ function renderSearchResults() {
   const view = state.searchSnapshot;
   box.replaceChildren();
   count.textContent = '';
-  if (!searchSnapshotCurrent(view) || !view.query.trim()) return;
+  if (!searchSnapshotCurrent(view) || !view.query.trim()) { clearSearchNarrow(); return; }
+  searchSenderByID = searchSenderIndex(view.hits);
+  renderSearchNarrow(view);
   const status = (label) => {
     box.innerHTML = `<div class="hit-empty" role="status">${esc(t(label))}</div>`;
   };
@@ -7390,15 +7599,23 @@ function renderSearchResults() {
     return;
   }
   const filter = state.searchFilter;
-  const hits = view.hits.filter((h) => searchFilterMatches(h, filter));
-  const narrowedWindow = filter !== 'all' && view.full;
+  const hits = view.hits.filter((h) => searchFilterMatches(h, filter) && searchNarrowMatches(h));
+  const narrowedWindow = (filter !== 'all' || state.searchSender || state.searchDays) && view.full;
+  // The count is filled in before the empty state, so a filter that leaves
+  // nothing still says which filters are doing it instead of an empty line.
+  const parts = [String(hits.length), searchFilterLabel()];
+  const senderName = state.searchSender ? searchSelectedSenderName(view) : '';
+  if (senderName) parts.push(senderName);
+  if (state.searchDays) parts.push(searchWindowLabel());
+  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
   if (!hits.length) {
-    status('No cached message of that kind in these matches.');
-    if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
+    status('No cached message matches those filters.');
+    count.textContent = parts.join(' · ');
     return;
   }
   box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
       <div class="hit-title">${esc(h.peer_deleted || isDeletedPeer(peerOf(h.peer_key)) ? t('Deleted Account') : (h.title || h.peer_key))}</div>
+      ${searchRowSender(h)}
       <div class="hit-text">${esc(h.text)}</div>
     </button>`).join('');
   $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
@@ -7410,8 +7627,6 @@ function renderSearchResults() {
     closeOverlays();
     openPeer(hit.peer_key, hit.msg_id);
   }));
-  const parts = [String(hits.length), searchFilterLabel()];
-  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
   count.textContent = parts.join(' · ');
 }
 
@@ -7427,6 +7642,9 @@ function openSearch(peer = null) {
   state.searchPeer = peer;
   state.forwardID = null;
   state.searchFilter = 'all';
+  state.searchSender = '';
+  state.searchSenderEntry = null;
+  state.searchDays = 0;
   state.searchSnapshot = null;
   overlay.hidden = false;
   const input = $('#palette-input');

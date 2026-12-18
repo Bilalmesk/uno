@@ -9714,6 +9714,8 @@ function openViewer(m) {
   $('#viewer-name').textContent = m.text || '';
   box.hidden = false;
   box.showModal();
+  bindViewerZoom();
+  resetViewerZoom();
   void loadViewerImage(target);
 }
 
@@ -9747,9 +9749,141 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';
   feedback.hidden = true;
+}
+
+/* ---------- zoom in the photo viewer ---------- */
+
+// A photo in the viewer can be looked at closer: double-click or the + and - keys
+// step through the zoom levels, the wheel does the same, and a zoomed photo can be
+// dragged. Everything resets when the viewer closes, so the next photo opens fitted.
+const VIEWER_ZOOM_STEPS = [1, 1.5, 2, 3, 4];
+
+function viewerZoomState() {
+  if (!state.viewerZoom) state.viewerZoom = { scale: 1, x: 0, y: 0 };
+  return state.viewerZoom;
+}
+
+function applyViewerZoom() {
+  const img = $('#viewer-img');
+  const badge = $('#viewer-zoom');
+  if (!img) return;
+  const zoom = viewerZoomState();
+  img.style.transform = zoom.scale === 1 ? ''
+    : `translate(${Math.round(zoom.x)}px, ${Math.round(zoom.y)}px) scale(${zoom.scale})`;
+  img.classList.toggle('zoomed', zoom.scale > 1);
+  if (badge) {
+    badge.hidden = zoom.scale === 1;
+    badge.textContent = `${Math.round(zoom.scale * 100)}%`;
+  }
+}
+
+function resetViewerZoom() {
+  state.viewerZoom = { scale: 1, x: 0, y: 0 };
+  applyViewerZoom();
+}
+
+function stepViewerZoom(direction) {
+  const zoom = viewerZoomState();
+  const current = VIEWER_ZOOM_STEPS.findIndex((s) => Math.abs(s - zoom.scale) < 0.01);
+  const at = current === -1 ? 0 : current;
+  const next = Math.min(VIEWER_ZOOM_STEPS.length - 1, Math.max(0, at + direction));
+  zoom.scale = VIEWER_ZOOM_STEPS[next];
+  // Zooming back out re-centres: a pan that only made sense at 4x leaves the
+  // photo somewhere odd at 1.5x.
+  if (zoom.scale === 1) { zoom.x = 0; zoom.y = 0; }
+  else clampViewerPan();
+  applyViewerZoom();
+}
+
+// How far the photo can be panned on each axis: half of whatever the zoomed image
+// sticks out past the stage. An axis where the image does not fill the stage has
+// no room to pan at all, and stays centred rather than sliding into background.
+function viewerPanLimits(scale = viewerZoomState().scale) {
+  const stage = $('#viewer-stage');
+  const img = $('#viewer-img');
+  if (!stage || !img) return { x: 0, y: 0 };
+  // offsetWidth is the layout box - the size the photo is drawn at before the
+  // transform - so the rendered size is that box times the zoom.
+  const renderedW = img.offsetWidth * scale;
+  const renderedH = img.offsetHeight * scale;
+  return {
+    x: Math.max(0, (renderedW - stage.clientWidth) / 2),
+    y: Math.max(0, (renderedH - stage.clientHeight) / 2),
+  };
+}
+
+function clampViewerPan() {
+  const zoom = viewerZoomState();
+  const limits = viewerPanLimits();
+  zoom.x = Math.max(-limits.x, Math.min(limits.x, zoom.x));
+  zoom.y = Math.max(-limits.y, Math.min(limits.y, zoom.y));
+  return limits;
+}
+
+// A resize, a different photo or a new zoom all change the room available, so the
+// pan is put back inside it rather than left showing background.
+function reclampViewerZoom() {
+  if (!$('#viewer').open) return;
+  clampViewerPan();
+  applyViewerZoom();
+}
+
+function bindViewerZoom() {
+  const stage = $('#viewer-stage');
+  const img = $('#viewer-img');
+  if (!stage || !img || stage.dataset.zoomBound) return;
+  stage.dataset.zoomBound = '1';
+  stage.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button')) return;
+    const zoom = viewerZoomState();
+    if (zoom.scale > 1) resetViewerZoom();
+    else { zoom.scale = 2; applyViewerZoom(); }
+  });
+  stage.addEventListener('wheel', (event) => {
+    if (!img || img.hidden) return;
+    event.preventDefault();
+    stepViewerZoom(event.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  let drag = null;
+  stage.addEventListener('pointerdown', (event) => {
+    const zoom = viewerZoomState();
+    if (zoom.scale === 1 || event.button !== 0 || !img || img.hidden) return;
+    drag = { x: event.clientX, y: event.clientY, ox: zoom.x, oy: zoom.y, id: event.pointerId };
+    img.classList.add('dragging');
+    // A pointer that is already gone (or a synthetic one) has nothing to capture;
+    // the drag still works without it because the stage keeps receiving moves.
+    try { stage.setPointerCapture?.(event.pointerId); } catch (e) { /* no active pointer */ }
+  });
+  stage.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const zoom = viewerZoomState();
+    zoom.x = drag.ox + (event.clientX - drag.x);
+    zoom.y = drag.oy + (event.clientY - drag.y);
+    clampViewerPan();
+    applyViewerZoom();
+  });
+  const endDrag = (event) => {
+    if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.id)) return;
+    drag = null;
+    img.classList.remove('dragging');
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(() => reclampViewerZoom());
+    observer.observe(stage);
+  }
+  window.addEventListener('resize', reclampViewerZoom);
+  document.addEventListener('keydown', (event) => {
+    if (!$('#viewer').open) return;
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
+    else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
+    else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
+  });
 }
 
 /* ---------- photo and sticker viewer context menu ---------- */
@@ -9905,6 +10039,8 @@ function closeViewer(restore = true) {
   const img = $('#viewer-img');
   img.hidden = true;
   img.removeAttribute('src');
+  // The next photo opens fitted, not wherever this one was left.
+  resetViewerZoom();
   $('#viewer-name').textContent = '';
   $('#viewer-status').textContent = '';
   if (restore && viewerContextCurrent(target)) {

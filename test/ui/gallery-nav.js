@@ -73,6 +73,7 @@ const textMessage = (id, text) => ({
 // Left out on purpose: 901 text, 903 a one-time photo, 904 a no-forwards photo,
 // 906 a video sticker whose payload is not a still image.
 const A = photo(900, { text: 'first' });
+A.photo_revision = 'rev-900';
 const MESSAGES = [
   A,
   textMessage(901, 'between them'),
@@ -82,14 +83,24 @@ const MESSAGES = [
   photo(905, { text: 'a sticker', kind: 'sticker' }),
   photo(906, { text: 'video sticker', kind: 'sticker', json: { mime: 'video/webm' } }),
 ];
+const STALE = { ...photo(907, { text: 'replaced', json: { photo_id: 9070 } }), photo_revision: 'stale-rev' };
+
 const LONE = { ...photo(950, { text: 'only one' }), peer_key: 'user:2', sender_key: 'user:2' };
+// The stale photo lives in its own chat so it cannot change the run counts above.
+STALE.peer_key = 'user:3';
+STALE.sender_key = 'user:3';
+const stalePeer = { ...peer, key: 'user:3', id: 3, title: 'Youssef' };
 
 const DIALOGS = [
   { peer, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 906, read_outbox: 906,
     read_inbox: 906, folder: 0, order_ts: MESSAGES[0].ts }, last: MESSAGES[0] },
   { peer: lonePeer, dialog: { peer_key: 'user:2', pinned: false, unread: 0, top_message: 950, read_outbox: 950,
     read_inbox: 950, folder: 0, order_ts: LONE.ts }, last: LONE },
+  { peer: stalePeer, dialog: { peer_key: 'user:3', pinned: false, unread: 0, top_message: 907, read_outbox: 907,
+    read_inbox: 907, folder: 0, order_ts: STALE.ts }, last: STALE },
 ];
+
+const requests = [];
 
 function serve() {
   const json = (res, obj) => {
@@ -106,13 +117,20 @@ function serve() {
     if (p === '/api/dialogs') return json(res, { dialogs: DIALOGS, chat_folders: { filters: [] } });
     if (p === '/api/messages') {
       const which = url.searchParams.get('peer');
-      const rows = which === 'user:2' ? [LONE] : MESSAGES;
-      const peers = which === 'user:2' ? { 'user:2': lonePeer } : { 'user:1': peer };
+      const rows = which === 'user:2' ? [LONE] : which === 'user:3' ? [STALE] : MESSAGES;
+      const peers = which === 'user:2' ? { 'user:2': lonePeer }
+        : which === 'user:3' ? { 'user:3': stalePeer } : { 'user:1': peer };
       return json(res, { messages: rows, peers, read_outbox: 999, read_inbox: 999 });
     }
     if (p === '/api/media-b64') {
-      // The id decides the colour, so the assertion can name the picture it sees.
+      requests.push(url.searchParams.get('rev') || '');
       const id = Number(url.searchParams.get('id'));
+      // A revision the message no longer holds answers the way a replaced photo
+      // does: the old bytes are refused, and the page has to ask again.
+      if (url.searchParams.get('rev') === 'stale-rev') {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'This photo changed.' }));
+      }
       const png = id === 902 ? PNG_B : id === 905 ? PNG_C : id === 950 ? PNG_C : PNG_A;
       return json(res, { data: png.toString('base64'), mime: 'image/png' });
     }
@@ -249,6 +267,52 @@ function serve() {
     check('one picture in the chat means no run and no counter',
       lone.prevHidden === true && lone.nextHidden === true && lone.countHidden === true && lone.count === '',
       JSON.stringify(lone));
+
+    // The page names the picture it is showing, and a revision the message no
+    // longer holds is asked again for the picture the message holds now.
+    // The page's own memory of the last response is emptied, so the picture is
+    // fetched again and the request it makes can be read.
+    await page.evaluate(() => closeViewer(false));
+    await sleep(200);
+    await page.evaluate(() => { mediaCache.clear(); openPeer('user:1'); });
+    await page.waitForSelector('#messages .msg[data-id="900"]');
+    await sleep(600);
+    requests.length = 0;
+    await openMessage(900);
+    check('the page names the revision of the picture it is showing',
+      requests.length > 0 && requests[requests.length - 1] === 'rev-900', JSON.stringify(requests));
+
+    await page.evaluate(() => closeViewer(false));
+    await sleep(200);
+    await page.evaluate(() => openPeer('user:3'));
+    await page.waitForSelector('#messages .msg[data-id="907"]');
+    await sleep(600);
+    requests.length = 0;
+    await openMessage(907);
+    await sleep(400);
+    const stale = await nav();
+    check('a revision the message no longer holds is asked again without it, and the picture shows',
+      requests[0] === 'stale-rev' && requests[1] === '' && stale.zoomBadgeHidden === true && stale.name === 'replaced',
+      JSON.stringify({ requests, stale }));
+
+    // In a right-to-left page the buttons swap sides, and the keys follow them:
+    // the left arrow steps forward.
+    await page.evaluate(() => closeViewer(false));
+    await sleep(200);
+    await page.evaluate(() => { document.documentElement.dir = 'rtl'; openPeer('user:1'); });
+    await page.waitForSelector('#messages .msg[data-id="900"]');
+    await sleep(600);
+    await openMessage(900);
+    await page.keyboard.press('ArrowLeft');
+    await sleep(400);
+    const rtlForward = await nav();
+    await page.keyboard.press('ArrowRight');
+    await sleep(400);
+    const rtlBack = await nav();
+    await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
+    check('in a right-to-left page the left arrow steps forward, as the swapped buttons do',
+      rtlForward.count === 'Photo 2 of 3' && rtlBack.count === 'Photo 1 of 3',
+      JSON.stringify({ forward: rtlForward.count, back: rtlBack.count }));
 
     check('no page errors', errors.length === 0, JSON.stringify(errors));
   } catch (err) {

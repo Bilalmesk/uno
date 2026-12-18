@@ -10319,6 +10319,9 @@ function currentViewerMessage(target) {
 
 function viewerTargetFor(m) {
   return { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    // Which picture this is, as the core stamped it. A photo the core could not
+    // stamp has none, and is fetched the way it always was.
+    revision: m.media_kind === 'photo' ? String(m.photo_revision || '') : '',
     scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
 }
 
@@ -10457,12 +10460,24 @@ async function loadViewerImage(target, retry = false) {
   status.textContent = t('Loading full image…');
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
-  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // Naming the revision is what stops a replaced photo being served as the one
+  // that was opened. A request without one behaves exactly as before.
+  const rev = target.revision ? `&rev=${encodeURIComponent(target.revision)}` : '';
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}${rev}`;
   // The small media queue can outlive a closed viewer. Do not start a full
   // fetch after the person has left its photo, chat, or account.
-  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  let src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  // A revision the message no longer holds means the photo was replaced while
+  // this one was loading. Ask once more for the picture the message holds now,
+  // rather than leaving the old one on screen or a dead retry button.
+  if (!src && rev) {
+    src = await mediaSrc(`/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`, retry,
+      () => viewerTarget === target && currentViewerMessage(target));
+    if (viewerTarget !== target) return;
+    if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  }
   if (!src) {
     box.dataset.state = 'failed';
     status.textContent = t('Full image unavailable');
@@ -10607,8 +10622,13 @@ function bindViewerZoom() {
     if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
     else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
     else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
-    else if (event.key === 'ArrowLeft') { if (stepViewer(-1)) event.preventDefault(); }
-    else if (event.key === 'ArrowRight') { if (stepViewer(1)) event.preventDefault(); }
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      // In a right-to-left page the buttons swap sides, so the keys follow them:
+      // the left arrow then steps forward through the chat.
+      const rtl = document.documentElement.dir === 'rtl';
+      const forward = (event.key === 'ArrowRight') !== rtl;
+      if (stepViewer(forward ? 1 : -1)) event.preventDefault();
+    }
   });
 }
 

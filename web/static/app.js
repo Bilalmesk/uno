@@ -495,6 +495,7 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -6121,6 +6122,23 @@ function albumInfo(m) {
   return { gid, first: start === at, last: end === at, count: members.length, allPhotos };
 }
 
+// A forwarded message says where it came from, separately from what it says:
+// the header is its own line, never part of the text, the links or the sender.
+function forwardOriginHTML(m) {
+  const name = typeof m.forward_name === 'string' ? m.forward_name.trim() : '';
+  if (!name && !m.forward_key) return '';
+  // The cache names an unnamed user "User <id>"; that placeholder is not a
+  // source a person would recognise, so it is not shown as one.
+  const user = /^user:([0-9]+)$/.exec(m.forward_key || '');
+  let source = name;
+  if (user && name === 'User ' + user[1]) source = '';
+  if (user && isDeletedPeer(state.peers[m.forward_key])) source = t('Deleted Account');
+  const label = source
+    ? `${esc(t('Forwarded from'))} <bdi dir="auto">${esc(source)}</bdi>`
+    : esc(t('Forwarded message'));
+  return `<div class="forward-origin">${label}</div>`;
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -6151,6 +6169,7 @@ function messageMarkup(m, ctx) {
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}

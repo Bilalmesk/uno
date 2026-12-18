@@ -1,6 +1,7 @@
 import base64
 import json
 import os, re, sys, time as _t, http.server, socketserver
+from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..', 'web', 'static')
@@ -751,5 +752,14 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 port = int(sys.argv[1])
-with socketserver.ThreadingTCPServer(("127.0.0.1", port), H) as httpd:
+handler = H
+if MODE == 'site':
+    handler = partial(http.server.SimpleHTTPRequestHandler, directory=os.path.join(HERE, '..', '..', 'docs'))
+with socketserver.ThreadingTCPServer(("127.0.0.1", port), handler) as httpd:
+    ready = os.environ.get("UNO_UI_FIXTURE_READY")
+    if ready:
+        # Construction already bound and activated this process's loopback socket.
+        # The receipt is exclusive to this invocation; standalone use needs none.
+        with open(ready, "x", encoding="ascii") as receipt:
+            print(os.getpid(), httpd.server_address[1], file=receipt)
     httpd.serve_forever()

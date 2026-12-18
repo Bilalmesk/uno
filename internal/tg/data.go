@@ -1702,6 +1702,27 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	return nil
 }
 
+// PartialMarkRead records a read boundary below the newest message: the reader
+// opened the chat at its first unread message and has not reached the bottom
+// yet. The unread badge is not cleared, it is recounted down to the messages
+// still past the boundary, and the event says so.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
+			"unread_mark": remaining > 0, "partial_read": true,
+		}})
+	}
+	return nil
+}
+
 // mediaDownloader is the downloader MediaFile uses: the manager's own when a
 // test supplied one, otherwise the connected client's.
 func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloader.Builder, error), error) {

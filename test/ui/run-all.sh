@@ -14,11 +14,38 @@ elif [ "$#" -ne 1 ] || [ "$1" != "--fixture-runner-child" ] ||
   exit 2
 fi
 
+# Chrome's video decoder can spike past the runner's memory during playback,
+# and the OOM killer takes the whole job mid-harness with nothing printed.
+# Swap absorbs the spike; the runner user has passwordless sudo. Say what the
+# setup achieved: a silently failed swapoff looks exactly like a silent kill.
+sudo fallocate -l 4G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+free -h
 npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
 fail=0
 run() {
   echo "--- $*"
-  if ! "$@"; then fail=1; echo "FAILED: $*"; fi
+  # A harness whose Chrome does not exit leaves an orphan renderer holding
+  # hundreds of MB; ~55 launches later the runner runs out of memory and the
+  # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
+  # Each harness is bounded in time and the leftovers are reaped afterwards,
+  # so one wedged run costs its own verdict, not the whole report.
+  # -k 10: if the harness ignores SIGTERM, SIGKILL follows ten seconds later.
+  # setsid: the harness gets its own process group, so whatever kills the
+  # wedged group (the evidence is a harness SIGKILLed while this script's own
+  # next echo never appeared) cannot take this script down with it.
+  # A single retry follows on the cleaned slate, matching the close probe's
+  # answer to the same class of runner flake.
+  if ! setsid timeout -k 10 180 "$@"; then
+    pkill -f "chrome.*--headless" 2>/dev/null
+    pkill -f "chrome-headless-shell" 2>/dev/null
+    echo "retrying once: $*"
+    if ! setsid timeout -k 10 180 "$@"; then fail=1; echo "FAILED: $*"; fi
+  fi
+  pkill -f "chrome.*--headless" 2>/dev/null
+  pkill -f "chrome-headless-shell" 2>/dev/null
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -223,6 +250,14 @@ stop_fixture
 
 start_fixture 8942 || exit 1
 run node test/ui/archive-section.js http://127.0.0.1:8942/
+stop_fixture
+
+# Opening an unread chat lands on its first unread message and stays unread
+# until the messages are walked through: its own fixture, with a read floor
+# far below the top of the chat. The fixture is this shell's own child, like
+# every other one here, so the launcher reaps it.
+start_fixture 8945 app-unread || exit 1
+run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
 stop_fixture
 
 start_fixture 8909 || exit 1

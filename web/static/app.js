@@ -174,6 +174,7 @@ const AR = {
   'Pick a conversation': 'اختر محادثة', 'Choose a chat on the left to start reading.': 'اختر محادثة من القائمة لبدء القراءة.',
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
+  'First unread message': 'أول رسالة غير مقروءة',
   'Uno refreshed your chat list, but some updates could not be replayed.': 'حدّث Uno قائمة محادثاتك، لكن تعذرت استعادة بعض التحديثات.',
   'Uno couldn’t finish refreshing your chat list. Some updates could not be replayed.': 'لم يتمكن Uno من إكمال تحديث قائمة محادثاتك. تعذرت استعادة بعض التحديثات.',
   'Some updates could not be replayed. Your chat list may be out of date.': 'تعذرت استعادة بعض التحديثات. قد تكون قائمة محادثاتك غير محدّثة.',
@@ -5414,21 +5415,90 @@ function scrollToLatest() {
 }
 
 let linkedPostView = null;
+// Opening an unread chat lands the reader on its first unread message; this
+// holds that context so it can say where the reader is and leave cleanly.
+let unreadJumpView = null;
 
-function setSearchContext(id, linkedPost = null) {
+function setSearchContext(id, linkedPost = null, unreadJump = null) {
   closeMessageMenu();
   state.searchTarget = id;
   linkedPostView = linkedPost;
+  unreadJumpView = unreadJump;
   $('#chat-pane').classList.toggle('search-context', id > 0);
   $('#search-context').hidden = !id;
-  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' : 'Cached search result');
+  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' :
+    unreadJump ? 'First unread message' : 'Cached search result');
   $('#search-latest').hidden = linkedPost?.verifyAccess === true;
+  // An unread jump keeps its own back-to-latest exit, in the chat's language.
+  $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
 }
 
 function linkedPostCurrent(view) {
   return view === linkedPostView && !accountView.changing && signedInAccount() === view.account &&
     chatMenuScope() === view.scope && state.chatLoad === view.load && state.active === view.peer &&
     state.searchTarget === view.post;
+}
+
+function unreadJumpCurrent(view) {
+  return view !== null && view === unreadJumpView && !accountView.changing &&
+    chatMenuScope() === view.scope && state.active === view.peer &&
+    state.searchTarget === view.post;
+}
+
+// A chat whose boundary message turned out to be missing from the cache: the
+// one retry opens it from the bottom instead of jumping into a failure again.
+const unreadJumpFailed = new Set();
+
+// The last boundary the partial reader reported, so walking down a long chat
+// does not post one request per scroll tick.
+let partialReadBusy = false;
+let partialReadAt = 0;
+
+// scanVisibleUnread is the unread-jump counterpart of the whole-chat read that
+// opening a chat normally makes. While the reader is inside an unread jump,
+// every incoming message that has actually been on screen moves the read
+// boundary; the chat stays unread until the bottom is reached, and the badge
+// counts down instead of dropping in one step.
+function scanVisibleUnread() {
+  if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView) || partialReadBusy) return;
+  if (!state.active || state.active !== unreadJumpView.peer) return;
+  const now = Date.now();
+  if (now - partialReadAt < 400) return;
+  const box = $('#messages');
+  if (!box) return;
+  const boxRect = box.getBoundingClientRect();
+  let boundary = 0;
+  for (const row of box.querySelectorAll('.msg[data-id]')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom < boxRect.top || rect.top > boxRect.bottom) continue;
+    const id = Number(row.dataset.id);
+    if (Number.isSafeInteger(id) && id > boundary && id <= 2147483647) boundary = id;
+  }
+  if (!boundary) return;
+  const top = telegramCursor(state.dialogs.find((d) => d.peer.key === state.active)?.dialog?.top_message);
+  if (top && boundary >= top) {
+    // The bottom of the chat is on screen: this is a whole-chat read, with
+    // ConfirmReadThrough's own guards, exactly as if the chat was opened on
+    // the newest message.
+    unreadJumpView = null;
+    $('#search-context').hidden = true;
+    $('#chat-pane').classList.remove('search-context');
+    state.searchTarget = 0;
+    const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
+      Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
+    if (maxID) {
+      api('/api/read', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: maxID }) }).catch(() => {});
+    }
+    return;
+  }
+  const floor = state.messages.reduce((low, m) => m.peer_key === state.active && !m.out &&
+    Number.isInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < boundary ? Math.max(low, m.msg_id) : low, 0);
+  if (!floor) return;
+  partialReadBusy = true;
+  partialReadAt = now;
+  api('/api/read-partial', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: floor }) })
+    .catch(() => {})
+    .finally(() => { partialReadBusy = false; });
 }
 
 function reloadCurrentHistory() {
@@ -5526,6 +5596,19 @@ async function openPeer(key, around = 0, linked = null) {
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
+  // Opening an unread chat lands the reader on its first unread message, the
+  // way Telegram does, instead of the bottom: the newest messages stay unread
+  // until they are actually scrolled into view.
+  let unreadJump = null;
+  if (!around && !linked) {
+    const dialog = state.dialogs.find((d) => d.peer.key === key);
+    const row = dialog?.dialog || {};
+    const floor = telegramCursor(row.read_inbox);
+    const top = telegramCursor(row.top_message);
+    if (top && floor < top && (row.unread > 0 || row.unread_mark) && !unreadJumpFailed.has(key)) {
+      unreadJump = floor + 1;
+    }
+  }
   closeViewer(false);
   // Save only an outstanding draft for the view being left, before the
   // composer or its local storage key can belong to the next chat.
@@ -5548,13 +5631,20 @@ async function openPeer(key, around = 0, linked = null) {
   const openingPost = around > 0 && linked !== null;
   const account = openingPost ? signedInAccount() : '';
   if (openingPost && (!account || accountView.changing)) return false;
+  // An unread jump uses the same around-history plumbing as a link, but is not
+  // a linked post: it is this account's own chat, so no verify access, no
+  // post identity, and the reader can leave the context freely.
+  const jumpView = unreadJump !== null && !openingPost ? {
+    peer: key, post: unreadJump, load: 0, account: '', scope, verifyAccess: false,
+  } : null;
   discardAttachment();
   if (state.selectMode) stopSelect();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
-  setSearchContext(around, linkView);
+  const aroundTarget = openingPost ? around : (jumpView ? jumpView.post : around);
+  setSearchContext(aroundTarget, linkView, jumpView);
   closePeerProfile();
   const current = () => load === state.chatLoad &&
     (!fromLink || (!accountView.changing && signedInAccount() === linkAccount && chatMenuScope() === scope)) &&
@@ -5606,13 +5696,14 @@ async function openPeer(key, around = 0, linked = null) {
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
-  if (around) params.set('around', String(around));
+  const aroundID = around || (jumpView ? jumpView.post : 0);
+  if (aroundID) params.set('around', String(aroundID));
   if (linkView) {
     params.set('linked', '1');
     if (linkView.verifyAccess) params.set('verify_access', '1');
   }
   if (channelPreview && !around) params.set('verify_access', '1');
-  const preview = around || channelPreview ? Promise.resolve() :
+  const preview = aroundID || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
@@ -5627,23 +5718,46 @@ async function openPeer(key, around = 0, linked = null) {
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
     }
+    if (jumpView && data?.messages && !data.messages.some(msg => msg.peer_key === key && msg.msg_id === jumpView.post) &&
+        data.read_inbox != null && telegramCursor(data.read_inbox) >= jumpView.post) {
+      // The boundary the list promised is gone: every message was read or
+      // deleted while the chat was being opened. Show the chat normally.
+      unreadJumpFailed.add(key);
+      jumpView.post = 0;
+      setSearchContext(0, null, null);
+    }
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
-    state.hasMore = !around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
-    if (around) {
-      const hit = box.querySelector(`.msg[data-id="${around}"]`);
+    state.hasMore = (!around || unreadJumpView) && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
+    if (aroundID) {
+      const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
-        hit.scrollIntoView({ block: 'center' });
-        hit.tabIndex = -1;
-        hit.focus({ preventScroll: true });
         if (linkView) {
+          hit.scrollIntoView({ block: 'center' });
           // A private link stays in its verified history path until the
           // exact post is available. Latest history is a separate choice.
           $('#search-latest').hidden = false;
           hit.classList.add('linked');
           setTimeout(() => hit.classList.remove('linked'), 2400);
+        } else {
+          // The first unread message sits one bubble in from the top, with
+          // its context above: the divider leads the viewport, not the bubble.
+          hit.scrollIntoView({ block: 'start' });
         }
+        // Either kind of jump puts the reader on the message itself, so the
+        // next Tab continues from it and screen readers announce the landing.
+        hit.tabIndex = -1;
+        hit.focus({ preventScroll: true });
+      } else if (jumpView) {
+        // The boundary is not in the cache: open from the bottom once, then
+        // stop trying, so a stale boundary can never loop the reader.
+        unreadJumpFailed.add(key);
+        unreadJumpView = null;
+        setSearchContext(0, null, null);
+        state.hasMore = true;
+        void openPeer(key);
+        return true;
       }
       return !!hit;
     }
@@ -5672,7 +5786,9 @@ async function openPeer(key, around = 0, linked = null) {
       Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top, m.msg_id) : top, 0);
     const row = state.dialogs.find((d) => d.peer.key === key);
     const sameSession = () => !accountView.changing && linkAccount && signedInAccount() === linkAccount && chatMenuScope() === scope;
-    if (maxID && !channelPreview && sameSession() && (row || !key.startsWith('channel:'))) {
+    // An unread jump leaves the chat unread: only the messages actually seen
+    // on screen are consumed, by the visibility scanner, once they arrive.
+    if (maxID && !channelPreview && !jumpView && sameSession() && (row || !key.startsWith('channel:'))) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
       // A successful request is not proof the badge can be cleared: a
       // newer arrival may already be cached. Wait for scoped dialog_meta.
@@ -5719,7 +5835,7 @@ function noteOlderDeletion(ids, kept) {
 }
 
 async function loadOlder() {
-  if (state.searchTarget || state.loadingOlder || !state.active || !state.messages.length) return;
+  if (state.searchTarget && !unreadJumpView || state.loadingOlder || !state.active || !state.messages.length) return;
   // Rows the window dropped while the reader was at the bottom are still in
   // memory: they come back before the core is asked for anything.
   if (state.memFrom > 0) {
@@ -7596,6 +7712,17 @@ function handleEvent(name, payload) {
     case 'dialog_meta': {
       const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
       if (!d) break;
+      if (payload.partial_read) {
+        // A partial read moves the floor without clearing the chat: the event
+        // carries the recounted badge, and a full read may follow it later.
+        // The floor only ever moves forward; anything older is a stale echo.
+        if (!telegramCursor(payload.read_inbox) || payload.read_inbox < (d.read_inbox || 0)) break;
+        for (const name of ['read_inbox', 'unread', 'unread_mark']) {
+          if (Object.hasOwn(payload, name)) d[name] = payload[name];
+        }
+        renderDialogs();
+        break;
+      }
       if (payload.read_through != null) {
         const limit = payload.read_through;
         if (!signedInAccount() || accountView.changing || !telegramCursor(limit) ||
@@ -9612,8 +9739,14 @@ function bindApp() {
   });
 
   $('#messages').addEventListener('scroll', () => {
-    if (state.searchTarget) { $('#jump').hidden = true; return; }
+    // An unread jump sits in real contiguous history, not a search result:
+    // walking up asks for older messages like any other chat, and the bar
+    // stays until the bottom is reached or Back to latest is chosen.
+    if (state.searchTarget && !(unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
+      $('#jump').hidden = true; scanVisibleUnread(); return;
+    }
     const box = $('#messages');
+    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
     if (box.scrollTop < 120) loadOlder();
     // Coming back down into rows the window had dropped: they are drawn again
     // from memory, so the reader never sees a hole.
@@ -9621,6 +9754,7 @@ function bindApp() {
       appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
     }
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    scanVisibleUnread();
   });
   $('#jump').addEventListener('click', () => {
     const box = $('#messages');
@@ -9638,7 +9772,9 @@ function bindApp() {
   $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => {
-    if (!state.active || $('#search-latest').hidden || (linkedPostView && !linkedPostCurrent(linkedPostView))) return;
+    if (!state.active || $('#search-latest').hidden) return;
+    if (linkedPostView && !linkedPostCurrent(linkedPostView)) return;
+    if (unreadJumpView && !unreadJumpCurrent(unreadJumpView)) return;
     void openPeer(state.active);
   });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });

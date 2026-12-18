@@ -2119,6 +2119,16 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    picture, a marker that grows while dragged, and the clock shown only while
    dragging so the picture stays clean at rest. */
 .round-frame { position: relative; display: block; }
+/* Top centre of the picture, where Telegram puts it on a round video. */
+.round-mute {
+  position: absolute; inset-block-start: 8px; inset-inline-start: 50%; margin-inline-start: -13px;
+  display: grid; place-items: center; inline-size: 26px; block-size: 26px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; cursor: pointer;
+}
+.round-mute svg { inline-size: 16px; block-size: 16px; }
+.round-mute:hover { background: rgba(0, 0, 0, .78); }
+.round-mute:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.round-mute[aria-pressed="true"] { background: rgba(0, 0, 0, .8); }
 .round-seek {
   position: absolute; inset-inline: 10px; inset-block-end: 9px; block-size: 16px;
   display: flex; align-items: center; cursor: pointer; touch-action: none; border-radius: 8px;

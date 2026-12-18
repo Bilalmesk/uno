@@ -1,7 +1,12 @@
 // A message that mixes Arabic and Latin must start each line on the side its
-// own text reads from. A single inline box resolves one direction for the whole
-// run, which is why the second line used to be dragged to the right; the body
-// is a block for multi-line text so each line is its own paragraph.
+// own text reads from. It already does: `unicode-bidi: plaintext` on the inline
+// body makes each line choose its own side, measured here in both orders. These
+// rows guard that, and pin the Arabic window, where the bubble's own direction
+// is what a short Latin line follows.
+//
+// The other half is the entity renderer: two entities that meet at one offset
+// must nest rather than cross, and must not leave an empty span carrying a
+// style. The shorter-entity-first row is what gives that ordering its teeth.
 //
 //   node test/ui/mixed-direction.js
 //

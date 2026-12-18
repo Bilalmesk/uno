@@ -302,6 +302,8 @@ const AR = {
   'You': 'أنت', 'you': 'أنت', 'them': 'طرف آخر',
   'Replying to {who}': 'ردّ على {who}',
   'No messages yet': 'لا رسائل بعد', 'Attachment': 'مرفق',
+  'Story': 'قصة', 'Giveaway': 'سحب', 'Giveaway results': 'نتائج السحب', 'Invoice': 'فاتورة', 'Game': 'لعبة',
+  'Paid media': 'وسائط مدفوعة', 'To-do list': 'قائمة مهام', 'Widget': 'أداة', 'Video stream': 'بث فيديو',
   'Draft': 'مسودة', 'Not sent': 'لم تُرسل', 'You were mentioned': 'تم ذكرك',
   'Marked as unread': 'معلَّم كغير مقروء',
   'online': 'متصل', 'offline': 'غير متصل',
@@ -2347,7 +2349,8 @@ function previewOf(d, context = {}) {
     if (named) return prefix + named;
   }
   if (m.media_kind) {
-    const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
+    const named = m.media_kind === 'unsupported' ? unsupportedMediaLabel(m.media_kind, mediaInfoOf(m)) : '';
+    const label = named || t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
     return prefix + (m.text ? `${label} · ${m.text}` : label);
   }
   return prefix + m.text;
@@ -4821,9 +4824,24 @@ function dicePresentation(m) {
   return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
 }
 
-function unsupportedMediaHTML(kind) {
-  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
-  const name = names[kind] ? `${t(names[kind])}: ` : '';
+// The core names a known unsupported constructor (story, giveaway, invoice,
+// game…) in media_json's name, so a card and a chat-list row can say what
+// arrived instead of a generic "unsupported attachment".
+const UNSUPPORTED_MEDIA_NAMES = { story: 'Story', giveaway: 'Giveaway', giveawayresults: 'Giveaway results',
+  invoice: 'Invoice', game: 'Game', paidmedia: 'Paid media', todo: 'To-do list', widget: 'Widget',
+  videostream: 'Video stream' };
+
+function unsupportedMediaLabel(kind, info) {
+  if (kind && UNSUPPORTED_MEDIA_NAMES[kind]) return t(UNSUPPORTED_MEDIA_NAMES[kind]);
+  if (info && typeof info.name === 'string' && Object.hasOwn(UNSUPPORTED_MEDIA_NAMES, info.name)) {
+    return t(UNSUPPORTED_MEDIA_NAMES[info.name]);
+  }
+  return '';
+}
+
+function unsupportedMediaHTML(kind, info = null) {
+  const label = unsupportedMediaLabel(kind, info);
+  const name = label ? `${label}: ` : '';
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
 }
 
@@ -5093,7 +5111,7 @@ function bubbleContent(m) {
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
-    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind);
+    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind, mediaInfoOf(m));
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',

@@ -848,6 +848,46 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }
 .bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .bubble .page-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+/* Polls, shared contacts and pins. Same card vocabulary as the file card
+   and the link preview: a quiet block under the text, never a new visual
+   language. */
+.poll-card { margin-block: 4px 2px; }
+.poll-question { font-size: 13.5px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.poll-options { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.poll-option {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 4px 8px; padding: 6px 9px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--fill-1); overflow: hidden;
+}
+.poll-option-text { position: relative; font-size: 13px; overflow-wrap: anywhere; }
+/* The bar is a proportion, not a decoration: it is the count made visible. */
+.poll-bar {
+  position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: var(--poll-pct, 0%);
+  background: var(--accent-soft); border-radius: inherit; z-index: 0;
+}
+.poll-option > :not(.poll-bar) { position: relative; z-index: 1; }
+.poll-option.chosen { border-color: var(--accent); }
+.poll-option.correct { border-color: var(--ok); }
+.poll-option.correct .poll-bar { background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.poll-count { font-size: 12px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
+.poll-note { grid-column: 1 / -1; font-size: 11.5px; color: var(--text-2); }
+.poll-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-block-start: 7px; font-size: 11.5px; color: var(--muted); }
+.contact-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 4px 2px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1); }
+.contact-ico svg { fill: none; stroke: currentColor; stroke-width: 1.7; inline-size: 22px; block-size: 22px; color: var(--text-2); }
+.contact-name { flex: 1 1 auto; min-inline-size: 0; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.contact-phone { overflow-wrap: anywhere; font-size: 12.5px; color: var(--text-2); unicode-bidi: isolate; }
+.location-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 4px 2px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1); }
+.location-ico svg { fill: none; stroke: currentColor; stroke-width: 1.7; inline-size: 22px; block-size: 22px; color: var(--accent); }
+.location-label { font-size: 13px; font-weight: 600; }
+.bubble .location-coords {
+  margin-inline-start: auto; font-size: 12.5px; font-variant-numeric: tabular-nums;
+  unicode-bidi: isolate;
+  /* Coordinates are data, not prose. The accent link colour lands at 4.31:1 on
+     a dark bubble, under this project's own 4.5:1 floor, so the numbers keep the
+     bubble's own text colour and say "link" by being underlined instead. This
+     has to be written as `.bubble .location-coords` or `.bubble a` outranks it. */
+  color: var(--text); text-decoration: underline; text-underline-offset: .2em;
+}
 .msg.out .bubble .page-site { color: rgba(255, 255, 255, .7); }
 .bubble .file { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-width: 190px; }
 .bubble .file-ico { width: 34px; height: 34px; border-radius: 9px; background: var(--fill-2); display: grid; place-items: center; flex: none; }

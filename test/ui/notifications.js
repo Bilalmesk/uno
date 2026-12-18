@@ -414,9 +414,15 @@ async function open(browser, port, lang) {
     //     The bridge records preview requests and forwards API requests normally.
     await page.evaluate(() => {
       window.__toasts = [];
+      window.__unnotify = [];
       window.ipc = { postMessage(raw) {
         const req = JSON.parse(raw);
         if (req.path === '/__shell/notify') { window.__toasts.push(req.body); return; }
+        if (req.path === '/__shell/unnotify') {
+          window.__unnotify.push(req.body);
+          window.__unoReply(req.id, 200, { ok: !window.__unnotifyFails }, '');
+          return;
+        }
         const init = { method: req.method || 'GET', headers: { 'Content-Type': 'application/json' } };
         if (req.body != null) init.body = JSON.stringify(req.body);
         fetch(req.path, init).then(async (r) => {
@@ -525,6 +531,48 @@ async function open(browser, port, lang) {
     await page.evaluate(() => fetch('/test/select-release'));
     await toastDuringSwitch;
 
+    // Dropping the object is not the same as taking the toast off the screen,
+    // and navigation is not the same as reading. Opening a chat changes
+    // nothing; the confirmed read cursor is what withdraws the toast, with the
+    // account and the message it belongs to.
+    await page.evaluate(() => { window.__unnotify = []; });
+    await page.evaluate(() => dropNotificationsFor('user:2'));
+    await sleep(200);
+    const onNavigation = await page.evaluate(() => window.__unnotify.slice());
+    check('opening a chat withdraws nothing on its own',
+      onNavigation.length === 0, JSON.stringify(onNavigation));
+
+    const readWithdrawal = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unoEvent('dialog_meta', { peer_key: 'user:2', read_inbox: 901 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { sent: window.__unnotify.slice(), owner: signedInAccount() };
+    });
+    check('a confirmed read cursor withdraws that chat toast, with its account and message',
+      readWithdrawal.sent.length === 1 && readWithdrawal.sent[0].peer === 'user:2' &&
+      readWithdrawal.sent[0].owner === readWithdrawal.owner && readWithdrawal.sent[0].msg_id === 901,
+      JSON.stringify(readWithdrawal));
+
+    const refused = await page.evaluate(async () => {
+      window.__unnotify = [];
+      window.__unnotifyFails = true;
+      window.__unoEvent('dialog_meta', { peer_key: 'user:1', read_inbox: 950 }, accountView.snapshot?.scope || '');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const shown = [...document.querySelectorAll('.toast, #toast')].map((n) => n.textContent).join(' ');
+      window.__unnotifyFails = false;
+      return { sent: window.__unnotify.length, shown };
+    });
+    check('a withdrawal the shell refuses is said, not swallowed',
+      refused.sent === 1 && /Could not remove that notification/.test(refused.shown), JSON.stringify(refused));
+
+    // Signing out takes the toasts with it. Kept last on this page because it
+    // empties the panel, and the rows above click into it.
+    await page.evaluate(() => retireNotifications());
+    await sleep(200);
+    const withdrewAll = await page.evaluate(() => window.__unnotify.slice());
+    check('signing out withdraws every toast, not only the panel rows',
+      withdrewAll.some((b) => b && b.all === true), JSON.stringify(withdrewAll));
+
     // 11. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
@@ -544,6 +592,80 @@ async function open(browser, port, lang) {
       JSON.stringify(arText));
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0, [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();
+    // Two rows, because there are two behaviours. A toast can land before the
+    // page knows which account is open, which is the stash, and after it, which
+    // is the ordinary path. Waiting for the account in both rows would buy
+    // determinism by never entering the stash at all.
+    const stash = await browser.newPage();
+    await stash.setRequestInterception(true);
+    let stashState;
+    const stashRequested = new Promise(resolve => { stashState = resolve; });
+    const stashHistory = [];
+    let stashSaw;
+    const stashSeen = new Promise(resolve => { stashSaw = resolve; });
+    stash.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') { stashHistory.push(url); stashSaw(); }
+      if (url.pathname === '/api/state') stashState(request);
+      else void request.continue();
+    });
+    await stash.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldStash = await stashRequested;
+    // The owner is the account the core is about to report, and the activation
+    // lands while /api/state is still held: this is the page that does not know
+    // its account yet, so the toast has to be held rather than dropped.
+    await stash.evaluate(() => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner: '7' }));
+    });
+    const stashed = await stash.evaluate(() => ({
+      pending: toastStartupPending === true,
+      held: !!startupToast,
+      owner: startupToast ? startupToast.owner : '',
+      history: 0,
+    }));
+    check('a toast that lands before the account is known is held, not dropped',
+      stashed.pending && stashed.held && stashed.owner === '7', JSON.stringify(stashed));
+    await heldStash.continue();
+    const stashOpened = await Promise.race([stashSeen.then(() => true), sleep(5000).then(() => false)]);
+    const stashActive = await stash.evaluate(() => state.active);
+    const stashCleared = await stash.evaluate(() => ({ pending: toastStartupPending, held: startupToast }));
+    check('the held toast is replayed once the account lands, opening the exact chat and message',
+      stashOpened && stashHistory.length > 0 && stashActive === 'user:2' && stashCleared.held === null,
+      `opened=${stashOpened} history=${stashHistory.length} active=${stashActive} held=${JSON.stringify(stashCleared.held)}`);
+    await stash.close();
+
+    const cold = await browser.newPage();
+    await cold.setRequestInterception(true);
+    let stateRequest;
+    const coldHistory = [];
+    const requested = new Promise(resolve => { stateRequest = resolve; });
+    let sawHistory;
+    const historySeen = new Promise(resolve => { sawHistory = resolve; });
+    cold.on('request', request => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('around') === '1640') { coldHistory.push(url); sawHistory(); }
+      if (url.pathname === '/api/state') stateRequest(request);
+      else void request.continue();
+    });
+    await cold.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    const heldState = await requested;
+    await heldState.continue();
+    // The other case: the page already knows its account, so the activation goes
+    // straight through the owner guard. The owner is read from the page rather
+    // than written as a literal, which is what made this row disagree with the
+    // stub's account in the first place.
+    await cold.waitForFunction(() => String(signedInAccount()) !== '', { timeout: 5000 });
+    const coldOwner = await cold.evaluate(() => String(signedInAccount()));
+    await cold.evaluate(owner => {
+      window.__unoToastActivated(JSON.stringify({ peer: 'user:2', msg_id: 1640, owner }));
+    }, coldOwner);
+    const replayed = await Promise.race([historySeen.then(() => true), sleep(5000).then(() => false)]);
+    const coldActive = await cold.evaluate(() => state.active);
+    check('a toast on a page that already knows its account opens the exact chat and message',
+      replayed && coldHistory.length > 0 && coldActive === 'user:2',
+      `opened=${replayed} history=${coldHistory.length} active=${coldActive}`);
+    await cold.close();
+
   } catch (err) {
     check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
   } finally {

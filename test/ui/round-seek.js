@@ -219,11 +219,26 @@ const sel = (id) => ({
         Math.abs(hovered.current - before.current) < 0.05 && hovered.paused && plays.length === requestsBefore && hovered.now === before.now,
         `current ${before.current.toFixed(2)} -> ${hovered.current.toFixed(2)}, paused=${hovered.paused}, requests ${requestsBefore} -> ${plays.length}`);
 
-      const fraction = rtl ? 0.3 : 0.7;
-      await page.mouse.move(stripBox.x + stripBox.w * (rtl ? 0.7 : 0.3), stripBox.y + stripBox.h / 2);
+      // Measured again here: opening the second video reflowed the list, and a
+      // stale box would put the press on the picture instead of the strip.
+      // Scrolled into the middle and measured again: opening the second video
+      // reflows the list, and a stale or off-screen box puts the press on
+      // whatever happens to be under it instead of the strip.
+      await page.evaluate((q) => document.querySelector(q).scrollIntoView({ block: 'center' }), sel(601).strip);
+      await sleep(150);
+      Object.assign(stripBox, await box(sel(601).strip));
+      const under = await page.evaluate(({ q, x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return { hit: hit ? hit.className : '', inside: !!hit && !!hit.closest(q) };
+      }, { q: sel(601).strip, x: stripBox.x + stripBox.w * 0.7, y: stripBox.y + stripBox.h / 2 });
+      check('the press lands on the strip and nothing else', under.inside, JSON.stringify(under));
+      // Press at seven tenths across and drag to three: a left-to-right window
+      // reads that as the third of the clip, a right-to-left one as the seventh.
+      const fraction = rtl ? 0.7 : 0.3;
+      await page.mouse.move(stripBox.x + stripBox.w * 0.7, stripBox.y + stripBox.h / 2);
       await page.mouse.down();
       await page.mouse.move(stripBox.x + stripBox.w * 0.5, stripBox.y + stripBox.h / 2, { steps: 4 });
-      await page.mouse.move(stripBox.x + stripBox.w * (rtl ? 0.7 : 0.3), stripBox.y + stripBox.h / 2, { steps: 4 });
+      await page.mouse.move(stripBox.x + stripBox.w * 0.3, stripBox.y + stripBox.h / 2, { steps: 4 });
       await sleep(200);
       const dragging = await state(601);
       check('a drag previews the position without moving the clip',

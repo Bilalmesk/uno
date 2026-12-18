@@ -500,6 +500,7 @@ const AR = {
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
+  'Copy message link': 'نسخ رابط الرسالة',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
@@ -3268,7 +3269,26 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
+  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me' };
+
+// messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
+// when the chat has no message link (private users and basic groups have none
+// in Telegram). A public username is preferred; otherwise the private /c/
+// form, which works for members of the chat.
+function messageLinkFor(message) {
+  const peer = peerOf(message?.peer_key);
+  if (!peer || peer.kind !== 'channel') return '';
+  const id = Number(message.msg_id);
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) return '';
+  if (typeof peer.username === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{2,}$/.test(peer.username)) {
+    return `https://t.me/${peer.username}/${id}`;
+  }
+  if (Number.isSafeInteger(Number(peer.id)) && Number(peer.id) > 0) {
+    return `https://t.me/c/${Number(peer.id)}/${id}`;
+  }
+  return '';
+}
 
 function messageMenuActions(row, message) {
   const actions = ['reply', 'react'];
@@ -3278,7 +3298,11 @@ function messageMenuActions(row, message) {
       typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
     actions.push('edit');
   }
+  if (messageLinkFor(message)) actions.push('copy_link');
   actions.push('select');
+  // Deleting your own message deletes it for everyone; another person's
+  // message can only be deleted for this account.
+  actions.push(message.out === true ? 'delete' : 'delete_me');
   return actions;
 }
 
@@ -3408,6 +3432,12 @@ function bindMessageMenu() {
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
     }
     if (action === 'select') startSelect(message.msg_id);
+    if (action === 'copy_link') {
+      const link = messageLinkFor(message);
+      if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    }
+    if (action === 'delete') void deleteMessage(message.msg_id, true);
+    if (action === 'delete_me') void deleteMessage(message.msg_id, false);
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.key === 'Tab') {

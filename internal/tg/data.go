@@ -1390,6 +1390,9 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 
 // SendText sends a message and returns the cached copy.
 func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}

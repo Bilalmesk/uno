@@ -356,6 +356,10 @@ run node test/ui/chat-row-times.js
 # Self-contained: resting on a chat row shows what the list already knows, and
 # asks the core for nothing.
 run node test/ui/chat-hover-preview.js
+# Self-contained: it serves web/static itself. What the chat list answers to the
+# keyboard — the first letters of a name move the list, a repeated letter walks
+# the matches, and accents do not get in the way.
+run node test/ui/chat-typeahead.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

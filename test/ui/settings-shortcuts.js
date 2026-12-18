@@ -143,6 +143,36 @@ function serve() {
     const searchClosed = await page.evaluate(() => document.querySelector('#overlay').hidden);
     check('Esc closes it again, as the page says', searchClosed, JSON.stringify(searchClosed));
 
+    // The page has to be usable in Arabic too: translated, and mirrored.
+    const arabic = await browser.newPage();
+    arabic.setDefaultTimeout(8000);
+    await arabic.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'ar'));
+    await arabic.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+    await arabic.waitForSelector('#chatlist .row[data-peer]');
+    await sleep(700);
+    await arabic.click('#btn-settings');
+    await arabic.waitForSelector('#settings[open]');
+    await arabic.click('#settings-tab-shortcuts');
+    await sleep(300);
+    const ar = await arabic.evaluate(() => {
+      const card = document.querySelector('#settings-panel-shortcuts');
+      const rows = Array.from(card?.querySelectorAll('.shortcut-row') || []);
+      const text = (card?.textContent || '');
+      return {
+        dir: document.documentElement.dir,
+        lang: document.documentElement.lang,
+        rows: rows.length,
+        translatedTitle: text.includes('اختصارات لوحة المفاتيح'),
+        stillEnglish: /Search all chats|Start a new line instead of sending/.test(text),
+        firstRowWhat: rows[0]?.querySelector('dd')?.textContent?.trim() || '',
+      };
+    });
+    check('in Arabic the page is translated, not left in English',
+      ar.translatedTitle && !ar.stillEnglish, JSON.stringify(ar));
+    check('in Arabic the page is mirrored right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
+    check('in Arabic the rows are still all there', ar.rows === 10, JSON.stringify(ar.rows));
+    await arabic.close();
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

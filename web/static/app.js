@@ -4153,6 +4153,122 @@ function playbackURL(raw) {
   return '';
 }
 
+/* A round video message is watched inside the conversation, so it carries its
+   own strip instead of the browser's control bar: the strip is the transport,
+   a click on the picture plays and pauses, and a drag moves the marker without
+   committing anything until the pointer is released. The position is kept per
+   message so a replay resumes where it was left; a clip that reached its end
+   starts over. */
+const roundVideoPositions = new Map();
+
+function attachRoundSeek(player, surface, key) {
+  const strip = document.createElement('div');
+  strip.className = 'round-seek';
+  strip.tabIndex = 0;
+  strip.setAttribute('role', 'slider');
+  strip.setAttribute('aria-label', t('Seek in the video'));
+  strip.setAttribute('aria-valuemin', '0');
+  strip.setAttribute('aria-valuemax', '0');
+  strip.setAttribute('aria-valuenow', '0');
+  strip.innerHTML = '<i class="round-seek-fill"></i><i class="round-seek-thumb"></i><span class="round-seek-time" aria-hidden="true"></span>';
+  const fill = $('.round-seek-fill', strip);
+  const thumb = $('.round-seek-thumb', strip);
+  const readout = $('.round-seek-time', strip);
+  const clock = (value) => mediaDuration(Math.round(value)) || '0:00';
+  let dragging = false;
+  let preview = 0;
+  const total = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : 0);
+  const paint = (value) => {
+    const length = total();
+    const fraction = length > 0 ? Math.min(1, Math.max(0, value / length)) : 0;
+    fill.style.inlineSize = (fraction * 100) + '%';
+    thumb.style.insetInlineStart = (fraction * 100) + '%';
+    strip.setAttribute('aria-valuemax', String(Math.round(length)));
+    strip.setAttribute('aria-valuenow', String(Math.round(value)));
+    strip.setAttribute('aria-valuetext', `${clock(value)} / ${clock(length)}`);
+    readout.textContent = `${clock(value)} / ${clock(length)}`;
+  };
+  const remember = () => {
+    const at = player.currentTime || 0;
+    if (player.ended || !(at > 0.4) || at > total() - 0.4) roundVideoPositions.delete(key);
+    else roundVideoPositions.set(key, at);
+  };
+  const commit = (value) => {
+    const length = total();
+    if (!(length > 0)) return;
+    player.currentTime = Math.min(length, Math.max(0, value));
+    remember();
+  };
+  const rtl = () => getComputedStyle(strip).direction === 'rtl';
+  const at = (event) => {
+    const rect = strip.getBoundingClientRect();
+    if (!rect.width) return 0;
+    const raw = (event.clientX - rect.left) / rect.width;
+    return Math.min(1, Math.max(0, rtl() ? 1 - raw : raw)) * total();
+  };
+  strip.addEventListener('pointerdown', (event) => {
+    if (!(total() > 0)) return;
+    dragging = true;
+    preview = player.currentTime || 0;
+    strip.classList.add('is-dragging');
+    try { strip.setPointerCapture(event.pointerId); } catch (_) { /* capture is a convenience */ }
+    preview = at(event);
+    paint(preview);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  strip.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    preview = at(event);
+    paint(preview);
+    event.stopPropagation();
+  });
+  const finish = (apply) => {
+    if (!dragging) return;
+    dragging = false;
+    strip.classList.remove('is-dragging');
+    if (apply) commit(preview);
+    paint(player.currentTime || 0);
+  };
+  strip.addEventListener('pointerup', (event) => { event.stopPropagation(); finish(true); });
+  // A cancelled pointer, or one the window took away, leaves the marker where
+  // the clip actually is rather than at a position nothing committed.
+  strip.addEventListener('pointercancel', () => finish(false));
+  strip.addEventListener('lostpointercapture', () => finish(false));
+  strip.addEventListener('keydown', (event) => {
+    const length = total();
+    if (!(length > 0)) return;
+    let value = player.currentTime || 0;
+    const forward = rtl() ? 'ArrowLeft' : 'ArrowRight';
+    const back = rtl() ? 'ArrowRight' : 'ArrowLeft';
+    if (event.key === forward) value += 5;
+    else if (event.key === back) value -= 5;
+    else if (event.key === 'Home') value = 0;
+    else if (event.key === 'End') value = length;
+    else return;
+    event.preventDefault();
+    commit(value);
+    paint(player.currentTime || value);
+  });
+  player.addEventListener('click', () => {
+    if (player.paused) player.play().catch(() => { /* the strip still seeks */ });
+    else player.pause();
+  });
+  player.addEventListener('loadedmetadata', () => {
+    const stored = roundVideoPositions.get(key);
+    if (stored && stored < total() - 0.4) player.currentTime = stored;
+    paint(player.currentTime || 0);
+  });
+  for (const name of ['timeupdate', 'seeked', 'durationchange', 'play', 'playing']) {
+    player.addEventListener(name, () => { if (!dragging) paint(player.currentTime || 0); });
+  }
+  player.addEventListener('pause', remember);
+  player.addEventListener('ended', () => { roundVideoPositions.delete(key); paint(0); });
+  surface.append(strip);
+  paint(player.currentTime || 0);
+  return strip;
+}
+
 async function playVideo(btn) {
   const { peer, id } = btn.dataset;
   const scope = chatMenuScope();
@@ -4195,9 +4311,12 @@ async function playVideo(btn) {
   stopVideoWait(intent);
   if (!opener) return;
 
+  const round = btn.dataset.kind === 'round';
   const player = document.createElement('video');
   player.className = 'player';
-  player.controls = true;
+  // A round video message has no browser control bar: its strip carries the
+  // position, so two timelines would only fight each other.
+  player.controls = !round;
   player.preload = 'auto';
   player.playsInline = true;
   player.tabIndex = 0;
@@ -4252,6 +4371,7 @@ async function playVideo(btn) {
   const hadFocus = document.activeElement === opener;
   opener.replaceWith(player);
   if (hadFocus) player.focus({ preventScroll: true });
+  if (round) attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
   player.src = source;
 }
 

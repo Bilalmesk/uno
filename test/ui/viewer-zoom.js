@@ -174,6 +174,25 @@ function serve() {
       const m = /scale\(([\d.]+)\)/.exec(img.style.transform || '');
       return { transform: img.style.transform, scale: m ? Number(m[1]) : 1 };
     });
+    // A drag cannot throw the photo off the stage: the pan stops at the edge of
+    // what the zoomed image covers.
+    const clamp = await page.evaluate(() => {
+      const stage = document.querySelector('#viewer-stage');
+      const img = document.querySelector('#viewer-img');
+      const fire = (name, x, y) => stage.dispatchEvent(new PointerEvent(name, {
+        bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1,
+        clientX: x, clientY: y, pointerId: 4, isPrimary: true,
+      }));
+      fire('pointerdown', 300, 300);
+      fire('pointermove', 3000, 3000);
+      fire('pointerup', 3000, 3000);
+      const m = /translate\((-?\d+)px, (-?\d+)px\) scale\(([\d.]+)\)/.exec(img.style.transform || '');
+      const limit = Math.max(0, (stage.clientWidth * ((m ? Number(m[3]) : 1) - 1)) / 2);
+      return { x: m ? Number(m[1]) : 0, y: m ? Number(m[2]) : 0, limit: Math.round(limit) };
+    });
+    check('a drag stops at the edge of the zoomed photo',
+      Math.abs(clamp.x) <= clamp.limit + 1 && Math.abs(clamp.y) <= clamp.limit + 1, JSON.stringify(clamp));
+
     check('a zoomed photo can be dragged',
       beforeDrag.scale > 1 && pan.scale === beforeDrag.scale
         && /translate\((-?\d+)px, (-?\d+)px\)/.test(pan.transform) && pan.transform !== beforeDrag.transform,

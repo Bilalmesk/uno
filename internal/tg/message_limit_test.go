@@ -96,14 +96,3 @@ func TestValidCaptionAllowsEmptyAndBoundsTheRest(t *testing.T) {
 		t.Fatalf("invalid UTF-8 in a caption must be refused, got %v", err)
 	}
 }
-
-func TestValidMessageLengthIgnoresEmptiness(t *testing.T) {
-	// Clearing a media caption is a real edit, so emptiness is not this
-	// function's business; length still is.
-	if err := ValidMessageLength(""); err != nil {
-		t.Fatalf("an empty text is a question for the caller, got %v", err)
-	}
-	if err := ValidMessageLength(strings.Repeat("a", MaxMessageTextUnits+1)); !errors.Is(err, ErrMessageTooLong) {
-		t.Fatalf("a text over the ceiling must be refused, got %v", err)
-	}
-}

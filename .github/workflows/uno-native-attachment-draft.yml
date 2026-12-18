@@ -85,7 +85,7 @@ jobs:
           Copy-Item -LiteralPath $built -Destination $proof
           $hash = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash
           if ((Get-FileHash -LiteralPath $proof -Algorithm SHA256).Hash -cne $hash) {
-            throw 'Staged shell did not match this job’s release build'
+            throw 'Staged shell did not match the release build from this job'
           }
           Write-Host "Attachment proof shell SHA256: $hash (built in this job; not a shipping artifact)"
       - name: Prove native attachment staging with isolated Windows fixtures
@@ -109,6 +109,6 @@ jobs:
           $exercised = Join-Path $env:RUNNER_TEMP "uno-native-attachment/uno-shell.exe"
           $hash = (Get-FileHash -LiteralPath $exercised -Algorithm SHA256).Hash
           if ((Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash -cne $hash) {
-            throw 'The fixture shell was not this job’s release build'
+            throw 'The fixture shell did not match the release build from this job'
           }
           Write-Host "Exercised attachment proof shell SHA256: $hash"

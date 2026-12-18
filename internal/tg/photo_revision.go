@@ -30,11 +30,28 @@ func safePeerKey(peerKey string) error {
 	return nil
 }
 
+// containedIn returns the cleaned path only when it stays inside dir. A cache
+// name is built from a peer key, so the directory it lands in is checked here
+// rather than assumed, and the checked path is the one used at the sink.
+func containedIn(dir, path string) (string, error) {
+	clean := filepath.Clean(path)
+	rel, err := filepath.Rel(filepath.Clean(dir), clean)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errPeerKey
+	}
+	return clean, nil
+}
+
 // Stage a complete image outside its visible name. Both variants and each
 // replacement photo have distinct paths, even if the first download ends late.
 func (m *Manager) writePhotoRevision(ctx context.Context, prior store.Message, loc tg.InputFileLocationClass,
-	build func(tg.InputFileLocationClass) (*downloader.Builder, error), path string) error {
+	build func(tg.InputFileLocationClass) (*downloader.Builder, error), dir, path string) error {
 	if err := safePeerKey(prior.PeerKey); err != nil {
+		return err
+	}
+	path, err := containedIn(dir, path)
+	if err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".photo-*")

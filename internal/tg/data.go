@@ -1821,10 +1821,14 @@ func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID i
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, tag, extFor(info)))
+	path, err := containedIn(dir, filepath.Join(dir,
+		fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, tag, extFor(info))))
+	if err != nil {
+		return "", "", err
+	}
 	started, generation := time.Now(), m.SupportGeneration()
 	if msg.PhotoRevision != "" {
-		err = m.writePhotoRevision(ctx, msg, loc, build, path)
+		err = m.writePhotoRevision(ctx, msg, loc, build, dir, path)
 	} else if thumb && recoverableVideoPreview(msg, info) {
 		err = m.downloadVideoPreview(ctx, client, build, msg, info, path)
 	} else {

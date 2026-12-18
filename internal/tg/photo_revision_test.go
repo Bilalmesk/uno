@@ -220,8 +220,14 @@ func TestPeerKeyCannotChooseTheMediaDirectory(t *testing.T) {
 			t.Fatalf("peer key %q was accepted: %v", peer, err)
 		}
 	}
+	mediaDir := filepath.Join(m.dir, "media")
 	prior := store.Message{PeerKey: "user:1/../../etc", MsgID: 7}
-	if err := m.writePhotoRevision(t.Context(), prior, nil, nil, filepath.Join(m.dir, "media", "escape.jpg")); !errors.Is(err, errPeerKey) {
+	if err := m.writePhotoRevision(t.Context(), prior, nil, nil, mediaDir, filepath.Join(mediaDir, "escape.jpg")); !errors.Is(err, errPeerKey) {
 		t.Fatalf("writePhotoRevision accepted an escaping key: %v", err)
+	}
+	// A clean key with a path that leaves the media directory is refused too.
+	clean := store.Message{PeerKey: "user:1", MsgID: 7}
+	if err := m.writePhotoRevision(t.Context(), clean, nil, nil, mediaDir, filepath.Join(m.dir, "outside.jpg")); !errors.Is(err, errPeerKey) {
+		t.Fatalf("writePhotoRevision accepted a path outside the media directory: %v", err)
 	}
 }

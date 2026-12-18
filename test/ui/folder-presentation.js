@@ -89,7 +89,9 @@ const puppeteer = require('puppeteer-core');
               trailGap: n.direction === 'rtl'
                 ? Math.round(t.left - inline.left)
                 : Math.round(inline.right - t.right),
-              trailRoom: Math.round(parseFloat(n.paddingRight) + parseFloat(n.borderRightWidth)),
+              // Logical, like the gap: in Arabic the trailing edge is the left one.
+              trailRoom: Math.round(parseFloat(n.paddingInlineEnd || n.paddingRight) +
+                parseFloat(n.borderInlineEndWidth || n.borderRightWidth)),
               chipBox: (() => {
                 const kids = Array.from(chip.children).filter((el) => {
                   const cs = getComputedStyle(el);

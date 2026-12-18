@@ -330,6 +330,10 @@ function serve() {
     requests.length = 0;
     await openMessage(900);
     const beforeReplace = await nav();
+    // The old picture is being looked at closer when it is replaced.
+    await page.evaluate(() => { stepViewerZoom(1); });
+    await sleep(150);
+    const zoomedBeforeReplace = await nav();
     await page.evaluate(() => {
       const row = state.messages.find((m) => m.msg_id === 900);
       row.media_json = JSON.stringify({ kind: 'photo', photo_id: 9100, thumb_type: 'm' });
@@ -340,9 +344,11 @@ function serve() {
     await sleep(700);
     const afterReplace = await nav();
     check('a photo replaced under the open viewer shows the new picture, not the old bytes',
+      zoomedBeforeReplace.zoomBadgeHidden === false && afterReplace.zoomBadgeHidden === true &&
       afterReplace.name === 'first, replaced' && afterReplace.src !== beforeReplace.src &&
       requests.includes('900:rev-9100'),
-      JSON.stringify({ before: beforeReplace.src, after: afterReplace.src, requests, name: afterReplace.name }));
+      JSON.stringify({ before: beforeReplace.src, after: afterReplace.src, requests, name: afterReplace.name,
+        zoomedBefore: zoomedBeforeReplace.zoomBadgeHidden, zoomedAfter: afterReplace.zoomBadgeHidden }));
 
     check('no page errors', errors.length === 0, JSON.stringify(errors));
   } catch (err) {

@@ -10400,6 +10400,9 @@ function refreshOpenViewer() {
     if (!viewerImage(row) || !viewerCanNavigate(row)) { closeViewer(false); return; }
     viewerTarget = viewerTargetFor(row);
     paintViewerMessage(viewerTarget, row);
+    // A replaced picture is a new picture: it opens fitted, not through the
+    // zoom the old one was being looked at with.
+    resetViewerZoom();
     void loadViewerImage(viewerTarget);
     return;
   }

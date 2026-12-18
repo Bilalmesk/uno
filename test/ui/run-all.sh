@@ -174,6 +174,7 @@ stop_fixture
 
 start_fixture 8945 app-calls || exit 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
+run node test/ui/service-labels.js http://127.0.0.1:8945/#peer=user:1
 stop_fixture
 
 start_fixture 8920 app-media || exit 1

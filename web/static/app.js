@@ -504,6 +504,7 @@ const AR = {
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
+  'Pause': 'إيقاف مؤقت', 'Play': 'تشغيل', 'Playback speed': 'سرعة التشغيل',
   'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
@@ -982,12 +983,86 @@ async function showInlineImage(card, retry = false) {
     // A gif and a video sticker play by themselves, muted, the way they do in
     // every other client. A refusal to autoplay leaves the first frame up.
     video.play?.().catch(() => {});
+    animControls(card, video);
   }
   const opener = $('[data-view-image]', card);
   if (opener) opener.hidden = false;
   const fallback = $('.inline-preview-fallback', card);
   if (fallback) fallback.hidden = true;
   card.dataset.state = 'ready';
+}
+
+/* Controls for a gif or a video sticker. It plays by itself, which is what
+   people expect, but until now it could not be stopped: a chat full of them
+   kept moving with no way to hold one still. The controls are per card, they
+   only touch the element they belong to, and they ask for nothing over the
+   network - the media is already here by the time they appear. */
+const ANIM_SPEEDS = [0.5, 1, 2];
+/* What the reader chose, per clip. Leaving a chat and coming back rebuilds the
+   list, and a gif that restarted at full speed every time would make the pause
+   button worthless. */
+const animChoices = new Map();
+function animSpeedLabel(rate) {
+  return `${String(rate).replace(/\.0$/, '')}x`;
+}
+function animControls(card, video) {
+  const bar = $('.inline-anim-controls', card);
+  if (!bar || bar.dataset.wired === '1') return;
+  bar.dataset.wired = '1';
+  const toggle = $('[data-anim-toggle]', bar);
+  const speed = $('[data-anim-speed]', bar);
+  // A media url carries a peer and a message id but no account, and the same
+  // pair means a different message on another account, so the account is part
+  // of the key.
+  const key = `${signedInAccount()}|${video.dataset.media || ''}`;
+  const remembered = animChoices.get(key);
+  if (remembered) {
+    if (remembered.rate) video.playbackRate = remembered.rate;
+    if (remembered.paused) video.pause?.();
+  }
+  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const paint = () => {
+    const paused = video.paused;
+    if (toggle) {
+      toggle.textContent = paused ? t('Play') : t('Pause');
+      toggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
+    }
+    if (speed) {
+      // The rate is written the same way in every language, and it is in the
+      // name as well as on the button: a label that only said "Playback speed"
+      // would leave a screen reader with no idea what the speed currently is.
+      const label = animSpeedLabel(video.playbackRate);
+      speed.textContent = label;
+      speed.setAttribute('aria-label', `${t('Playback speed')}: ${label}`);
+    }
+  };
+  // The controls sit inside the bubble, so a press must not reach whatever the
+  // bubble does with a click.
+  const hold = (event) => event.stopPropagation();
+  if (toggle) {
+    toggle.addEventListener('pointerdown', hold);
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (video.paused) video.play?.().catch(() => {});
+      else video.pause?.();
+      remember();
+      paint();
+    });
+  }
+  if (speed) {
+    speed.addEventListener('pointerdown', hold);
+    speed.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const at = ANIM_SPEEDS.indexOf(video.playbackRate);
+      const next = ANIM_SPEEDS[(at + 1) % ANIM_SPEEDS.length];
+      video.playbackRate = next;
+      remember();
+      paint();
+    });
+  }
+  for (const name of ['play', 'pause', 'ratechange']) video.addEventListener(name, () => { remember(); paint(); });
+  paint();
+  bar.hidden = false;
 }
 
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
@@ -4451,8 +4526,18 @@ function inlineImage(m, kind) {
 // not on render, so a chat full of them does not pull every file at once.
 function animationHTML(m, label) {
   const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  // A video sticker is decoration and keeps the behaviour it has always had.
+  // A gif is something people watch, so it gets controls; the row is only ever
+  // drawn for a gif.
+  const controls = m.media_kind === 'gif'
+    ? `<div class="inline-anim-controls" hidden>
+      <button type="button" data-anim-toggle aria-pressed="false">${esc(t('Pause'))}</button>
+      <button type="button" data-anim-speed aria-label="${esc(t('Playback speed'))}">${esc(t('1x'))}</button>
+    </div>`
+    : '';
   return `<div class="inline-preview inline-anim" data-state="new">
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
+    ${controls}
     <div class="inline-preview-fallback">
       <strong>${esc(label)}</strong>
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
@@ -8614,6 +8699,8 @@ function handleEvent(name, payload) {
         closeFolderPreview();
         retireNotifications();
         clearTypingPeers();
+        // What a gif was paused at belongs to the account that paused it.
+        animChoices.clear();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');

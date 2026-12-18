@@ -2496,9 +2496,10 @@ function bindChatList() {
     if (event.pointerType === 'mouse' || event.button !== 0) return;
     const row = rowOf(event.target);
     if (!row || event.target.closest('[data-row-archive]')) return;
-    // A second contact starts clean: whatever row the first one was moving goes
-    // back, and this gesture owns the pointer from here.
-    if (swipe) resetSwipeRow(swipe.row);
+    // One gesture at a time. A second finger landing while a swipe is in flight
+    // is ignored rather than taking over: a stray contact must not be able to
+    // archive a row the first one never touched.
+    if (swipe) return;
     swipe = {
       row, peer: row.dataset.peer, scope: chatMenuScope(), id: event.pointerId,
       x: event.clientX, y: event.clientY, dx: 0, moved: false,

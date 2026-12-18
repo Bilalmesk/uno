@@ -173,6 +173,45 @@ function serve() {
     check('the archived chat leaves the list', !(await rowPeers()).includes('user:2'), JSON.stringify(await rowPeers()));
     check('the row does not stay dragged', long.end === '', JSON.stringify(long));
 
+    // A second contact cannot take over a gesture, and cannot archive a row the
+    // first one never touched. Pointer 1 drags row A partway; pointer 2 lands on
+    // row B, drags it past the limit and lifts. Only the first gesture may end,
+    // and it ended short, so nothing is archived.
+    const beforeSecond = app.actions.length;
+    const secondContact = await page.evaluate(() => {
+      // Two rows that are certainly still listed: user:2 was archived earlier
+      // in this run by the synthetic long drag.
+      const rowA = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      const rowB = document.querySelector('#chatlist .row[data-peer="user:100"]');
+      const at = (row) => {
+        const b = row.getBoundingClientRect();
+        return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      };
+      const fire = (row, name, cx, cy, id) => row.dispatchEvent(new PointerEvent(name, {
+        bubbles: true, cancelable: true, pointerType: 'touch', button: 0, buttons: 1,
+        clientX: cx, clientY: cy, pointerId: id, isPrimary: id === 1,
+      }));
+      const a = at(rowA);
+      const b = at(rowB);
+      fire(rowA, 'pointerdown', a.x, a.y, 1);
+      fire(rowA, 'pointermove', a.x - 50, a.y, 1);
+      const aMid = rowA.style.transform;
+      // Second finger, different row, past the limit.
+      fire(rowB, 'pointerdown', b.x, b.y, 2);
+      fire(rowB, 'pointermove', b.x - 160, b.y, 2);
+      const bMid = rowB.style.transform;
+      fire(rowB, 'pointerup', b.x - 160, b.y, 2);
+      const afterBUp = rowB.style.transform;
+      fire(rowA, 'pointerup', a.x - 50, a.y, 1);
+      return { aMid, bMid, afterBUp, aEnd: rowA.style.transform };
+    });
+    await sleep(400);
+    check('a second contact cannot move another row',
+      secondContact.aMid !== '' && secondContact.bMid === '' && secondContact.afterBUp === '',
+      JSON.stringify(secondContact));
+    check('and the second contact archives nothing',
+      app.actions.length === beforeSecond, JSON.stringify(app.actions.slice(beforeSecond)));
+
     // A gesture that started on one account must not land on another.
     const beforeSwitch = app.actions.length;
     const switched = await page.evaluate(() => {

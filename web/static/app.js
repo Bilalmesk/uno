@@ -147,6 +147,25 @@ const AR = {
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
+  // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
+  // that is what is printed on the keyboard; only the sentences are translated.
+  'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
+  'Shortcuts available in Uno.': 'الاختصارات المتاحة في أونو.',
+  'More shortcuts below': 'مزيد من الاختصارات أدناه',
+  'These are the keys Uno answers to today. Each one is what the app actually does, not a plan.': 'هذه هي المفاتيح التي يستجيب لها أونو اليوم. كل واحد منها هو ما يفعله التطبيق فعلاً، لا خطة.',
+  'The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.': 'اختصارا البحث يعملان بعد إغلاق الإعدادات: ما دامت نافذة مثل هذه مفتوحة، يترك أونو لوحة المفاتيح لها.',
+  'Search all chats': 'البحث في كل المحادثات',
+  'Search inside the open chat': 'البحث داخل المحادثة المفتوحة',
+  'Close the search, cancel a selection, or close what is open': 'إغلاق البحث، أو إلغاء التحديد، أو إغلاق ما هو مفتوح',
+  'Send the message you have written': 'إرسال الرسالة التي كتبتها',
+  'Start a new line instead of sending': 'بدء سطر جديد بدل الإرسال',
+  'Move through the chat list one chat at a time': 'التنقل في قائمة المحادثات محادثة واحدة في كل مرة',
+  'Move through the chat list a screen at a time': 'التنقل في قائمة المحادثات شاشة واحدة في كل مرة',
+  'Jump to the first or last chat in the list': 'الانتقال إلى أول محادثة أو آخرها في القائمة',
+  'With the chat list focused, jump to the next chat whose name starts with it': 'عند التركيز على قائمة المحادثات، الانتقال إلى المحادثة التالية التي يبدأ اسمها بهذا الحرف',
+  "Open the selected chat's menu": 'فتح قائمة المحادثة المحددة',
+  'A letter': 'حرف',
+  'On macOS, Command takes the place of Ctrl in the two search shortcuts.': 'على macOS، يحل Command محل Ctrl في اختصاري البحث.',
   'Switch Telegram account': 'تبديل حساب تيليجرام', 'Telegram accounts': 'حسابات تيليجرام',
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
   'Account settings': 'إعدادات الحساب',
@@ -7729,11 +7748,18 @@ function selectSettingsTab(id, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
+  if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
 }
 
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
   $('#settings-tab-downloads').hidden = !useBridge();
+  const shortcutList = $('#shortcut-list');
+  if (shortcutList && !shortcutList.dataset.overflowBound) {
+    shortcutList.dataset.overflowBound = '1';
+    shortcutList.addEventListener('scroll', updateShortcutOverflow, { passive: true });
+    window.addEventListener('resize', updateShortcutOverflow);
+  }
   const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
@@ -7763,6 +7789,20 @@ function bindSettingsTabs() {
     event.preventDefault();
     selectSettingsTab(tabs[(next + tabs.length) % tabs.length].id, true);
   });
+}
+
+// The shortcuts page says so, in words, when there are more rows than fit. A
+// scrollbar is invisible on platforms that draw overlay bars, and a fade over the
+// last row dims text that is perfectly readable, so the cue is a sentence that
+// appears only while there is something below it.
+function updateShortcutOverflow() {
+  const scroll = $('#shortcut-scroll');
+  const list = $('#shortcut-list');
+  const cue = $('#shortcut-more');
+  if (!scroll || !list || !cue) return;
+  const more = list.scrollHeight - list.clientHeight - list.scrollTop > 4;
+  scroll.classList.toggle('has-more', more);
+  cue.hidden = !more;
 }
 
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {

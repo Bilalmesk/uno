@@ -1848,7 +1848,8 @@ body { padding-top: 34px; }
   outline-offset: 2px;
 }
 .settings-dialog .settings-body {
-  display: block;
+  display: flex;
+  flex-direction: column;
   padding: 14px;
   max-block-size: none;
   min-inline-size: 0;
@@ -1856,6 +1857,13 @@ body { padding-top: 34px; }
   scroll-padding: 16px;
   background: var(--bg-2);
   scrollbar-gutter: stable;
+  /* A short window has to show that there is more below: a painted scrollbar
+     rather than an overlay one that only appears while the wheel is moving. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  /* The shadow at the edge says the page continues, which is what a headless
+     screenshot cannot show with a scrollbar that the platform may not paint. */
+  box-shadow: inset 0 -16px 16px -16px rgba(0, 0, 0, .55);
 }
 .settings-card {
   min-inline-size: 0;
@@ -1866,6 +1874,42 @@ body { padding-top: 34px; }
   background: var(--panel);
 }
 .settings-card:last-child { margin-block-end: 0; }
+.shortcut-list { display: grid; gap: 0; margin: 6px 0 0; }
+#settings-panel-shortcuts { display: flex; flex-direction: column; min-block-size: 0; }
+/* The fade says there are more rows below the fold. It lives on the wrapper
+   rather than on the list, because a mask on the scrolling element also masks
+   the scrollbar it paints - which is how the previous version ended up with a
+   bar that existed in CSS and nowhere on screen. */
+.shortcut-scroll { position: relative; min-block-size: 0; display: flex; }
+/* Nothing is dimmed while everything fits: the cue only exists when there is
+   something below the fold, and then it is a sentence rather than a gradient. */
+.shortcut-scroll.has-more::after {
+  content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 14px;
+  background: linear-gradient(to bottom, transparent, var(--panel));
+  pointer-events: none;
+}
+.shortcut-more {
+  position: absolute; inset-inline: 0; bottom: 0; margin: 0; padding: 4px 0 2px;
+  text-align: center; font-size: 12px; color: var(--settings-copy);
+  background: var(--panel); pointer-events: none;
+}
+#settings-panel-shortcuts .shortcut-list { overflow-y: auto; min-block-size: 0; flex: 1; }
+#settings-panel-shortcuts .shortcut-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar { width: 10px; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-track { background: transparent; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+#settings-panel-shortcuts .shortcut-list:hover::-webkit-scrollbar-thumb { background: var(--settings-copy); background-clip: padding-box; }
+.shortcut-row { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
+.shortcut-row:first-child { border-top: 0; }
+.shortcut-row dt { color: var(--text); font-size: 13px; text-align: start; }
+.shortcut-row dd { margin: 0; color: var(--settings-copy); font-size: 13px; text-align: start; }
+.shortcut-row kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.settings-note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .settings-card-title { margin: 0 0 5px; font-size: 16px; line-height: 1.35; }
 .settings-card .setting-row { padding-inline: 0; min-inline-size: 0; }
 .settings-card .setting-row:first-of-type { border-block-start: 0; }

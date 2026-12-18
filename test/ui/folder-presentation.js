@@ -83,14 +83,29 @@ const puppeteer = require('puppeteer-core');
               // The count is not drawn any more, so the question is no longer
               // where the badge sits but whether anything is drawn between the
               // label and the tab's trailing edge: the tab must size to its label.
-              // Logical, not physical: the leading side may hold an icon, the
-              // trailing side must hold nothing.
-              labelAtEnd: (n.direction === 'rtl'
-                ? Math.round(t.left - inline.left) <= Math.round(inline.right - t.right) + 2
-                : Math.round(inline.right - t.right) <= Math.round(t.left - inline.left) + 2),
-              gaps: n.direction === 'rtl'
-                ? { lead: Math.round(inline.right - t.right), trail: Math.round(t.left - inline.left) }
-                : { lead: Math.round(t.left - inline.left), trail: Math.round(inline.right - t.right) },
+              // Two measurements that hold whichever side the icon sits on:
+              // nothing after the label but the chip's own padding and border,
+              // and a chip whose width is exactly its own box plus its content.
+              trailGap: n.direction === 'rtl'
+                ? Math.round(t.left - inline.left)
+                : Math.round(inline.right - t.right),
+              trailRoom: Math.round(parseFloat(n.paddingRight) + parseFloat(n.borderRightWidth)),
+              chipBox: (() => {
+                const kids = Array.from(chip.children).filter((el) => {
+                  const cs = getComputedStyle(el);
+                  return cs.position !== 'absolute' && cs.display !== 'none' && el.getBoundingClientRect().width > 0;
+                });
+                const content = kids.reduce((total, el) => {
+                  const cs = getComputedStyle(el);
+                  const r = el.getBoundingClientRect();
+                  return total + r.width + parseFloat(cs.marginLeft || 0) + parseFloat(cs.marginRight || 0);
+                }, 0);
+                const gap = parseFloat(n.columnGap || n.gap) || 0;
+                const expected = parseFloat(n.paddingLeft) + parseFloat(n.paddingRight) +
+                  parseFloat(n.borderLeftWidth) + parseFloat(n.borderRightWidth) +
+                  content + gap * Math.max(0, kids.length - 1);
+                return { expected: Math.round(expected), actual: Math.round(inline.width) };
+              })(),
               badgeDrawn: b.width > 1 || b.height > 1,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
               target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
@@ -113,9 +128,13 @@ const puppeteer = require('puppeteer-core');
           assert.equal(en.chipDir, dir);
           assert.equal(ar.labelDir, 'rtl');
           assert.equal(en.labelDir, 'ltr');
-          assert.ok(ar.labelAtEnd && en.labelAtEnd,
-            name + ' the tab ends at its label, with nothing drawn after it: ' +
-            JSON.stringify({ ar: ar.gaps, en: en.gaps }));
+          assert.ok(Math.abs(ar.trailGap - ar.trailRoom) <= 2 && Math.abs(en.trailGap - en.trailRoom) <= 2,
+            name + ' nothing is drawn after the label but the tab padding: ' +
+            JSON.stringify({ ar: [ar.trailGap, ar.trailRoom], en: [en.trailGap, en.trailRoom] }));
+          assert.ok(Math.abs(ar.chipBox.expected - ar.chipBox.actual) <= 2 &&
+            Math.abs(en.chipBox.expected - en.chipBox.actual) <= 2,
+            name + ' the tab is exactly its box plus its content: ' +
+            JSON.stringify({ ar: ar.chipBox, en: en.chipBox }));
           assert.ok(!ar.badgeDrawn && !en.badgeDrawn, name + ' the unread count is not drawn');
           const digits = new Intl.NumberFormat(lang);
           assert.equal(ar.count, digits.format(99) + '+');

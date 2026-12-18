@@ -50,3 +50,32 @@ func ValidMessageText(text string) error {
 	}
 	return nil
 }
+
+// ValidCaption reports whether a caption can travel with a media message: an
+// empty caption is normal (a file with no words), but it must be valid UTF-8 and
+// inside Telegram's ceiling, or the upload is spent before Telegram refuses it.
+func ValidCaption(caption string) error {
+	if caption == "" {
+		return nil
+	}
+	if !utf8.ValidString(caption) {
+		return ErrMessageEmpty
+	}
+	if MessageTextUnits(caption) > MaxMessageTextUnits {
+		return ErrMessageTooLong
+	}
+	return nil
+}
+
+// ValidMessageLength is the half of ValidMessageText that always applies: valid
+// UTF-8 and inside the ceiling. Emptiness is a rule about the message, not about
+// the text, so the caller decides it once it knows what it is editing.
+func ValidMessageLength(text string) error {
+	if !utf8.ValidString(text) {
+		return ErrMessageEmpty
+	}
+	if MessageTextUnits(text) > MaxMessageTextUnits {
+		return ErrMessageTooLong
+	}
+	return nil
+}

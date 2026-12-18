@@ -163,7 +163,10 @@ func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*
 // EditMessage accepts only the edit for this exact peer and message. It never
 // fabricates a timestamp, a replacement message or a copy of stale entities.
 func (m *Manager) EditMessage(ctx context.Context, key string, id int, text string) (store.Message, error) {
-	if err := ValidMessageText(text); err != nil {
+	// Length always applies. Whether the text may be empty depends on what is
+	// being edited, which is only known once the original is loaded: a media
+	// message's text is its caption, and clearing a caption is a real edit.
+	if err := ValidMessageLength(text); err != nil {
 		return store.Message{}, err
 	}
 	client, current := m.linkReadSession(ctx)
@@ -185,6 +188,9 @@ func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current
 	original, err := m.st.GetMessage(key, id)
 	if err != nil || original.Deleted || !original.Out || original.TTL > 0 {
 		return empty, ErrMessageActionStale
+	}
+	if strings.TrimSpace(text) == "" && original.MediaKind == "" {
+		return empty, ErrMessageEmpty
 	}
 	epoch := m.st.CollectRefillEpoch()
 	if !current() || ctx.Err() != nil {

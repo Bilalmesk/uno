@@ -76,3 +76,34 @@ func TestSendAndEditRefuseOverlongTextBeforeTheNetwork(t *testing.T) {
 		t.Fatalf("EditMessage blank: %v", err)
 	}
 }
+
+func TestValidCaptionAllowsEmptyAndBoundsTheRest(t *testing.T) {
+	// A file with no caption is normal; a caption over the ceiling is not, and
+	// it must be refused before the upload is spent.
+	if err := ValidCaption(""); err != nil {
+		t.Fatalf("an empty caption must be allowed, got %v", err)
+	}
+	if err := ValidCaption(strings.Repeat("a", MaxMessageTextUnits)); err != nil {
+		t.Fatalf("a caption at the ceiling must be allowed, got %v", err)
+	}
+	if err := ValidCaption(strings.Repeat("a", MaxMessageTextUnits+1)); !errors.Is(err, ErrMessageTooLong) {
+		t.Fatalf("a caption over the ceiling must be refused, got %v", err)
+	}
+	if err := ValidCaption(strings.Repeat("😀", 2049)); !errors.Is(err, ErrMessageTooLong) {
+		t.Fatalf("the ceiling is counted in UTF-16 units for a caption too, got %v", err)
+	}
+	if err := ValidCaption("\xff"); !errors.Is(err, ErrMessageEmpty) {
+		t.Fatalf("invalid UTF-8 in a caption must be refused, got %v", err)
+	}
+}
+
+func TestValidMessageLengthIgnoresEmptiness(t *testing.T) {
+	// Clearing a media caption is a real edit, so emptiness is not this
+	// function's business; length still is.
+	if err := ValidMessageLength(""); err != nil {
+		t.Fatalf("an empty text is a question for the caller, got %v", err)
+	}
+	if err := ValidMessageLength(strings.Repeat("a", MaxMessageTextUnits+1)); !errors.Is(err, ErrMessageTooLong) {
+		t.Fatalf("a text over the ceiling must be refused, got %v", err)
+	}
+}

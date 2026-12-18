@@ -364,6 +364,9 @@ run node test/ui/chat-typeahead.js
 # left archives, a short one snaps back, a vertical one scrolls, a mouse never
 # starts one.
 run node test/ui/chat-row-swipe.js
+# Self-contained: it serves web/static itself. A long chat list answers Page Up
+# and Page Down with a screenful, and the arrows still move one row.
+run node test/ui/chat-list-paging.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

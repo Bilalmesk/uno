@@ -165,6 +165,12 @@ stop_fixture
 
 # A call arrives as a service message. The card must name the call: direction,
 # whether anyone picked up, how long it ran.
+# Poll card: its own fixture, started and reaped by this shell like every other
+# one here, so the launcher's readiness receipt and reaping apply to it too.
+start_fixture 8946 app-polls || exit 1
+run node test/ui/poll-card.js http://127.0.0.1:8946/#peer=user:1
+stop_fixture
+
 start_fixture 8945 app-calls || exit 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
 stop_fixture
@@ -346,6 +352,16 @@ run node test/ui/mark-all-read.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js
+# Self-contained: it serves web/static itself. What a chat row says — who spoke,
+# what they sent, and whether the chat is muted, marked unread, mentions you, or
+# is holding a draft you never sent.
+run node test/ui/chat-row-legibility.js
+# Self-contained: the chat header shows live typing for a group or supergroup
+# that was already typing before it was opened, and Saved Messages never does.
+run node test/ui/typing-header.js
+# Self-contained: a row whose last message is a call still says it is holding
+# an unsent draft, in English and Arabic, and the marker returns after typing.
+run node test/ui/call-draft-preview.js
 run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.

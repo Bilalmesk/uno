@@ -120,9 +120,21 @@ function serve() {
           const cs = getComputedStyle(q);
           const name = q.querySelector('.quote-name');
           const ncs = name ? getComputedStyle(name) : null;
-          const bar = parse(cs.borderInlineStartColor);
           const bubble = bubbleColour(q);
-          const one = lum(bar.slice(0, 3)), two = lum(bubble);
+          // A translucent bar or name would read as its own colour without this,
+          // and a colour that is not there at all would score well on paper.
+          const over = (value) => {
+            const c = parse(value);
+            const a = c[3] === undefined ? 1 : c[3];
+            return [c[0] * a + bubble[0] * (1 - a), c[1] * a + bubble[1] * (1 - a), c[2] * a + bubble[2] * (1 - a)];
+          };
+          const bar = over(cs.borderInlineStartColor);
+          const nameColour = over(ncs ? ncs.color : 'rgb(0, 0, 0)');
+          const one = lum(bar), two = lum(bubble);
+          const nameContrast = (() => {
+            const l1 = lum(nameColour), l2 = lum(bubble);
+            return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 10) / 10;
+          })();
           return {
             background: cs.backgroundColor,
             barWidth: cs.borderInlineStartWidth,
@@ -132,6 +144,7 @@ function serve() {
             out: !!q.closest('.msg.out'),
             bubble: `rgb(${bubble.map((n) => Math.round(n)).join(', ')})`,
             contrast: Math.round(((Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05)) * 10) / 10,
+            nameContrast,
           };
         });
       });
@@ -169,9 +182,10 @@ function serve() {
         return { background: cs.backgroundColor, alpha: (cs.backgroundColor.match(/[\d.]+/g) || []).length };
       });
       const hoverAlpha = Number((hovered.background.match(/[\d.]+/g) || [])[3] || 1);
-      check(`hovering tints the quote faintly, never with a solid block (${lang}/${theme})`,
-        hovered.background === 'rgba(0, 0, 0, 0)' || hoverAlpha <= 0.08,
-        `${hovered.background}`);
+      // A floor as well as a ceiling: a tint nobody can see is not a hover state,
+      // and a block of colour is not a quote.
+      check(`hovering tints the quote, faintly but visibly (${lang}/${theme})`,
+        hoverAlpha >= 0.03 && hoverAlpha <= 0.08, `${hovered.background}`);
 
       // The quote is still the way back to the message it quotes.
       const jumps = await page.evaluate(() => !!document.querySelector('.quote[data-quote]'));

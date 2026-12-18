@@ -112,6 +112,7 @@ const sel = (id) => ({
   thumb: `${row(id)} .round-seek-thumb`,
   clock: `${row(id)} .round-seek-time`,
   toggle: `${row(id)} .video-playback-toggle`,
+  mute: `${row(id)} .round-mute`,
   surface: `${row(id)} .video-surface`,
 });
 
@@ -347,6 +348,60 @@ const sel = (id) => ({
       await sleep(300);
       const pausedAgain = await state(601);
       check('clicking the picture again pauses it', pausedAgain.paused, `paused=${pausedAgain.paused}`);
+
+      // The clip carries sound, so it carries a way to silence it: top centre,
+      // the action in the name, the state on the button and kept per message.
+      const mute = (id) => page.evaluate((s) => {
+        const b = document.querySelector(s.mute);
+        const player = document.querySelector(s.player);
+        if (!b) return { exists: false };
+        const r = b.getBoundingClientRect();
+        const p = player.getBoundingClientRect();
+        return {
+          exists: true, pressed: b.getAttribute('aria-pressed'), name: b.getAttribute('aria-label'),
+          muted: player.muted, paused: player.paused, icon: b.innerHTML,
+          centre: Math.round(r.left + r.width / 2), pictureCentre: Math.round(p.left + p.width / 2),
+          top: Math.round(r.top - p.top),
+        };
+      }, sel(id));
+      const initialMute = await mute(601);
+      check('a round video has a mute control', initialMute.exists, JSON.stringify(initialMute));
+      check('it starts unmuted and says the press will mute',
+        initialMute.muted === false && initialMute.pressed === 'false' && initialMute.name === (rtl ? '\u0643\u062a\u0645 \u0627\u0644\u0635\u0648\u062a' : 'Mute'),
+        JSON.stringify({ muted: initialMute.muted, pressed: initialMute.pressed, name: initialMute.name }));
+      check('the mute sits at the top centre of the picture',
+        Math.abs(initialMute.centre - initialMute.pictureCentre) <= 2 && initialMute.top >= 0 && initialMute.top <= 40,
+        JSON.stringify({ centre: initialMute.centre, pictureCentre: initialMute.pictureCentre, top: initialMute.top }));
+      const plainMute = await mute(602);
+      check('an ordinary video has no mute control of its own', !plainMute.exists, JSON.stringify(plainMute));
+
+      await page.click(sel(601).mute);
+      await sleep(250);
+      const mutedState = await mute(601);
+      check('one press silences the clip and the name now says unmute',
+        mutedState.muted === true && mutedState.pressed === 'true' && mutedState.name === (rtl ? '\u0625\u0644\u063a\u0627\u0621 \u0643\u062a\u0645 \u0627\u0644\u0635\u0648\u062a' : 'Unmute'),
+        JSON.stringify({ muted: mutedState.muted, pressed: mutedState.pressed, name: mutedState.name }));
+      check('the press does not start or stop the clip', mutedState.paused, `paused=${mutedState.paused}`);
+      check('the button shows its state, not only its name', mutedState.icon !== initialMute.icon, `icon length ${mutedState.icon.length}`);
+
+      // Kept per message: the row is rebuilt, the clip comes back silent.
+      await switchTo('user:5');
+      await page.waitForSelector(row(701), { timeout: 15000 });
+      await switchTo('chat:9');
+      await page.waitForSelector(sel(601).play, { timeout: 15000 });
+      await open(601);
+      await page.evaluate((s) => document.querySelector(s).pause(), sel(601).player);
+      await sleep(200);
+      const afterRebuild = await mute(601);
+      check('the silence survives a rebuilt row and a replay',
+        afterRebuild.muted === true && afterRebuild.pressed === 'true',
+        JSON.stringify({ muted: afterRebuild.muted, pressed: afterRebuild.pressed }));
+      await page.click(sel(601).mute);
+      await sleep(250);
+      const unmuted = await mute(601);
+      check('a second press brings the sound back and the name follows',
+        unmuted.muted === false && unmuted.pressed === 'false' && unmuted.name === (rtl ? '\u0643\u062a\u0645 \u0627\u0644\u0635\u0648\u062a' : 'Mute'),
+        JSON.stringify({ muted: unmuted.muted, name: unmuted.name }));
 
       const left = await state(601);
       await switchTo('user:5');

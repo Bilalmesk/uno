@@ -508,6 +508,8 @@ const AR = {
   'Audio could not be played. Try again.': 'تعذّر تشغيل الصوت. حاول مجددًا.',
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
+  'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
+  'Seek in the video': 'التقدّم داخل الفيديو',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
@@ -4161,6 +4163,40 @@ function playbackURL(raw) {
    starts over. */
 const roundVideoPositions = new Map();
 
+/* A round video carries sound, so it needs a way to silence it. Telegram puts
+   the badge at the top centre of the circle; the same place on this card. The
+   press says which way it will go, and the state is kept per message so a
+   replay comes back the way it was left. */
+const roundVideoMuted = new Map();
+
+const MUTE_ON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M16 8l5 8M21 8l-5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const MUTE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M15 8.5a5 5 0 0 1 0 7M17.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+function attachRoundMute(player, key) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'round-mute';
+  const paint = () => {
+    const muted = !!player.muted;
+    button.innerHTML = muted ? MUTE_ON : MUTE_OFF;
+    button.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    // The name is the action the press takes, not the state it is in.
+    button.setAttribute('aria-label', t(muted ? 'Unmute' : 'Mute'));
+    button.title = t(muted ? 'Unmute' : 'Mute');
+  };
+  player.muted = roundVideoMuted.get(key) === true;
+  paint();
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    player.muted = !player.muted;
+    if (player.muted) roundVideoMuted.set(key, true);
+    else roundVideoMuted.delete(key);
+    paint();
+  });
+  player.addEventListener('volumechange', paint);
+  return button;
+}
+
 function attachRoundSeek(player, surface, key) {
   const strip = document.createElement('div');
   strip.className = 'round-seek';
@@ -4269,7 +4305,7 @@ function attachRoundSeek(player, surface, key) {
   const frame = document.createElement('div');
   frame.className = 'round-frame';
   player.after(frame);
-  frame.append(player, strip);
+  frame.append(player, attachRoundMute(player, key), strip);
   paint(player.currentTime || 0);
   return strip;
 }

@@ -2121,7 +2121,7 @@ function refreshRowPreview(key) {
   const typing = liveTyping(key);
   let draft = false;
   try { draft = !!localStorage.getItem(profileKey('uno-draft:' + key))?.trim(); } catch { /* unavailable */ }
-  const text = previewOf(entry, { draft, typing });
+  const text = previewOf(entry, { draft, typing, chatList: true });
   if (text !== preview.textContent || preview.classList.contains('draft') !== draft ||
       preview.classList.contains('typing') !== !!typing) {
     preview.textContent = text;
@@ -2229,8 +2229,11 @@ function previewOf(d, context = {}) {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
   }
-  const named = namedMediaPreview(m);
-  if (named) return prefix + named;
+  // Named media belongs in the chat list, not in a notification preview.
+  if (context.chatList === true) {
+    const named = namedMediaPreview(m);
+    if (named) return prefix + named;
+  }
   if (m.media_kind) {
     const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
     return prefix + (m.text ? `${label} · ${m.text}` : label);
@@ -2360,7 +2363,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing }))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing, chatList: true }))}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>`;

@@ -72,6 +72,7 @@ const readPreview = (page, id) => page.evaluate((i) => {
 }, id);
 
 function serve() {
+  const streams = new Set();
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -84,7 +85,13 @@ function serve() {
     if (p === '/api/messages') return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 908, read_inbox: 908 });
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
-    if (p === '/api/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.write(': open\n\n'); return; }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      streams.add(res);
+      res.on('close', () => streams.delete(res));
+      return;
+    }
     if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
     const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -92,7 +99,10 @@ function serve() {
     res.writeHead(200, { 'Content-Type': type });
     fs.createReadStream(file).pipe(res);
   });
-  return { server };
+  return { server, arrive(message) {
+    const event = `event: message\ndata: ${JSON.stringify({ peer_key: message.peer_key, message })}\n\n`;
+    for (const stream of streams) stream.write(event);
+  } };
 }
 
 const read = (page, id, selector) => page.evaluate((msgId, sel) => {
@@ -187,6 +197,24 @@ async function open(browser, port, lang) {
     const enRows = await Promise.all(want.map((_, i) => readPreview(page, i + 1)));
     check('English previews show only appropriate names/questions, no counts, phone, coordinates or hidden spoiler',
       enRows.every((row, i) => row?.text === want[i] && row.childTags === 0), JSON.stringify(enRows));
+
+    // Live arrivals have two consumers: the chat row and the in-app bell.
+    // Keep the bell's existing label and caption, never the new row metadata.
+    const arrivals = [
+      { ...dialogs[1].last, msg_id: 991, ts: NOW + 1, text: 'Meet here' },
+      { ...dialogs[0].last, msg_id: 992, ts: NOW + 2, peer_key: 'user:3', sender_key: 'user:3' },
+      { ...dialogs[5].last, msg_id: 993, ts: NOW + 3 },
+    ];
+    for (const message of arrivals) app.arrive(message);
+    await page.waitForFunction(() => document.querySelector('#notif-count')?.textContent === '3', { timeout: 8000 });
+    await page.click('#btn-notifications');
+    const notices = await page.$$eval('#notifications .notification-preview', nodes => nodes.map(el => el.textContent));
+    check('live bell keeps the original attachment text and caption',
+      JSON.stringify(notices) === JSON.stringify(['Attachment', 'Attachment', 'Attachment · Meet here']), JSON.stringify(notices));
+    await page.click('#notifications-close');
+    const liveRow = await readPreview(page, 3);
+    check('the same live contact updates only its chat row to the richer preview',
+      liveRow?.text === 'Contact · Hamza Amrani', JSON.stringify(liveRow));
 
     // 6. Contrast on the card text, measured against the bubble it sits in.
     const contrast = await page.evaluate(() => {

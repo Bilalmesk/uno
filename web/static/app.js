@@ -27,6 +27,7 @@ const state = {
   searchTarget: 0,
   searchFilter: 'all',
   searchSender: '',
+  searchSenderEntry: null,
   searchDays: 0,
   searchSnapshot: null,
   readOutboxByPeer: new Map(),
@@ -7425,11 +7426,19 @@ function searchWindowLabel() {
   const found = SEARCH_WINDOWS.find(([days]) => days === state.searchDays);
   return found ? t(found[1]) : t('Any time');
 }
-function searchSelectedSenderName(view) {
-  const entry = searchSenderByID.get(state.searchSender);
-  if (entry) return searchSenderLabel(entry);
+/* The chosen sender is remembered with the label it had when it was chosen.
+   A new query can return nothing from them, and the chip still has to be there
+   to be taken back: a filter that hides the results and itself is a trap. */
+function searchSelectedSender(view) {
+  if (!state.searchSender) return null;
+  const known = searchSenderByID.get(state.searchSender) || state.searchSenderEntry;
+  if (known) return known;
   const hit = view && view.hits.find((h) => searchHitSender(h) === state.searchSender);
-  return hit ? searchSenderName(hit) : '';
+  return hit ? { id: state.searchSender, name: searchSenderName(hit), hint: searchSenderHint(hit) } : null;
+}
+function searchSelectedSenderName(view) {
+  const entry = searchSelectedSender(view);
+  return entry ? searchSenderLabel(entry) : '';
 }
 /* A match can come from someone other than the chat it sits in. Once the
    palette can narrow by sender, a row that only names the chat hides who
@@ -7455,8 +7464,7 @@ function renderSearchNarrow(view) {
   const senders = $('#palette-senders');
   const dates = $('#palette-dates');
   if (!senders || !dates) return;
-  if (state.forwardID || !view || !searchSnapshotCurrent(view) ||
-      view.phase !== 'ready' || !view.hits.length) {
+  if (state.forwardID || !view || !searchSnapshotCurrent(view) || view.phase !== 'ready') {
     clearSearchNarrow();
     return;
   }
@@ -7477,16 +7485,17 @@ function renderSearchNarrow(view) {
     counts.set(id, entry);
   }
   if (state.searchSender && !counts.has(state.searchSender)) {
-    const known = searchSenderByID.get(state.searchSender);
-    if (known) counts.set(state.searchSender, { ...known, n: 0 });
+    const chosen = searchSelectedSender(view);
+    if (chosen) counts.set(state.searchSender, { ...chosen, n: 0 });
   }
   const list = [...counts.values()]
     .sort((a, b) => (b.id === state.searchSender) - (a.id === state.searchSender) || b.n - a.n)
     .slice(0, SEARCH_SENDER_LIMIT);
   // One sender is not a choice, so the row appears only once there is a second
-  // name to pick.
-  senders.hidden = list.length < 2;
-  senders.innerHTML = list.length < 2 ? '' : list.map((s) =>
+  // name to pick - or once one has been picked and has to be takeable back.
+  const showSenders = list.length >= 2 || !!state.searchSender;
+  senders.hidden = !showSenders;
+  senders.innerHTML = !showSenders ? '' : list.map((s) =>
     `<button type="button" class="palette-chip" data-sender="${esc(s.id)}" aria-pressed="${s.id === state.searchSender}">` +
     `${esc(searchSenderLabel(s))} <span class="palette-chip-count">${s.n}</span></button>`).join('');
   dates.hidden = false;
@@ -7495,7 +7504,9 @@ function renderSearchNarrow(view) {
     `${esc(t(label))}</button>`).join('');
   $$('.palette-chip', senders).forEach((chip) => chip.addEventListener('click', () => {
     const id = chip.dataset.sender;
+    const chosen = counts.get(id) || null;
     state.searchSender = state.searchSender === id ? '' : id;
+    state.searchSenderEntry = state.searchSender && chosen ? { ...chosen } : null;
     renderSearchResults();
     $('#palette-senders').querySelector(`[data-sender="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   }));
@@ -7538,6 +7549,18 @@ function searchSnapshotCurrent(view) {
 }
 
 function beginSearch(query) {
+  // A sender chosen in one account or one palette scope does not carry into
+  // another: the ids mean different people there, so the filter starts clean.
+  // The scope is the account plus the chat the palette searches in, which is
+  // what a search actually ranges over; the account-scope string the menu uses
+  // can still be settling right after the window opens, and resetting a filter
+  // the person just chose because of that would be worse than the stale id.
+  const previous = state.searchSnapshot;
+  if (previous && (previous.account !== signedInAccount() || previous.peer !== state.searchPeer)) {
+    state.searchSender = '';
+    state.searchSenderEntry = null;
+    state.searchDays = 0;
+  }
   // Retire the previous snapshot immediately, including during the debounce.
   // A media chip can re-filter a completed snapshot, never give old hits a
   // new request identity or read data while their replacement is pending.
@@ -7578,9 +7601,16 @@ function renderSearchResults() {
   const filter = state.searchFilter;
   const hits = view.hits.filter((h) => searchFilterMatches(h, filter) && searchNarrowMatches(h));
   const narrowedWindow = (filter !== 'all' || state.searchSender || state.searchDays) && view.full;
+  // The count is filled in before the empty state, so a filter that leaves
+  // nothing still says which filters are doing it instead of an empty line.
+  const parts = [String(hits.length), searchFilterLabel()];
+  const senderName = state.searchSender ? searchSelectedSenderName(view) : '';
+  if (senderName) parts.push(senderName);
+  if (state.searchDays) parts.push(searchWindowLabel());
+  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
   if (!hits.length) {
     status('No cached message matches those filters.');
-    if (narrowedWindow) count.textContent = t('Filtered from the newest cached matches only.');
+    count.textContent = parts.join(' · ');
     return;
   }
   box.innerHTML = hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
@@ -7597,11 +7627,6 @@ function renderSearchResults() {
     closeOverlays();
     openPeer(hit.peer_key, hit.msg_id);
   }));
-  const parts = [String(hits.length), searchFilterLabel()];
-  const senderName = state.searchSender ? searchSelectedSenderName(view) : '';
-  if (senderName) parts.push(senderName);
-  if (state.searchDays) parts.push(searchWindowLabel());
-  if (narrowedWindow) parts.push(t('Filtered from the newest cached matches only.'));
   count.textContent = parts.join(' · ');
 }
 
@@ -7618,6 +7643,7 @@ function openSearch(peer = null) {
   state.forwardID = null;
   state.searchFilter = 'all';
   state.searchSender = '';
+  state.searchSenderEntry = null;
   state.searchDays = 0;
   state.searchSnapshot = null;
   overlay.hidden = false;

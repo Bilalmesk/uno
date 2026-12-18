@@ -58,6 +58,7 @@ const LONG_HITS = Array.from({length: 40}, (_, i) => ({
 // no peer for, and two people who share a display name. Both used to end up
 // attributed to the chat or to each other.
 const IDENTITY_QUERY = 'identity cases';
+const EMPTY_QUERY = 'nothing matches this at all';
 const GROUP = { key: 'chat:9', kind: 'group', id: 9, access_hash: 0, title: 'Team Chat', photo_id: 0, photo_dc: 0 };
 const PEER3 = { ...PEER2, key: 'user:3', id: 3, title: 'Hamza Amrani', username: 'hamza_a' };
 const PEER4 = { ...PEER2, key: 'user:4', id: 4, title: 'Hamza Amrani', username: '' };
@@ -137,7 +138,8 @@ function serve() {
       const q = url.searchParams.get('q');
       return json(res, { hits: q === LONG_QUERY ? LONG_HITS
         : q === MIXED_QUERY ? mixedHits()
-        : q === IDENTITY_QUERY ? IDENTITY_HITS : HITS });
+        : q === IDENTITY_QUERY ? IDENTITY_HITS
+        : q === EMPTY_QUERY ? [] : HITS });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -522,10 +524,60 @@ const snapshot = (page) => page.evaluate(() => ({
       ids.meta['952'] === 'From Hamza Amrani @hamza_a' && ids.meta['953'] === 'From Hamza Amrani #4',
       `names=${ids.senderNames.join('|')} meta=${ids.meta['952']} | ${ids.meta['953']}`);
 
-    // 11. Contrast. The count, the From line, the snippet and the scope copy
-    //     carry information, so they are measured against the surface they
-    //     are drawn on in every theme the app ships, not just the default.
-    const measured = await page.evaluate(() => {
+    // 11. A filter that hides every match must not hide itself. Choosing a
+    //     sender, then changing the query to matches from other people, has to
+    //     leave the chip on screen and name it in the count, or the results
+    //     look empty with no way to find out why.
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', MIXED_QUERY);
+    await page.waitForSelector('#palette-results [data-message="901"]');
+    await page.click('#palette-senders [data-sender="user:2"]');
+    await sleep(250);
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', IDENTITY_QUERY);
+    await page.waitForSelector('#palette-results .hit-empty');
+    await sleep(250);
+    const hidden = await snapshot(page);
+    check('a filter that hides every match keeps its chip',
+      hidden.hits.length === 0 && hidden.senders.includes('user:2') && hidden.senderPressed.join(',') === 'user:2',
+      `hits=${hidden.hits.length} senders=${hidden.senders.join(',')} pressed=${hidden.senderPressed.join(',')}`);
+    check('the empty count names the filter that emptied it',
+      /Hamza Amrani/.test(hidden.count) && /^0\b/.test(hidden.count), hidden.count);
+    await page.click('#palette-senders [data-sender="user:2"]');
+    await sleep(300);
+    const restored = await snapshot(page);
+    check('clearing the chip brings the matches back',
+      restored.hits.slice().sort().join(',') === '951,952,953,954' && restored.senderPressed.length === 0,
+      `hits=${restored.hits.join(',')} pressed=${restored.senderPressed.join(',')}`);
+
+    // 12. A query with nothing at all keeps the chip too, so a filter chosen
+    //     earlier is never stranded off screen.
+    await page.click('#palette-senders [data-sender="user:3"]');
+    await sleep(250);
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', EMPTY_QUERY);
+    await page.waitForSelector('#palette-results .hit-empty');
+    await sleep(250);
+    const nothing = await snapshot(page);
+    check('a query with no matches at all still offers the chosen sender back',
+      nothing.senders.includes('user:3') && nothing.senderPressed.join(',') === 'user:3' &&
+      nothing.senderNames.some((n) => n.startsWith('Hamza Amrani @hamza_a')),
+      `senders=${nothing.senders.join(',')} names=${nothing.senderNames.join('|')}`);
+
+    // 13. Contrast. Measured twice: once with the rows and the count on
+    //     screen, once with the empty state, because a selector that is not
+    //     drawn measures nothing and a check that reads null as a pass would
+    //     be worthless.
+    const contrastPass = (selectors) => page.evaluate((list) => {
       const parse = (c) => {
         const m = /rgba?\(([^)]+)\)/.exec(c || '');
         if (!m) return null;
@@ -562,33 +614,98 @@ const snapshot = (page) => page.evaluate(() => ({
       };
       const themes = ['telegram-dark', 'telegram-light', 'daylight', 'uno', 'midnight', 'graphite', 'parchment', 'tideline', 'fern'];
       const before = document.documentElement.dataset.theme;
-      // The chips animate their colour, so a value read during the theme
-      // change is a blend of both themes and measures nothing real.
+      // The chips animate their colour, so a value read during a theme change
+      // is a blend of both themes and measures nothing real.
       const still = document.createElement('style');
       still.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}';
       document.head.appendChild(still);
       const out = {};
       for (const theme of themes) {
         document.documentElement.dataset.theme = theme;
-        out[theme] = {
-          chip: ratio('#palette-filters .palette-chip'),
-          chipIdle: ratio('#palette-filters .palette-chip[data-filter="photo"]'),
-          count: ratio('#palette-senders .palette-chip-count'),
-          scope: ratio('#palette-count'),
-          meta: ratio('#palette-results .hit-meta'),
-          snippet: ratio('#palette-results .hit-text'),
-        };
+        const row = {};
+        for (const [key, sel] of Object.entries(list)) row[key] = ratio(sel);
+        out[theme] = row;
       }
       document.documentElement.dataset.theme = before;
       still.remove();
       return out;
+    }, selectors);
+
+    // Pass one: results on screen, with a count, a From line and a snippet.
+    // A sender chosen above would hide some of them, so clear it first.
+    const pressedChip = await page.$('#palette-senders .palette-chip[aria-pressed="true"]');
+    if (pressedChip) { await pressedChip.click(); await sleep(250); }
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', IDENTITY_QUERY);
+    await page.waitForSelector('#palette-results [data-message="951"]');
+    await sleep(250);
+    const rowsPass = await contrastPass({
+      chip: '#palette-filters .palette-chip',
+      chipIdle: '#palette-filters .palette-chip[data-filter="photo"]',
+      count: '#palette-senders .palette-chip-count',
+      scope: '#palette-count',
+      meta: '#palette-results .hit-meta',
+      snippet: '#palette-results .hit-text',
     });
+    // Pass two: the empty state, still with a chosen sender on screen.
+    await page.click('#palette-senders [data-sender="user:3"]');
+    await sleep(300);
+    await page.focus('#palette-input');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    await page.type('#palette-input', EMPTY_QUERY);
+    await page.waitForSelector('#palette-results .hit-empty');
+    await sleep(250);
+    const emptyPass = await contrastPass({
+      empty: '#palette-results .hit-empty',
+      scope: '#palette-count',
+    });
+
+    const measured = {};
+    for (const pass of [rowsPass, emptyPass]) {
+      for (const [theme, values] of Object.entries(pass)) {
+        measured[theme] = { ...(measured[theme] || {}), ...Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null)) };
+      }
+    }
     const ratios = Object.entries(measured).flatMap(([theme, v]) => Object.entries(v).map(([k, r]) => ({ theme, k, r })));
     const under = ratios.filter((x) => !(x.r >= 4.5));
     const lowest = ratios.reduce((a, b) => (b.r < a.r ? b : a));
-    check('the labels, counts and scope copy clear 4.5:1 in every theme',
-      under.length === 0,
-      `lowest ${lowest.theme}.${lowest.k}=${lowest.r}${under.length ? ' under: ' + under.map((x) => `${x.theme}.${x.k}=${x.r}`).join(', ') : ''}`);
+    const keys = new Set(ratios.map((x) => x.k));
+    check('the labels, counts, empty state and scope copy clear 4.5:1 in every theme',
+      under.length === 0 && ['chip', 'chipIdle', 'count', 'scope', 'meta', 'snippet', 'empty'].every((k) => keys.has(k)),
+      `lowest ${lowest.theme}.${lowest.k}=${lowest.r}, keys=${[...keys].join(',')}${under.length ? ' under: ' + under.map((x) => `${x.theme}.${x.k}=${x.r}`).join(', ') : ''}`);
+
+    // 12b. The filter belongs to the account and the palette scope it was
+    //      chosen in: the same id is a different person on another account.
+    const switched = await page.evaluate(async () => {
+      const account = state.status.self.id;
+      state.status.self.id = account + 1;
+      const view = beginSearch('identity cases');
+      const after = { sender: state.searchSender, days: state.searchDays, entry: state.searchSenderEntry };
+      state.status.self.id = account;
+      return after;
+    });
+    check('a different account starts the filters clean',
+      switched.sender === '' && switched.days === 0 && switched.entry === null,
+      JSON.stringify(switched));
+    const scoped = await page.evaluate(async () => {
+      // The palette's scope is the chat it searches in: the same sender id in
+      // another chat is another conversation's business.
+      const before = state.searchPeer;
+      state.searchPeer = 'user:2';
+      state.searchSender = 'user:3';
+      state.searchDays = 7;
+      beginSearch('identity cases');
+      const after = { sender: state.searchSender, days: state.searchDays };
+      state.searchPeer = before;
+      return after;
+    });
+    check('a different palette scope starts the filters clean',
+      scoped.sender === '' && scoped.days === 0, JSON.stringify(scoped));
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

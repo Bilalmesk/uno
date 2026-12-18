@@ -114,9 +114,9 @@ go vet ./... && go test ./...
 bash test/ui/run-all.sh
 ```
 
-A release is built by dispatching the workflow by hand, downloading its artifacts, creating the release, and verifying both hashes against the assets API, so the files on the release page are the files that built.
+Pushing a version tag such as `v0.1.68` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
 
-A run whose every gate passes also writes a `release-manifest` artifact: the commit, the run address and the sha256 of the setup exe and the MSI. A release is cut from a run that has one, so the files on the release page trace to a commit and a run.
+To check a download, compare its SHA-256 hash with the entry for that filename in `release-manifest.txt` on the same release. The manifest also identifies the commit and links to the build run.
 
 The toolchains (Go 1.26.12, Rust 1.100.1) and the two advisory tools are pinned, the shell builds with `--locked` from the committed `shell/Cargo.lock`, and the Windows build waits for the advisory check, so an installer is not built from a tree with a known advisory the core reaches.
 

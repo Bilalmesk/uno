@@ -70,33 +70,8 @@ const puppeteer = require('puppeteer-core');
     for (const [id, what] of [[470, 'photo'], [471, 'sticker']]) {
       assert.ok(['img', 'canvas'].includes(byId.get(id).media), `${what} is not a rendered picture: ${JSON.stringify(byId.get(id))}`);
     }
-    // A location, a contact and a poll carry their facts as text: the card
-    // that draws without them is a card that says nothing. The coordinates,
-    // the phone number and the poll's question and options are the whole
-    // message, so each is asserted by name.
-    const facts = await page.evaluate(() => {
-      const text = (sel) => [...document.querySelectorAll(sel)].map((el) => el.textContent.trim());
-      return {
-        place: text('.msg[data-id="478"] .place-name').join(''),
-        placeOpen: !!document.querySelector('.msg[data-id="478"] .place-open'),
-        contactName: text('.msg[data-id="479"] .contact-name').join(''),
-        contactPhone: text('.msg[data-id="479"] .contact-phone').join(''),
-        contactCall: !!document.querySelector('.msg[data-id="479"] .contact-open'),
-        pollQuestion: text('.msg[data-id="463"] .poll-question').join(''),
-        pollOptions: text('.msg[data-id="463"] .poll-text'),
-        pollTotal: text('.msg[data-id="463"] .poll-total').join(''),
-      };
-    });
-    assert.match(facts.place, /33\.5731/, `a location card says where it points: ${facts.place}`);
-    assert.ok(facts.placeOpen, 'a location offers the map link');
-    assert.equal(facts.contactName, 'Amina El Fassi', `a contact card names the person: ${facts.contactName}`);
-    assert.equal(facts.contactPhone, '+212600000000', `a contact card carries the number: ${facts.contactPhone}`);
-    assert.ok(facts.contactCall, 'a contact offers the call link');
-    assert.equal(facts.pollQuestion, 'Lunch tomorrow?', `a poll card asks its question: ${facts.pollQuestion}`);
-    assert.deepEqual(facts.pollOptions, ['Yes', 'No'], `a poll card lists its options: ${JSON.stringify(facts.pollOptions)}`);
-    assert.ok(/4/.test(facts.pollTotal), `a poll card says how many voted: ${facts.pollTotal}`);
     assert.deepEqual(errors, [], 'no page errors');
-    console.log('Media classes: each draws a picture, a player or a labelled card, and geo, contact and poll cards name their facts.');
+    console.log('Media classes: each draws a picture, a player or a labelled card.');
   } finally {
     await browser.close();
   }

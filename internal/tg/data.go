@@ -46,6 +46,9 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Poll carries a poll's question, answers, votes and hash. A poll is not
+	// drawable from its kind alone, so it travels with the card.
+	Poll *PollInfo `json:"poll,omitempty"`
 	// Pending marks a preview Telegram is still generating. It is not withheld
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
@@ -69,20 +72,6 @@ type MediaInfo struct {
 	// share it. It was never read, so an album of twelve arrived as twelve
 	// unrelated messages, each with its own time and its own actions.
 	GroupedID int64 `json:"grouped_id,omitempty"`
-	// Lat and Long are a location's coordinates, kept so the card can say where
-	// it points and offer the map link every other client shows.
-	Lat  float64 `json:"lat,omitempty"`
-	Long float64 `json:"long,omitempty"`
-	// Venue is a venue's address, the second half of what a venue message says.
-	Venue string `json:"venue,omitempty"`
-	// Phone is a shared contact's number: the field a person needs to reach them.
-	Phone string `json:"phone,omitempty"`
-	// Quiz, Closed, TotalVoters and Options are a poll's own facts: what is
-	// being asked, what the answers are, and who has said what so far.
-	Quiz        bool         `json:"quiz,omitempty"`
-	Closed      bool         `json:"closed,omitempty"`
-	TotalVoters int          `json:"total_voters,omitempty"`
-	Options     []PollOption `json:"options,omitempty"`
 	// Call facts ride on a service message: which way the call went, why it
 	// ended (missed, busy, disconnected) and whether it was a video call. A
 	// call's whole point is who called whom and what came of it, so a card that
@@ -90,38 +79,34 @@ type MediaInfo struct {
 	CallDirection string `json:"call_direction,omitempty"`
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
+	// Payloads for read-only message cards. Older cache rows have only Kind.
+	// Poll travels above, with the other media facts.
+	Location *LocationInfo `json:"location,omitempty"`
+	Venue    *VenueInfo    `json:"venue,omitempty"`
+	Contact  *ContactInfo  `json:"contact,omitempty"`
 }
 
-// PollOption is one answer a poll offers, with the votes it has gathered. The
-// option bytes Telegram keys its results with are not kept: the text is what
-// the reader sees, and the counts ride beside it.
-type PollOption struct {
-	Text    string `json:"text"`
-	Voters  int    `json:"voters,omitempty"`
-	Chosen  bool   `json:"chosen,omitempty"`
-	Correct bool   `json:"correct,omitempty"`
+// LocationInfo always serializes both coordinates, including on the equator
+// and prime meridian. A missing point is a nil *LocationInfo instead.
+type LocationInfo struct {
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
+	// Live marks a shared location that keeps moving for a while.
+	Live   bool `json:"live,omitempty"`
+	Period int  `json:"period,omitempty"`
 }
 
-// geoInfo flattens a location's point into the fields the interface draws. A
-// location with an empty point is still a location: the card says so without
-// coordinates rather than claiming a place it cannot name.
-func geoInfo(media tg.MessageMediaClass) MediaInfo {
-	info := MediaInfo{Kind: "geo"}
-	var point tg.GeoPointClass
-	switch v := media.(type) {
-	case *tg.MessageMediaGeo:
-		if v != nil {
-			point = v.Geo
-		}
-	case *tg.MessageMediaGeoLive:
-		if v != nil {
-			point = v.Geo
-		}
-	}
-	if g, ok := point.(*tg.GeoPoint); ok && g != nil {
-		info.Lat, info.Long = g.Lat, g.Long
-	}
-	return info
+// VenueInfo describes a place, even if Telegram sent no usable coordinates.
+type VenueInfo struct {
+	Title   string `json:"title,omitempty"`
+	Address string `json:"address,omitempty"`
+}
+
+// ContactInfo is a shared contact card.
+type ContactInfo struct {
+	Name  string `json:"name,omitempty"`
+	Phone string `json:"phone,omitempty"`
+	User  int64  `json:"user,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -883,6 +868,15 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 	return out
 }
 
+// Telegram distinguishes a real point at (0, 0) from GeoPointEmpty.
+func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
+	g, ok := geo.(*tg.GeoPoint)
+	if !ok || g == nil || !(g.Lat >= -90 && g.Lat <= 90 && g.Long >= -180 && g.Long <= 180) {
+		return nil
+	}
+	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
+}
+
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
 func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	// A typed-nil media is a real case in Telegram's own replies and used to
@@ -1035,62 +1029,40 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
-	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", geoInfo(v)
+	case *tg.MessageMediaGeo:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, false, 0)}
+	case *tg.MessageMediaGeoLive:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
 	case *tg.MessageMediaVenue:
-		// A venue is a location with a name and an address on it: those two are
-		// the whole message, so they travel with the card.
 		info := MediaInfo{Kind: "geo"}
 		if v != nil {
-			var lat, long float64
-			if g, ok := v.Geo.(*tg.GeoPoint); ok && g != nil {
-				lat, long = g.Lat, g.Long
+			info.Location = locationFromTG(v.Geo, false, 0)
+			venue := VenueInfo{Title: strings.TrimSpace(v.Title), Address: strings.TrimSpace(v.Address)}
+			if venue.Title != "" || venue.Address != "" {
+				info.Venue = &venue
 			}
-			info.Lat, info.Long = lat, long
-			info.Name = v.Title
-			info.Venue = v.Address
 		}
 		return "geo", info
 	case *tg.MessageMediaContact:
 		if v == nil {
 			return "contact", MediaInfo{Kind: "contact"}
 		}
-		info := MediaInfo{Kind: "contact", Name: strings.TrimSpace(v.FirstName + " " + v.LastName)}
-		info.Phone = v.PhoneNumber
-		return "contact", info
+		return "contact", MediaInfo{Kind: "contact", Contact: &ContactInfo{
+			Name:  strings.TrimSpace(strings.Join([]string{v.FirstName, v.LastName}, " ")),
+			Phone: strings.TrimSpace(v.PhoneNumber),
+			User:  v.UserID,
+		}}
 	case *tg.MessageMediaPoll:
-		if v == nil {
-			return "poll", MediaInfo{Kind: "poll"}
-		}
-		info := MediaInfo{Kind: "poll", Name: v.Poll.Question.Text}
-		info.Quiz = v.Poll.Quiz
-		info.Closed = v.Poll.Closed
-		info.TotalVoters = v.Results.TotalVoters
-		for _, a := range v.Poll.Answers {
-			ans, ok := a.(*tg.PollAnswer)
-			if !ok || ans == nil {
-				continue
-			}
-			// A poll's option text can carry entities; the plain text is what
-			// every client shows in the list of options.
-			option := PollOption{Text: ans.Text.Text}
-			if res := v.Results; res.Min {
-				// Min results carry no voters; the counts arrive with the full
-				// results later, so the card shows the options alone.
-				info.Options = append(info.Options, option)
-				continue
-			}
-			for _, r := range v.Results.Results {
-				if string(r.Option) == string(ans.Option) {
-					option.Voters = r.Voters
-					option.Chosen = r.Chosen
-					option.Correct = r.Correct
-					break
-				}
-			}
-			info.Options = append(info.Options, option)
-		}
-		return "poll", info
+		// A poll is its question, its answers and its votes. Sending only the
+		// kind drew a card that said "Poll", showed nothing from cache and left
+		// no way to vote.
+		return "poll", MediaInfo{Kind: "poll", Poll: pollInfoFromTG(v)}
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the
@@ -1742,6 +1714,27 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	}
 	if cleared && m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{"peer_key": peerKey, "read_through": maxID, "read_inbox": maxID, "unread": 0, "unread_mark": false}})
+	}
+	return nil
+}
+
+// PartialMarkRead records a read boundary below the newest message: the reader
+// opened the chat at its first unread message and has not reached the bottom
+// yet. The unread badge is not cleared, it is recounted down to the messages
+// still past the boundary, and the event says so.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
+			"unread_mark": remaining > 0, "partial_read": true,
+		}})
 	}
 	return nil
 }

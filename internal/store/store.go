@@ -745,7 +745,7 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services"} {
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}

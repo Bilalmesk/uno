@@ -31,24 +31,39 @@ var (
 	ErrJoinRequestsUnavailable = errors.New("That channel's join requests are not available.")
 	// ErrJoinRequestStale is a decision about a request that is no longer
 	// waiting: someone else answered it, or the person withdrew it.
-	ErrJoinRequestStale = errors.New("That request is no longer waiting.")
+	ErrJoinRequestStale               = errors.New("That request is no longer waiting.")
+	ErrJoinRequestsIncomplete         = errors.New("Uno could not verify the complete current join-request list.")
+	ErrJoinRequestDecisionUnavailable = errors.New("Join requests can be reviewed, but Uno cannot verify this selection for a decision yet. No decision was sent.")
 )
 
-// joinRequestRPC is only what this file needs, so a test can drive it without a
-// session.
+// joinRequestRPC is the live read surface. Decisions are paused until a current selection can be verified.
 type joinRequestRPC interface {
 	ChannelsGetParticipant(context.Context, *tg.ChannelsGetParticipantRequest) (*tg.ChannelsChannelParticipant, error)
 	MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error)
-	MessagesHideChatJoinRequest(context.Context, *tg.MessagesHideChatJoinRequestRequest) (tg.UpdatesClass, error)
 }
 
-func (m *Manager) joinRequestClient() (joinRequestRPC, string, error) {
+type joinRequestSession struct {
+	api     joinRequestRPC
+	selfID  int64
+	current func() bool
+}
+
+func (m *Manager) joinRequestSession() (joinRequestSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state != StateReady || m.client == nil || m.self == nil {
-		return nil, "", ErrMessageActionOffline
+	if m.state != StateReady || m.client == nil || m.self == nil || m.self.ID <= 0 || m.logoutCleanup != 0 ||
+		!m.profileVerified.Load() {
+		return joinRequestSession{}, ErrMessageActionOffline
 	}
-	return m.client.API(), strconv.FormatInt(m.self.ID, 10), nil
+	// setSelf replaces this object when Uno verifies a sign-in, even when
+	// the Client and numeric ID match. A gotd transport reconnect is not
+	// itself a new sign-in; both Telegram admin checks are live RPCs.
+	client, self := m.client, m.self
+	return joinRequestSession{api: client.API(), selfID: self.ID, current: func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.state == StateReady && m.client == client && m.self == self && m.logoutCleanup == 0 && m.profileVerified.Load()
+	}}, nil
 }
 
 // channelInputs turns a channel key into the two input forms the calls need.
@@ -69,7 +84,7 @@ func (m *Manager) channelInputs(key string) (tg.InputChannelClass, tg.InputPeerC
 // channelAdmin asks Telegram whether this account administers the channel, and
 // with which rights. The request cannot say so: only the participant record can,
 // and a right this build does not see is a right it does not have.
-func channelAdmin(ctx context.Context, api joinRequestRPC, channel tg.InputChannelClass) (bool, error) {
+func channelAdmin(ctx context.Context, api joinRequestRPC, channel tg.InputChannelClass, selfID int64) (bool, error) {
 	participant, err := api.ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{
 		Channel:     channel,
 		Participant: &tg.InputPeerSelf{},
@@ -82,9 +97,9 @@ func channelAdmin(ctx context.Context, api joinRequestRPC, channel tg.InputChann
 	}
 	switch record := participant.Participant.(type) {
 	case *tg.ChannelParticipantCreator:
-		return true, nil
+		return record != nil && record.UserID == selfID, nil
 	case *tg.ChannelParticipantAdmin:
-		if record == nil {
+		if record == nil || record.UserID != selfID {
 			return false, nil
 		}
 		// invite_users is the right that governs join requests: the creator
@@ -96,88 +111,111 @@ func channelAdmin(ctx context.Context, api joinRequestRPC, channel tg.InputChann
 
 // JoinRequests lists the people waiting to be let into a channel this account
 // administers. Telegram's refusal is the answer: nothing here retries a refusal.
-func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]JoinRequestInfo, error) {
-	api, account, err := m.joinRequestClient()
+// On success it also returns a local-session check for the response handoff.
+func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]JoinRequestInfo, func() bool, error) {
+	session, err := m.joinRequestSession()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if account != expectedAccount {
-		return nil, ErrMessageActionStale
+	if strconv.FormatInt(session.selfID, 10) != expectedAccount {
+		return nil, nil, ErrMessageActionStale
 	}
 	channel, peer, err := m.channelInputs(channelKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	admin, err := channelAdmin(ctx, api, channel)
+	checkAdmin := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !session.current() {
+			return ErrMessageActionStale
+		}
+		admin, err := channelAdmin(ctx, session.api, channel, session.selfID)
+		if err != nil {
+			return joinRequestError(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !session.current() {
+			return ErrMessageActionStale
+		}
+		if !admin {
+			return ErrJoinRequestsNotAdmin
+		}
+		return nil
+	}
+	if err := checkAdmin(); err != nil {
+		return nil, nil, err
+	}
+	rows, err := listJoinRequests(ctx, session.api, peer)
 	if err != nil {
-		return nil, joinRequestError(err)
+		return nil, nil, err
 	}
-	if !admin {
-		return nil, ErrJoinRequestsNotAdmin
+	// The pages may have taken several RPCs. Recheck current authority
+	// before allowing that data to be returned.
+	if err := checkAdmin(); err != nil {
+		return nil, nil, err
 	}
-	return listJoinRequests(ctx, api, peer)
+	return rows, session.current, nil
 }
 
-// listJoinRequests reads every page of a channel's waiting requests. It is its
-// own function so the paging can be driven without a session.
+// listJoinRequests requires a consistent reported total and unique pending
+// rows. Telegram does not give an atomic snapshot across pages: detectable
+// changes or truncation make the bounded listing unavailable.
 func listJoinRequests(ctx context.Context, api joinRequestRPC, peer tg.InputPeerClass) ([]JoinRequestInfo, error) {
-	importers, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
-		Requested: true,
-		Peer:      peer,
-		Limit:     joinRequestPageSize,
-	})
-	if err != nil {
-		return nil, joinRequestError(err)
-	}
-	if importers == nil {
-		return nil, ErrJoinRequestsUnavailable
-	}
-	// One answer holds at most a page, and a channel can have more people
-	// waiting than that. The cache replaces the whole set, so a partial read
-	// would rewrite it as if it were the set: page until Telegram runs out.
-	out := joinRequestsFromTL(importers)
-	seen := make(map[int64]bool, len(out))
-	for _, info := range out {
-		seen[info.UserID] = true
-	}
-	want := importers.Count
-	for page := 1; page < joinRequestMaxPages; page++ {
-		if len(importers.Importers) == 0 || len(importers.Importers) < joinRequestPageSize {
-			break
+	out := []JoinRequestInfo{}
+	seen := make(map[int64]bool)
+	var offsetDate, want int
+	var offsetUser tg.InputUserClass = &tg.InputUserEmpty{}
+	for page := 0; page < joinRequestMaxPages; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		date, user, ok := joinRequestOffset(importers)
-		if !ok {
-			break
-		}
-		next, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
+		reply, err := api.MessagesGetChatInviteImporters(ctx, &tg.MessagesGetChatInviteImportersRequest{
 			Requested:  true,
 			Peer:       peer,
+			OffsetDate: offsetDate,
+			OffsetUser: offsetUser,
 			Limit:      joinRequestPageSize,
-			OffsetDate: date,
-			OffsetUser: user,
 		})
 		if err != nil {
 			return nil, joinRequestError(err)
 		}
-		if next == nil {
-			break
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		importers = next
-		added := 0
-		for _, info := range joinRequestsFromTL(next) {
+		if reply == nil || len(reply.Importers) > joinRequestPageSize {
+			return nil, ErrJoinRequestsIncomplete
+		}
+		if page == 0 {
+			want = reply.Count
+		}
+		if want < 0 || want > joinRequestPageSize*joinRequestMaxPages || reply.Count != want {
+			return nil, ErrJoinRequestsIncomplete
+		}
+		rows := joinRequestsFromTL(reply)
+		if len(rows) != len(reply.Importers) || len(out)+len(rows) > want {
+			return nil, ErrJoinRequestsIncomplete
+		}
+		for _, info := range rows {
 			if seen[info.UserID] {
-				continue
+				return nil, ErrJoinRequestsIncomplete
 			}
 			seen[info.UserID] = true
 			out = append(out, info)
-			added++
 		}
-		// A page that adds nobody is Telegram repeating itself, which is the end.
-		if added == 0 || (want > 0 && len(out) >= want) {
-			break
+		if len(out) == want {
+			return out, nil
 		}
+		date, user, ok := joinRequestOffset(reply)
+		if !ok {
+			return nil, ErrJoinRequestsIncomplete
+		}
+		offsetDate, offsetUser = date, user
 	}
-	return out, nil
+	return nil, ErrJoinRequestsIncomplete
 }
 
 // joinRequestPageSize is what Telegram returns in one answer, and the bound on
@@ -198,68 +236,26 @@ func joinRequestOffset(importers *tg.MessagesChatInviteImporters) (int, tg.Input
 	last := importers.Importers[len(importers.Importers)-1]
 	var access int64
 	for _, class := range importers.Users {
-		if user, ok := class.(*tg.User); ok && user != nil && user.ID == last.UserID {
+		if user, ok := class.(*tg.User); ok && user != nil && user.ID == last.UserID && !user.Min && !user.Deleted {
 			access = user.AccessHash
 			break
 		}
 	}
 	// Telegram can leave the last importer out of the answer's own users, and a
 	// zero access hash is not a cursor: asking with it fails as a bad gateway.
-	// Ending the listing with what we already have is the truthful answer.
+	// Without a usable cursor an incomplete listing cannot replace local data.
 	if access == 0 {
 		return 0, nil, false
 	}
 	return last.Date, &tg.InputUser{UserID: last.UserID, AccessHash: access}, true
 }
 
-// DecideJoinRequest lets one person in or refuses them. The admin check runs
-// again here: a decision is the irreversible half, and the right can be taken
-// away between the list and the click.
-func (m *Manager) DecideJoinRequest(ctx context.Context, expectedAccount, channelKey, userKey string, approve bool) error {
-	api, account, err := m.joinRequestClient()
-	if err != nil {
-		return err
-	}
-	if account != expectedAccount {
-		return ErrMessageActionStale
-	}
-	channel, peer, err := m.channelInputs(channelKey)
-	if err != nil {
-		return err
-	}
-	user, err := m.channelUser(userKey)
-	if err != nil {
-		return err
-	}
-	admin, err := channelAdmin(ctx, api, channel)
-	if err != nil {
-		return joinRequestError(err)
-	}
-	if !admin {
-		return ErrJoinRequestsNotAdmin
-	}
-	_, err = api.MessagesHideChatJoinRequest(ctx, &tg.MessagesHideChatJoinRequestRequest{
-		Approved: approve,
-		Peer:     peer,
-		UserID:   user,
-	})
-	if err != nil {
-		return joinRequestError(err)
-	}
-	return nil
-}
-
-// channelUser is the input form a decision names the person by.
-func (m *Manager) channelUser(key string) (tg.InputUserClass, error) {
-	peer, err := m.inputPeer(key)
-	if err != nil {
-		return nil, ErrMessageActionStale
-	}
-	user, ok := peer.(*tg.InputPeerUser)
-	if !ok || user == nil {
-		return nil, ErrMessageActionStale
-	}
-	return &tg.InputUser{UserID: user.UserID, AccessHash: user.AccessHash}, nil
+// DecideJoinRequest is paused until the caller can establish a currently
+// reviewed request in the same login generation. Telegram's mutation only
+// accepts a channel and user, not an exact request revision; a generic peer
+// cache or an explicit boolean alone is not current selection authority.
+func (m *Manager) DecideJoinRequest(context.Context, string, string, string, bool) error {
+	return ErrJoinRequestDecisionUnavailable
 }
 
 // joinRequestsFromTL keeps the people whose request is still waiting. The list
@@ -274,7 +270,7 @@ func joinRequestsFromTL(importers *tg.MessagesChatInviteImporters) []JoinRequest
 	}
 	out := make([]JoinRequestInfo, 0, len(importers.Importers))
 	for _, importer := range importers.Importers {
-		if !importer.Requested && importer.ApprovedBy != 0 {
+		if !importer.Requested || importer.ApprovedBy != 0 || importer.UserID <= 0 || importer.Date <= 0 {
 			continue
 		}
 		info := JoinRequestInfo{

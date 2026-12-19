@@ -18,19 +18,22 @@ var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
 // PeerProfile is a display-only projection, never a raw Telegram envelope or
 // store.Peer. Live fields are not written to the database.
 type PeerProfile struct {
-	Peer        string `json:"peer"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	Username    string `json:"username,omitempty"`
-	About       string `json:"about,omitempty"`
-	Phone       string `json:"phone,omitempty"`
-	Contact     bool   `json:"contact,omitempty"`
-	Mutual      bool   `json:"mutual,omitempty"`
-	Verified    bool   `json:"verified,omitempty"`
-	Avatar      bool   `json:"avatar,omitempty"`
-	MemberCount *int   `json:"member_count,omitempty"`
-	OnlineCount *int   `json:"online_count,omitempty"`
-	Live        bool   `json:"live"`
+	Peer     string `json:"peer"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+	About    string `json:"about,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	Contact  bool   `json:"contact,omitempty"`
+	Mutual   bool   `json:"mutual,omitempty"`
+	// Blocked is whether this account has blocked the user, as Telegram's own
+	// UserFull reported it. Only live reads know it; a cached profile is false.
+	Blocked     bool `json:"blocked,omitempty"`
+	Verified    bool `json:"verified,omitempty"`
+	Avatar      bool `json:"avatar,omitempty"`
+	MemberCount *int `json:"member_count,omitempty"`
+	OnlineCount *int `json:"online_count,omitempty"`
+	Live        bool `json:"live"`
 }
 
 type peerProfileRPC interface {
@@ -175,7 +178,8 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			out := PeerProfile{Peer: peer.Key, Kind: kind, Live: true,
 				Name: profileText(u.FirstName+" "+u.LastName, 120, false), Username: profileUsername(u.Username),
-				About: profileText(about, 1500, true), Contact: kind == "user" && u.Contact, Mutual: kind == "user" && u.Contact && u.MutualContact, Verified: u.Verified, Avatar: avatar}
+				About: profileText(about, 1500, true), Contact: kind == "user" && u.Contact, Mutual: kind == "user" && u.Contact && u.MutualContact,
+				Blocked: kind == "user" && full.FullUser.Blocked, Verified: u.Verified, Avatar: avatar}
 			// Do not promote a cached phone, a stranger's number, or a phone
 			// omitted by Telegram. Require both known contact and fresh contact.
 			if out.Contact && peer.Contact != nil && *peer.Contact {

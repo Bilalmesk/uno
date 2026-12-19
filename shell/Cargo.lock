@@ -3262,6 +3262,7 @@ dependencies = [
  "tao",
  "tray-icon",
  "windows",
+ "windows-core",
  "winresource",
  "wry",
 ]

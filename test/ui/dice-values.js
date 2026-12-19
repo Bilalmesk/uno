@@ -76,10 +76,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         cards.every((c) => c.label && (c.label.includes('·'))), JSON.stringify(cards.map((c) => c.label)));
 
       // The chat-list preview says the game and the number, not "Attachment":
-      // the stub serves a bowling six as the dice chat's last message.
-      const preview = await page.$eval('#chatlist .row[data-peer="user:1"] .row-preview', (el) => el.textContent);
-      check('the chat-list preview says the game and the number',
-        en ? /Bowling throw · 6/.test(preview) : /رمي البولينج · 6/.test(preview), preview);
+      // the stub serves a bowling six as the dice chat's last message. The dice
+      // fixture does not put that peer in a typing state, so nothing overwrites
+      // the preview while it is read; the wait below is for the text itself,
+      // not for the absence of a class that is absent before the event lands.
+      const expected = en ? /Bowling throw · 6/ : /رمي البولينج · 6/;
+      const settled = await page.waitForFunction(
+        (source) => {
+          const el = document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview');
+          return !!el && new RegExp(source).test(el.textContent);
+        },
+        { timeout: 5000 },
+        expected.source,
+      ).then(() => true, () => false);
+      const shown = await page.$eval('#chatlist .row[data-peer="user:1"] .row-preview', (el) => el.textContent);
+      check('the chat-list preview says the game and the number', settled && expected.test(shown), shown);
 
       if (errors.length) check('no page errors', false, errors.join(' | '));
       await page.screenshot({ path: `${SHOT_DIR}/dice-${lang}.png` });

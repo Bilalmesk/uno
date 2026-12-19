@@ -4,9 +4,10 @@ This table compares Uno with Telegram Desktop. `done` means the described
 behavior has been exercised, `part` means only some of it is available, and
 `missing` means it is not implemented.
 
-**17 December 2026 · [Windows v0.1.68](../releases/v0.1.68.md).** The album,
-join and notification notes below refer to this release. These checks use
-synthetic conversations and a stub Telegram client, not a live account.
+**18 December 2026 · main, unreleased since [Windows v0.1.68](../releases/v0.1.68.md).**
+The rows below describe main, which carries work merged after that release and
+not yet tagged. These checks use synthetic conversations and a stub Telegram
+client, not a live account.
 
 ## 1. Account and sign-in
 
@@ -30,16 +31,16 @@ synthetic conversations and a stub Telegram client, not a live account.
 | --- | --- | --- |
 | Chat list with last message and time | done | Sorted by activity, pinned first |
 | Unread counters | done | Tabs count unread chats. **Mark all as read** applies to the current tab without a confirmation prompt. The All tab excludes archived chats. See `test/ui/mark-all-read.js`. |
-| In-app notifications | part | The panel in the chat-list header keeps the latest 30 alerts, excluding muted chats and the open chat. Selecting an entry opens its chat, not the exact message. This panel is separate from Windows notifications. See `test/ui/notifications.js`. |
+| In-app notifications | done | The panel in the chat-list header keeps the latest 30 alerts, excluding muted chats and the open chat, and names the account each one came from. Selecting an entry opens that chat at the exact message, after checking the entry belongs to the signed-in account, and a switch or a sign-out empties the panel and withdraws the Windows toasts that went with it. See `test/ui/notifications.js`. |
 | Folders (All / Unread / Groups / Channels) | done | Telegram's own folders are read through `messages.getDialogFilters` (`internal/tg/folders.go`), kept current by folder updates, drawn either above the chat list or in the side rail, with folder links and the Add Folder dialog (`internal/server/folder_link.go`, `test/ui/chat-folders.js`, `test/ui/folder-presentation.js`) |
 | Pinned chats | done | Displayed, ordered, and pinned or unpinned from the chat menu through `messages.toggleDialogPin` (`internal/tg/dialog_actions.go`, `test/ui/folder-context-menu.js`) |
 | Avatars | done | Downloaded once, cached, initials as fallback |
 | Mute / unmute | done | The chat menu changes the Telegram notification setting for that chat via `account.updateNotifySettings`. See `internal/tg/dialog_actions.go` and `test/ui/chat-actions.js`. |
-| Archive | done | Archive and unarchive from the chat menu, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`) |
+| Archive | done | Archive and unarchive from the chat menu and from a row quick action without opening the chat, folder id 1, `folders.editPeerFolders` (`internal/tg/dialog_actions.go`). Archive is always in the chat-list strip with its own unread badge, its section has a header back button, and a placement survives a refresh landing at the same moment. See `test/ui/archive-section.js`. |
 | Drafts | done | Per-chat drafts kept locally and restored when you reopen a chat. Not yet synced to other devices through `messages.saveDraft` |
 | Chat-list right-click menu | done | Open, mark read/unread, archive/unarchive, pin/unpin outside custom folders, and mute/unmute. Clear history, delete and leave require confirmation where offered. |
-| Swipe / keyboard navigation | part | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, and Enter/Space; swipe not implemented |
-| Chat preview on hover | missing | Desktop-only nicety |
+| Swipe / keyboard navigation | done | Ctrl+K search and Esc; focused chat list uses arrows, Home/End, PageUp/PageDown for a screenful, Enter/Space, and type-ahead by name (letters accumulate, a repeated letter walks the matches). A horizontal drag left on a chat row with a non-mouse pointer archives that chat, through the same action the row's archive button uses; a vertical drag stays the list's, and a mouse drag is left alone because it is a selection gesture. Rows declare `touch-action: pan-y` so the browser gives a horizontal drag to the page. Verified with Chrome's touch-input pipeline in `test/ui/chat-row-swipe.js`, not on a physical touchscreen, with a pen, or in another browser |
+| Chat preview on hover | done | Resting the pointer on a chat row draws a card with the name, the last message, the time, the unread count and the mute state, from data the list already holds; it fires no request and leaving hides it. The card is bounded by CSS at a narrow window, which no harness asserts. See `test/ui/chat-hover-preview.js` |
 | Online / last-seen status | done | Online, last seen recently, within a week, within a month, and an absolute last-seen time, in the chat header and the list; live `status` events from `internal/tg/data.go` |
 
 ## 3. Messages
@@ -53,20 +54,21 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
+| Forwarded source on a message | done | A forwarded post says where it came from on its own line above the text, never inside it: the original channel or person's name, resolved from the local peer cache so a rename shows up, a hidden author's name as plain text, and a bare "Forwarded message" when the source cannot be named. A message that was not forwarded shows no header. See `test/ui/forwarded.js` |
 | Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
 | Link previews | part | Rendered inside the bubble as a quiet block with the site name and the page title. The preview image is not drawn |
 | Emoji and sticker picker | part | The composer has an emoji picker. Sending a sticker needs the sticker picker |
-| GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker |
-| Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length; no recorder |
+| GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker. A gif in the chat carries pause/play and a speed cycle (1x, 2x, 0.5x) under the picture, with its state kept when you leave the chat and come back; a video sticker is left exactly as it was. See `test/ui/gif-controls.js` |
+| Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length. Once the note is loaded, the waveform under the player scrubs it: a click or a drag sets the position, the arrow keys move five seconds, PageUp and PageDown ten, Home and End go to either end, and the direction follows the window so a right-to-left window seeks the way it reads. The accent sits on the progress edge, not on the fixed end, in either direction. A cancelled pointer puts the marker back where the audio actually is, and the slider is named for the note it belongs to (its sender when the bubble shows one, otherwise the chat) rather than just "audio". The audio element stays the source of truth for the length and the position, and moving the pointer over the waveform fetches and plays nothing. No recorder. See `test/ui/audio-scrub.js` |
 | Round video messages | part | Received and playable; no recorder |
 | Photo and file attachments | done | Multipart upload, photos sent as photos, everything else as files |
 | Albums | part | Received photos and videos with the same `grouped_id` appear together with an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
-| Polls, quizzes | missing | Received as a placeholder that names what it was |
-| Location and contact sharing | missing | Received as a placeholder that names what it was |
-| Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
-| Silent messages | missing | Flag exists on the request |
+| Polls, quizzes | part | A poll draws its question, its answers with voter counts and shares, and says when it is a quiz, closed, multiple-choice, subscriber-only, or only partially published. You can vote from the card and retract your vote. **Gap:** a poll whose results are hidden until it closes reads as "0 votes" instead of saying the results are withheld (#264), and no real poll with withheld results has been captured. See `test/ui/poll-card.js`. |
+| Location and contact sharing | done | A shared contact shows the name and number. A location shows its coordinates including a zero, says when it is a live location being shared for a while, and links to a map only when the coordinates are complete. A venue shows its title and address. A dice message shows the game and the number it landed on. A chat row draws the detail; the notification preview keeps it out and says "Attachment". See `test/ui/media-cards.js`. |
+| Scheduled messages | part | Right-click a chat header (or press Shift+F10 there) → **Scheduled messages**. Refresh to see the latest queue in local time, including reminders in Saved Messages. This [read-only snapshot](https://core.telegram.org/method/messages.getScheduledHistory) shows up to 200 entries; no scheduling, editing or sending. See `test/ui/scheduled.js`. |
+| Silent messages | done | The composer carries a send-without-sound mode: it shows when it is on, stays on until it is turned off, and every send while it is on asks the core for a silent message, retries included. A message sent with the mode off carries no flag. Telegram's notification behaviour for the other side is not captured here, so this is the request, not the delivered quiet. See `test/ui/silent-send.js` |
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
 | Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |
@@ -79,7 +81,8 @@ synthetic conversations and a stub Telegram client, not a live account.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Photo viewer with zoom | part | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. There is no zoom control |
+| Photo viewer with zoom | done | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. A double-click zooms to 200%, the wheel and the + and - keys step between 100% and 400%, a zoomed photo can be dragged, and 0 fits it back. The pan is bounded per axis by the rendered photo, so a drag stops with the photo's edge on the window's edge and an axis the photo does not fill stays centred, and the bounds are re-applied after a resize or a new photo. A zoom badge says the current size and the next photo opens fitted. Pinch and trackpad gestures are not implemented. See `test/ui/viewer-zoom.js` |
+| Photo gallery navigation | done | The viewer steps through the chat's own pictures: previous and next buttons, a counter that reads the position among the pictures this chat has loaded, and the left and right arrow keys. The ends stop rather than wrap, each picture opens fitted rather than where the last one was left, and a one-time, deleted or no-forwards row, a non-image payload and a video sticker are left out of the run. The run is the pictures of the open chat in the order the chat holds them, not a separate list. See `test/ui/gallery-nav.js` |
 | Inline video playback | done | A video is a poster card until you press it, then plays in the bubble with seeking and volume |
 | Audio playback | done | Plays in the bubble; nothing is downloaded until it is pressed |
 | Streaming while downloading | missing | Files download whole, then play |
@@ -116,7 +119,7 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Themes | done | Seven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern. Chosen in Settings and remembered per profile on this device. `test/ui/chat-contrast.js` and `test/ui/theme-state-contrast.js` hold text to 4.5:1 in all seven |
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | part | Per-chat mute is available. The in-app alert list does not configure Windows notifications. |
-| Keyboard shortcut editor | missing | |
+| Keyboard shortcut editor | part | Settings has a **Keyboard shortcuts** page listing the keys the app answers to today - search, close, send, list navigation, type-ahead and the row menu - with what each one does. It is a reference, not an editor: the keys are not rebindable. See `test/ui/settings-shortcuts.js` |
 | Proxy / MTProxy | missing | gotd supports it; no UI |
 | Data and storage | missing | |
 | About screen with author and licence | done | Settings → About |
@@ -128,7 +131,7 @@ synthetic conversations and a stub Telegram client, not a live account.
 | Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
 | Search inside one chat | done | Ctrl/Cmd+F or chat search button filters the local cache |
 | Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
-| Search filters (from, media type, date) | part | Attachment filters in the palette: All, Photos, Videos, Audio, Files, Links (`test/ui/search-filters.js`). They narrow the newest 40 cached matches, which the palette says rather than hides. Filtering by sender or date, and pushing the filter into the SQL, are not there |
+| Search filters (from, media type, date) | part | The palette narrows its matches three ways: by attachment (All, Photos, Videos, Audio, Files, Links), by sender, and by date (Any time, Today, Last 7 days, Last 30 days). All three narrow the newest 40 cached matches, which the palette says rather than hides. The sender chips are built from the people who wrote the rows in the current window, so one sender offers no row at all, and your own messages are one sender. The chat is never used as the sender: a member whose account is not loaded is named by its kind and id ("User 4242"), two people who share a display name are told apart by username or by id, and a row says which is the chat (its title) and which is the sender (a "From" line). See `test/ui/search-filters.js`. Pushing any of these filters into the SQL is not there, so a match older than the newest 40 is still out of reach |
 | Search results navigation | done | Arrow keys, Home and End walk the results and Enter opens the focused one; the rows stay real buttons, so Tab still works |
 | Jump to the matched message | done | Opens a bounded cached window and highlights the exact result |
 
@@ -197,15 +200,15 @@ something.
 | Mono font / font customisation | Font family, size and spacing | part (themes done) |
 | Application icon picker | Swaps the window icon | planned |
 | Context menu customisation | Choose which actions appear | planned |
-| Colourful replies removal | Drops the coloured quote background | planned |
-| Similar channels removal | Hides that block in profiles | planned |
-| Folder counter removal | Hides per-folder unread counts | planned |
+| Colourful replies removal | Drops the coloured quote background | done (a reply is a bar, a name and the text; a faint tint only on hover) |
+| Similar channels removal | Hides that block in profiles | done (nothing to hide: the peer profile dialog draws a name, a kind, a photo and its rows, and no recommendations request is made anywhere in `web/static` or `internal/`) |
+| Folder counter removal | Hides per-folder unread counts | done (not drawn; the count stays in the tab's accessible name) |
 | "All Chats" folder removal | Hides the default folder tab | planned |
 | Message details: sticker/emoji pack author | Shows who made a sticker | planned |
 | Stickerpack author retrieval | Opens the pack owner's profile | planned |
-| GIF media controls | Play, pause, seek, speed | planned |
-| Service message time | Timestamps on "X joined" rows | planned |
-| Voice and round-video seeking | Scrubbing inside a voice note | planned |
+| GIF media controls | Play, pause and speed on a gif in the chat; seeking is not there, because a gif loops and a position in it means nothing | part (play/pause and speed) |
+| Service message time | Timestamps on "X joined" rows | done (they already carry one; measured at main 40eb2852) |
+| Voice and round-video seeking | Scrubbing inside a voice note, and inside a round video message | done (a waveform in a voice note; a strip over the bottom of a round video, the position kept for the next play) |
 | Top-centre notifications | Native-feeling toast placement | planned |
 | Read all chats button | One click to mark everything read | planned |
 | Inline button callback view | Shows the raw callback data | planned |

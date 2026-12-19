@@ -88,8 +88,29 @@ const EXPECTED = [
     await page.click('#messages .msg[data-id="515"] .mention');
     await new Promise(r => setTimeout(r, 300));
     assert.equal(navigations.length, before, 'a mention or hashtag must not navigate while the tap behaviour is undecided');
+    // The edit-diff spans must actually look different from plain text, not
+    // just carry a class: an insert is tinted green and a delete is struck out.
+    const diffStyle = await page.evaluate(() => {
+      const read = (id, sel) => {
+        const el = document.querySelector(`#messages .msg[data-id="${id}"] .body ${sel}`);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return { color: cs.color, decoration: cs.textDecorationLine, background: cs.backgroundColor };
+      };
+      const plain = document.querySelector('#messages .msg[data-id="500"] .body');
+      return {
+        plain: plain ? getComputedStyle(plain).color : null,
+        add: read(522, 'ins.diff-add'), del: read(523, 'del.diff-del'), replace: read(524, '.diff-replace'),
+      };
+    });
+    assert.ok(diffStyle.add && diffStyle.del && diffStyle.replace, 'the diff spans are drawn');
+    assert.notEqual(diffStyle.add.color, diffStyle.plain, 'an insert has its own colour');
+    assert.match(diffStyle.del.decoration, /line-through/, 'a delete is struck out');
+    assert.notEqual(diffStyle.del.color, diffStyle.plain, 'a delete has its own colour');
+    assert.notEqual(diffStyle.replace.background, 'rgba(0, 0, 0, 0)', 'a replacement is tinted, not plain');
+
     assert.deepEqual(errors, [], 'no page errors');
-    console.log(`Entity types: ${EXPECTED.length} types render their exact span, and the inert tap stays inert.`);
+    console.log(`Entity types: ${EXPECTED.length} types render their exact span, the diff spans are styled, and the inert tap stays inert.`);
   } finally {
     await browser.close();
   }

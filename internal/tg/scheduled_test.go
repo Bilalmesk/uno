@@ -1,0 +1,123 @@
+package tg
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+type scheduleFixture struct {
+	result  tg.MessagesMessagesClass
+	err     error
+	request *tg.MessagesGetScheduledHistoryRequest
+	after   func()
+}
+
+func (f *scheduleFixture) MessagesGetScheduledHistory(_ context.Context, req *tg.MessagesGetScheduledHistoryRequest) (tg.MessagesMessagesClass, error) {
+	f.request = req
+	if f.after != nil {
+		f.after()
+	}
+	return f.result, f.err
+}
+
+func TestScheduledReadOnly(t *testing.T) {
+	ctx := t.Context()
+	m, f := actionFixture(t, true)
+	peer := m.scheduledPeer(ctx, f.key, 50)
+	if folderPeerKey(peer, 50) != f.key || m.scheduledPeer(ctx, "user:2", 50) != nil || folderPeerKey(m.scheduledPeer(ctx, "user:50", 50), 50) != "user:50" {
+		t.Fatal("invalid target")
+	}
+	if err := m.st.UpsertMessage(store.Message{PeerKey: f.key, MsgID: 12, Text: "delivered"}); err != nil {
+		t.Fatal(err)
+	}
+	rpc := &scheduleFixture{result: &tg.MessagesChannelMessages{Count: 5, Messages: []tg.MessageClass{
+		&tg.Message{PeerID: f.state.Peer, ID: 12, Date: 0x7ffffffe, Message: "when online"},
+		&tg.Message{PeerID: f.state.Peer, ID: 13, Date: 300, Message: "video", VideoProcessingPending: true},
+		&tg.Message{PeerID: f.state.Peer, ID: 14, Date: 200, Message: " first ", ScheduleRepeatPeriod: 60},
+		&tg.MessageEmpty{ID: 15},
+	}}}
+	got, err := fetchScheduled(ctx, rpc, f.key, peer, func() bool { return true })
+	if err != nil || rpc.request.Peer != peer || rpc.request.Hash != 0 || !got.Partial || got.Peer != f.key || len(got.Items) != 3 ||
+		got.Items[0].Preview != "first" || !got.Items[0].Repeats || !got.Items[1].Processing || got.Items[1].Preview != "" || got.Items[2].Date != 0x7ffffffe {
+		t.Fatalf("%+v %v", got, err)
+	}
+	rows, err := m.st.Messages(f.key, 0, 10)
+	if err != nil || len(rows) != 1 || rows[0].Text != "delivered" || actionRow(t, m).Unread != 2 {
+		t.Fatalf("history changed: %+v %v", rows, err)
+	}
+}
+
+func TestScheduledRejectsStaleOrUnavailable(t *testing.T) {
+	peer := &tg.InputPeerUser{UserID: 7, AccessHash: 5}
+	for _, mode := range []string{"empty", "incomplete", "wrong-peer", "stale", "cancel-before", "cancel-during", "rpc", "not-modified", "nil"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			current := true
+			rpc := &scheduleFixture{result: &tg.MessagesMessages{}}
+			switch mode {
+			case "incomplete":
+				rpc.result = &tg.MessagesMessagesSlice{Count: 5}
+			case "wrong-peer":
+				rpc.result = &tg.MessagesMessages{Messages: []tg.MessageClass{&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, Date: 45, Message: "wrong"}}}
+			case "stale":
+				rpc.after = func() { current = false }
+			case "cancel-before":
+				cancel()
+			case "cancel-during":
+				rpc.after = cancel
+			case "rpc":
+				rpc.err = errors.New("internal detail")
+			case "not-modified":
+				rpc.result = &tg.MessagesMessagesNotModified{}
+			case "nil":
+				rpc.result = (*tg.MessagesMessages)(nil)
+			}
+			got, err := fetchScheduled(ctx, rpc, "user:7", peer, func() bool { return current })
+			if mode == "empty" || mode == "incomplete" {
+				if err != nil || got.Items == nil || len(got.Items) != 0 || got.Partial != (mode == "incomplete") {
+					t.Fatalf("empty/partial: %+v %v", got, err)
+				}
+			} else if !errors.Is(err, ErrScheduledHistory) || got.Items != nil || (mode == "cancel-before" && rpc.request != nil) {
+				t.Fatalf("unexpected response: %+v %v", got, err)
+			}
+		})
+	}
+}
+func TestScheduledPreviewBoundaries(t *testing.T) {
+	for _, msg := range []tg.Message{{TTLPeriod: 10}, {Noforwards: true}, {Media: &tg.MessageMediaPhoto{TTLSeconds: 10}}, {Media: &tg.MessageMediaDocument{}}, {Entities: []tg.MessageEntityClass{&tg.MessageEntitySpoiler{}}}} {
+		msg.Message = "not for preview"
+		if got := scheduledPreview(&msg); got != "" {
+			t.Fatal(got)
+		}
+	}
+	if got := scheduledPreview(&tg.Message{Message: strings.Repeat("😀", 182)}); utf8.RuneCountInString(got) != 180 || !strings.HasSuffix(got, "…") {
+		t.Fatal(got)
+	}
+	// A URL in the text makes Telegram attach a web page as the message's
+	// media. That is still a text message: its words are the preview, and only
+	// the attachment is hidden.
+	link := &tg.Message{Message: "read this https://example.com/x", Media: &tg.MessageMediaWebPage{Webpage: &tg.WebPageEmpty{}}}
+	if got := scheduledPreview(link); got != "read this https://example.com/x" {
+		t.Fatalf("a scheduled link lost its text: %q", got)
+	}
+}
+
+func TestScheduledKeepsEarliestAndMarksTruncation(t *testing.T) {
+	rows := make([]tg.MessageClass, 201)
+	for i := range rows {
+		rows[i] = &tg.Message{PeerID: &tg.PeerChat{ChatID: 13}, Date: len(rows) - i, ID: i + 1}
+	}
+	rpc := &scheduleFixture{result: &tg.MessagesMessages{Messages: rows}}
+	got, err := fetchScheduled(t.Context(), rpc, "chat:13", &tg.InputPeerChat{ChatID: 13}, func() bool { return true })
+	if err != nil || !got.Partial || len(got.Items) != 200 || got.Items[0].Date != 1 || got.Items[199].Date != 200 {
+		t.Fatalf("truncation: %d items, partial=%v, err=%v", len(got.Items), got.Partial, err)
+	}
+}

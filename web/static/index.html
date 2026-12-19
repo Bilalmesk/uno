@@ -174,6 +174,9 @@
         <button type="button" class="link-btn" id="list-retry">Retry</button>
       </div>
       <div class="chatlist" id="chatlist" role="group" aria-label="Chats"></div>
+      <!-- A hover card for a chat row. It shows what the list already knows and
+           fetches nothing: hovering a chat must never cost a request. -->
+      <div class="chat-hover" id="chat-hover" role="tooltip" hidden></div>
     </aside>
 
     <section class="chat" id="chat">
@@ -248,6 +251,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
           </button>
           <input type="file" id="audio-file" accept="audio/*" hidden />
+          <button type="button" class="icon-btn" id="btn-silent" title="Send without sound" aria-label="Send without sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
+          </button>
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
             <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
@@ -258,6 +264,7 @@
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
+          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
           <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
@@ -304,6 +311,18 @@
     <div id="folder-menu-actions" role="presentation"></div>
   </div>
 
+  <dialog id="scheduled" class="modal" aria-labelledby="scheduled-title" aria-describedby="scheduled-peer">
+    <header>
+      <div><h2 id="scheduled-title">Scheduled messages</h2><bdi id="scheduled-peer"></bdi></div>
+      <button type="button" id="scheduled-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="scheduled-status" role="status" aria-atomic="true"></p>
+    <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
+    <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+  </dialog>
+
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>
     <div class="palette">
@@ -321,6 +340,8 @@
            enters the first result and the chips are still a tab stop after
            them. Tab order follows the markup, not the paint. -->
       <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
+      <div class="palette-filters palette-narrow" id="palette-senders" role="group" aria-label="Filter results by sender" hidden></div>
+      <div class="palette-filters palette-narrow" id="palette-dates" role="group" aria-label="Filter results by date" hidden></div>
     </div>
   </div>
 
@@ -341,6 +362,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-shortcuts" aria-controls="settings-panel-shortcuts" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">⌨</span><span>Keyboard shortcuts</span></button>
       </div>
       <div class="modal-body settings-body">
         <section class="settings-card" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0">
@@ -510,6 +532,26 @@
           <button type="button" class="ghost" id="update-check" disabled>Check for updates</button>
         </div>
           <div class="about" id="about"></div>
+        </section>
+
+        <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-shortcuts">Keyboard shortcuts</h4>
+          <p class="settings-note">Shortcuts available in Uno.</p>
+          <p class="settings-note">The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.</p>
+          <div class="shortcut-scroll" id="shortcut-scroll"><dl class="shortcut-list" id="shortcut-list" tabindex="0" aria-label="Keyboard shortcuts">
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>K</kbd></dt><dd>Search all chats</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Search inside the open chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close the search, cancel a selection, or close what is open</dd></div>
+            <div class="shortcut-row"><dt><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
+            <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>
+            <div class="shortcut-row"><dt>A letter</dt><dd>With the chat list focused, jump to the next chat whose name starts with it</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Open the selected chat's menu</dd></div>
+          </dl>
+            <p class="shortcut-more" id="shortcut-more" hidden>More shortcuts below</p></div>
+          <p class="settings-note">On macOS, Command takes the place of Ctrl in the two search shortcuts.</p>
         </section>
       </div>
     </div>
@@ -756,12 +798,20 @@
     <button type="button" id="viewer-close" aria-label="Close viewer" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <div id="viewer-stage" class="viewer-stage">
       <img id="viewer-img" alt="" hidden />
+      <output id="viewer-zoom" class="viewer-zoom" hidden aria-live="polite"></output>
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
         <button type="button" id="viewer-retry" hidden>Retry full image</button>
       </div>
     </div>
     <p id="viewer-name" dir="auto"></p>
+    <p id="viewer-count" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
+    <button type="button" class="viewer-nav viewer-prev" id="viewer-prev" aria-label="Previous photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <button type="button" class="viewer-nav viewer-next" id="viewer-next" aria-label="Next photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">

@@ -602,6 +602,13 @@ Object.assign(AR, {
 // test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
 // fails it, which is how these were found rather than by noticing one at a time.
 Object.assign(AR, {
+  'Members': 'الأعضاء', 'Loading members…': 'جارٍ تحميل الأعضاء…',
+  'Nobody is listed here.': 'لا أحد مُدرج هنا.',
+  'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
+  'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
+  'Deleted account': 'حساب محذوف',
+  '{shown} of {total} shown': 'المعروض {shown} من {total}',
+  '{total} members': 'الأعضاء: {total}',
   'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
   'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
   'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
@@ -3828,6 +3835,15 @@ function bindScheduled() {
   });
 }
 
+function bindMembers() {
+  const box = $('#members');
+  box.addEventListener('close', () => { if (!box.open) closeMembers(); });
+  $('#members-close').addEventListener('click', closeMembers);
+  $('#members-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshMembers(membersView);
+  });
+}
+
 const chatHeaderMenuItems = {
   scheduled: ['Scheduled messages', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   archive: [chatMenuLabels.archive, chatMenuIcons.archive],
@@ -3835,10 +3851,117 @@ const chatHeaderMenuItems = {
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
+  members: ['Members', '<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 19a5 5 0 0 1 6-4.6"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
 };
 let chatHeaderMenuTarget = null;
+
+// The member list is read when the panel opens and never cached: a roster that
+// is a day old names people who have left. The rows are the core's projection -
+// names, usernames, owner, admin, self - and this draws them in that order
+// rather than sorting them again, because two orders that disagree is worse
+// than either.
+let membersView = null;
+
+function membersCurrent(view) {
+  return Boolean(view && membersView === view && chatHeaderMenuCurrent(view.target));
+}
+
+function openMembers(target) {
+  if (!chatHeaderMenuCurrent(target) || membersView) return;
+  membersView = { target, request: null };
+  $('#members-peer').textContent = target.title;
+  $('#members').showModal();
+  void refreshMembers(membersView);
+}
+
+function closeMembers() {
+  const view = membersView;
+  membersView = null;
+  if (view?.request) view.request.abort();
+  $('#members-list').replaceChildren();
+  $('#members-list').hidden = true;
+  $('#members-status').textContent = '';
+  $('#members-count').textContent = '';
+  if ($('#members').open) $('#members').close();
+}
+
+async function refreshMembers(view) {
+  if (!membersCurrent(view) || view.request) return;
+  const status = $('#members-status');
+  const list = $('#members-list');
+  const count = $('#members-count');
+  const button = $('#members-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  count.textContent = '';
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading members…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/members?peer=' + encodeURIComponent(view.target.peer),
+      { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
+    if (!membersCurrent(view)) return;
+    if (data?.peer !== view.target.peer || !Array.isArray(data.members) ||
+        !Number.isInteger(data.total) || data.total < 0 || data.members.length > 200) throw new Error();
+    for (const member of data.members) {
+      if (typeof member?.key !== 'string' || typeof member.name !== 'string' ||
+          !['user', 'bot', 'deleted'].includes(member.kind)) throw new Error();
+    }
+    if (!data.members.length) {
+      status.textContent = t('Nobody is listed here.');
+      return;
+    }
+    const rows = data.members.map((member) => {
+      const row = document.createElement('li');
+      row.className = 'member-row';
+      row.dataset.member = member.key;
+      const name = document.createElement('strong');
+      name.dir = 'auto';
+      name.textContent = member.name;
+      row.append(name);
+      if (member.username) {
+        const handle = document.createElement('span');
+        handle.className = 'member-username';
+        handle.dir = 'ltr';
+        handle.textContent = '@' + member.username;
+        row.append(handle);
+      }
+      // Who someone is comes before what they may do: "owner" and "admin" are
+      // answers to a different question than "which of these is me".
+      if (member.owner) row.append(membersBadge(t('Owner')));
+      else if (member.admin) row.append(membersBadge(t('Admin')));
+      if (member.self) row.append(membersBadge(t('You')));
+      if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
+      if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
+      return row;
+    });
+    list.replaceChildren(...rows);
+    list.hidden = false;
+    status.textContent = '';
+    // The page is what Uno asked for; the total is what the chat holds. Saying
+    // both is the difference between a short roster and a truncated one.
+    count.textContent = data.members.length < data.total
+      ? t('{shown} of {total} shown').replace('{shown}', String(data.members.length)).replace('{total}', String(data.total))
+      : t('{total} members').replace('{total}', String(data.total));
+  } catch (err) {
+    if (!membersCurrent(view)) return;
+    status.textContent = t('Could not load the member list.');
+  } finally {
+    if (membersCurrent(view)) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+    }
+  }
+}
+
+function membersBadge(text) {
+  const badge = document.createElement('span');
+  badge.className = 'member-badge';
+  badge.textContent = text;
+  return badge;
+}
 
 function chatHeaderMenuModel() {
   if (accountView.changing || state.status?.state !== 'ready' || !state.active || !signedInAccount() ||
@@ -3851,6 +3974,9 @@ function chatHeaderMenuModel() {
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
   actions.push('profile', 'search');
   if (!isDeletedPeer(peer) && (saved || state.dialogs.some(d => d.peer.key === state.active))) actions.push('scheduled');
+  // A roster belongs to a chat: a person has no member list, and Saved Messages
+  // is a conversation with yourself.
+  if (!saved && !isDeletedPeer(peer) && (peer.kind === 'chat' || peer.kind === 'channel')) actions.push('members');
   actions.push('vault');
   const entry = state.dialogs.find(d => d.peer.key === state.active);
   if (entry && !saved) {
@@ -3937,6 +4063,7 @@ function bindChatHeaderMenu() {
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
     if (action === 'scheduled') { openScheduled(target); return; }
+    if (action === 'members') { openMembers(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
@@ -12543,6 +12670,7 @@ async function boot() {
   bindMessageMenu();
         bindChatHeaderMenu();
         bindScheduled();
+  bindMembers();
         bindLinks();
         bindAccounts();
         bound = true;

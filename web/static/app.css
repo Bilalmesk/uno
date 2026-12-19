@@ -2408,6 +2408,36 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 #scheduled-items p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 #scheduled :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+/* The member list borrows the scheduled panel's frame, and differs where a
+   roster differs from a queue: a row is a person, so the name leads, the
+   handle follows it, and the badges sit at the inline end where the eye
+   finishes rather than where it starts. */
+#members { color: var(--text); padding: 0; max-block-size: 85vh; }
+#members[open] { display: flex; flex-direction: column; }
+#members::backdrop { background: rgb(5 7 11 / 62%); }
+#members header, #members footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
+#members header { border-block-end: 1px solid var(--line); }
+#members header div { min-inline-size: 0; }
+#members h2 { font-size: 18px; margin: 0 0 3px; }
+#members-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#members-peer, #members footer, #members-status { color: var(--text-2); font-size: 13px; }
+#members footer { border-block-start: 1px solid var(--line); padding-block: 10px; }
+#members-refresh { font-weight: 600; background: var(--panel-2); border-radius: 12px; padding: 10px 14px; }
+#members-refresh:hover { background: var(--accent-soft); }
+#members-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
+#members-status { text-align: center; padding: 24px 16px; margin: 0; }
+#members-status:empty { display: none; }
+#members-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
+#members-list li { display: flex; align-items: baseline; gap: 8px; padding-block: 11px; min-inline-size: 0; }
+#members-list li + li { border-block-start: 1px solid var(--line-soft); }
+#members-list strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#members-list .member-username { color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The badges take the inline end and never wrap the name: a long name is
+   ellipsised, a badge is not, because "Owner" is the fact being looked for. */
+#members-list .member-badge { flex: none; margin-inline-start: auto; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--text-2); font-size: 11.5px; }
+#members-list .member-badge + .member-badge { margin-inline-start: 0; }
+#members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 /* A hover card for a chat row: the facts the list already holds. Positioned by
    script so it never leaves the window, and pointer-events none so resting on
    the card cannot keep it open or steal the row's own hover. */

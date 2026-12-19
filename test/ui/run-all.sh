@@ -358,12 +358,16 @@ stop_fixture
 # that fixture serves a long history in pages.
 start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
-# Jump to the beginning: the header menu action walks the paged history back to
-# the first message and lands on it, and disappears once nothing older remains.
-run node test/ui/jump-beginning.js http://127.0.0.1:8920/#peer=user:1
 run node test/ui/plain-quote.js
 run node test/ui/caption-clear.js
 stop_fixture
+# Self-contained: it serves web/static itself with a scripted paged history, so
+# a failing page, an empty advancing page, a chat switch and the 60-page cap can
+# each be driven exactly. Jump to the beginning walks the history back to the
+# first message and lands on it; a failed page costs one request and shows the
+# failure, not the cap message; an empty page with an advancing cursor
+# continues; a chat switch stops the walk; the cap stops at 60 and says so.
+run node test/ui/jump-beginning.js
 
 # Custom emoji are documents keyed by id, with their own message list and their
 # own mode so the shared fixture is untouched.

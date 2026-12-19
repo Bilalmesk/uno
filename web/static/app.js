@@ -8078,8 +8078,13 @@ async function loadOlder() {
 // jumpToBeginning walks the chat back to its first message through the same
 // older-history loader the scroll uses, then puts the reader on the oldest
 // bubble. It is bounded so a huge channel cannot pin the page: after
-// JUMP_BEGINNING_PAGES pages it stops at the oldest message loaded so far and
-// says so. Any chat switch, reload or account change ends it at once.
+// JUMP_BEGINNING_PAGES pages with history still remaining it stops at the
+// oldest message loaded so far and says so. A page that changes nothing —
+// a failed request, a cache that cannot advance the cursor — ends the walk
+// on that page, so a flaky connection costs one failed request, not sixty;
+// the failure toast comes from the loader and the cap sentence is only shown
+// when the chat genuinely has more. Any chat switch, reload or account
+// change ends it at once.
 const JUMP_BEGINNING_PAGES = 60;
 let jumpBeginning = null;
 
@@ -8091,33 +8096,39 @@ async function jumpToBeginning(target) {
   const view = { key, load, scope };
   const current = () => state.active === view.key && state.chatLoad === view.load && chatMenuScope() === view.scope && !accountView.changing;
   jumpBeginning = view;
-  const countBefore = state.messages.length;
-  const oldestBefore = state.messages.find((m) => m.msg_id > 0)?.msg_id ?? 0;
-  let pages = 0, capped = false;
+  let pages = 0, capped = false, stalled = false;
   try {
     while (pages < JUMP_BEGINNING_PAGES) {
       if (!current() || state.searchTarget || state.loadingOlder) break;
       if (!state.hasMore && state.memFrom === 0) break;
-      const memBefore = state.memFrom, cursorBefore = state.historyBefore;
+      // Progress is measured for this page only: the cursor the loader will
+      // ask from (the wire cursor, or the oldest loaded id when the endpoint
+      // does not send one), the in-memory window, the oldest id and the count.
+      const oldestBefore = state.messages.find((m) => m.msg_id > 0)?.msg_id ?? 0;
+      const cursorBefore = state.historyBefore ?? oldestBefore;
+      const memBefore = state.memFrom;
+      const countBefore = state.messages.length;
       await loadOlder();
       if (!current()) return;
       pages++;
-      // A page that changed nothing above (error toast, empty replay) would
-      // loop forever; stop on it instead of spinning.
-      const progressed = state.memFrom !== memBefore || state.historyBefore !== cursorBefore ||
-        (state.messages[0]?.msg_id ?? 0) !== oldestBefore || state.messages.length !== countBefore;
-      if (!progressed && state.loadingOlder) break;
+      const oldestAfter = state.messages.find((m) => m.msg_id > 0)?.msg_id ?? 0;
+      const cursorAfter = state.historyBefore ?? oldestAfter;
+      const progressed = state.memFrom !== memBefore || cursorAfter !== cursorBefore ||
+        oldestAfter !== oldestBefore || state.messages.length !== countBefore;
+      // An empty page with an advancing cursor is real progress and continues.
+      // No change at all — a failed request or a loader that refused to move
+      // the cursor — stops here rather than retrying the same page.
+      if (!progressed) { stalled = true; break; }
       if (!state.hasMore && state.memFrom === 0) break;
       // Give the frame back between pages so the reader can still interact.
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    if (current() && (state.hasMore || state.memFrom > 0)) capped = true;
+    if (current() && !stalled && (state.hasMore || state.memFrom > 0)) capped = true;
     if (!current()) return;
     const node = state.messages.find((m) => m.msg_id > 0);
     const row = node ? $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(node.msg_id))}"]`) : null;
     if (row) {
       row.scrollIntoView({ block: 'start' });
-      const firstButton = row.querySelector('.select-check, button');
       if (document.activeElement === document.body || !$('#messages').contains(document.activeElement)) {
         // Keep keyboard focus with the reader's jump, not back at the menu.
         $('#messages').focus({ preventScroll: true });
@@ -8125,6 +8136,9 @@ async function jumpToBeginning(target) {
     } else {
       $('#messages').scrollTop = 0;
     }
+    // A capped walk means there is genuinely more history; a stalled walk is a
+    // failure the loader already reported, and blaming the size of the chat
+    // for it would be the wrong sentence.
     if (capped) toast(t('Stopped at the oldest message loaded so far. Reload the chat to fetch older history.'), true);
   } finally {
     if (jumpBeginning === view) jumpBeginning = null;

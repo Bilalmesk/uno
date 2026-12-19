@@ -11,8 +11,12 @@ import (
 	"uno/internal/tg"
 )
 
-// A message over Telegram's 4096-unit ceiling and a blank one are refused at
-// the route with 400 before any Telegram call; the two routes agree.
+// A message over Telegram's 4096-unit ceiling is refused at the route with 400
+// before any Telegram call, and the two routes agree. A blank edit is a
+// different case since a caption can be cleared: it means "remove the caption",
+// which only a message carrying media can do, so the decoder lets it through and
+// the manager refuses it. Here the manager has no store to ask, which is the
+// same refusal a message with no media gets.
 func TestSendAndEditRefuseBlankAndOverlongText(t *testing.T) {
 	h := New(config.Config{}, "", nil, &tg.Manager{}, nil, nil).Handler()
 	tooLong := strings.Repeat("a", tg.MaxMessageTextUnits+1)
@@ -25,7 +29,7 @@ func TestSendAndEditRefuseBlankAndOverlongText(t *testing.T) {
 		{"/api/send", `{"peer":"user:1","text":""}`, http.StatusBadRequest, `"message is empty"`},
 		{"/api/send", `{"peer":"user:1","text":"   "}`, http.StatusBadRequest, `"message is empty"`},
 		{"/api/send", `{"peer":"user:1","text":"` + tooLong + `"}`, http.StatusBadRequest, `too long`},
-		{"/api/edit", `{"peer":"user:1","id":5,"text":"   "}`, http.StatusBadRequest, `"Select a valid message`},
+		{"/api/edit", `{"peer":"user:1","id":5,"text":"   "}`, http.StatusBadRequest, `has nothing left once its text is removed`},
 		{"/api/edit", `{"peer":"user:1","id":5,"text":"` + tooLong + `"}`, http.StatusBadRequest, `too long`},
 	} {
 		rec := httptest.NewRecorder()

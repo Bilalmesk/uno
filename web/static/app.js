@@ -278,6 +278,7 @@ const AR = {
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
   'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Preparing the file on this device uses disk space. Close to cancel without sending.': 'يستخدم تجهيز الملف على هذا الجهاز مساحة تخزين. أغلق النافذة للإلغاء دون إرسال الملف.',
   'Send audio': 'إرسال الصوت', 'Review audio': 'مراجعة الصوت',
   'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Sending audio…': 'جارٍ إرسال الصوت…',
   'Uploading audio…': 'جارٍ رفع الصوت…',
@@ -526,6 +527,7 @@ const AR = {
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -3409,13 +3411,13 @@ function closeMessageMenu(restore = false) {
   }
 }
 
-function showMessageMenu(row, point, trigger = null) {
+function showMessageMenu(row, point, trigger = null, keyboard = false) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+  messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
   const actions = messageMenuActions(row, message);
@@ -3423,6 +3425,15 @@ function showMessageMenu(row, point, trigger = null) {
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
+  positionMessageMenu(menu, row, point, trigger);
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function positionMessageMenu(menu, row, point, trigger) {
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
@@ -3431,11 +3442,6 @@ function showMessageMenu(row, point, trigger = null) {
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
-  const target = messageMenuTarget;
-  requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
-  });
-  return true;
 }
 
 function bindMessageMenu() {
@@ -3465,7 +3471,7 @@ function bindMessageMenu() {
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
-      if (showMessageMenu(row, null, trigger)) event.preventDefault();
+      if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
     } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       const index = rows.indexOf(row);
@@ -3523,7 +3529,23 @@ function bindMessageMenu() {
   document.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target)) closeMessageMenu();
   });
-  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  history.addEventListener('scroll', () => {
+    const target = messageMenuTarget;
+    if (!target) return;
+    // Tab can queue a scroll before Enter opens the menu. Follow the same
+    // visible keyboard trigger, but never carry actions to a replacement row.
+    const { trigger, row } = target;
+    if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
+        messageMenuMessage(row) === target.message) {
+      const box = history.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) {
+        positionMessageMenu(menu, row, null, trigger);
+        return;
+      }
+    }
+    closeMessageMenu(true);
+  }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
@@ -6181,9 +6203,15 @@ async function saveEdit() {
   const account = signedInAccount(), scope = chatMenuScope();
   const revision = editRevision;
   const operation = JSON.stringify([account, scope, peer, id]);
+  // An empty composer means "remove the caption" when the message being edited
+  // carries media: the caption is that message's text, and removing it is a real
+  // edit. On a message with no media an empty edit would leave nothing behind,
+  // so it is refused here as well as in the core.
+  const target = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
+  const clearing = text === '' && !!target && !!target.media_kind;
   const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
     account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
-  if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  if ((!text && !clearing) || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
@@ -6201,7 +6229,10 @@ async function saveEdit() {
     replaceRow(edited, previous);
     toast(t('Edited'));
   } catch (err) {
-    if (current()) toast(err.message, true);
+    // A clear that Telegram refuses says so in its own words rather than reading
+    // as a generic failure: the caption is still there either way, and that is
+    // the thing the reader needs to know.
+    if (current()) toast(clearing ? `${t('This caption could not be cleared')} · ${err.message}` : err.message, true);
   } finally {
     pendingEdits.delete(operation);
   }
@@ -7633,9 +7664,15 @@ async function sendMessage() {
   const text = box.value.trim();
   const peer = state.active;
   const current = textSendView(peer);
+  // Editing is not sending. An empty composer during an edit means the caption
+  // is being cleared, and saveEdit decides whether this message can be emptied;
+  // checking the text here first would leave that clear with no way to ask.
+  if (state.editing) {
+    if (current && !state.selectMode) await saveEdit();
+    return;
+  }
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
-  if (state.editing) { await saveEdit(); return; }
   const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
@@ -8132,6 +8169,9 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
     draft.stageCancel = null;
     const chunk = created.chunk_bytes;
     if (!Number.isSafeInteger(chunk) || chunk !== MAX_UPLOAD_CHUNK) throw new Error('invalid attachment chunk size');
+    beforeUpload();
+    const preparing = t('Preparing the file on this device uses disk space. Close to cancel without sending.');
+    showAttachmentTransfer(preparing, 0);
     for (let offset = 0; offset < draft.file.size; ) {
       beforeUpload();
       const end = Math.min(draft.file.size, offset + chunk);
@@ -8141,7 +8181,7 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
       beforeUpload();
       if (response?.received !== end) throw new Error('invalid staged attachment offset');
       offset = end;
-      showAttachmentTransfer(t('Preparing file…'), Math.min(99, Math.floor(offset * 100 / draft.file.size)));
+      showAttachmentTransfer(preparing, Math.min(99, Math.floor(offset * 100 / draft.file.size)));
     }
     beforeUpload();
     draft.preparingLarge = false;
@@ -11891,7 +11931,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');
@@ -11951,7 +11991,6 @@ function bindApp() {
     // Returning to the list keeps the current conversation and its draft.
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
   });
-  $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => {
     if (!state.active || $('#search-latest').hidden) return;

@@ -83,6 +83,9 @@ const puppeteer = require('puppeteer-core');
 
       if (lang === 'ar') await keyboard.click('[data-nav="chats"]');
       await keyboard.focus('#search');
+      assert.equal(await focused(), 'search', 'focusing the sidebar field does not open search');
+      assert.equal(await keyboard.$eval('#overlay', el => el.hidden), true);
+      await keyboard.keyboard.press('Enter');
       assert.equal(await focused(), 'palette-input');
       await keyboard.keyboard.press('Escape');
       assert.equal(await focused(), 'search', 'the global search field regains focus without reopening');
@@ -97,6 +100,7 @@ const puppeteer = require('puppeteer-core');
       // A change under the palette leaves nothing to return to. The keyboard
       // must land on the history, not inside the overlay that just closed.
       await keyboard.focus('#search');
+      await keyboard.keyboard.press('Enter');
       await keyboard.waitForFunction(() => !document.querySelector('#overlay').hidden);
       await keyboard.evaluate(() => { accountView.changing = true; });
       await keyboard.keyboard.press('Escape');

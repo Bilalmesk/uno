@@ -1,6 +1,6 @@
 [package]
 name = "uno-shell"
-version = "0.1.66"
+version = "0.1.68"
 edition = "2021"
 authors = ["Bilal <Bilalmesk@users.noreply.github.com>"]
 license = "GPL-3.0"
@@ -13,6 +13,16 @@ serde_json = "1"
 tray-icon = "0.19"
 rfd = "0.14"
 getrandom = "0.2"
+
+# A Windows toast needs WinRT, and neither tao nor wry exposes it: tao owns the
+# window and the event loop, wry owns the webview, and both stop there. The
+# crate is already in the tree through wry, so this is a direct dependency on
+# the same version rather than a new one.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Notifications", "implement"] }
+# The implement macro's generated code names windows_core directly, so the
+# crate has to be a dependency of its own and not only a re-export of `windows`.
+windows-core = "0.58"
 
 [build-dependencies]
 winresource = "0.1"

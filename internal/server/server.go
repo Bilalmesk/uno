@@ -38,16 +38,21 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.66"
+	Version = "0.1.68"
 	Commit  = "dev"
 )
 
 // Server wires the HTTP API to the manager and the store.
 type Server struct {
-	cfg     config.Config
-	dir     string
-	st      *store.Store
-	mgr     *tg.Manager
+	cfg config.Config
+	dir string
+	st  *store.Store
+	mgr *tg.Manager
+	// joinReq is the two join-request calls this server makes. A field rather
+	// than a direct call on mgr so the route's status contract can be driven by
+	// a fake: the mapping from an error to a status is user-visible, and it is
+	// the part that goes wrong quietly.
+	joinReq joinRequestManager
 	hub     *tg.Hub
 	stream  *stream.Server
 	updates *update.Client
@@ -58,7 +63,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -78,14 +83,18 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/log", s.handleLog)
 	s.mux.HandleFunc("POST /api/open-link", s.handleOpenLink)
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
+	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
+	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)
+	s.mux.HandleFunc("POST /api/read-partial", s.handleReadPartial)
 	s.mux.HandleFunc("GET /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("PUT /api/privacy/read-time", s.handleReadTimePrivacy)
 	s.mux.HandleFunc("GET /api/profile/self", s.handleMyProfile)
@@ -96,6 +105,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
+	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
 	s.mux.HandleFunc("GET /api/keep", s.handleKeepGet)
@@ -336,6 +346,14 @@ type DialogView struct {
 	Last   *store.Message `json:"last,omitempty"`
 }
 
+// A row preview needs only a display name, not a full peer or its contact data.
+type dialogSender struct {
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
 func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	dialogs, err := s.st.Dialogs()
 	if err != nil {
@@ -344,6 +362,12 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DialogView, 0, len(dialogs))
 	unresolved := 0
+	// A group row names the person who spoke last, and the chat list is painted
+	// long before that group's history is ever opened. Without the sender here
+	// the name is unknowable for every chat the person has not opened, so the
+	// row falls back to showing no speaker at all.
+	senders := map[string]dialogSender{}
+	seenSender := map[string]bool{}
 	for _, d := range dialogs {
 		peer, err := s.st.GetPeer(d.PeerKey)
 		if err != nil {
@@ -355,10 +379,20 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		view := DialogView{Peer: peer, Dialog: d}
 		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
 			view.Last = &last[0]
+			group := peer.Kind == store.KindChat || peer.Group
+			if key := last[0].SenderKey; group && !last[0].Out && key != "" && key != d.PeerKey && !seenSender[key] {
+				seenSender[key] = true
+				if sender, err := s.st.GetPeer(key); err == nil {
+					senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
+				}
+			}
 		}
 		out = append(out, view)
 	}
 	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
+	if len(senders) > 0 {
+		payload["senders"] = senders
+	}
 	if folders, err := s.st.ChatFolders(); err != nil {
 		log.Printf("uno: could not read cached Telegram folders: %v", err)
 	} else {
@@ -468,12 +502,21 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 	// cached history. The resolver never fetches a separate latest page.
 	verifyPost := link.Post > 0 && strings.HasPrefix(peer, "channel:")
 	out := map[string]any{"kind": tg.LinkTelegram, "peer": peer, "post": post, "action": action, "verify_link_access": verifyPost, "can_join": canJoin}
-	if canJoin && s.mgr.ChannelJoinPending(peer) {
-		out["join_pending"] = true
+	if canJoin {
+		if pending, unconfirmed := s.mgr.ChannelJoinPreview(peer); pending {
+			out["join_pending"] = true
+		} else if unconfirmed {
+			out["join_unconfirmed"] = true
+		}
 	}
 	if peer != "" {
 		if details, err := s.st.GetPeer(peer); err == nil {
 			out["peer_details"] = details
+			// A channel that only admits people an admin approves: the button
+			// must say what it will actually do.
+			if details.JoinRequest {
+				out["join_request"] = true
+			}
 			if details.Bot && link.Start != nil && *link.Start != "" {
 				attempt, err := s.mgr.PrepareLinkedBot(peer, *link.Start)
 				if err != nil {
@@ -506,6 +549,7 @@ type messageHistorySource interface {
 	Status() tg.Status
 	History(context.Context, string, int, int) ([]store.Message, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
@@ -577,6 +621,23 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			}
 			return
 		}
+	} else if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+		id, parseErr := strconv.Atoi(rawAfter)
+		if parseErr != nil || id <= 0 {
+			fail(w, http.StatusBadRequest, errors.New("after must be a positive message id"))
+			return
+		}
+		msgs, err = s.st.MessagesAfter(peer, id, limit)
+		if err == nil && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
+				msgs = fetched
+			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				fail(w, http.StatusBadGateway, ferr)
+				return
+			}
+		}
 	} else {
 		msgs, err = s.st.Messages(peer, before, limit)
 	}
@@ -585,7 +646,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
-	if rawAround == "" && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+	rawAfterPresent := r.URL.Query().Get("after") != ""
+	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
@@ -644,6 +706,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Peer    string `json:"peer"`
 		Text    string `json:"text"`
 		ReplyTo int    `json:"reply_to"`
+		Silent  bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -653,10 +716,18 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("message is empty"))
 		return
 	}
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
@@ -668,14 +739,50 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusBadGateway, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleReadPartial records provisional viewport progress below the chat's
+// newest message and asks Telegram for the authoritative partial read: opening
+// an unread chat lands the reader on the first unread message, the chat stays
+// unread, and only Telegram's own read update may clear or recount the badge.
+func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MaxID int    `json:"max_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -782,25 +889,78 @@ func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func messageActionFailure(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, tg.ErrMessageActionOffline):
+		status = http.StatusServiceUnavailable
+	case errors.Is(err, tg.ErrMessageActionStale):
+		status = http.StatusConflict
+	}
+	fail(w, status, err)
+}
+
+// handleVote casts or retracts one answer. The page sends the option tokens the
+// core handed it, never an index: Telegram identifies an answer by those bytes.
+func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		// A pointer, so a body that never mentions options is refused: a missing
+		// field must not read as an empty list, which would retract a vote.
+		Options *[]string `json:"options"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.MsgID == 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	if req.Options == nil {
+		fail(w, http.StatusBadRequest, errors.New("options is required; send an empty list to retract"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.VotePoll(ctx, req.Peer, req.MsgID, *req.Options); err != nil {
+		switch {
+		case errors.Is(err, tg.ErrPollClosed):
+			fail(w, http.StatusConflict, err)
+		case errors.Is(err, tg.ErrPollVoteRejected), errors.Is(err, tg.ErrPollUnsupported):
+			fail(w, http.StatusForbidden, err)
+		case errors.Is(err, tg.ErrMessageActionStale):
+			fail(w, http.StatusConflict, err)
+		default:
+			messageActionFailure(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer string `json:"peer"`
 		ID   int    `json:"id"`
 		Text string `json:"text"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
-	}
-	if strings.TrimSpace(req.Text) == "" {
-		fail(w, http.StatusBadRequest, errors.New("message is empty"))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 || strings.TrimSpace(req.Text) == "" {
+		fail(w, http.StatusBadRequest, errors.New("Select a valid message and enter your changes."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		messageActionFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
@@ -812,19 +972,25 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
-	if err := decode(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, err)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
-	if req.From == "" || req.To == "" || len(req.IDs) == 0 {
-		fail(w, http.StatusBadRequest, errors.New("from, to and ids are required"))
-		return
+	seen := map[int]bool{}
+	for _, id := range req.IDs {
+		if id <= 0 || id > 1<<31-1 || seen[id] {
+			fail(w, http.StatusBadRequest, errors.New("Select valid messages to forward."))
+			return
+		}
+		seen[id] = true
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err)
+		messageActionFailure(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
@@ -888,6 +1054,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	silent := r.FormValue("silent") == "1"
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -919,9 +1086,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	mime := mimeOf(header)
 	var msg store.Message
 	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration)
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption)
+		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
@@ -944,6 +1111,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		DataB64  string `json:"data_b64"`
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
+		Silent   bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -992,9 +1160,9 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	var msg store.Message
 	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration)
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
@@ -1206,9 +1374,13 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 	thumb := r.URL.Query().Get("thumb") == "1"
+	// rev is the picture the page is showing. When the message now holds a
+	// different one, the request fails rather than handing back the old bytes,
+	// and the page asks again for the current picture.
+	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
 		fail(w, http.StatusNotFound, err)

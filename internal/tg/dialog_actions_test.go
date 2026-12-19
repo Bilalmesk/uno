@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -29,6 +30,10 @@ type dialogActionFake struct {
 	failClear  bool
 	failLeave  bool
 	history    []*tg.MessagesDeleteHistoryRequest
+	// owner is what the live entity read says about who owns the group, and
+	// ownerErr makes that read fail.
+	owner    bool
+	ownerErr error
 }
 
 func (f *dialogActionFake) match(p tg.InputPeerClass) {
@@ -201,6 +206,29 @@ func (f *dialogActionFake) MessagesDeleteChatUser(_ context.Context, req *tg.Mes
 		return nil, errors.New("synthetic delete failure")
 	}
 	return &tg.Updates{}, nil
+}
+
+func (f *dialogActionFake) ChannelsGetChannels(_ context.Context, in []tg.InputChannelClass) (tg.MessagesChatsClass, error) {
+	f.calls = append(f.calls, "get channels")
+	if f.ownerErr != nil {
+		return nil, f.ownerErr
+	}
+	ch, ok := in[0].(*tg.InputChannel)
+	if !ok {
+		f.t.Fatalf("get channels target = %T", in[0])
+	}
+	return &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Channel{ID: ch.ChannelID, Creator: f.owner}}}, nil
+}
+
+func (f *dialogActionFake) MessagesGetChats(_ context.Context, ids []int64) (tg.MessagesChatsClass, error) {
+	f.calls = append(f.calls, "get chats")
+	if f.ownerErr != nil {
+		return nil, f.ownerErr
+	}
+	if len(ids) != 1 {
+		f.t.Fatalf("get chats ids = %v", ids)
+	}
+	return &tg.MessagesChats{Chats: []tg.ChatClass{&tg.Chat{ID: ids[0], Creator: f.owner}}}, nil
 }
 
 func (f *dialogActionFake) ChannelsLeaveChannel(_ context.Context, channel tg.InputChannelClass) (tg.UpdatesClass, error) {
@@ -481,7 +509,7 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if err := mc.actOnDialog(t.Context(), fc, fc.key, DialogDelete); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"leave channel"}; !reflect.DeepEqual(fc.calls, want) {
+	if want := []string{"get channels", "leave channel"}; !reflect.DeepEqual(fc.calls, want) {
 		t.Fatalf("channel delete calls = %v, want %v", fc.calls, want)
 	}
 	if rows, _ := mc.st.Dialogs(); len(rows) != 0 {
@@ -511,7 +539,7 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if err := mg.actOnDialog(t.Context(), fg, "chat:4", DialogDelete); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"delete chat user", "delete history"}; !reflect.DeepEqual(fg.calls, want) {
+	if want := []string{"get chats", "delete chat user", "delete history"}; !reflect.DeepEqual(fg.calls, want) {
 		t.Fatalf("group delete calls = %v, want %v", fg.calls, want)
 	}
 	if rows, _ := mg.st.Dialogs(); len(rows) != 0 {
@@ -533,5 +561,96 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	}
 	if rows, _ := ms.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("Saved Messages was dropped: %+v", rows)
+	}
+}
+
+// The owner of a group or channel cannot leave it: Telegram would appoint an
+// admin or leave it without an owner. The decision is made from the live entity
+// read, so a cached flag that is missing after an upgrade does not let an owner
+// walk out, and a check that cannot be made stops the action.
+func TestDialogLeaveRefusesAGroupTheAccountOwns(t *testing.T) {
+	cases := []struct {
+		name   string
+		peer   store.Peer
+		want   string
+		owner  bool
+		read   string
+		cached bool
+	}{
+		{name: "basic group, live read says owner", peer: store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat}, want: "You own this group", owner: true, read: "get chats"},
+		{name: "megagroup, live read says owner", peer: store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99, Group: true}, want: "You own this group", owner: true, read: "get channels"},
+		{name: "broadcast channel, live read says owner", peer: store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99}, want: "You own this channel", owner: true, read: "get channels"},
+		// A stale cache after an upgrade: the column says zero, the live read
+		// says this account owns it. The refusal has to come from the read.
+		{name: "cached flag missing, live read says owner", peer: store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat, Creator: false}, want: "You own this group", owner: true, read: "get chats"},
+		// The cached flag alone is enough to refuse, with no read at all.
+		{name: "cached flag says owner", peer: store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99, Creator: true}, want: "You own this channel", owner: false, cached: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := dialogPageManager(t)
+			if err := m.st.UpsertPeer(tc.peer); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.st.UpsertDialog(store.Dialog{PeerKey: tc.peer.Key}); err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []DialogAction{DialogLeave, DialogDelete} {
+				f := &dialogActionFake{t: t, key: tc.peer.Key, owner: tc.owner}
+				err := m.actOnDialog(t.Context(), f, tc.peer.Key, action)
+				if err == nil {
+					t.Fatalf("%s was allowed on an owned chat", action)
+				}
+				if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Appoint another admin first") {
+					t.Fatalf("%s refusal = %q; want it to name the ownership and the fix", action, err)
+				}
+				want := []string{tc.read}
+				if tc.cached {
+					want = nil
+				}
+				if !reflect.DeepEqual(f.calls, want) {
+					t.Fatalf("%s calls = %v; want %v and no leave", action, f.calls, want)
+				}
+			}
+			if rows, err := m.st.Dialogs(); err != nil || len(rows) != 1 {
+				t.Fatalf("refused leave changed the cache: %+v %v", rows, err)
+			}
+		})
+	}
+
+	// A plain member leaves: the live read says the account does not own it.
+	m := dialogPageManager(t)
+	if err := m.st.UpsertPeer(store.Peer{Key: "chat:4", ID: 4, Kind: store.KindChat}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.UpsertDialog(store.Dialog{PeerKey: "chat:4"}); err != nil {
+		t.Fatal(err)
+	}
+	f := &dialogActionFake{t: t, key: "chat:4", owner: false}
+	if err := m.actOnDialog(t.Context(), f, "chat:4", DialogLeave); err != nil {
+		t.Fatalf("a plain member could not leave: %v", err)
+	}
+	if want := []string{"get chats", "delete chat user", "delete history"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("leave calls = %v, want %v", f.calls, want)
+	}
+
+	// And when the check cannot be made, nothing is left.
+	m2 := dialogPageManager(t)
+	if err := m2.st.UpsertPeer(store.Peer{Key: "channel:4", ID: 4, Kind: store.KindChannel, AccessHash: 99, Group: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.st.UpsertDialog(store.Dialog{PeerKey: "channel:4"}); err != nil {
+		t.Fatal(err)
+	}
+	f2 := &dialogActionFake{t: t, key: "channel:4", ownerErr: errors.New("synthetic read failure")}
+	err := m2.actOnDialog(t.Context(), f2, "channel:4", DialogLeave)
+	if err == nil || !strings.Contains(err.Error(), "could not check who owns this chat") {
+		t.Fatalf("an unreadable ownership check = %v; want a refusal", err)
+	}
+	if want := []string{"get channels"}; !reflect.DeepEqual(f2.calls, want) {
+		t.Fatalf("failed check calls = %v; want %v and no leave", f2.calls, want)
+	}
+	if rows, err := m2.st.Dialogs(); err != nil || len(rows) != 1 {
+		t.Fatalf("a failed ownership check changed the cache: %+v %v", rows, err)
 	}
 }

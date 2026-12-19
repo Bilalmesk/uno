@@ -44,8 +44,7 @@ var (
 
 type dialogActionRPC interface {
 	MessagesGetPeerDialogs(context.Context, []tg.InputDialogPeerClass) (*tg.MessagesPeerDialogs, error)
-	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
-	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+	readHistoryRPC
 	MessagesMarkDialogUnread(context.Context, *tg.MessagesMarkDialogUnreadRequest) (bool, error)
 	MessagesToggleDialogPin(context.Context, *tg.MessagesToggleDialogPinRequest) (bool, error)
 	FoldersEditPeerFolders(context.Context, []tg.InputFolderPeer) (tg.UpdatesClass, error)
@@ -55,6 +54,8 @@ type dialogActionRPC interface {
 	ChannelsDeleteHistory(context.Context, *tg.ChannelsDeleteHistoryRequest) (tg.UpdatesClass, error)
 	MessagesDeleteChatUser(context.Context, *tg.MessagesDeleteChatUserRequest) (tg.UpdatesClass, error)
 	ChannelsLeaveChannel(context.Context, tg.InputChannelClass) (tg.UpdatesClass, error)
+	ChannelsGetChannels(context.Context, []tg.InputChannelClass) (tg.MessagesChatsClass, error)
+	MessagesGetChats(context.Context, []int64) (tg.MessagesChatsClass, error)
 }
 
 // ActOnDialog is an explicit action on an existing chat in the current account.
@@ -242,6 +243,57 @@ func (m *Manager) clearHistoryOnServer(ctx context.Context, api dialogActionRPC,
 	return m.clearDialogHistory(key)
 }
 
+// dialogOwnership answers whether this account owns the group or channel, and
+// which word to use for it. A cached owner flag is enough to refuse, because
+// refusing wrongly is recoverable; anything else is confirmed against Telegram
+// before the leave, and a check that fails or comes back without the entity
+// stops the action rather than letting it through. A leave needs the network
+// anyway, so failing closed costs nothing real.
+func (m *Manager) dialogOwnership(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass) (bool, string, error) {
+	noun := "group"
+	switch p := peer.(type) {
+	case *tg.InputPeerChannel:
+		noun = "channel"
+		if stored, err := m.st.GetPeer(key); err == nil {
+			if stored.Group {
+				noun = "group"
+			}
+			if stored.Creator {
+				return true, noun, nil
+			}
+		}
+		got, err := api.ChannelsGetChannels(ctx, []tg.InputChannelClass{
+			&tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash},
+		})
+		if err != nil {
+			return false, noun, errOwnershipUnknown
+		}
+		for _, raw := range got.GetChats() {
+			if c, ok := raw.(*tg.Channel); ok && c.ID == p.ChannelID {
+				return c.Creator, noun, nil
+			}
+		}
+		return false, noun, errOwnershipUnknown
+	case *tg.InputPeerChat:
+		if stored, err := m.st.GetPeer(key); err == nil && stored.Creator {
+			return true, noun, nil
+		}
+		got, err := api.MessagesGetChats(ctx, []int64{p.ChatID})
+		if err != nil {
+			return false, noun, errOwnershipUnknown
+		}
+		for _, raw := range got.GetChats() {
+			if c, ok := raw.(*tg.Chat); ok && c.ID == p.ChatID {
+				return c.Creator, noun, nil
+			}
+		}
+		return false, noun, errOwnershipUnknown
+	}
+	return false, noun, nil
+}
+
+var errOwnershipUnknown = errors.New("Uno could not check who owns this chat, so it will not leave it. Try again in a moment.")
+
 // removeDialogOnServer removes the conversation from this account. Saved
 // Messages has no server conversation to remove, so it is refused instead of
 // pretending the chat was deleted. Channels and supergroups are left through
@@ -251,6 +303,17 @@ func (m *Manager) clearHistoryOnServer(ctx context.Context, api dialogActionRPC,
 // messages.deleteChatUser and then clears the history as Telegram's own clients
 // do. Nothing is removed from the cache unless the server confirmed the call.
 func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC, key string, peer tg.InputPeerClass, action DialogAction) error {
+	// The owner cannot leave without naming a successor, and that decision is
+	// made from Telegram's own answer rather than from the cache: a cached flag
+	// can be missing after an upgrade or after a peer write that did not carry
+	// it, and leaving is not something to get wrong in that direction.
+	owned, noun, err := m.dialogOwnership(ctx, api, key, peer)
+	if err != nil {
+		return err
+	}
+	if owned {
+		return fmt.Errorf("You own this %s, so leaving it would leave it without an owner. Appoint another admin first.", noun)
+	}
 	switch p := peer.(type) {
 	case *tg.InputPeerSelf:
 		return errors.New("Saved Messages cannot be deleted")
@@ -396,8 +459,13 @@ func applyDialogAction(ctx context.Context, api dialogActionRPC, target *tg.Inpu
 	}
 }
 
-func readDialogHistory(ctx context.Context, api dialogActionRPC, peer tg.InputPeerClass, maxID int) error {
-	if maxID <= 0 {
+type readHistoryRPC interface {
+	MessagesReadHistory(context.Context, *tg.MessagesReadHistoryRequest) (*tg.MessagesAffectedMessages, error)
+	ChannelsReadHistory(context.Context, *tg.ChannelsReadHistoryRequest) (bool, error)
+}
+
+func readDialogHistory(ctx context.Context, api readHistoryRPC, peer tg.InputPeerClass, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("a positive Telegram message ID is required")
 	}
 	if ch, ok := peer.(*tg.InputPeerChannel); ok {

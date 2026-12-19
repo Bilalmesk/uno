@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en" data-theme="telegram-dark">
 <head>
 <meta charset="utf-8" />
@@ -18,9 +18,9 @@
   <div class="titlebar" id="titlebar">
     <div class="tb-brand"><span class="tb-mark"></span><span class="tb-name">Uno</span></div>
     <div class="tb-controls">
-      <button type="button" id="tb-min" aria-label="Minimize">&#8211;</button>
-      <button type="button" id="tb-max" aria-label="Maximize">&#9633;</button>
-      <button type="button" id="tb-close" class="tb-close" aria-label="Close">&#10005;</button>
+      <button type="button" id="tb-min" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+      <button type="button" id="tb-max" aria-label="Maximize"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></button>
+      <button type="button" id="tb-close" class="tb-close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
     </div>
   </div>
   <div id="boot" class="boot">
@@ -134,14 +134,33 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="rail-settings-label">Settings</span>
       </button>
-      <button class="rail-avatar" id="btn-me" title="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
+      <button class="rail-avatar" id="btn-me" title="Account" aria-label="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
     <aside class="list">
       <header class="list-head">
         <div class="list-title">
-          <h2>Chats</h2>
-          <span class="sync" id="sync-dot" title="Connected"></span>
+          <!-- Reading the archive shows a way back; hidden the rest of the time. -->
+          <button type="button" class="icon-btn archive-back" id="archive-back" title="Back to chats" aria-label="Back to chats" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          </button>
+          <h2 id="list-title-text">Chats</h2>
+          <div class="list-title-tools">
+            <!-- Messages arriving in a chat you are not reading. Muted chats are
+                 never listed here: muting a chat is a decision not to be told. -->
+            <button type="button" class="icon-btn notif-btn" id="btn-notifications" title="Notifications"
+              aria-label="Notifications" aria-haspopup="dialog" aria-controls="notifications">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+              <bdi class="notif-badge" id="notif-count" hidden></bdi>
+            </button>
+            <!-- Clears the unread count for the tab you are looking at, which is
+                 what a tab means: a filter you are reading, not the whole account.
+                 Archived chats are only cleared when you are in Archive. -->
+            <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+            </button>
+            <span class="sync" id="sync-dot" title="Connected"></span>
+          </div>
         </div>
         <div class="search-field">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -155,6 +174,9 @@
         <button type="button" class="link-btn" id="list-retry">Retry</button>
       </div>
       <div class="chatlist" id="chatlist" role="group" aria-label="Chats"></div>
+      <!-- A hover card for a chat row. It shows what the list already knows and
+           fetches nothing: hovering a chat must never cost a request. -->
+      <div class="chat-hover" id="chat-hover" role="tooltip" hidden></div>
     </aside>
 
     <section class="chat" id="chat">
@@ -184,8 +206,8 @@
             <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
               <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/></svg>
             </button>
-            <button class="icon-btn" id="btn-refresh" title="Reload history">
-              <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+            <button class="icon-btn" id="btn-refresh" title="Reload history" aria-label="Reload history">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
             </button>
           </div>
         </header>
@@ -196,8 +218,8 @@
         <div class="messages" id="messages" tabindex="0" aria-label="Message history">
           <div class="load-more" id="load-more" hidden>Loading older messages…</div>
         </div>
-        <button class="jump" id="jump" hidden title="Jump to latest">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+        <button class="jump" id="jump" hidden title="Jump to latest" aria-label="Jump to latest">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
         </button>
 
         <section id="bot-link-start" class="bot-link-start" aria-labelledby="bot-link-label" hidden>
@@ -229,18 +251,22 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
           </button>
           <input type="file" id="audio-file" accept="audio/*" hidden />
+          <button type="button" class="icon-btn" id="btn-silent" title="Send without sound" aria-label="Send without sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
+          </button>
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
-            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit">×</button>
+            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
           <div class="reply-bar" id="reply-bar" hidden>
             <span id="reply-text"></span>
-            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply">×</button>
+            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
-          <button class="send" id="btn-send" title="Send (Enter)">
-            <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
+          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
+          <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
         </footer>
         <footer class="sel-bar" id="sel-bar" aria-label="Selected message actions" hidden>
@@ -285,6 +311,18 @@
     <div id="folder-menu-actions" role="presentation"></div>
   </div>
 
+  <dialog id="scheduled" class="modal" aria-labelledby="scheduled-title" aria-describedby="scheduled-peer">
+    <header>
+      <div><h2 id="scheduled-title">Scheduled messages</h2><bdi id="scheduled-peer"></bdi></div>
+      <button type="button" id="scheduled-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="scheduled-status" role="status" aria-atomic="true"></p>
+    <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
+    <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+  </dialog>
+
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>
     <div class="palette">
@@ -293,7 +331,17 @@
         <input dir="auto" id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
         <kbd>Esc</kbd>
       </div>
-      <div class="palette-results" id="palette-results"></div>
+      <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
+      <div class="palette-results" id="palette-results" aria-label="Search results"></div>
+      <!-- Filters are for message search only. The forward picker shares this
+           overlay to choose a chat, where an attachment filter means nothing.
+           This row is painted above the results it narrows (see the `order`
+           rules in app.css) but written after them, so Tab from the field
+           enters the first result and the chips are still a tab stop after
+           them. Tab order follows the markup, not the paint. -->
+      <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
+      <div class="palette-filters palette-narrow" id="palette-senders" role="group" aria-label="Filter results by sender" hidden></div>
+      <div class="palette-filters palette-narrow" id="palette-dates" role="group" aria-label="Filter results by date" hidden></div>
     </div>
   </div>
 
@@ -304,15 +352,17 @@
         <img src="/mark-32.png" alt="" width="32" height="32" />
         <div><h3 id="settings-title">Settings</h3><p>Manage your Uno experience</p></div>
       </div>
-      <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus>×</button>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="settings-layout">
       <div class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-shortcuts" aria-controls="settings-panel-shortcuts" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">⌨</span><span>Keyboard shortcuts</span></button>
       </div>
       <div class="modal-body settings-body">
         <section class="settings-card" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0">
@@ -427,6 +477,25 @@
           </label>
         </section>
         </section>
+        <section class="settings-card" id="settings-panel-downloads" role="tabpanel" aria-labelledby="settings-tab-downloads" tabindex="0" hidden>
+          <h4 class="settings-card-title">Downloads</h4>
+          <p>Applies when you click Download video in a chat. Nothing downloads in the background.</p>
+          <div id="download-preferences" hidden>
+            <div class="setting-row">
+              <div><label for="download-always-ask"><strong>Always ask where to save</strong></label>
+                <p id="download-always-ask-note">Off saves videos to the folder below. On opens the Windows file picker each time.</p></div>
+              <input type="checkbox" id="download-always-ask" aria-describedby="download-always-ask-note" checked disabled />
+            </div>
+            <div class="setting-row download-folder-row">
+              <div><strong>Download folder</strong><p><bdi id="download-folder-name" dir="auto"></bdi></p></div>
+              <div class="download-folder-actions">
+                <button type="button" class="ghost" id="download-choose-folder" disabled>Choose folder</button>
+                <button type="button" class="ghost" id="download-reset-folder" disabled>Use default</button>
+              </div>
+            </div>
+          </div>
+          <p id="download-preferences-status" role="status"></p>
+        </section>
         <section class="settings-card" id="settings-panel-vault" role="tabpanel" aria-labelledby="settings-tab-vault" tabindex="0" hidden>
           <h4 class="settings-card-title" id="tmdb-heading">Media Vault metadata (optional)</h4>
           <p>Look up movies and series by title. Uno sends your search title to TMDB only when you choose Search. Your Telegram messages and files are not sent.</p>
@@ -455,6 +524,26 @@
         </div>
           <div class="about" id="about"></div>
         </section>
+
+        <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-shortcuts">Keyboard shortcuts</h4>
+          <p class="settings-note">Shortcuts available in Uno.</p>
+          <p class="settings-note">The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.</p>
+          <div class="shortcut-scroll" id="shortcut-scroll"><dl class="shortcut-list" id="shortcut-list" tabindex="0" aria-label="Keyboard shortcuts">
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>K</kbd></dt><dd>Search all chats</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Search inside the open chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close the search, cancel a selection, or close what is open</dd></div>
+            <div class="shortcut-row"><dt><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
+            <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
+            <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>
+            <div class="shortcut-row"><dt>A letter</dt><dd>With the chat list focused, jump to the next chat whose name starts with it</dd></div>
+            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Open the selected chat's menu</dd></div>
+          </dl>
+            <p class="shortcut-more" id="shortcut-more" hidden>More shortcuts below</p></div>
+          <p class="settings-note">On macOS, Command takes the place of Ctrl in the two search shortcuts.</p>
+        </section>
       </div>
     </div>
   </dialog>
@@ -469,11 +558,24 @@
   <dialog id="update-details" class="modal update-details" aria-labelledby="update-details-title">
     <header>
       <h3 id="update-details-title">What’s new</h3>
-      <button type="button" class="icon-btn" id="update-close" aria-label="Close">×</button>
+      <button type="button" class="icon-btn" id="update-close" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="modal-body">
       <div id="update-details-notes" dir="auto"></div>
       <button type="button" class="ghost" id="update-release-page">Open release on GitHub</button>
+    </div>
+  </dialog>
+  <!-- New messages from the chats you are not looking at. The list is the app's
+       own; a desktop notification would be the shell's job, and this is the part
+       the interface can own, show, and test. -->
+  <dialog id="notifications" class="modal notifications" aria-labelledby="notifications-title">
+    <header>
+      <h3 id="notifications-title">Notifications</h3>
+      <button type="button" class="icon-btn" id="notifications-close" aria-label="Close notifications" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+    </header>
+    <div class="modal-body">
+      <div class="notifications-list" id="notifications-list"></div>
+      <button type="button" class="ghost" id="notifications-clear">Clear all</button>
     </div>
   </dialog>
   <!-- A message Telegram asked to be shown as a dialog. Centered over a dimmed
@@ -516,6 +618,12 @@
       <h3 id="chat-invite-title">Telegram invite</h3>
       <p class="chat-invite-kind" id="chat-invite-kind"></p>
       <p class="chat-invite-name" id="chat-invite-name" dir="auto"></p>
+      <p class="chat-invite-badges" id="chat-invite-badges">
+        <span class="invite-badge" id="chat-invite-verified" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-scam" hidden></span>
+        <span class="invite-badge warn" id="chat-invite-fake" hidden></span>
+        <span class="invite-badge muted" id="chat-invite-participants" hidden></span>
+      </p>
       <p class="chat-invite-description" id="chat-invite-description"></p>
       <p class="chat-invite-status" id="chat-invite-status" role="status" aria-atomic="true"></p>
       <div class="chat-invite-actions">
@@ -527,7 +635,7 @@
   <dialog id="peer-profile" class="modal peer-profile" aria-labelledby="peer-profile-title">
     <header>
       <h3 id="peer-profile-title">Chat profile</h3>
-      <button type="button" class="icon-btn" id="peer-profile-close" aria-label="Close" autofocus>×</button>
+      <button type="button" class="icon-btn" id="peer-profile-close" aria-label="Close" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="modal-body">
       <div class="peer-profile-identity">
@@ -553,7 +661,7 @@
   <dialog id="account-switcher" class="account-switcher" aria-labelledby="account-switch-title">
     <header class="account-switch-head">
       <h2 id="account-switch-title">Telegram accounts</h2>
-      <button class="icon-btn" type="button" id="account-switch-close" title="Close" aria-label="Close">×</button>
+      <button class="icon-btn" type="button" id="account-switch-close" title="Close" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div id="account-switch-rows" class="account-switch-rows"></div>
     <button class="secondary account-switch-saved" type="button" id="account-switch-saved" hidden>
@@ -561,13 +669,29 @@
       <span>Saved Messages</span>
     </button>
     <button class="secondary account-switch-settings" type="button" id="account-switch-settings" aria-haspopup="dialog" aria-controls="settings" hidden>
-      <span aria-hidden="true">⚙</span> <span>Account settings</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg>
+      <span>Account settings</span>
     </button>
     <button class="secondary account-switch-add" type="button" id="account-switch-add">
-      <span aria-hidden="true">＋</span> <span>Add account</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Add account</span>
     </button>
     <p id="account-switch-status" class="account-switch-status" role="status" tabindex="-1"></p>
   </dialog>
+
+  <!-- What a Telegram folder actually holds. A folder is defined by rules set on
+       Telegram, so "Open folder" tells you nothing until you have applied it and
+       counted what arrived. This reads the rules back in words and lists the
+       chats they currently match, without changing which tab you are on. -->
+  <aside id="folder-preview" class="folder-preview" aria-labelledby="folder-preview-title" hidden>
+    <header class="folder-preview-head">
+      <h3 id="folder-preview-title" dir="auto"></h3>
+      <button type="button" class="icon-btn" id="folder-preview-close" aria-label="Close folder preview">&#10005;</button>
+    </header>
+    <p class="folder-preview-rules" id="folder-preview-rules" dir="auto"></p>
+    <p class="folder-preview-count" id="folder-preview-count" role="status" aria-atomic="true"></p>
+    <div class="folder-preview-list" id="folder-preview-list"></div>
+  </aside>
 
   <div id="toasts" class="toasts"></div>
 
@@ -578,7 +702,7 @@
       <h3 id="vault-title">Series</h3>
       <div class="vault-head-actions">
         <button class="ghost-btn" id="vault-scan">Scan channel</button>
-        <button class="icon-btn" id="vault-close" aria-label="Close the series view">&#10005;</button>
+        <button class="icon-btn" id="vault-close" aria-label="Close the series view"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
       </div>
     </div>
     <p class="vault-sub" id="vault-sub"></p>
@@ -662,15 +786,23 @@
   </dialog>
 
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
-    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus>&#10005;</button>
+    <button type="button" id="viewer-close" aria-label="Close viewer" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <div id="viewer-stage" class="viewer-stage">
       <img id="viewer-img" alt="" hidden />
+      <output id="viewer-zoom" class="viewer-zoom" hidden aria-live="polite"></output>
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
         <button type="button" id="viewer-retry" hidden>Retry full image</button>
       </div>
     </div>
     <p id="viewer-name" dir="auto"></p>
+    <p id="viewer-count" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
+    <button type="button" class="viewer-nav viewer-prev" id="viewer-prev" aria-label="Previous photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <button type="button" class="viewer-nav viewer-next" id="viewer-next" aria-label="Next photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">

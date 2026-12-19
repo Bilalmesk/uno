@@ -182,6 +182,101 @@ const puppeteer = require('puppeteer-core');
     assert.ok(Math.abs(viewport.driftAfterEdit) <= 2, 'History moved after an edit above the viewport: ' + viewport.driftAfterEdit);
     assert.ok(viewport.latestGap <= 2, 'A redraw must still follow the newest messages when at the bottom');
     assert.ok(Math.abs(viewport.driftAfterJump) <= 2, 'Jump must not pin a later history redraw');
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+    const receipt = await page.evaluate(async () => {
+      const row = state.dialogs.find((d) => d.peer.key === 'user:1').dialog;
+      Object.assign(row, { top_message: 501, unread: 2, read_inbox: 499 });
+      const temporary = {peer_key:'user:1', msg_id:1000000000004, text:'Sending', out:true, ts:1700000000};
+      touchDialog('user:1', temporary);
+      const pending = [row.top_message, state.dialogs.find(d => d.peer.key === 'user:1').last.msg_id];
+      const initialChat = state.active;
+      state.active = 'user:2';
+      const arriving = {peer_key:'user:1', msg_id:502, text:'Arrived', out:false, ts:1700000001};
+      const receive = () => handleEvent('message', {peer_key:arriving.peer_key, message:arriving});
+      receive();
+      receive();
+      handleEvent('dialog_meta', {peer_key:'user:1', read_through:501, read_inbox:501, unread:0});
+      const afterPending = [row.top_message, row.unread, state.dialogs.find(d => d.peer.key === 'user:1').last.msg_id];
+      state.active = initialChat;
+      // An unread chat no longer marks itself read on open — the unread-jump
+      // flow owns that and the reader's walk to the bottom. The receipt
+      // guards below are about the read call itself, so this chat's floor
+      // sits at its top: fully seen, but with an unread receipt to renew.
+      Object.assign(row, {top_message:501, unread:2, read_inbox:501});
+      touchDialog('user:1', temporary);
+      const original = window.fetch;
+      const calls = [];
+      let finish;
+      window.fetch = (url, init) => {
+        const target = new URL(url, location.href);
+        if (target.pathname === '/api/messages') {
+          const messages = [501, 1000000000004].map((msg_id) => ({
+            msg_id, peer_key: 'user:1', text: 'Synthetic receipt', ts: 1700000000,
+          }));
+          return Promise.resolve(Response.json({ messages }));
+        }
+        if (target.pathname === '/api/read') {
+          calls.push(JSON.parse(init.body));
+          return new Promise((resolve) => { finish = resolve; });
+        }
+        return original(url, init);
+      };
+      const settle = async (status) => {
+        finish(Response.json({ ok: status === 200 }, { status }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      await openPeer('user:1');
+      const before = row.unread;
+      await settle(502);
+      const refused = row.unread;
+      await openPeer('user:1');
+      Object.assign(row, { top_message: 502, unread: 3 });
+      await settle(200);
+      handleEvent('dialog_meta', {peer_key: 'user:1', read_through: 501, unread: 0, read_inbox: 501});
+      const newer = row.unread;
+      Object.assign(row, { top_message: 501, unread: 2, read_inbox: 501 });
+      await openPeer('user:1');
+      const originalAccount = accountView.snapshot;
+      accountView.snapshot = { scope: 'a different account' };
+      await settle(200);
+      const switched = row.unread;
+      accountView.snapshot = originalAccount;
+      await openPeer('user:1');
+      await settle(200);
+      const ackOnly = row.unread;
+      // The guard before the request, not after it: with a switch already in
+      // flight when the chat opens there is no read request at all. Deleting
+      // sameSession() from the read path turns this from 0 into 1.
+      accountView.changing = true;
+      const beforeChanging = calls.length;
+      await openPeer('user:1');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const duringSwitch = calls.length - beforeChanging;
+      accountView.changing = false;
+      const event = {peer_key:'user:1', read_through:501, read_inbox:501, unread:0};
+      window.__unoEvent('dialog_meta', event, 'retired');
+      const retired = row.unread;
+      window.__unoEvent('dialog_meta', event);
+      const accepted = row.unread;
+      Object.assign(row, {top_message:1000000000004, read_inbox:1000000000004, unread:2});
+      window.__unoEvent('dialog_meta', event);
+      const repaired = [row.top_message, row.read_inbox, row.unread];
+      // A relogin can change identity without replacing the desktop profile.
+      accountView.snapshot = {scope:'unchanged-profile'};
+      const oldID = state.status.self.id;
+      const open = openPeer('user:1');
+      state.status.self.id = oldID + 1;
+      await open;
+      state.status.self.id = oldID;
+      accountView.snapshot = originalAccount;
+      return { calls, before, refused, newer, switched, pending, afterPending, ackOnly, duringSwitch, retired, accepted, repaired };
+    });
+    assert.deepEqual(receipt, {
+      calls: Array(4).fill({peer: 'user:1', max_id: 501}),
+      before: 2, refused: 2, newer: 3, switched: 2, pending: [501,1000000000004], afterPending:[502,3,502],
+      ackOnly: 2, duringSwitch: 0, retired: 2, accepted: 0, repaired: [501,501,0],
+    });
     console.log('Chat history previews local messages, skips identical redraws, and ignores stale loads without marking previews read.');
   } finally {
     await browser.close();

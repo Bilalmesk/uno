@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 )
@@ -13,13 +14,78 @@ func (s *Store) RequireDialog(ctx context.Context, key string) error {
 	return s.db.QueryRowContext(ctx, "SELECT 1 FROM dialogs WHERE peer_key = ?", key).Scan(&found)
 }
 
+// DialogReadCursors returns a chat's current read cursors: the server-confirmed
+// floor, the provisional viewport floor and the newest known message. found is
+// false when the chat has no cached dialog row.
+func (s *Store) DialogReadCursors(ctx context.Context, key string) (readInbox, provisional, top int, found bool, err error) {
+	err = s.db.QueryRowContext(ctx,
+		"SELECT read_inbox, read_provisional, top_message FROM dialogs WHERE peer_key = ?", key).
+		Scan(&readInbox, &provisional, &top)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, 0, false, err
+	}
+	return readInbox, provisional, top, true, nil
+}
+
 // CacheDialogActionRead preserves a newer message or read event that arrives
 // while the per-dialog network request is in flight.
 func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbox, unread int, mark bool) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_inbox = MAX(read_inbox, ?),
+	  read_provisional = MAX(read_provisional, ?),
 	  unread_mark = ?, unread = CASE WHEN top_message <= ? THEN ? ELSE unread END
-	  WHERE peer_key = ? AND read_inbox <= ?`, inbox, boolInt(mark), top, unread, key, inbox)
+	  WHERE peer_key = ? AND read_inbox <= ?`, inbox, inbox, boolInt(mark), top, unread, key, inbox)
 	return err
+}
+
+// ConfirmReadThrough must not consume a new arrival or a newer receipt while
+// Telegram is answering an older read. Unlike a dialog refresh there is no
+// authoritative unread count for messages after the requested boundary.
+func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (bool, error) {
+	// A previous build put local stand-ins in top_message and sometimes
+	// read_inbox. Repair only a proven boundary in this exact chat. An older
+	// receipt must not consume a newer cached row, even between insertion and
+	// TouchDialog. The composite (peer_key,msg_id) index bounds both checks.
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, read_inbox=?2,
+ read_provisional = CASE WHEN read_provisional < ?2 THEN ?2 ELSE read_provisional END,
+ top_message=CASE WHEN top_message>2147483647 THEN ?2 ELSE top_message END
+ WHERE peer_key=?1 AND (read_inbox<=?2 OR read_inbox>2147483647)
+ AND (top_message<=?2 OR (top_message>2147483647 AND EXISTS (
+ SELECT 1 FROM messages WHERE peer_key=?1 AND msg_id=?2 AND deleted=0)))
+ AND NOT EXISTS (SELECT 1 FROM messages WHERE peer_key=?1 AND msg_id>?2 AND msg_id<=2147483647 AND deleted=0)`, key, maxID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// ProvisionalReadThrough records how far the reader has looked while walking
+// an unread chat from its first unseen message. It never touches the
+// server-confirmed read_inbox, the unread count or the manual unread mark: the
+// cache may be incomplete, so a count of cached rows is not evidence of what
+// remains on Telegram. The authoritative cursor and remaining count arrive
+// only from Telegram's own read update. A boundary at or past the newest
+// message is refused: that is a whole-chat read and belongs to
+// ConfirmReadThrough, whose mid-flight arrival guard this path must not bypass.
+func (s *Store) ProvisionalReadThrough(ctx context.Context, key string, maxID int) (bool, int, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_provisional = ?2
+ WHERE peer_key = ?1 AND read_provisional < ?2 AND ?2 < top_message AND top_message <= 2147483647`, key, maxID)
+	if err != nil {
+		return false, 0, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return false, 0, err
+	}
+	var provisional int
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT read_provisional FROM dialogs WHERE peer_key = ?", key).Scan(&provisional); err != nil {
+		return true, 0, err
+	}
+	return true, provisional, nil
 }
 
 // CacheDialogActionPlacement keeps Telegram's archive/pin combination

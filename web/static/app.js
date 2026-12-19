@@ -3304,8 +3304,14 @@ function messageMenuActions(row, message) {
   if (messageLinkFor(message)) actions.push('copy_link');
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
-  // message can only be deleted for this account.
-  actions.push(message.out === true ? 'delete' : 'delete_me');
+  // message can only be deleted for this account. In a channel or supergroup
+  // Telegram has no "delete for me" for someone else's post: the core can only
+  // hide a local cache row without a Telegram request, so that action is left
+  // out there rather than showing a success that may not hold. It is never
+  // turned into delete-for-everyone.
+  const peer = peerOf(message.peer_key);
+  if (message.out === true) actions.push('delete');
+  else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
 }
 
@@ -5918,16 +5924,24 @@ async function saveEdit() {
 
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
-  if (!target || !state.active) return;
+  const peer = state.active;
+  if (!target || !peer) return;
+  // Bind the request and its completion to the view it started in: a delayed
+  // answer after a chat switch or an account change must not filter another
+  // chat's message with the same id or toast in the wrong account.
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
+    signedInAccount() === account && !accountView.changing;
   const question = forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?';
-  if (!confirm(question)) return;
+  if (!confirm(question) || !current()) return;
   try {
-    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
+    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
+    if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
     toast(t('Deleted'));
   } catch (err) {
-    toast(err.message, true);
+    if (current()) toast(err.message, true);
   }
 }
 

@@ -62,12 +62,21 @@ const puppeteer = require('puppeteer-core');
     assert.ok(!actions.includes('delete_me'), 'own message does not offer delete-for-me in the menu');
     assert.ok(actions.includes('edit'), 'own text message offers Edit');
 
-    // 3. A public channel post: copy message link with the username.
+    // 3. A public channel post: copy message link with the username; another
+    //    person's post in a channel offers no delete (Telegram has no delete
+    //    for me there and a local-only hide must not pretend to be one).
     const channel = { key: 'channel:700', kind: 'channel', id: 700, username: 'unonews', title: 'Uno News' };
     actions = await menuActions(channel, { ...base, peer_key: 'channel:700', msg_id: 77, sender_key: 'channel:700' });
     assert.ok(actions.includes('copy_link'), `a channel post offers Copy link: ${actions}`);
+    assert.ok(!actions.includes('delete') && !actions.includes('delete_me'),
+      `another person's channel post offers no delete action: ${actions}`);
     let link = await page.evaluate(() => messageLinkFor(state.messages[0]));
     assert.equal(link, 'https://t.me/unonews/77', `public channel link: ${link}`);
+
+    // An own post in a channel can still be deleted for everyone.
+    actions = await menuActions(channel, { ...base, peer_key: 'channel:700', msg_id: 77, sender_key: 'channel:700', out: true });
+    assert.ok(actions.includes('delete'), `an own channel post deletes for everyone: ${actions}`);
+    assert.ok(!actions.includes('delete_me'));
 
     // 4. A private channel (no username): the /c/ form.
     const privateChannel = { key: 'channel:701', kind: 'channel', id: 1000000001, title: 'Private channel' };
@@ -104,6 +113,53 @@ const puppeteer = require('puppeteer-core');
     await new Promise((r) => setTimeout(r, 200));
     assert.match(dialogText, /Delete this message for you only\?/, `the delete confirms first: ${dialogText}`);
     assert.ok(!posts.includes('/api/delete'), 'dismissing the confirmation does not delete');
+
+    // 8. A delayed delete answer must not touch a different view: after a chat
+    //    switch (same message id), after an account change, and after a chat
+    //    reload, the answer is ignored — no filter of the new chat, no toast.
+    const stale = await page.evaluate(async () => {
+      const realFetch = window.fetch;
+      const realConfirm = window.confirm;
+      let release = null;
+      window.confirm = () => true;
+      window.fetch = (url, init) => {
+        if (String(url).includes('/api/delete')) {
+          return new Promise((resolve) => { release = () => resolve(Response.json({ ok: true })); });
+        }
+        return realFetch(url, init);
+      };
+      const mk = (peer, id) => ({ peer_key: peer, msg_id: id, sender_key: peer, ts: 1700000000, text: 'x', media_kind: '', media_json: '', out: false, reply_to: 0, edit_ts: 0 });
+      state.peers['user:1'] = state.peers['user:1'] || { key: 'user:1', kind: 'user', title: 'A' };
+      state.peers['user:2'] = state.peers['user:2'] || { key: 'user:2', kind: 'user', title: 'B' };
+      state.active = 'user:1'; state.chatLoad = 11; state.messages = [mk('user:1', 501)];
+      const pending = deleteMessage(501, false);
+      // Switch to another chat that also holds message 501 before the answer lands.
+      state.active = 'user:2'; state.chatLoad = 12; state.messages = [mk('user:2', 501)];
+      release();
+      await pending;
+      const afterSwitch = state.messages.length;
+      // Account change after the request started.
+      state.active = 'user:1'; state.chatLoad = 13; state.messages = [mk('user:1', 502)];
+      const pending2 = deleteMessage(502, false);
+      const before = accountView.snapshot;
+      accountView.snapshot = { ...before, scope: 'b'.repeat(32), active: 'other' };
+      release();
+      await pending2;
+      const afterAccount = state.messages.length;
+      accountView.snapshot = before;
+      // Chat reload with the same peer before the answer lands.
+      state.active = 'user:1'; state.chatLoad = 14; state.messages = [mk('user:1', 503)];
+      const pending3 = deleteMessage(503, false);
+      state.chatLoad = 15; state.messages = [mk('user:1', 503)];
+      release();
+      await pending3;
+      const afterReload = state.messages.length;
+      window.fetch = realFetch;
+      window.confirm = realConfirm;
+      return { afterSwitch, afterAccount, afterReload };
+    });
+    assert.deepEqual(stale, { afterSwitch: 1, afterAccount: 1, afterReload: 1 },
+      'a delayed delete answer never filters a view it did not start in');
 
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Message menu: copy link and delete entries passed.');

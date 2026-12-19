@@ -389,6 +389,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 	m.dispatcher.OnUser(m.onUserInfo)
 	m.folderUpdateHandlers()
+	m.bindPinnedMessages()
 
 	m.profileVerified.Store(false)
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{

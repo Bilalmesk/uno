@@ -68,9 +68,14 @@ type Dialog struct {
 	// reader has actually looked, kept separate from the server-confirmed
 	// ReadInbox and the manual unread mark. It never changes Unread or
 	// UnreadMark; only Telegram's authoritative read update does that.
-	ReadProvisional int   `json:"read_provisional,omitempty"`
-	Folder          int   `json:"folder"`
-	OrderTS         int64 `json:"order_ts"`
+	ReadProvisional int `json:"read_provisional,omitempty"`
+	// PinnedMessage is the message the chat pins above the history, 0 when
+	// nothing is pinned. It comes from Telegram's own pin update, so it is
+	// cleared only by an explicit unpin rather than by a dialog snapshot that
+	// simply did not carry it.
+	PinnedMessage int   `json:"pinned_message,omitempty"`
+	Folder        int   `json:"folder"`
+	OrderTS       int64 `json:"order_ts"`
 }
 
 // Message is one cached message.
@@ -160,6 +165,7 @@ CREATE TABLE IF NOT EXISTS dialogs (
   top_message INTEGER NOT NULL DEFAULT 0,
   read_outbox INTEGER NOT NULL DEFAULT 0,
   read_inbox INTEGER NOT NULL DEFAULT 0,
+  pinned_message INTEGER NOT NULL DEFAULT 0,
   folder      INTEGER NOT NULL DEFAULT 0,
   order_ts    INTEGER NOT NULL DEFAULT 0
 );
@@ -350,6 +356,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "dialogs", "pinned_message", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "messages", "deleted", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -512,8 +522,8 @@ func (s *Store) Peers() ([]Peer, error) {
 // UpsertDialog stores a chat-list row.
 func (s *Store) UpsertDialog(d Dialog) error {
 	_, err := s.db.Exec(`
-INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until, pinned_message)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
   unread = excluded.unread,
@@ -524,14 +534,18 @@ ON CONFLICT(peer_key) DO UPDATE SET
   folder = excluded.folder,
   order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
   read_outbox = MAX(dialogs.read_outbox, excluded.read_outbox),
-  read_inbox = MAX(dialogs.read_inbox, excluded.read_inbox)`,
-		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox, boolInt(d.UnreadMark), d.UnreadMentions, d.MuteUntil)
+  read_inbox = MAX(dialogs.read_inbox, excluded.read_inbox),
+  -- A dialog snapshot that never carried a pinned message must not clear one
+  -- Telegram has already told us about. Unpinning goes through
+  -- SetDialogPinnedMessage, which writes the 0 deliberately.
+  pinned_message = CASE WHEN excluded.pinned_message != 0 THEN excluded.pinned_message ELSE dialogs.pinned_message END`,
+		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox, boolInt(d.UnreadMark), d.UnreadMentions, d.MuteUntil, d.PinnedMessage)
 	return err
 }
 
 // Dialogs returns chat-list rows newest first.
 func (s *Store) Dialogs() ([]Dialog, error) {
-	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, read_provisional, unread_mark, unread_mentions, mute_until FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
+	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, read_provisional, unread_mark, unread_mentions, mute_until, pinned_message FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -540,7 +554,7 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 	for rows.Next() {
 		var d Dialog
 		var pinned, unreadMark int
-		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox, &d.ReadProvisional, &unreadMark, &d.UnreadMentions, &d.MuteUntil); err != nil {
+		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox, &d.ReadProvisional, &unreadMark, &d.UnreadMentions, &d.MuteUntil, &d.PinnedMessage); err != nil {
 			return nil, err
 		}
 		d.Pinned, d.UnreadMark = pinned == 1, unreadMark == 1
@@ -954,4 +968,39 @@ func ensureColumn(db *sql.DB, table, column, decl string) error {
 		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
 	return nil
+}
+
+// SetDialogPinnedMessage records which message the chat pins, or clears it when
+// msgID is 0. Pinning is a per-chat fact from Telegram, so it is written
+// directly rather than through UpsertDialog, where a snapshot that carries no
+// pinned message must leave the known one alone.
+func (s *Store) SetDialogPinnedMessage(peerKey string, msgID int) error {
+	_, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ?`, msgID, peerKey)
+	return err
+}
+
+// ClearDialogPinIfListed clears the banner only when the update actually
+// unpins its message. Telegram may unpin another message in the same chat.
+func (s *Store) ClearDialogPinIfListed(peerKey string, ids []int) (bool, error) {
+	var pinned int
+	err := s.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peerKey).Scan(&pinned)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil || pinned == 0 {
+		return false, err
+	}
+	for _, id := range ids {
+		if id != pinned {
+			continue
+		}
+		// A concurrent pin must survive even if it arrived after the read.
+		res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, pinned)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		return n == 1, err
+	}
+	return false, nil
 }

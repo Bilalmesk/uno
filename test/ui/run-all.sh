@@ -372,6 +372,10 @@ run node test/ui/message-actions-keyboard.js
 # taking the offered row instead of sending.
 run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
+# Self-contained and sourceless: the Arabic table is read out of app.js itself, so
+# a string the page asks for with no entry - answered in English, silently - fails
+# here rather than being noticed one word at a time.
+run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js

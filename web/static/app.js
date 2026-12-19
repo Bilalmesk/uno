@@ -19,6 +19,9 @@ const state = {
   folderAccount: null,
   peers: {},
   active: null,
+  // Sending without a sound is a mode the composer shows, so it survives
+  // between messages until it is turned off again.
+  silent: false,
   chatLoad: 0,
   pendingHistory: null,
   pendingOlderHistory: null,
@@ -287,6 +290,8 @@ const AR = {
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Message is too long': 'الرسالة طويلة جدًا',
   'Send message': 'إرسال الرسالة',
+  'Send without sound': 'أرسل دون صوت',
+  'Sending without sound': 'يُرسل دون صوت',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
@@ -713,6 +718,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
         mime: file && file.type,
         data_b64: file ? await fileToBase64(file) : '',
       };
+      body.silent = options.body.get('silent') === '1';
       if (options.body.get('audio') === '1') {
         body.audio = true;
         body.duration = Number(options.body.get('duration')) || 0;
@@ -7220,6 +7226,7 @@ async function sendMessage() {
     ts: Math.floor(Date.now() / 1000),
     text,
     out: true,
+    silent: state.silent === true,
     media_kind: '',
     media_json: '',
   };
@@ -7237,7 +7244,7 @@ async function sendMessage() {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
@@ -7292,7 +7299,7 @@ async function retrySend(id) {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
@@ -7614,7 +7621,9 @@ function reviewAttachment(file, target, { duration = 0 } = {}) {
   }
   const originalDraft = $('#composer').value;
   const seconds = Number.isFinite(duration) && duration > 0 ? Math.min(86400, Math.round(duration)) : 0;
-  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds };
+  // The mode is read when the file is picked, so the review and the send
+  // agree with what the composer showed at the time.
+  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds, silent: state.silent === true };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
@@ -7649,6 +7658,7 @@ async function sendAttachment() {
   form.append('peer', draft.target.peer);
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
+  form.append('silent', draft.silent === true ? '1' : '0');
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -11183,6 +11193,11 @@ function bindApp() {
   $('#btn-audio').addEventListener('click', () => {
     audioPicker = attachmentTarget();
     if (audioPicker) $('#audio-file').click();
+  });
+  $('#btn-silent').addEventListener('click', () => {
+    state.silent = !state.silent;
+    $('#btn-silent').setAttribute('aria-pressed', String(state.silent));
+    $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
   });
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];

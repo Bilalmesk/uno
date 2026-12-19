@@ -14,6 +14,10 @@ elif [ "$#" -ne 1 ] || [ "$1" != "--fixture-runner-child" ] ||
   exit 2
 fi
 
+# Install inside test/ui so Node resolves the browser driver from its checked-in lock.
+# A broken lock must fail the run before launching any harness.
+npm ci --prefix test/ui --no-audit --no-fund || exit 1
+
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the
@@ -23,7 +27,6 @@ sudo chmod 600 /swapfile
 sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
-npm install --silent --no-audit --no-fund puppeteer-core >/dev/null 2>&1 || true
 fail=0
 run() {
   echo "--- $*"

@@ -91,6 +91,29 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#composer', el => el === document.activeElement), true);
       assert.match(await page.$eval('#edit-text', el => el.textContent), lang === 'ar' ? /تعديل الرسالة/ : /^Editing message/);
       assert.equal(requests.length, initialPosts, 'preparing an edit neither submits nor sends anything');
+      // Escape belongs to the open picker, not the editor underneath it.
+      await page.keyboard.type('unfinished ');
+      const beforePicker = await page.$eval('#composer', el => [el.value, el.selectionStart]);
+      await page.focus('#btn-emoji');
+      await page.keyboard.press('Space');
+      await page.waitForSelector('#emoji-pop button[data-emoji]', {visible:true});
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      assert.deepEqual(await page.$eval('#composer', el => [el.value, el.selectionStart]), beforePicker,
+        'closing the picker keeps the unfinished edit and caret');
+      assert.equal(await page.evaluate(() => state.editing), 406, 'closing emoji keeps the edit open');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
+      assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-expanded')), 'false');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.emoji), '😀');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowRight');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.emoji), '😃');
+      await page.keyboard.press('Enter');
+      const [text, pos] = beforePicker;
+      assert.deepEqual(await page.$eval('#composer', el => [el.value, el.selectionStart, el === document.activeElement]),
+        [text.slice(0, pos) + '😃' + text.slice(pos), pos + '😃'.length, true]);
+      assert.equal(await page.evaluate(() => state.editing), 406);
+      assert.equal(requests.length, initialPosts, 'moving and inserting emoji never sends or submits an edit');
       await page.click('#edit-cancel');
 
       await openOwnMenu();

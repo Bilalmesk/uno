@@ -41,6 +41,7 @@ function contrast(a, b) {
       await page.evaluateOnNewDocument((lang, theme) => {
         localStorage.setItem('uno-lang', lang);
         localStorage.setItem('uno-theme', theme);
+        localStorage.setItem('uno-draft:user:1', 'A replace B');
       }, lang, theme);
       await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
       await page.waitForSelector('#composer', { visible: true });
@@ -177,8 +178,43 @@ function contrast(a, b) {
       await page.focus('#btn-emoji');
       await page.keyboard.press('Space');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), false);
+      assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-expanded')), 'true');
+      const cursor = () => page.evaluate(() => {
+        const el = document.activeElement;
+        return [el.dataset.emoji, el.offsetLeft, el.offsetTop];
+      });
+      const first = await cursor();
+      assert.equal(first[0], '😀');
+      await page.keyboard.press(lang === 'ar' ? 'ArrowRight' : 'ArrowLeft');
+      assert.deepEqual(await cursor(), first, 'do not wrap past the start');
+      await page.keyboard.press('ArrowDown');
+      const nextRow = await cursor();
+      assert.ok(first[1] === nextRow[1] && nextRow[2] > first[2], 'Down follows the rendered column');
+      await page.keyboard.press('ArrowUp');
+      assert.deepEqual(await cursor(), first);
+      await page.keyboard.press('End');
+      assert.equal((await cursor())[0], '🚀', 'no blank emoji at the end');
+      await page.keyboard.press('Home');
+      assert.deepEqual(await cursor(), first);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      await page.focus('#btn-emoji');
+      await page.keyboard.press('Space');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      await page.keyboard.press('Space');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      // The control before the emoji button is the silent toggle, not the audio
+      // button: #310 added btn-silent between btn-audio and the emoji button, so
+      // a Shift+Tab out of the picker lands there first. This row was written
+      // against the order before that button existed.
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+      await page.focus('#composer');
+      await page.$eval('#composer', el => el.setSelectionRange(2, 9));
       const emojiEdge = await page.$eval('#btn-emoji', el => {
         const r = el.getBoundingClientRect();
         return { x: r.left + 2, y: r.top + r.height / 2 };
@@ -189,6 +225,11 @@ function contrast(a, b) {
         return {visible: !el.hidden, fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && el.scrollWidth <= el.clientWidth};
       });
       if (!pop.visible || !pop.fits) failures.push(`${theme} ${width}px emoji picker is clipped`);
+      await page.click('#emoji-pop [data-emoji="🔥"]');
+      assert.equal(await page.$eval('#composer', el => el.value), 'A 🔥 B');
+      assert.equal(await page.evaluate(() => localStorage.getItem('uno-draft:user:1')), 'A 🔥 B');
+      assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-expanded')), 'false');
+      assert.deepEqual(uploads, [], 'picking emoji does not submit the draft');
       await page.close();
     }
     assert.deepEqual(failures, []);

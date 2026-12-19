@@ -158,16 +158,17 @@ func main() {
 		go openBrowser(url)
 	}
 
+	srv := server.New(cfg, dir, st, mgr, hub, media)
 	go func() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		<-sig
 		fmt.Println("\nShutting down.")
+		srv.CancelStagedUploads()
 		mgr.Stop()
 		os.Exit(0)
 	}()
 
-	srv := server.New(cfg, dir, st, mgr, hub, media)
 	if err := srv.ServeGuarded(ln, guard.Wrap); err != nil {
 		log.Fatalf("uno: server stopped: %v", err)
 	}

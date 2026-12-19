@@ -74,7 +74,9 @@ const puppeteer = require('puppeteer-core');
     await open('user:11',61);
     await type('Fresh text before switching');
     assert.equal(await stored(aKey),null);
+    await page.click('#btn-emoji');
     await open('user:22',71);
+    assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true, 'clicking another chat closes the picker');
     await release();
     assert.equal(await composer(),'Existing second draft');
     assert.equal(await stored('uno-draft:user:22'),'Existing second draft');
@@ -82,18 +84,36 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await composer(),'Fresh text before switching','leaving must save the pending draft to its original chat');
 
     await type('');
+    await page.focus('#btn-emoji');
+    await page.keyboard.press('Space');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true, 'keyboard navigation leaves the picker');
+    await page.keyboard.press('Escape');
     await open('user:22',71);
+    await open('user:11',61);
+    await page.click('#btn-emoji');
+    // A history reload or app navigation can replace the chat without a focus event.
+    await page.evaluate(() => openPeer('user:22'));
+    assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true, 'a new chat retires the old picker');
+    await page.$eval('#emoji-pop button', el => el.click());
+    assert.equal(await composer(), 'Existing second draft', 'a late picker click must not reach the next draft');
     await release();
     await open('user:11',61);
     assert.equal(await composer(),'','an intentional empty draft clears the old saved draft before switching');
 
     await page.evaluate(() => localStorage.setItem('uno-draft:user:11','Existing profile draft'));
     await type('Do not copy this across profiles');
+    await page.click('#btn-emoji');
     const newKey = 'uno-profile:' + 'b'.repeat(32) + ':uno-draft:user:11';
     await page.evaluate(() => {
       window.firstDraftAccount = accountView.snapshot;
       accountView.snapshot = {...accountView.snapshot, active:'b'.repeat(32), scope:'b'.repeat(32)};
     });
+    await page.keyboard.press('Enter');
+    assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
+    assert.equal(await composer(),'Do not copy this across profiles');
     await open('user:22',71);
     await release();
     assert.equal(await stored(aKey),'Existing profile draft');

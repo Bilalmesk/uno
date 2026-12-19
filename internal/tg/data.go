@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/telegram/uploader"
@@ -1667,69 +1668,127 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	up := uploader.NewUploader(client.API())
-	var progress *uploadTracker
-	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
-		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-			progress = &uploadTracker{report: report, total: info.Size()}
-			up.WithProgress(progress)
-			report(UploadProgress{Stage: "uploading", Total: progress.total})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration})
+}
+
+type fileSend struct {
+	client                          *telegram.Client
+	target                          tg.InputPeerClass
+	source                          *os.File
+	peer, path, name, mime, caption string
+	allowed                         func() bool
+	size                            int64
+	document, audio                 bool
+	silent                          bool
+	duration                        int
+}
+
+// attachmentBasename keeps only the selected filename. Callers can supply
+// Windows or POSIX path syntax, regardless of the host that stages the bytes.
+func attachmentBasename(name string) string {
+	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
+		name = name[i+1:]
+	}
+	if len(name) >= 2 && name[1] == ':' &&
+		(name[0] >= 'A' && name[0] <= 'Z' || name[0] >= 'a' && name[0] <= 'z') {
+		name = name[2:]
+	}
+	if name == "." || name == ".." || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
+		return "file"
+	}
+	return name
+}
+
+func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, error) {
+	canSend := func() bool { return ctx.Err() == nil && (req.allowed == nil || req.allowed()) }
+	if !canSend() {
+		return store.Message{}, ErrUploadNotSubmitted
+	}
+	if err := m.currentUploadWait(req.client); err != nil {
+		return store.Message{}, err
+	}
+	source := req.source
+	var size int64
+	var err error
+	if source != nil {
+		size, err = uploadFileSize(source, req.size)
+		// The staged owner keeps the same descriptor open until Send returns.
+	} else {
+		source, size, err = openUpload(req.path, req.size)
+		if err == nil {
+			defer source.Close()
 		}
 	}
-	file, err := up.FromPath(ctx, path)
 	if err != nil {
-		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
+		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	}
+	if !req.document && size > SingleRequestUploadLimit {
+		return store.Message{}, &UploadSizeLimit{Bytes: SingleRequestUploadLimit}
+	}
+	// Use the same safe name in Telegram’s input file, its attributes, and the local preview.
+	req.name = attachmentBasename(req.name)
+	up := uploader.NewUploader(req.client.API())
+	if req.document {
+		up = req.client.Uploader().WithPartSize(uploader.MaximumPartSize)
+	}
+	var progress *uploadTracker
+	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
+		progress = &uploadTracker{report: report, total: size}
+		up.WithProgress(progress)
+		report(UploadProgress{Stage: "uploading", Total: size})
+	}
+	file, err := up.Upload(ctx, uploader.NewUpload(req.name, source, size))
+	if err != nil {
+		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, m.noteUploadWait(req.client, err))
 	}
 	var media tg.InputMediaClass
-	if !audio && strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+	kind := "document"
+	if !req.document && !req.audio && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
 		media = &tg.InputMediaUploadedPhoto{File: file}
+		kind = "photo"
 	} else {
-		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
-		if audio {
-			track := &tg.DocumentAttributeAudio{Duration: duration}
-			if title := strings.TrimSuffix(name, filepath.Ext(name)); title != "" {
+		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
+		if req.audio {
+			track := &tg.DocumentAttributeAudio{Duration: req.duration}
+			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
 			attrs = append(attrs, track)
 		}
 		media = &tg.InputMediaUploadedDocument{
-			File:       file,
-			MimeType:   mime,
-			Attributes: attrs,
+			File: file, MimeType: req.mime, ForceFile: req.document, Attributes: attrs,
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	if !canSend() {
+		return store.Message{}, ErrUploadNotSubmitted
 	}
-	// Only a successful FromPath and a live context allow this transition.
 	// All uploader workers have returned. The final RPC is still outstanding.
 	if progress != nil && progress.acked == progress.total {
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
-	req := sendMediaRequest(ip, media, caption, randomID, silent)
-	res, err := client.API().MessagesSendMedia(ctx, req)
+	// The silent flag travels with the send through the struct, so a silent
+	// file or audio send stays silent on this path too; the request itself is
+	// built by the same helper a text send uses.
+	sendReq := sendMediaRequest(req.target, media, req.caption, randomID, req.silent)
+	res, err := req.client.API().MessagesSendMedia(ctx, sendReq)
 	if err != nil {
-		return store.Message{}, err
+		return store.Message{}, m.noteUploadWait(req.client, err)
 	}
 	if msg := messageFromUpdates(res); msg != nil {
-		sm := m.cacheMessage(peerKey, msg)
-		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
+		sm := m.cacheMessage(req.peer, msg)
+		_ = m.st.TouchDialog(req.peer, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	kind := "document"
-	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
-		kind = "photo"
-	}
-	info := `{"name":` + strconv.Quote(name) + `,"mime":` + strconv.Quote(mime)
-	if audio {
+	info := `{"name":` + strconv.Quote(req.name) + `,"mime":` + strconv.Quote(req.mime)
+	if req.audio {
 		kind = "audio"
-		if duration > 0 {
-			info += `,"duration":` + strconv.Itoa(duration)
+		if req.duration > 0 {
+			info += `,"duration":` + strconv.Itoa(req.duration)
 		}
 	}
 	info += "}"
-	return m.standInMessage(peerKey, randomID, caption, kind, info, 0), nil
+	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
 }
 
 // deleteRPC is the pair of calls a delete can make. Channels and supergroups

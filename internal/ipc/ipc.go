@@ -56,7 +56,7 @@ type Event struct {
 // MaxFileSize is the largest file the interface hands to the core in one
 // request. The shell's pipe carries a request as a single line, and an upload
 // is base64 inside it, so this is what the line ceiling is sized for.
-const MaxFileSize = 64 << 20
+const MaxFileSize = tg.SingleRequestUploadLimit
 
 // maxLine is the most one request line may occupy. Base64 adds a third, plus
 // the JSON around it.
@@ -156,6 +156,15 @@ func methodOf(req Request) string {
 	return req.Method
 }
 
+func isLargeUploadRoute(path string) bool {
+	switch path {
+	case "/api/large-upload/begin", "/api/large-upload/chunk", "/api/large-upload/cancel", "/api/large-upload/send":
+		return true
+	default:
+		return false
+	}
+}
+
 // Serve runs the loop until in is closed.
 func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error {
 	return serveWithLineLimit(handler, hub, in, out, maxLine)
@@ -165,8 +174,12 @@ func Serve(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer) error
 // can run a small one on its own server. A package-level variable would be
 // written by that test while another test's server was reading it.
 func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.Writer, lineLimit int) error {
+	pipe, closePipe := context.WithCancel(context.Background())
 	var writeMu sync.Mutex
 	writeLive := func(ctx context.Context, v any) error {
+		if ctx.Err() != nil {
+			return nil
+		}
 		raw, err := json.Marshal(v)
 		if err != nil {
 			return err
@@ -196,6 +209,8 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	go func() {
 		for {
 			select {
+			case <-pipe.Done():
+				return
 			case ev, ok := <-ch:
 				if !ok {
 					return
@@ -216,9 +231,18 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	// thumbnail reads can occupy all normal slots, but must not prevent an
 	// explicit send from ever reaching its account-scoped handler.
 	uploads := make(chan struct{}, 1)
+	// A local discard must be able to free its stage even when the window
+	// filled every regular slot. It does not reserve a Telegram send slot.
+	uploadCancels := make(chan struct{}, 1)
 	videoSaves := make(chan struct{}, 1)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		// EOF or a broken input pipe means the native owner is gone. Cancel
+		// attachment stages before waiting, without changing other requests
+		// that still return their final reply on finite input.
+		closePipe()
+		wg.Wait()
+	}()
 
 	handle := func(req Request) {
 		defer wg.Done()
@@ -238,19 +262,33 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 400, Error: "invalid request path"})
 			return
 		}
+		staged := isLargeUploadRoute(httpReq.URL.Path)
+		if staged {
+			if req.Path != httpReq.URL.Path {
+				// The renderer uses a literal stage path with no query. Do not
+				// let decoded aliases select different lifetime or slot rules.
+				_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 400, Error: "invalid attachment request path"})
+				return
+			}
+			httpReq = httpReq.WithContext(pipe)
+		}
 		if req.PickedVideo && req.Path == nativeexport.Path && method == http.MethodPost && req.Scope != "" {
 			httpReq = httpReq.WithContext(nativeexport.WithPicker(httpReq.Context()))
 		}
 		var retireProgress context.CancelFunc
-		if req.Path == "/api/upload-b64" && method == http.MethodPost && req.Scope != "" && req.ID > 0 && req.ID < 1<<53 {
+		if (req.Path == "/api/upload-b64" || req.Path == "/api/large-upload/send") && method == http.MethodPost && req.Scope != "" && req.ID > 0 && req.ID < 1<<53 {
 			ctx, stop := context.WithCancel(httpReq.Context())
 			retireProgress = stop
 			id, scope := req.ID, req.Scope
+			maxSize := MaxFileSize
+			if req.Path == "/api/large-upload/send" {
+				maxSize = tg.MaxLargeUploadSize
+			}
 			httpReq = httpReq.WithContext(tg.WithUploadReporter(ctx, func(p tg.UploadProgress) {
 				if p.Stage != "uploading" && p.Stage != "confirming" {
 					return
 				}
-				if ctx.Err() != nil || p.Total <= 0 || p.Total > MaxFileSize || p.Acked < 0 || p.Acked > p.Total {
+				if ctx.Err() != nil || p.Total <= 0 || p.Total > maxSize || p.Acked < 0 || p.Acked > p.Total {
 					return
 				}
 				data := struct {
@@ -310,7 +348,13 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 				resp.Error = payload.Error
 			}
 		}
-		_ = write(resp)
+		if staged {
+			// The shell's departure abandons these private stage replies.
+			// Keep the existing finite-input behavior for non-stage callers.
+			_ = writeLive(pipe, resp)
+		} else {
+			_ = write(resp)
+		}
 	}
 
 	reader := bufio.NewReaderSize(in, 1<<20)
@@ -320,7 +364,7 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			// One oversized request is answered and dropped. It used to stop the
 			// reader, which ended Serve and with it the core process: sending a
 			// photo past about 6 MB killed the app.
-			_ = write(Response{ID: idFromHead(line), Scope: scopeFromHead(line), Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(MaxFileSize) + " at a time."})
+			_ = write(Response{ID: idFromHead(line), Scope: scopeFromHead(line), Status: http.StatusRequestEntityTooLarge, Error: "That file is too large to send. Uno sends up to " + humanSize(int(MaxFileSize)) + " at a time."})
 			continue
 		}
 		if err == io.EOF {
@@ -344,13 +388,16 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			continue
 		}
 		route, _, _ := strings.Cut(req.Path, "?")
-		isUpload := route == "/api/upload-b64" && methodOf(req) == http.MethodPost
+		isUpload := (route == "/api/upload-b64" || req.Path == "/api/large-upload/send") && methodOf(req) == http.MethodPost
+		isUploadCancel := req.Path == "/api/large-upload/cancel" && methodOf(req) == http.MethodPost && req.Scope != ""
 		isVideoSave := req.PickedVideo && req.Path == nativeexport.Path && methodOf(req) == http.MethodPost
 		slots := sem
 		if isVideoSave {
 			slots = videoSaves
 		} else if isUpload {
 			slots = uploads
+		} else if isUploadCancel {
+			slots = uploadCancels
 		}
 		select {
 		case slots <- struct{}{}:
@@ -360,11 +407,25 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 				handle(req)
 			}(req, slots)
 		default:
+			if isUploadCancel {
+				const message = "Uno is already cleaning up a staged attachment."
+				body, _ := json.Marshal(map[string]string{"error": message, "code": "upload_cancel_busy"})
+				_ = writeLive(pipe, Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
+				continue
+			}
 			if isVideoSave {
 				_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusConflict, Error: "Uno is already saving a video. Wait for it to finish."})
 				continue
 			}
 			if isUpload {
+				if route == "/api/large-upload/send" {
+					// A replay may have the first commit for the same staged
+					// file in this slot. Never claim it wasn't submitted.
+					const message = "Could not confirm the upload. Check the chat before trying again."
+					body, _ := json.Marshal(map[string]string{"error": message, "code": "upload_stage_unconfirmed"})
+					_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
+					continue
+				}
 				// This request never reached the handler or Telegram. The
 				// account scope stays in the refusal for the pending page.
 				log.Printf("ipc: refused id=%d %s: native upload already running", req.ID, route)

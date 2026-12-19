@@ -176,6 +176,7 @@ stop_fixture
 
 start_fixture 8945 app-calls || exit 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
+run node test/ui/service-labels.js http://127.0.0.1:8945/#peer=user:1
 stop_fixture
 
 start_fixture 8920 app-media || exit 1
@@ -352,6 +353,9 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# Self-contained: spoilers and the "edited" marker, checked across a real
+# re-render caused by a live arrival.
+run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
 # Self-contained: new messages from the chats you are not reading, checked

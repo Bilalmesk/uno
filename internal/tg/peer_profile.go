@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -33,7 +34,11 @@ type PeerProfile struct {
 	Avatar      bool `json:"avatar,omitempty"`
 	MemberCount *int `json:"member_count,omitempty"`
 	OnlineCount *int `json:"online_count,omitempty"`
-	Live        bool `json:"live"`
+	// PeerID is the peer's numeric Telegram id as a decimal string (64-bit ids
+	// lose precision as JS numbers). Only the local "Show peer ID in profile"
+	// setting displays it; the access hash is never part of the projection.
+	PeerID string `json:"peer_id,omitempty"`
+	Live   bool   `json:"live"`
 }
 
 type peerProfileRPC interface {
@@ -97,6 +102,7 @@ func cachedPeerProfile(peer store.Peer) PeerProfile {
 		Peer: peer.Key, Kind: kind, Name: name,
 		Username: profileUsername(peer.Username), Verified: peer.Verified,
 		Contact: kind == "user" && peer.Contact != nil && *peer.Contact, Avatar: peer.PhotoID != 0,
+		PeerID: strconv.FormatInt(peer.ID, 10),
 	}
 }
 
@@ -179,7 +185,8 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			out := PeerProfile{Peer: peer.Key, Kind: kind, Live: true,
 				Name: profileText(u.FirstName+" "+u.LastName, 120, false), Username: profileUsername(u.Username),
 				About: profileText(about, 1500, true), Contact: kind == "user" && u.Contact, Mutual: kind == "user" && u.Contact && u.MutualContact,
-				Blocked: kind == "user" && full.FullUser.Blocked, Verified: u.Verified, Avatar: avatar}
+				Blocked: kind == "user" && full.FullUser.Blocked, Verified: u.Verified, Avatar: avatar,
+				PeerID: strconv.FormatInt(peer.ID, 10)}
 			// Do not promote a cached phone, a stranger's number, or a phone
 			// omitted by Telegram. Require both known contact and fresh contact.
 			if out.Contact && peer.Contact != nil && *peer.Contact {
@@ -207,7 +214,7 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			return PeerProfile{Peer: peer.Key, Kind: "group", Name: profileText(chat.Title, 120, false),
 				About: profileText(info.About, 1500, true), MemberCount: profileCount(chat.ParticipantsCount, true),
-				Avatar: avatar, Live: true}, true
+				Avatar: avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true
 		}
 	case store.KindChannel:
 		full, err := api.ChannelsGetFullChannel(ctx, &tg.InputChannel{ChannelID: peer.ID, AccessHash: peer.AccessHash})
@@ -238,7 +245,7 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 				Username: profileUsername(ch.Username), Verified: ch.Verified,
 				About: profileText(info.About, 1500, true), MemberCount: profileCount(count, hasCount),
 				OnlineCount: profileCount(online, hasOnline && kind == "supergroup"),
-				Avatar:      avatar, Live: true}, true
+				Avatar:      avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true
 		}
 	}
 	return PeerProfile{}, false

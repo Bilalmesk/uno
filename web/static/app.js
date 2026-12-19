@@ -445,6 +445,10 @@ const AR = {
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Streamer mode': 'وضع البثّ',
+  'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف',
+  'Show the chat\'s numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.':
+    'إظهار المعرّف الرقمي للمحادثة على تيليجرام أسفل ملفها على هذا الجهاز. مفيد عند الإبلاغ عن خطأ؛ معطّل افتراضيًا.',
+  'Peer ID': 'معرّف المحادثة',
   'Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.':
     'تمويه أسماء وأرقام وصور رمزية مختارة على هذا الجهاز. تبقى الرسائل مقروءة، لذا افحص شاشتك قبل المشاركة. لا يتغيّر شيء على تيليجرام.',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
@@ -4755,6 +4759,18 @@ function paintPeerProfile(profile, view, status = '') {
       if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
         add('Online now', fmt.format(profile.online_count));
       }
+    }
+    // The numeric ID is shown only when the local setting is on. It comes from
+    // the profile projection (a decimal string, exact for 64-bit ids); for a
+    // cached preview the peer key carries the same id, so the row still works
+    // offline. It is the id, never the access hash.
+    if (document.documentElement.hasAttribute('data-show-peer-id')) {
+      let id = typeof profile.peer_id === 'string' && /^[0-9]{1,20}$/.test(profile.peer_id) ? profile.peer_id : '';
+      if (!id) {
+        const fromKey = /^[a-z]+:([0-9]{1,20})$/.exec(view.peer);
+        if (fromKey) id = fromKey[1];
+      }
+      if (id) add('Peer ID', id, 'ltr');
     }
   }
   rows.hidden = !rows.childElementCount;
@@ -13136,6 +13152,17 @@ function bindApp() {
   });
   // Message typography is a local reading choice: a typeface and a size for
   // message bubbles only, remembered per profile. Code keeps its own face.
+  // Show peer ID in profile: a local developer aid, off by default. Only the
+  // numeric id is shown, never a peer's access hash.
+  const showPeerId = $('#show-peer-id');
+  let peerIdShown = false;
+  try { peerIdShown = localStorage.getItem(profileKey('uno-show-peer-id')) === '1'; } catch (e) { /* default off */ }
+  showPeerId.checked = peerIdShown;
+  document.documentElement.toggleAttribute('data-show-peer-id', peerIdShown);
+  showPeerId.addEventListener('change', () => {
+    document.documentElement.toggleAttribute('data-show-peer-id', showPeerId.checked);
+    try { localStorage.setItem(profileKey('uno-show-peer-id'), showPeerId.checked ? '1' : '0'); } catch (e) { /* keep for this window */ }
+  });
   const messageFont = $('#message-font');
   const messageSize = $('#message-size');
   const messageSizeValue = $('#message-size-value');

@@ -30,7 +30,7 @@ const ROSTER = {
     { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
   ],
 };
-const state = { mode: 'ok' };
+const state = { mode: 'ok', held: null };
 
 function serve() {
   const json = (res, obj, code = 200) => {
@@ -60,8 +60,10 @@ function serve() {
       const peer = url.searchParams.get('peer');
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
-      if (state.mode === 'paged') return json(res, { ...ROSTER, total: 40 });
-      return json(res, ROSTER);
+      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : ROSTER;
+      // 'slow' holds the answer so a case can change the chat while it is out.
+      if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
+      return json(res, payload);
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -83,6 +85,11 @@ function serve() {
 (async () => {
   const results = [];
   const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+  const release = () => {
+    const send = state.held;
+    state.held = null;
+    if (send) send();
+  };
   const server = serve();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -108,6 +115,26 @@ function serve() {
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e)));
       await page.evaluateOnNewDocument((l) => localStorage.setItem('uno-lang', l), lang);
+      // A response that has already resolved is not cancelled by an abort, and
+      // the await then runs straight on into the guard. The real server cannot
+      // model that race, so the shim does: while __holdMembers is set, a members
+      // request returns a promise that ignores init.signal and resolves only
+      // when the case releases it.
+      await page.evaluateOnNewDocument((payload) => {
+        const real = window.fetch.bind(window);
+        window.__membersPayload = payload;
+        window.__holdMembers = false;
+        window.__releaseMembers = null;
+        window.fetch = (input, init) => {
+          const url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.includes('/api/members') && window.__holdMembers) {
+            return new Promise((resolve) => {
+              window.__releaseMembers = () => resolve(new Response(window.__membersPayload, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            });
+          }
+          return real(input, init);
+        };
+      }, JSON.stringify(ROSTER));
       await page.goto(base + '#peer=channel:3', { waitUntil: 'networkidle2' });
       await page.waitForSelector('.row[data-peer]');
 
@@ -206,6 +233,51 @@ function serve() {
       const afterSwitch = await page.evaluate(() => ({ open: document.querySelector('#members').open, rows: document.querySelectorAll('#members-list .member-row').length }));
       check(`switching chats closes the roster it belonged to (${lang})`,
         afterSwitch.open === false && afterSwitch.rows === 0, JSON.stringify(afterSwitch));
+
+      // A roster answer that lands after the chat changed must draw nothing: the
+      // guard that drops a late answer is the only thing standing between a
+      // closed panel and another group's members under this chat's title.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(500);
+      state.mode = 'slow';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await sleep(200);
+      const pending = await page.evaluate(() => document.querySelector('#members').open);
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(300);
+      release();
+      await sleep(500);
+      const late = await page.evaluate(() => ({
+        open: document.querySelector('#members').open,
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      check(`a roster answer that lands after the chat changed draws nothing (${lang})`,
+        pending === true && late.open === false && late.rows === 0 && late.status === '', JSON.stringify({ pending, ...late }));
+      state.mode = 'ok';
+
+      // The same race, but modelled so the abort cannot hide the guard: the
+      // response resolves after the panel is gone and the abort has no effect on
+      // it. Breaking membersCurrent alone must redden this one.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(500);
+      await page.evaluate(() => { window.__holdMembers = true; });
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await sleep(200);
+      const shimPending = await page.evaluate(() => document.querySelector('#members').open);
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(300);
+      await page.evaluate(() => { if (window.__releaseMembers) window.__releaseMembers(); window.__holdMembers = false; });
+      await sleep(500);
+      const shimLate = await page.evaluate(() => ({
+        open: document.querySelector('#members').open,
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      check(`an answer that resolved after the chat changed cannot repaint it (${lang})`,
+        shimPending === true && shimLate.open === false && shimLate.rows === 0 && shimLate.status === '', JSON.stringify({ shimPending, ...shimLate }));
 
       // A person has no roster, so the menu must not offer one.
       await page.evaluate(() => openPeer('user:1'));

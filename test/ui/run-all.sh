@@ -185,6 +185,9 @@ run node test/ui/peer-profile.js http://127.0.0.1:8901/
 # contacts and report, each through the explicit IPC bridge, confirmed repaint
 # and English/compact Arabic.
 run node test/ui/peer-actions.js http://127.0.0.1:8901/
+# Show peer ID in profile: a local Appearance toggle, off by default, that adds
+# the exact numeric peer ID row to the profile dialog (never an access hash).
+run node test/ui/peer-id.js
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/signout-cache-warning.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1

@@ -162,6 +162,7 @@ type Manager struct {
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
+	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled
 
 	// emojiMu guards emoji, which holds custom emoji documents resolved by
 	// document id. emojiFlight serialises the requests, so two renders asking

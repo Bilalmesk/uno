@@ -52,13 +52,14 @@ type Server struct {
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
 	// the part that goes wrong quietly.
-	joinReq joinRequestManager
-	hub     *tg.Hub
-	stream  *stream.Server
-	updates *update.Client
-	tmdb    *tmdb.Client
-	tmdbMu  sync.Mutex
-	mux     *http.ServeMux
+	joinReq      joinRequestManager
+	hub          *tg.Hub
+	stream       *stream.Server
+	updates      *update.Client
+	tmdb         *tmdb.Client
+	tmdbMu       sync.Mutex
+	mux          *http.ServeMux
+	uploadStages uploadStages
 }
 
 // New builds the server and registers every route.
@@ -116,6 +117,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
+	s.mux.HandleFunc("POST /api/large-upload/begin", s.handleLargeUploadBegin)
+	s.mux.HandleFunc("POST /api/large-upload/chunk", s.handleLargeUploadChunk)
+	s.mux.HandleFunc("POST /api/large-upload/cancel", s.handleLargeUploadCancel)
+	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
 	s.mux.HandleFunc("POST "+nativeexport.Path, s.handleVideoSave)
@@ -551,6 +556,7 @@ type messageHistorySource interface {
 	Status() tg.Status
 	History(context.Context, string, int, int) ([]store.Message, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
@@ -622,6 +628,23 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			}
 			return
 		}
+	} else if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+		id, parseErr := strconv.Atoi(rawAfter)
+		if parseErr != nil || id <= 0 {
+			fail(w, http.StatusBadRequest, errors.New("after must be a positive message id"))
+			return
+		}
+		msgs, err = s.st.MessagesAfter(peer, id, limit)
+		if err == nil && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
+				msgs = fetched
+			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				fail(w, http.StatusBadGateway, ferr)
+				return
+			}
+		}
 	} else {
 		msgs, err = s.st.Messages(peer, before, limit)
 	}
@@ -630,7 +653,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
-	if rawAround == "" && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+	rawAfterPresent := r.URL.Query().Get("after") != ""
+	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
@@ -742,10 +766,10 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// handleReadPartial records a read boundary below the chat's newest message.
-// Opening an unread chat lands the reader on the first unread message; until
-// they scroll to the bottom the chat stays unread with a badge that counts
-// down, so this route moves the floor without clearing the chat.
+// handleReadPartial records provisional viewport progress below the chat's
+// newest message and asks Telegram for the authoritative partial read: opening
+// an unread chat lands the reader on the first unread message, the chat stays
+// unread, and only Telegram's own read update may clear or recount the badge.
 func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
@@ -761,7 +785,11 @@ func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusInternalServerError, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -927,18 +955,28 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 || strings.TrimSpace(req.Text) == "" {
+	// Empty text is not refused here: on a message that carries media it means
+	// "remove the caption", which is a real edit, and only the manager can tell
+	// whether this message has media to keep. A blank edit of a message with no
+	// media comes back as ErrMessageEmpty below, with its own sentence.
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 {
 		fail(w, http.StatusBadRequest, errors.New("Select a valid message and enter your changes."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if err := tg.ValidMessageText(req.Text); err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
+	if strings.TrimSpace(req.Text) != "" {
+		if err := tg.ValidMessageText(req.Text); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, errors.New("A message with no media has nothing left once its text is removed."))
+			return
+		}
 		messageActionFailure(w, err)
 		return
 	}
@@ -996,7 +1034,7 @@ func (s *Server) handleTyping(w http.ResponseWriter, r *http.Request) {
 // The shell's pipe carries an upload base64 inside a single line, so this also
 // sizes the interface's own refusal: it says the same number before reading the
 // file, instead of letting the core drop the request.
-const maxUploadBytes = 64 << 20
+const maxUploadBytes = tg.SingleRequestUploadLimit
 
 // maxUploadB64 is that ceiling as base64, plus room for the JSON around it.
 const maxUploadB64 = maxUploadBytes/3*4 + 4096
@@ -1006,7 +1044,14 @@ func tooLargeError() error {
 }
 
 func failUpload(w http.ResponseWriter, err error) {
+	var wait *tg.WaitError
 	switch {
+	case errors.Is(err, tg.ErrUploadNotSubmitted) && errors.As(err, &wait):
+		seconds := int((wait.D + time.Second - 1) / time.Second)
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": "Telegram asks you to wait before uploading again.", "code": "upload_wait",
+			"not_sent": true, "retry_after": max(seconds, 1),
+		})
 	case errors.Is(err, tg.ErrUploadOffline):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": err.Error(), "code": "upload_offline", "not_sent": true,
@@ -1100,7 +1145,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("no file data"))
 		return
 	}
-	if len(req.DataB64) > maxUploadB64 {
+	if int64(len(req.DataB64)) > maxUploadB64 {
 		fail(w, http.StatusRequestEntityTooLarge, tooLargeError())
 		return
 	}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/telegram/uploader"
@@ -1388,6 +1389,81 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 	return m.st.Messages(peerKey, before, limit)
 }
 
+// HistoryAfter loads the page of messages newer than afterID, caches it, and
+// returns it oldest-first from the cache. A reader who landed on an unread
+// boundary walks downward with this; Telegram's getHistory reads newest-first,
+// so OffsetID=afterID with AddOffset=-limit starts the window at the messages
+// immediately newer than afterID.
+func (m *Manager) HistoryAfter(ctx context.Context, peerKey string, afterID, limit int) ([]store.Message, error) {
+	client, current := m.linkReadSession(ctx)
+	if client == nil {
+		return nil, errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	return m.historyAfterPage(ctx, client.API(), peerKey, afterID, limit, current)
+}
+
+func (m *Manager) historyAfterPage(ctx context.Context, rpc historyReadRPC, peerKey string, afterID, limit int,
+	current func() bool,
+) ([]store.Message, error) {
+	ip, err := m.messagePeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if afterID <= 0 {
+		afterID = 1
+	}
+	refill := m.st.CollectRefillEpoch()
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+		Peer: ip, OffsetID: afterID, AddOffset: -limit, Limit: limit, MinID: afterID,
+	}, current)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
+		m.absorbEntities(users, chats)
+		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			if _, channel := ip.(*tg.InputPeerChannel); channel {
+				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+					continue
+				}
+			}
+			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+		}
+		for _, svc := range services {
+			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, ErrHistoryRefillStale
+	}
+	return m.st.MessagesAfter(peerKey, afterID, limit)
+}
+
 // HistoryAround opens an exact linked message not already in the local cache.
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
@@ -1592,69 +1668,127 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	up := uploader.NewUploader(client.API())
-	var progress *uploadTracker
-	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
-		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-			progress = &uploadTracker{report: report, total: info.Size()}
-			up.WithProgress(progress)
-			report(UploadProgress{Stage: "uploading", Total: progress.total})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration})
+}
+
+type fileSend struct {
+	client                          *telegram.Client
+	target                          tg.InputPeerClass
+	source                          *os.File
+	peer, path, name, mime, caption string
+	allowed                         func() bool
+	size                            int64
+	document, audio                 bool
+	silent                          bool
+	duration                        int
+}
+
+// attachmentBasename keeps only the selected filename. Callers can supply
+// Windows or POSIX path syntax, regardless of the host that stages the bytes.
+func attachmentBasename(name string) string {
+	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
+		name = name[i+1:]
+	}
+	if len(name) >= 2 && name[1] == ':' &&
+		(name[0] >= 'A' && name[0] <= 'Z' || name[0] >= 'a' && name[0] <= 'z') {
+		name = name[2:]
+	}
+	if name == "." || name == ".." || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
+		return "file"
+	}
+	return name
+}
+
+func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, error) {
+	canSend := func() bool { return ctx.Err() == nil && (req.allowed == nil || req.allowed()) }
+	if !canSend() {
+		return store.Message{}, ErrUploadNotSubmitted
+	}
+	if err := m.currentUploadWait(req.client); err != nil {
+		return store.Message{}, err
+	}
+	source := req.source
+	var size int64
+	var err error
+	if source != nil {
+		size, err = uploadFileSize(source, req.size)
+		// The staged owner keeps the same descriptor open until Send returns.
+	} else {
+		source, size, err = openUpload(req.path, req.size)
+		if err == nil {
+			defer source.Close()
 		}
 	}
-	file, err := up.FromPath(ctx, path)
 	if err != nil {
-		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, err)
+		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	}
+	if !req.document && size > SingleRequestUploadLimit {
+		return store.Message{}, &UploadSizeLimit{Bytes: SingleRequestUploadLimit}
+	}
+	// Use the same safe name in Telegram’s input file, its attributes, and the local preview.
+	req.name = attachmentBasename(req.name)
+	up := uploader.NewUploader(req.client.API())
+	if req.document {
+		up = req.client.Uploader().WithPartSize(uploader.MaximumPartSize)
+	}
+	var progress *uploadTracker
+	if report := UploadReporterFrom(ctx); report != nil && ctx.Err() == nil {
+		progress = &uploadTracker{report: report, total: size}
+		up.WithProgress(progress)
+		report(UploadProgress{Stage: "uploading", Total: size})
+	}
+	file, err := up.Upload(ctx, uploader.NewUpload(req.name, source, size))
+	if err != nil {
+		return store.Message{}, fmt.Errorf("%w: upload: %w", ErrUploadNotSubmitted, m.noteUploadWait(req.client, err))
 	}
 	var media tg.InputMediaClass
-	if !audio && strings.HasPrefix(mime, "image/") && mime != "image/gif" {
+	kind := "document"
+	if !req.document && !req.audio && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
 		media = &tg.InputMediaUploadedPhoto{File: file}
+		kind = "photo"
 	} else {
-		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
-		if audio {
-			track := &tg.DocumentAttributeAudio{Duration: duration}
-			if title := strings.TrimSuffix(name, filepath.Ext(name)); title != "" {
+		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
+		if req.audio {
+			track := &tg.DocumentAttributeAudio{Duration: req.duration}
+			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
 			attrs = append(attrs, track)
 		}
 		media = &tg.InputMediaUploadedDocument{
-			File:       file,
-			MimeType:   mime,
-			Attributes: attrs,
+			File: file, MimeType: req.mime, ForceFile: req.document, Attributes: attrs,
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
+	if !canSend() {
+		return store.Message{}, ErrUploadNotSubmitted
 	}
-	// Only a successful FromPath and a live context allow this transition.
 	// All uploader workers have returned. The final RPC is still outstanding.
 	if progress != nil && progress.acked == progress.total {
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
-	req := sendMediaRequest(ip, media, caption, randomID, silent)
-	res, err := client.API().MessagesSendMedia(ctx, req)
+	// The silent flag travels with the send through the struct, so a silent
+	// file or audio send stays silent on this path too; the request itself is
+	// built by the same helper a text send uses.
+	sendReq := sendMediaRequest(req.target, media, req.caption, randomID, req.silent)
+	res, err := req.client.API().MessagesSendMedia(ctx, sendReq)
 	if err != nil {
-		return store.Message{}, err
+		return store.Message{}, m.noteUploadWait(req.client, err)
 	}
 	if msg := messageFromUpdates(res); msg != nil {
-		sm := m.cacheMessage(peerKey, msg)
-		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
+		sm := m.cacheMessage(req.peer, msg)
+		_ = m.st.TouchDialog(req.peer, msg.ID, int64(msg.Date), 0)
 		return sm, nil
 	}
-	kind := "document"
-	if strings.HasPrefix(mime, "image/") && mime != "image/gif" {
-		kind = "photo"
-	}
-	info := `{"name":` + strconv.Quote(name) + `,"mime":` + strconv.Quote(mime)
-	if audio {
+	info := `{"name":` + strconv.Quote(req.name) + `,"mime":` + strconv.Quote(req.mime)
+	if req.audio {
 		kind = "audio"
-		if duration > 0 {
-			info += `,"duration":` + strconv.Itoa(duration)
+		if req.duration > 0 {
+			info += `,"duration":` + strconv.Itoa(req.duration)
 		}
 	}
 	info += "}"
-	return m.standInMessage(peerKey, randomID, caption, kind, info, 0), nil
+	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
 }
 
 // deleteRPC is the pair of calls a delete can make. Channels and supergroups
@@ -1834,22 +1968,71 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	return nil
 }
 
-// PartialMarkRead records a read boundary below the newest message: the reader
-// opened the chat at its first unread message and has not reached the bottom
-// yet. The unread badge is not cleared, it is recounted down to the messages
-// still past the boundary, and the event says so.
+// PartialMarkRead records how far the reader has looked while walking an
+// unread chat from its first unseen message. It keeps two things apart:
+//
+//   - Provisional viewport progress (read_provisional) is local only and never
+//     changes the unread count, the manual unread mark or the confirmed cursor.
+//     The cache can be incomplete, so cached rows are not evidence of what
+//     Telegram still counts as unread.
+//   - Telegram's own read (messages.readHistory / channels.readHistory) is the
+//     authoritative evidence. Its updateReadHistoryInbox reply carries the
+//     remaining count and advances the cursor through the normal update
+//     handler, which publishes the confirmed dialog_meta.
+//
+// Ghost mode's hidden read stays local-only and sends Telegram nothing.
 func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
 	if maxID <= 0 || maxID > 1<<31-1 {
 		return errors.New("invalid Telegram read marker")
 	}
-	changed, remaining, err := m.st.PartialReadThrough(ctx, peerKey, maxID)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
+	}
+	return m.partialMarkRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) partialMarkRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	// Validate the boundary against the cached chat before telling Telegram
+	// anything: a boundary at or past the newest message is a whole-chat read
+	// (ConfirmReadThrough's job), and a stale or unknown boundary must not
+	// make Telegram mark more as read than the reader actually saw.
+	readInbox, provisional, top, found, err := m.st.DialogReadCursors(ctx, peerKey)
+	if err != nil {
+		return err
+	}
+	if !found || maxID <= readInbox || maxID <= provisional || top <= 0 || top > 2147483647 || maxID >= top {
+		return nil
+	}
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return humanError(err)
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	changed, provisional, err := m.st.ProvisionalReadThrough(ctx, peerKey, maxID)
 	if err != nil || !changed {
 		return err
 	}
 	if m.hub != nil {
 		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
-			"peer_key": peerKey, "read_inbox": maxID, "unread": remaining,
-			"unread_mark": remaining > 0, "partial_read": true,
+			"peer_key": peerKey, "read_provisional": provisional, "provisional_read": true,
 		}})
 	}
 	return nil

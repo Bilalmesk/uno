@@ -79,7 +79,7 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 		return downloader.NewDownloader().Download(client, l)
 	}
 
-	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 0, 2, nil); err != nil {
+	if _, err := transferFixture(context.Background(), newBuilder, loc, target, size, 0, 2, nil); err != nil {
 		t.Fatalf("first download: %v", err)
 	}
 	got, err := os.ReadFile(target)
@@ -95,7 +95,7 @@ func TestTransferWritesTheFileAndResumesFromAPartBoundary(t *testing.T) {
 		t.Fatalf("truncate: %v", err)
 	}
 	before := client.reads()
-	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 512*1024, 2, nil); err != nil {
+	if _, err := transferFixture(context.Background(), newBuilder, loc, target, size, 512*1024, 2, nil); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if client.reads() == before {
@@ -128,7 +128,7 @@ func TestTransferProgressStaysWithinTheFileOnResume(t *testing.T) {
 	}
 
 	var seen []int64
-	if _, err := transfer(context.Background(), newBuilder, loc, target, size, 0, 2, func(done int64) {
+	if _, err := transferFixture(context.Background(), newBuilder, loc, target, size, 0, 2, func(done int64) {
 		seen = append(seen, done)
 	}); err != nil {
 		t.Fatalf("first download: %v", err)
@@ -146,7 +146,7 @@ func TestTransferProgressStaysWithinTheFileOnResume(t *testing.T) {
 		t.Fatalf("truncate: %v", err)
 	}
 	seen = nil
-	if _, err := transfer(context.Background(), newBuilder, loc, target, size, part, 2, func(done int64) {
+	if _, err := transferFixture(context.Background(), newBuilder, loc, target, size, part, 2, func(done int64) {
 		seen = append(seen, done)
 	}); err != nil {
 		t.Fatalf("resume: %v", err)
@@ -159,4 +159,15 @@ func TestTransferProgressStaysWithinTheFileOnResume(t *testing.T) {
 			t.Fatalf("resume progress %d jumped outside [%d, %d]", v, part, size)
 		}
 	}
+}
+
+func transferFixture(ctx context.Context, build downloadBuilder, loc tg.InputFileLocationClass, path string,
+	size, start int64, threads int, progress func(int64),
+) (int64, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	return transfer(ctx, build, loc, f, size, start, threads, progress)
 }

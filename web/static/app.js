@@ -25,6 +25,7 @@ const state = {
   chatLoad: 0,
   pendingHistory: null,
   pendingOlderHistory: null,
+  pendingNewerHistory: null,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -56,6 +57,7 @@ const state = {
   selection: new Set(),
   forwardIDs: [],
   loadingOlder: false,
+  loadingNewer: false,
   hasMore: true,
   // The message list keeps a window of what is on screen instead of the whole
   // chat: memFrom is the index in state.messages of the first bubble in the
@@ -276,11 +278,20 @@ const AR = {
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
   'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Preparing the file on this device uses disk space. Close to cancel without sending.': 'يستخدم تجهيز الملف على هذا الجهاز مساحة تخزين. أغلق النافذة للإلغاء دون إرسال الملف.',
   'Send audio': 'إرسال الصوت', 'Review audio': 'مراجعة الصوت',
   'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Sending audio…': 'جارٍ إرسال الصوت…',
   'Uploading audio…': 'جارٍ رفع الصوت…',
   'Confirming send…': 'جارٍ تأكيد الإرسال…',
   'Send file': 'إرسال الملف', 'Sending file…': 'جارٍ إرسال الملف…',
+  'Uno couldn’t confirm attachment cleanup. Quitting Uno clears its temporary file.': 'تعذّر تأكيد تنظيف المرفق. يؤدي إغلاق أونو إلى حذف ملفه المؤقت.',
+  'This file is too large for Uno.': 'حجم هذا الملف يتجاوز الحد الذي يدعمه أونو.',
+  'Large attachments are sent as files.': 'تُرسل المرفقات الكبيرة كملفات.',
+  'Checking the Telegram upload limit…': 'جارٍ التحقق من حد الرفع في تيليجرام…',
+  'Could not verify Telegram’s upload limit. The file wasn’t sent.': 'تعذّر التحقق من حد الرفع في تيليجرام. لم يُرسل الملف.',
+  'Uno couldn’t prepare this file. It wasn’t sent. Check available space and try again.': 'تعذّر تجهيز الملف. لم يُرسل. تحقق من المساحة المتوفرة وحاول مجددًا.',
+  'Telegram asks you to wait {seconds} seconds before trying again. The file wasn’t sent.': 'يطلب تيليجرام الانتظار {seconds} ثانية قبل المحاولة مجددًا. لم يُرسل الملف.',
+  'This file exceeds this account’s limit of {size}. It wasn’t sent.': 'يتجاوز الملف حد هذا الحساب البالغ {size}. لم يُرسل الملف.',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the result. Check the chat before trying again.': 'تعذّر تأكيد النتيجة. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
   'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
@@ -387,8 +398,8 @@ const AR = {
   "Uno keeps its own copy and shows the message marked as deleted, with any media it had already downloaded. This is local: the other person still sees it gone, and messages with a self-destruct timer are never kept, because the timer is their choice and Telegram's terms name defeating it.":
     'يحتفظ Uno بنسخة عنده ويعرض الرسالة موسومة كمحذوفة، مع أي وسائط كان قد نزّلها. هذا محلي فقط: الطرف الآخر يراها محذوفة كما هي، والرسائل ذات مؤقّت التدمير الذاتي لا تُحفظ أبدًا، لأن المؤقّت اختياره هو، وشروط تيليجرام تذكر صراحةً إبطاله.',
   'Premium look, on this device only': 'مظهر بريميوم، على هذا الجهاز فقط',
-  "Draws a premium badge beside your own name. It does not make the account premium: nothing is sent to Telegram, no limit moves, a larger upload still fails on the server, and premium media and stickers still come back as what your account may see. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.":
-    'يرسم شارة بريميوم بجانب اسمك. وهي لا تجعل الحساب بريميوم: لا يُرسل شيء إلى تيليجرام، ولا يتغيّر أي حدّ، والرفع الأكبر يفشل على الخادم كما هو، ووسائط ومِلصقات بريميوم تعود كما يسمح بها حسابك. المادة 1.4 من شروط واجهة برمجة تيليجرام (core.telegram.org/api/terms) تحظر تقديم البرنامج كأنه بريميوم، لذا يبقى هذا مظهرًا محليًا لا أكثر.',
+  "Draws a decorative badge on this device only. Nothing is sent to Telegram. This does not change your Telegram subscription, upload limits, download speed, or access to Premium media and stickers. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.":
+    'يعرض شارة للزينة على هذا الجهاز فقط. لا يُرسل شيء إلى تيليجرام. لا يغيّر هذا اشتراكك في تيليجرام أو حدود الرفع أو سرعة التنزيل أو إمكانية الوصول إلى وسائط وملصقات بريميوم. المادة 1.4 من شروط واجهة برمجة تيليجرام (core.telegram.org/api/terms) تحظر تقديم البرنامج كأنه بريميوم، لذا يبقى هذا مظهرًا محليًا لا أكثر.',
   'Keep the text an edit replaced': 'الاحتفاظ بالنص الذي استبدله التعديل',
   'When a message is edited, the wording before the edit stays readable. Only the last version is kept, and only on this device.':
     'عند تعديل رسالة، يبقى نصّها السابق مقروءًا. تُحفظ النسخة الأخيرة فقط، وعلى هذا الجهاز فقط.',
@@ -531,6 +542,7 @@ const AR = {
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -720,7 +732,7 @@ window.__unoEvent = (name, data, scope = '') => {
   if (name === 'upload_progress') {
     if (!scope || !Number.isSafeInteger(data?.request_id) || data.request_id <= 0) return;
     const pending = bridge.pending.get(data.request_id);
-    if (pending?.path === '/api/upload-b64' && pending.scope === scope) pending.onUploadProgress?.(data);
+    if (['/api/upload-b64', '/api/large-upload/send'].includes(pending?.path) && pending.scope === scope) pending.onUploadProgress?.(data);
     return;
   }
   handleEvent(name, data);
@@ -736,10 +748,11 @@ function fileToBase64(file) {
   });
 }
 
-// The largest file Uno sends in one go. The core refuses anything past this,
-// so the interface says the same thing before reading the file instead of
-// spending a minute turning it into base64 first.
-const MAX_UPLOAD = 64 * 1024 * 1024;
+// Keep existing small sends on the compatible path. Large attachments go
+// through bounded chunks after an account-specific check by the core.
+const SINGLE_UPLOAD = 64 * 1024 * 1024;
+const MAX_LARGE_UPLOAD = 8000 * 512 * 1024;
+const MAX_UPLOAD_CHUNK = 2 * 1024 * 1024;
 
 async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
@@ -747,7 +760,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     let body = null;
     if (options.body instanceof FormData) {
       const file = options.body.get('file');
-      if (file && file.size > MAX_UPLOAD) {
+      if (file && file.size > SINGLE_UPLOAD) {
         throw new Error(`That file is ${Math.round(file.size / (1024 * 1024))} MB. Uno sends up to 64 MB at a time.`);
       }
       body = {
@@ -769,7 +782,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
     }
-    return bridge.request(path, method, body, undefined, options.deadlineMs || 0);
+    return bridge.request(path, method, body, onUploadProgress, options.deadlineMs || 0);
   }
 
   if (options.body instanceof FormData) beforeUpload?.();
@@ -1329,6 +1342,7 @@ async function retryLogoutCleanup() {
 }
 
 function renderLogin(status) {
+  if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
   const app = $('#app');
   const ready = status.state === 'ready';
@@ -1387,6 +1401,9 @@ function requestError(message, body, status) {
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
   if (body?.not_sent === true) err.notSent = true;
+  if (Number.isSafeInteger(body?.limit_bytes) && body.limit_bytes > 0 && body.limit_bytes <= MAX_LARGE_UPLOAD) {
+    err.limitBytes = body.limit_bytes;
+  }
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
@@ -2124,7 +2141,7 @@ function startSelect(msgID) {
   selectionFocusID = msgID;
   state.selectMode = true;
   state.selection = new Set([msgID]);
-  $('#emoji-pop').hidden = true;
+  closeEmoji();
   $('#chat-pane').removeAttribute('data-file-drop');
   $('#react-picker')?.remove();
   renderSelection();
@@ -3935,19 +3952,58 @@ const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇
   '😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 ' +
   '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
   '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
-  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀 ').split(' ');
+  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
+
+let emojiCurrent = null;
+
+function closeEmoji(restore = false) {
+  emojiCurrent = null;
+  const pop = $('#emoji-pop');
+  if (pop.hidden) return;
+  pop.hidden = true;
+  const trigger = $('#btn-emoji');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restore) trigger.focus({ preventScroll: true });
+}
 
 function renderEmoji() {
   const pop = $('#emoji-pop');
   if (pop.dataset.ready) return;
-  pop.innerHTML = EMOJI.map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join('');
+  pop.innerHTML = EMOJI.map((e) => `<button type="button" tabindex="-1" data-emoji="${e}">${e}</button>`).join('');
   pop.dataset.ready = '1';
   pop.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-emoji]');
     if (!b) return;
+    if (!emojiCurrent?.()) return closeEmoji();
+    closeEmoji();
     insertAtCursor($('#composer'), b.dataset.emoji);
     saveDraft();
-    pop.hidden = true;
+  });
+  // Arrow keys follow the actual CSS grid, including after a resize. Native
+  // button activation inserts an emoji; Tab leaves the entire picker.
+  const buttons = [...pop.children];
+  pop.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const i = buttons.indexOf(event.target);
+    if (i < 0) return;
+    const style = getComputedStyle(pop);
+    const columns = style.gridTemplateColumns.split(' ').length;
+    const forward = style.direction === 'rtl' ? -1 : 1;
+    let next;
+    switch (event.key) {
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      case 'ArrowUp': next = i - columns; break;
+      case 'ArrowDown': next = i + columns; break;
+      case 'ArrowLeft': next = i - forward; break;
+      case 'ArrowRight': next = i + forward; break;
+      default: return;
+    }
+    event.preventDefault();
+    // Don't wrap a horizontal move onto another row.
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+        buttons[next]?.offsetTop !== event.target.offsetTop) return;
+    buttons[next]?.focus();
   });
 }
 
@@ -6110,9 +6166,15 @@ async function saveEdit() {
   const account = signedInAccount(), scope = chatMenuScope();
   const revision = editRevision;
   const operation = JSON.stringify([account, scope, peer, id]);
+  // An empty composer means "remove the caption" when the message being edited
+  // carries media: the caption is that message's text, and removing it is a real
+  // edit. On a message with no media an empty edit would leave nothing behind,
+  // so it is refused here as well as in the core.
+  const target = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
+  const clearing = text === '' && !!target && !!target.media_kind;
   const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
     account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
-  if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  if ((!text && !clearing) || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
@@ -6130,7 +6192,10 @@ async function saveEdit() {
     replaceRow(edited, previous);
     toast(t('Edited'));
   } catch (err) {
-    if (current()) toast(err.message, true);
+    // A clear that Telegram refuses says so in its own words rather than reading
+    // as a generic failure: the caption is still there either way, and that is
+    // the thing the reader needs to know.
+    if (current()) toast(clearing ? `${t('This caption could not be cleared')} · ${err.message}` : err.message, true);
   } finally {
     pendingEdits.delete(operation);
   }
@@ -6770,6 +6835,7 @@ let unreadJumpView = null;
 
 function setSearchContext(id, linkedPost = null, unreadJump = null) {
   closeMessageMenu();
+  closeEmoji();
   state.searchTarget = id;
   linkedPostView = linkedPost;
   unreadJumpView = unreadJump;
@@ -6951,15 +7017,17 @@ function applyHistory(key, data, changes) {
   if (!messages.length && !data.refresh_failed) loadBotIntro();
 }
 
-async function openPeer(key, around = 0, linked = null) {
+async function openPeer(key, around = 0, linked = null, opts = {}) {
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   // Opening an unread chat lands the reader on its first unread message, the
   // way Telegram does, instead of the bottom: the newest messages stay unread
-  // until they are actually scrolled into view.
+  // until they are actually scrolled into view. "Back to latest" passes
+  // latest: true so leaving the jump reaches the newest messages instead of
+  // entering the unread window again.
   let unreadJump = null;
-  if (!around && !linked) {
+  if (!around && !linked && !opts.latest) {
     const dialog = state.dialogs.find((d) => d.peer.key === key);
     const row = dialog?.dialog || {};
     const floor = telegramCursor(row.read_inbox);
@@ -7016,8 +7084,10 @@ async function openPeer(key, around = 0, linked = null) {
   const changes = [];
   state.pendingHistory = around ? null : changes;
   state.pendingOlderHistory = null;
+  state.pendingNewerHistory = null;
   state.active = key;
   state.loadingOlder = false;
+  state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
   state.messages = [];
@@ -7093,7 +7163,13 @@ async function openPeer(key, around = 0, linked = null) {
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
-    state.hasMore = (!around || unreadJumpView) && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0));
+    // The server's around window is bounded (radius 20, at most 41 rows): a
+    // jump always has something above its window until the core says
+    // otherwise, so hasMore must not wait for a 50-row page that around never
+    // returns. Older pages load through loadOlder; newer pages through
+    // loadNewer and Back to latest.
+    state.hasMore = jumpView ? true :
+      (!around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)));
     if (aroundID) {
       const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
@@ -7161,6 +7237,18 @@ async function openPeer(key, around = 0, linked = null) {
   } catch (err) {
     await preview;
     if (!current()) return false;
+    if (jumpView && !linkView && err.status === 404) {
+      // The unread boundary is not in the cache (the core answers 404 when a
+      // message is gone). The missing-row fallback only ran after a successful
+      // reply; a thrown 404 must open from the bottom exactly once instead of
+      // showing a failure for an ordinary read.
+      unreadJumpFailed.add(key);
+      unreadJumpView = null;
+      setSearchContext(0, null, null);
+      state.hasMore = true;
+      void openPeer(key);
+      return true;
+    }
     if (state.messages.length) {
       state.hasMore = previewLength >= 50;
       toast(t('Showing cached messages. Use Reload history to try again.'), true);
@@ -7199,7 +7287,8 @@ function noteOlderDeletion(ids, kept) {
 }
 
 async function loadOlder() {
-  if (state.searchTarget && !unreadJumpView || state.loadingOlder || !state.active || !state.messages.length) return;
+  if ((state.searchTarget && !(unreadJumpView && unreadJumpCurrent(unreadJumpView))) ||
+      state.loadingOlder || !state.active || !state.messages.length) return;
   // Rows the window dropped while the reader was at the bottom are still in
   // memory: they come back before the core is asked for anything.
   if (state.memFrom > 0) {
@@ -7250,8 +7339,67 @@ async function loadOlder() {
   }
 }
 
+// loadNewer fetches the page of messages immediately newer than the newest one
+// loaded, for a reader walking down from an unread jump whose window is bounded
+// by the server (radius 20). The after page is appended and cached by the core;
+// state.hasMore stays for the older direction, so this checks the chat's own
+// top_message to know whether anything newer exists.
+async function loadNewer() {
+  // Only an unread jump lands on a bounded window short of the newest message;
+  // an ordinary open loads the latest page, so there is nothing newer to ask
+  // for there.
+  if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView)) return;
+  if (!state.active || !state.messages.length || state.loadingNewer) return;
+  const key = state.active;
+  const row = state.dialogs.find((d) => d.peer.key === key);
+  const top = telegramCursor(row?.dialog?.top_message);
+  const newest = state.messages.reduce((max, m) => m.peer_key === key &&
+    Number.isSafeInteger(m.msg_id) && m.msg_id > 0 ? Math.max(max, m.msg_id) : max, 0);
+  if (!top || !newest || newest >= top) return;
+  const load = state.chatLoad, scope = chatMenuScope();
+  const pending = {
+    after: newest,
+    current: () => state.pendingNewerHistory === pending && state.chatLoad === load &&
+      state.active === key && chatMenuScope() === scope && !accountView.changing,
+  };
+  state.pendingNewerHistory = pending;
+  state.loadingNewer = true;
+  try {
+    const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&after=${newest}&limit=50`);
+    if (!pending.current()) return;
+    const snapshot = Array.isArray(data.messages) ? data.messages : [];
+    const known = new Set(state.messages.map((m) => m.msg_id));
+    const newer = snapshot
+      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
+        !hiddenTimedService(m) && !known.has(m.msg_id))
+      .sort((a, b) => a.msg_id - b.msg_id);
+    state.loadingNewer = false;
+    if (newer.length) {
+      const box = $('#messages');
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+      state.messages = state.messages.concat(newer);
+      appendDOM(newer);
+      // The reader was at the bottom of the window: keep them at the bottom so
+      // the freshly loaded page is in view and the walk continues down to the
+      // newest message instead of stopping at the old edge.
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    }
+  } catch (err) {
+    if (pending.current()) toast(err.message, true);
+  } finally {
+    if (state.pendingNewerHistory === pending) {
+      state.pendingNewerHistory = null;
+      state.loadingNewer = false;
+    }
+  }
+}
+
 function appendMessage(msg, edited = false) {
-  if (state.searchTarget || !state.active || msg.peer_key !== state.active) return;
+  // A plain search hit or linked post is a window on its own; an unread jump
+  // is the chat's real contiguous history, so an arrival is kept in the list
+  // (and lands on the badge) even while the reader is above it.
+  const jumpingHistory = unreadJumpView && unreadJumpCurrent(unreadJumpView);
+  if ((state.searchTarget && !jumpingHistory) || !state.active || msg.peer_key !== state.active) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   // An edit to an unloaded older message is not a new bubble at the bottom.
   if ((edited && known < 0) || (known >= 0 && (
@@ -7467,9 +7615,15 @@ async function sendMessage() {
   const text = box.value.trim();
   const peer = state.active;
   const current = textSendView(peer);
+  // Editing is not sending. An empty composer during an edit means the caption
+  // is being cleared, and saveEdit decides whether this message can be emptied;
+  // checking the text here first would leave that clear with no way to ask.
+  if (state.editing) {
+    if (current && !state.selectMode) await saveEdit();
+    return;
+  }
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
-  if (state.editing) { await saveEdit(); return; }
   const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
@@ -7611,7 +7765,7 @@ let attachmentReplacement = null;
 let attachmentPreviewURL = '';
 
 function isAudioFile(file) {
-  return /^audio\//i.test(file?.type || '');
+  return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
 }
 
 // Read the track length locally before upload so the audio attribute Telegram
@@ -7660,6 +7814,14 @@ function clearAttachmentPreview() {
   attachmentPreviewURL = '';
 }
 
+function readableAttachmentSize(bytes) {
+  const [unit, divisor] = bytes >= 1e9 ? ['gigabyte', 1e9] : bytes >= 1e6 ? ['megabyte', 1e6]
+    : bytes >= 1e3 ? ['kilobyte', 1e3] : ['byte', 1];
+  return new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit, maximumFractionDigits: bytes >= 1e9 ? 3 : 1,
+  }).format(bytes / divisor);
+}
+
 function renderAttachmentFile(file) {
   clearAttachmentPreview();
   const preview = $('#attachment-preview');
@@ -7673,11 +7835,7 @@ function renderAttachmentFile(file) {
     return;
   }
 
-  const unit = file.size >= 1000000 ? 'megabyte' : file.size >= 1000 ? 'kilobyte' : 'byte';
-  const amount = file.size / (unit === 'megabyte' ? 1000000 : unit === 'kilobyte' ? 1000 : 1);
-  $('#attachment-details').textContent = new Intl.NumberFormat(dateLocale(), {
-    style: 'unit', unit, maximumFractionDigits: 1,
-  }).format(amount);
+  $('#attachment-details').textContent = readableAttachmentSize(file.size);
 
   // Unsupported files still get a tile. Never render active document formats
   // such as SVG or HTML, and never upload anything to display a preview.
@@ -7687,6 +7845,11 @@ function renderAttachmentFile(file) {
   const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
   const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
   const mime = file.type.toLowerCase();
+  if (file.size > SINGLE_UPLOAD) {
+    $('#attachment-details').textContent += ' · ' + t('Large attachments are sent as files.');
+    showFileIcon();
+    return;
+  }
   if (!raster.has(mime) && !video.has(mime)) {
     showFileIcon();
     return;
@@ -7805,8 +7968,8 @@ function bindAttachmentPreview() {
     attachmentReplacement = null;
     picker.value = '';
     if (!file || !draft || pendingAttachment !== draft || draft.sending || !isAttachmentTarget(draft.target)) return;
-    if (file.size > MAX_UPLOAD) {
-      $('#attachment-error').textContent = t('Uno sends files up to 64 MiB.');
+    if (file.size > MAX_LARGE_UPLOAD) {
+      $('#attachment-error').textContent = t('This file is too large for Uno.');
       return;
     }
     draft.file = file;
@@ -7849,6 +8012,7 @@ function showAttachmentTransfer(label, percent = null) {
 }
 
 function discardAttachment() {
+  if (pendingAttachment?.preparingLarge) cancelLargeStage(pendingAttachment);
   showAttachmentTransfer('');
   $('#chat-pane').removeAttribute('data-file-drop');
   ++attachmentPickRequest;
@@ -7872,8 +8036,8 @@ function reviewAttachment(file, target, { duration = 0 } = {}) {
     toast(t('The conversation changed. Select the file again.'), true);
     return;
   }
-  if (file.size > MAX_UPLOAD) {
-    toast(t('Uno sends files up to 64 MiB.'), true);
+  if (file.size > MAX_LARGE_UPLOAD) {
+    toast(t('This file is too large for Uno.'), true);
     return;
   }
   const originalDraft = $('#composer').value;
@@ -7892,7 +8056,7 @@ function reviewAttachment(file, target, { duration = 0 } = {}) {
 function setAttachmentBusy(sending) {
   if (!sending) showAttachmentTransfer('');
   $('#attachment-caption').disabled = sending;
-  $('#attachment-cancel').disabled = sending;
+  $('#attachment-cancel').disabled = sending && !pendingAttachment?.preparingLarge;
   $('#attachment-choose').disabled = sending;
   $('#attachment-remove').disabled = sending;
   const submit = $('#attachment-send');
@@ -7900,6 +8064,95 @@ function setAttachmentBusy(sending) {
   const audio = isAudioFile(pendingAttachment?.file);
   submit.textContent = t(audio ? (sending ? 'Sending audio…' : 'Send audio')
     : (sending ? 'Sending file…' : 'Send file'));
+}
+
+async function postLargeUpload(action, body, onUploadProgress) {
+  // The core allows 15s for authorization and 2h for the full transfer.
+  // Bound each local step separately, leaving room for the final reply.
+  const deadlineMs = action === 'send' ? 2 * 60 * 60 * 1000 + 30000 : 60000;
+  const controller = useBridge() ? null : new AbortController();
+  const timer = controller && setTimeout(() => controller.abort(), deadlineMs);
+  try {
+    return await api('/api/large-upload/' + action, {
+      method: 'POST', body: JSON.stringify(body), onUploadProgress,
+      ...(controller ? { signal: controller.signal } : { deadlineMs }),
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function cancelLargeStage(draft) {
+  const id = draft.stageID;
+  if (!id || draft.stageCancel) return;
+  const sameOwner = () => {
+    const scope = accountView.snapshot?.scope || '';
+    return !accountView.changing && draft.target.scope === scope &&
+      (Boolean(scope) || String(state.status?.self?.id || '') === draft.target.account);
+  };
+  // The close button and the stopped preparation can both reach this point.
+  // Keep the token until the core acknowledges the same local discard.
+  draft.stageCancel = (async () => {
+    for (let retries = 0; retries <= 2 && sameOwner(); retries++) {
+      try {
+        const result = await postLargeUpload('cancel', { id });
+        if (result?.ok === true && draft.stageID === id) draft.stageID = '';
+        if (result?.ok === true || (result?.in_progress === true && draft.submittedLarge)) return;
+        break;
+      } catch (err) {
+        if (err?.code !== 'upload_cancel_busy' || err.status !== 503 || retries === 2) break;
+        // Only the idempotent local discard can retry, never submit to Telegram.
+        await new Promise(resolve => setTimeout(resolve, 100 * (retries + 1)));
+      }
+    }
+    if (sameOwner()) toast(t('Uno couldn’t confirm attachment cleanup. Quitting Uno clears its temporary file.'), true);
+  })();
+}
+
+async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgress }) {
+  try {
+    beforeUpload();
+    const created = await postLargeUpload('begin', {
+      peer: draft.target.peer, name: draft.file.name, mime: draft.file.type, caption, size: draft.file.size,
+    });
+    if (!/^[a-f0-9]{32}$/.test(created?.id || '')) throw new Error('invalid staging reply');
+    draft.stageID = created.id;
+    draft.stageCancel = null;
+    const chunk = created.chunk_bytes;
+    if (!Number.isSafeInteger(chunk) || chunk !== MAX_UPLOAD_CHUNK) throw new Error('invalid attachment chunk size');
+    beforeUpload();
+    const preparing = t('Preparing the file on this device uses disk space. Close to cancel without sending.');
+    showAttachmentTransfer(preparing, 0);
+    for (let offset = 0; offset < draft.file.size; ) {
+      beforeUpload();
+      const end = Math.min(draft.file.size, offset + chunk);
+      const data_b64 = await fileToBase64(draft.file.slice(offset, end));
+      beforeUpload();
+      const response = await postLargeUpload('chunk', { id: created.id, offset, data_b64 });
+      beforeUpload();
+      if (response?.received !== end) throw new Error('invalid staged attachment offset');
+      offset = end;
+      showAttachmentTransfer(preparing, Math.min(99, Math.floor(offset * 100 / draft.file.size)));
+    }
+    beforeUpload();
+    draft.preparingLarge = false;
+    draft.submittedLarge = true; // a missing reply from here does not prove non-delivery
+    setAttachmentBusy(true);
+    showAttachmentTransfer(t('Uploading file…'));
+    const sent = await postLargeUpload('send', { id: created.id }, onUploadProgress);
+    // Empty/malformed success responses are not send receipts. Both real
+    // messages and local stand-ins carry the approved peer and a positive id.
+    const message = sent?.message;
+    if (message?.peer_key !== draft.target.peer || !Number.isSafeInteger(message.msg_id) || message.msg_id <= 0) {
+      throw requestError('Invalid upload receipt', { code: 'upload_stage_unconfirmed' }, 502);
+    }
+    draft.stageID = '';
+    return sent;
+  } finally {
+    // Cleanup only drops an unsubmitted stage; it never cancels an
+    // outstanding Telegram send or retries an unconfirmed final request.
+    cancelLargeStage(draft);
+  }
 }
 
 async function sendAttachment() {
@@ -7920,20 +8173,22 @@ async function sendAttachment() {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
   }
+  const large = draft.file.size > SINGLE_UPLOAD;
+  draft.preparingLarge = large;
+  draft.submittedLarge = false;
   draft.sending = true;
   setAttachmentBusy(true);
-  showAttachmentTransfer(t(audio
-    ? (useBridge() && draft.target.scope ? 'Preparing audio…' : 'Sending audio…')
-    : (useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…')));
+  showAttachmentTransfer(t(large ? 'Checking the Telegram upload limit…'
+    : audio ? (useBridge() && draft.target.scope ? 'Preparing audio…' : 'Sending audio…')
+      : (useBridge() && draft.target.scope ? 'Preparing file…' : 'Sending file…')));
   let acknowledged = -1;
   let confirming = false;
   $('#attachment-error').textContent = '';
   try {
-    const data = await api('/api/upload', {
-      method: 'POST', body: form,
+    const transfer = {
       onUploadProgress({ stage, acked, total }) {
         if (pendingAttachment !== draft || !draft.sending || !isAttachmentTarget(draft.target) || confirming ||
-            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_UPLOAD ||
+            !Number.isSafeInteger(total) || total !== draft.file.size || total <= 0 || total > MAX_LARGE_UPLOAD ||
             !Number.isSafeInteger(acked) || acked < 0 || acked > total) return;
         // Byte acknowledgements are not send receipts. Only the final response
         // can close the dialog, clear the draft or report a failed send.
@@ -7950,7 +8205,10 @@ async function sendAttachment() {
           throw new Error('attachment review expired before upload');
         }
       },
-    });
+    };
+    const data = large
+      ? await sendLargeAttachment(draft, $('#attachment-caption').value.trim(), transfer)
+      : await api('/api/upload', { method: 'POST', body: form, ...transfer });
     if (pendingAttachment !== draft) return;
     if (!isAttachmentTarget(draft.target)) { discardAttachment(); return; }
     if ($('#composer').value === draft.originalDraft) {
@@ -7963,18 +8221,33 @@ async function sendAttachment() {
     if (pendingAttachment !== draft) return;
     if (!isAttachmentTarget(draft.target)) { discardAttachment(); return; }
     draft.sending = false;
+    draft.preparingLarge = false;
     setAttachmentBusy(false);
     // Only an explicit pre-send failure proves non-delivery. A gateway
     // error can arrive after Telegram accepted a message. Never auto-retry.
-    const named = err?.status === 503 && err.code === 'upload_busy'
-      ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
-      : err?.status === 503 && err.code === 'upload_offline'
+    if (err?.code === 'upload_wait' && err.notSent && err.retryAfter) {
+      $('#attachment-error').textContent = t('Telegram asks you to wait {seconds} seconds before trying again. The file wasn’t sent.')
+        .replace('{seconds}', new Intl.NumberFormat(dateLocale()).format(err.retryAfter));
+      return;
+    }
+    if (err?.code === 'upload_size_limit' && err.notSent && err.limitBytes) {
+      const size = readableAttachmentSize(err.limitBytes);
+      $('#attachment-error').textContent = t('This file exceeds this account’s limit of {size}. It wasn’t sent.').replace('{size}', size);
+      return;
+    }
+    const named = err?.code === 'upload_limit_unverified' && err.notSent
+      ? 'Could not verify Telegram’s upload limit. The file wasn’t sent.'
+      : err?.status === 503 && err.code === 'upload_busy' && err.notSent
+        ? 'Uno is busy. The file wasn’t sent. Try again in a moment.'
+      : err?.status === 503 && err.code === 'upload_offline' && err.notSent
         ? 'Uno isn’t connected to Telegram. The file wasn’t sent.'
         : err?.status === 502 && err.code === 'upload_not_submitted' && err.notSent
           ? 'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.'
           : err?.code === 'file_read_failed'
             ? 'Uno couldn’t read this file. Select it again.'
-            : '';
+            : large && (!draft.submittedLarge || err?.notSent)
+              ? 'Uno couldn’t prepare this file. It wasn’t sent. Check available space and try again.'
+              : '';
     // Anything else used to become one sentence that named nothing, which threw
     // away the only part that says what went wrong. Keep the sentence, and put
     // the code in it so the next occurrence identifies itself.
@@ -7982,14 +8255,11 @@ async function sendAttachment() {
     // The code is a machine token, so it stays as it is in every language and
     // the sentence around it is a template: an Arabic reader must not be handed
     // the one English sentence in the interface that says their file failed.
-    const message = named || (reason
+    const message = named ? t(named) : (reason
       ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
       : t('Could not confirm the upload. Check the chat before trying again.'));
-    console.warn('uno: upload failed', {
-      peer: draft.target, status: err?.status, code: err?.code,
-      file: draft.file?.name, bytes: draft.file?.size,
-    });
-    $('#attachment-error').textContent = t(message);
+    console.warn('uno: upload failed', { status: err?.status, code: err?.code });
+    $('#attachment-error').textContent = message;
   }
 }
 
@@ -9421,15 +9691,15 @@ function handleEvent(name, payload) {
     case 'dialog_meta': {
       const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
       if (!d) break;
-      if (payload.partial_read) {
-        // A partial read moves the floor without clearing the chat: the event
-        // carries the recounted badge, and a full read may follow it later.
-        // The floor only ever moves forward; anything older is a stale echo.
-        if (!telegramCursor(payload.read_inbox) || payload.read_inbox < (d.read_inbox || 0)) break;
-        for (const name of ['read_inbox', 'unread', 'unread_mark']) {
-          if (Object.hasOwn(payload, name)) d[name] = payload[name];
+      if (payload.provisional_read) {
+        // Viewport progress from an unread jump, local only: it never moves the
+        // confirmed cursor or the badge. Telegram's own read update (the plain
+        // dialog_meta below) is the only thing that clears or recounts unread.
+        if (!signedInAccount() || accountView.changing) break;
+        if (telegramCursor(payload.read_provisional) &&
+            payload.read_provisional > (d.read_provisional || 0)) {
+          d.read_provisional = payload.read_provisional;
         }
-        renderDialogs();
         break;
       }
       if (payload.read_through != null) {
@@ -9450,6 +9720,8 @@ function handleEvent(name, payload) {
       // The core has confirmed the read cursor, which is the only thing that
       // makes the toast stale. A navigation that never loaded changes nothing.
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
+      // A confirmed cursor is at least as far as provisional viewport progress.
+      if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
       renderDialogs();
       break;
     }
@@ -9465,7 +9737,14 @@ function handleEvent(name, payload) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
       }
-      const change = { msg, edited, unread: !msg.out && msg.peer_key !== state.active };
+      // A message landing while the reader is in a historical view (an unread
+      // jump, a linked post or a search hit) is not on screen: it belongs on
+      // the badge until the chat is actually read to the bottom, the same as a
+      // message in a chat that is not open. In an ordinary view of the chat the
+      // reader sees it at once, so it is not unread.
+      const historicalView = state.active && state.active === msg.peer_key &&
+        state.searchTarget > 0 && !msg.out && !edited;
+      const change = { msg, edited, unread: !msg.out && (msg.peer_key !== state.active || historicalView) };
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
       if (!edited) notifyOfMessage(msg);
@@ -11609,14 +11888,22 @@ function bindApp() {
   $('#btn-send').addEventListener('click', sendMessage);
   $('#btn-emoji').addEventListener('click', (e) => {
     e.stopPropagation();
+    const pop = $('#emoji-pop');
+    if (!pop.hidden) return closeEmoji();
+    // Use the same conversation, account and load boundary as the composer.
+    emojiCurrent = textSendView(state.active);
+    if (!emojiCurrent) return;
     renderEmoji();
-    const pop = $('#emoji-pop');
-    pop.hidden = !pop.hidden;
+    pop.hidden = false;
+    e.currentTarget.setAttribute('aria-expanded', 'true');
+    pop.firstElementChild.focus();
   });
-  document.addEventListener('click', (e) => {
+  function dismissOutsideEmoji(e) {
     const pop = $('#emoji-pop');
-    if (!pop.hidden && !pop.contains(e.target) && e.target.id !== 'btn-emoji') pop.hidden = true;
-  });
+    if (!pop.hidden && !pop.contains(e.target) && !$('#btn-emoji').contains(e.target)) closeEmoji();
+  }
+  document.addEventListener('focusin', dismissOutsideEmoji);
+  document.addEventListener('click', dismissOutsideEmoji);
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();
     if (attachmentPicker) $('#file').click();
@@ -11652,7 +11939,7 @@ function bindApp() {
   $('#attachment-cancel').addEventListener('click', discardAttachment);
   $('#attachment-review').addEventListener('cancel', (e) => {
     e.preventDefault();
-    if (!pendingAttachment?.sending) discardAttachment();
+    if (!pendingAttachment?.sending || pendingAttachment.preparingLarge) discardAttachment();
   });
   $('#attachment-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -11792,6 +12079,11 @@ function bindApp() {
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
       appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
     }
+    // Reaching the bottom of a bounded jump window asks the core for the
+    // messages newer than the newest loaded row, so scrolling down from an
+    // unread landing walks toward the newest messages instead of stalling at
+    // the window's edge.
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     scanVisibleUnread();
   });
@@ -11801,6 +12093,7 @@ function bindApp() {
       renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
     }
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) void loadNewer();
   });
 
   $('[data-nav="chats"]').addEventListener('click', () => {
@@ -11808,13 +12101,14 @@ function bindApp() {
     // Returning to the list keeps the current conversation and its draft.
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
   });
-  $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => {
     if (!state.active || $('#search-latest').hidden) return;
     if (linkedPostView && !linkedPostCurrent(linkedPostView)) return;
     if (unreadJumpView && !unreadJumpCurrent(unreadJumpView)) return;
-    void openPeer(state.active);
+    // Leaving an unread jump is an explicit exit to the newest messages: it
+    // must not recompute the unread anchor and land in the same window again.
+    void openPeer(state.active, 0, null, { latest: true });
   });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });
   $('#settings').addEventListener('cancel', (e) => {
@@ -11990,7 +12284,11 @@ function bindApp() {
         e.preventDefault();
         return;
       }
-      $('#emoji-pop').hidden = true;
+      if (!$('#emoji-pop').hidden) {
+        e.preventDefault();
+        closeEmoji(true);
+        return;
+      }
       if (state.editing) cancelEdit();
       closeOverlays();
     }

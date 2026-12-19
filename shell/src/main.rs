@@ -258,7 +258,11 @@ mod single_instance {
         fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
         fn GetLastError() -> u32;
         fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> isize;
-        fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> isize;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn GetCurrentProcess() -> isize;
+        fn GetExitCodeProcess(process: isize, exit_code: *mut u32) -> i32;
+        fn QueryFullProcessImageNameW(process: isize, flags: u32, path: *mut u16, len: *mut u32) -> i32;
+        fn CompareStringOrdinal(left: *const u16, left_len: i32, right: *const u16, right_len: i32, ignore_case: i32) -> i32;
         fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn SetEvent(handle: isize) -> i32;
         fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
@@ -268,13 +272,15 @@ mod single_instance {
     const EVENT_MODIFY_STATE: u32 = 0x0002;
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const WAIT_OBJECT_0: u32 = 0;
-    const WAIT_ABANDONED: u32 = 0x80;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const WAIT_TIMEOUT: u32 = 258;
+    const CSTR_EQUAL: i32 = 2;
     const INFINITE: u32 = 0xffff_ffff;
-    const QUIT_EVENT: &str = "Local\\uno-quit-request";
 
     #[link(name = "user32")]
     extern "system" {
         fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
     }
@@ -294,6 +300,7 @@ mod single_instance {
                 return false;
             }
             if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
                 return false;
             }
             MUTEX.store(handle, Ordering::Relaxed);
@@ -301,63 +308,114 @@ mod single_instance {
         }
     }
 
-    /// Brings an existing Uno window to the front. It looks for a while: a
-    /// window that never appears means the other Uno is wedged, and the caller
-    /// starts a fresh one instead of leaving the user with nothing.
-    /// The event the installer signals before it replaces the files. The
-    /// running Uno waits on it and leaves through the close path, so an
-    /// upgrade never kills a process that is part way through a write.
-    pub fn quit_event() -> isize {
-        unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(QUIT_EVENT).as_ptr()) }
+    struct OwnedHandle(isize);
+
+    impl OwnedHandle {
+        fn new(raw: isize) -> Option<Self> {
+            (raw != 0).then(|| Self(raw))
+        }
     }
 
-    /// Asks a running Uno to quit. False means none was running, which is not
-    /// a failure: there is nothing to close before an install.
-    pub fn request_quit() -> bool {
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0); }
+        }
+    }
+
+    fn quit_event_name(pid: u32) -> Vec<u16> {
+        wide(&format!("Local\\uno-quit-request-{pid}"))
+    }
+
+    /// Each shell owns a separate quit event. Refuse an existing event rather
+    /// than joining it, including in the unlikely case that its PID was reused.
+    pub fn quit_event() -> isize {
         unsafe {
-            let handle = OpenEventW(EVENT_MODIFY_STATE, 0, wide(QUIT_EVENT).as_ptr());
-            if handle == 0 {
+            let event = CreateEventW(std::ptr::null(), 0, 0, quit_event_name(std::process::id()).as_ptr());
+            if event != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(event);
+                return 0;
+            }
+            event
+        }
+    }
+
+    pub fn wait_for_quit(handle: isize) -> bool {
+        let Some(event) = OwnedHandle::new(handle) else { return false; };
+        unsafe { WaitForSingleObject(event.0, INFINITE) == WAIT_OBJECT_0 }
+    }
+
+    fn image_path(process: isize) -> Option<Vec<u16>> {
+        let mut path = vec![0; 32_768];
+        let mut len = path.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) } == 0 {
+            return None;
+        }
+        path.truncate(len as usize);
+        Some(path)
+    }
+
+    fn same_image(process: isize) -> bool {
+        let Some(target) = image_path(process) else { return false; };
+        let Some(helper) = image_path(unsafe { GetCurrentProcess() }) else { return false; };
+        // Compare the actual executable paths, not the window title or basename.
+        unsafe {
+            CompareStringOrdinal(target.as_ptr(), target.len() as i32, helper.as_ptr(), helper.len() as i32, 1)
+                == CSTR_EQUAL
+        }
+    }
+
+    /// Report success only after the verified shell exits normally. Its quit
+    /// handler joins the core before exiting. A missing window or event is not
+    /// proof of shutdown: the MSI can use its existing fallback in that case.
+    pub fn quit_running(timeout_ms: u32) -> bool {
+        unsafe {
+            // FindWindowW includes a hidden top-level window, as used in tray mode.
+            let hwnd = FindWindowW(std::ptr::null(), wide("Uno").as_ptr());
+            let mut pid = 0;
+            if hwnd == 0 || GetWindowThreadProcessId(hwnd, &mut pid) == 0 || pid == std::process::id() {
                 return false;
             }
-            let asked = SetEvent(handle) != 0;
-            CloseHandle(handle);
-            asked
-        }
-    }
-
-    /// Blocks until a quit is requested.
-    pub fn wait_for_quit(handle: isize) {
-        unsafe {
-            WaitForSingleObject(handle, INFINITE);
-        }
-    }
-
-    /// Waits for the running Uno to be gone. It holds the single-instance
-    /// mutex for its whole life, so this handle becoming signalled is the
-    /// process having ended: a helper that returns means the app has exited,
-    /// not that it was asked to.
-    fn wait_for_exit(timeout_ms: u32) -> bool {
-        unsafe {
-            let handle = OpenMutexW(SYNCHRONIZE, 0, wide("Local\\uno-single-instance").as_ptr());
-            if handle == 0 {
-                return true; // Nothing is running.
+            let Some(process) = OwnedHandle::new(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) else {
+                return false;
+            };
+            let mut current_pid = 0;
+            if !same_image(process.0) || GetWindowThreadProcessId(hwnd, &mut current_pid) == 0 || current_pid != pid {
+                return false;
             }
-            let state = WaitForSingleObject(handle, timeout_ms);
-            CloseHandle(handle);
-            state == WAIT_OBJECT_0 || state == WAIT_ABANDONED
+            signal_and_wait(process.0, pid, timeout_ms)
         }
     }
 
-    /// Asks a running Uno to quit and waits for it to be gone. True means the
-    /// app has exited; false means it did not answer in time, which is the
-    /// installer's cue to fall back to terminating it.
-    pub fn quit_running(timeout_ms: u32) -> bool {
-        if !request_quit() {
-            return true; // Nothing was running.
+    fn signal_and_wait(process: isize, pid: u32, timeout_ms: u32) -> bool {
+        unsafe {
+            let Some(event) = OwnedHandle::new(OpenEventW(EVENT_MODIFY_STATE, 0, quit_event_name(pid).as_ptr())) else {
+                return false;
+            };
+            if WaitForSingleObject(process, 0) != WAIT_TIMEOUT || SetEvent(event.0) == 0 {
+                return false;
+            }
+            if WaitForSingleObject(process, timeout_ms) != WAIT_OBJECT_0 {
+                return false;
+            }
+            let mut exit_code = 1;
+            GetExitCodeProcess(process, &mut exit_code) != 0 && exit_code == 0
         }
-        wait_for_exit(timeout_ms)
     }
 
+    #[cfg(test)]
+    #[test]
+    fn quit_never_succeeds_before_the_target_exits() {
+        // Isolated to this test process's PID. No other Uno is signalled.
+        let pid = std::process::id();
+        let live_process = unsafe { GetCurrentProcess() };
+        assert!(!signal_and_wait(live_process, pid, 0), "startup has no quit event");
+        let event = OwnedHandle::new(quit_event()).expect("create a test-only quit event");
+        assert!(!signal_and_wait(live_process, pid, 0), "a live process did not quit");
+        assert_eq!(unsafe { WaitForSingleObject(event.0, 0) }, WAIT_OBJECT_0,
+                   "the test verified that signalling alone is not success");
+    }
+
+    /// Bring an existing Uno window to the front.
     pub fn focus_existing() -> bool {
         for _ in 0..20 {
             unsafe {
@@ -754,8 +812,9 @@ fn main() {
         let quit_handle = single_instance::quit_event();
         if quit_handle != 0 {
             std::thread::spawn(move || {
-                single_instance::wait_for_quit(quit_handle);
-                let _ = quit_proxy.send_event(UserEvent::Quit);
+                if single_instance::wait_for_quit(quit_handle) {
+                    let _ = quit_proxy.send_event(UserEvent::Quit);
+                }
             });
         }
     }
@@ -1241,9 +1300,12 @@ fn main() {
                     } else if menu_event.id == *quit_choice.id() {
                         action = CloseAction::Quit;
                     } else if menu_event.id == *quit_now.id() {
-                        stop_core(&mut child);
+                        let code = core_shutdown_exit_code(stop_core(&mut child));
                         tray = None;
                         *control_flow = ControlFlow::Exit;
+                        if code != 0 {
+                            std::process::exit(code);
+                        }
                         return;
                     } else {
                         continue;
@@ -1389,10 +1451,10 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Quit) => {
                 log_line("close: quitting, asked from outside");
-                stop_core(&mut child);
+                let code = core_shutdown_exit_code(stop_core(&mut child));
                 tray = None;
                 *control_flow = ControlFlow::Exit;
-                std::process::exit(0);
+                std::process::exit(code);
             }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
@@ -1510,11 +1572,11 @@ fn main() {
                 }
                 ClosePlan::Exit => {
                     log_line("close: quitting");
-                    stop_core(&mut child);
+                    let code = core_shutdown_exit_code(stop_core(&mut child));
                     tray = None;
                     *control_flow = ControlFlow::Exit;
                     // A hidden/windowless process is not a completed quit.
-                    std::process::exit(0);
+                    std::process::exit(code);
                 }
             }
         }
@@ -1524,12 +1586,50 @@ fn main() {
     });
 }
 
-// stop_core ends the worker process, if there is one.
-fn stop_core(child: &mut Option<Child>) {
-    if let Some(mut c) = child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
+// An unsuccessful kill may simply mean the child already exited. Only a
+// successful wait confirms it is gone; keep the handle if the wait fails.
+fn stop_core(child: &mut Option<Child>) -> std::io::Result<()> {
+    stop_owned_core(child, |child| {
+        let _ = child.kill();
+        child.wait().map(|_| ())
+    })
+}
+
+fn stop_owned_core<T>(
+    child: &mut Option<T>,
+    stop: impl FnOnce(&mut T) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if let Some(owned) = child.as_mut() {
+        stop(owned)?;
+        *child = None;
     }
+    Ok(())
+}
+
+fn core_shutdown_exit_code(result: std::io::Result<()>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(err) => {
+            log_line(&format!("close: core shutdown not confirmed: {err}"));
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn requires_confirmed_worker_exit() {
+    let mut worker = Some(());
+    let code = core_shutdown_exit_code(stop_owned_core(&mut worker, |_| {
+        Err(std::io::Error::other("injected wait failure"))
+    }));
+    assert_ne!(code, 0);
+    assert!(worker.is_some(), "retain ownership when shutdown could not be confirmed");
+    assert_eq!(core_shutdown_exit_code(stop_owned_core(&mut worker, |_| Ok(()))), 0);
+    assert!(worker.is_none());
+    assert_eq!(core_shutdown_exit_code(stop_owned_core(&mut worker, |_| {
+        panic!("no wait required when no worker was spawned")
+    })), 0);
 }
 
 fn close_label(action: CloseAction) -> &'static str {

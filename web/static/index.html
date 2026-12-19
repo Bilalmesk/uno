@@ -240,7 +240,7 @@
         </section>
 
         <footer class="composer">
-          <button type="button" class="icon-btn" id="btn-emoji" title="Emoji" aria-label="Emoji">
+          <button type="button" class="icon-btn" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
           </button>
           <button type="button" class="icon-btn" id="btn-attach" title="Attach a file or paste a screenshot (Ctrl+V)" aria-label="Attach a file">
@@ -262,7 +262,7 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
-          <div class="emoji-pop" id="emoji-pop" hidden></div>
+          <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="group" aria-labelledby="btn-emoji" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
           <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
           <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
@@ -472,7 +472,7 @@
           <label class="extra-row" for="premium-look">
             <input type="checkbox" id="premium-look" />
             <span><strong>Premium look, on this device only</strong>
-              <em>Draws a premium badge beside your own name. It does not make the account premium: nothing is sent to Telegram, no limit moves, a larger upload still fails on the server, and premium media and stickers still come back as what your account may see. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.</em></span>
+              <em>Draws a decorative badge on this device only. Nothing is sent to Telegram. This does not change your Telegram subscription, upload limits, download speed, or access to Premium media and stickers. Section 1.4 of Telegram's API terms (core.telegram.org/api/terms) forbids presenting a client as premium, so this stays a local look and nothing more.</em></span>
           </label>
           <label class="extra-row" for="keep-edits">
             <input type="checkbox" id="keep-edits" />

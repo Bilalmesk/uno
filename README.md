@@ -32,7 +32,7 @@ Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (
 
 ## Sending attachments
 
-Select a file to see its filename, size, destination, and editable caption before sending. Selecting or cancelling never uploads anything. If Uno cannot confirm an upload, it leaves the file and caption in the review window and asks you to check the chat before retrying. The normal 64 MiB limit still applies.
+Select a file to see its filename, size, destination, and editable caption before sending. Selecting or cancelling never uploads anything. If Uno cannot confirm an upload, it leaves the file and caption in the review window and asks you to check the chat before retrying. Small attachments keep the original upload path. For larger files, Uno reads the active account’s limit from Telegram before preparing the file and checks again before uploading. Telegram’s current example limits are 2,097,152,000 bytes (regular) and 4,194,304,000 bytes (Premium); Uno follows Telegram’s live configuration up to its hard ceiling of 4,194,304,000 bytes. If Uno cannot verify the account and its limit, the 64 MiB small-upload path remains available. Large files are sent as documents. Uno uses one temporary file handle during preparation, so you’ll need enough free disk space. The staging file is process-owned rather than retained for restart. Telegram removes its regular-account download speed limit for Premium accounts; actual speed still depends on your connection and the file’s server. [Telegram’s transfer documentation](https://core.telegram.org/api/files) · [Premium capabilities](https://core.telegram.org/api/premium)
 
 ## Downloading
 
@@ -127,9 +127,19 @@ To check a download, compare its SHA-256 hash with the entry for that filename i
 
 The toolchains (Go 1.26.12, Rust 1.100.1) and the two advisory tools are pinned, the shell builds with `--locked` from the committed `shell/Cargo.lock`, and the Windows build waits for the advisory check, so an installer is not built from a tree with a known advisory the core reaches.
 
+### Triage a Windows close check
+
+Start with the exact PR head and the linked Actions attempt. The Windows close job can end in three different ways:
+
+- **Preflight rejected the checkout.** If the log says the candidate is not the proposed merge of the event's base and head, compare the event's base/head SHAs with the checkout's first/second parents. The native tests did not run. Use a fresh run for the current PR head rather than treating the old result as a close regression.
+- **No changed close path.** The preflight accepted the candidate, but the workflow did not run the native probe.
+- **The native probe ran.** Use its case results, not just the job badge. Record a failing case by name, or quote the pass summary, with the run link and candidate SHA.
+
+A handoff should include the PR head, the base or merge-candidate SHA, the job link, and whether the native probe ran. See the [preflight source](test/windows/close-prompt/gate.py) and [build workflow](.github/workflows/build.yml).
+
 ### Known limits of the upload endpoint
 
-The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the packaged app has no listening socket at all: it uses the pipe and `/api/upload-b64`.
+The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the Windows composer uses Uno’s private pipe, with `/api/upload-b64` for small attachments and bounded staging requests for large ones. Large uploads do not pass through the multipart parser.
 
 ## What is proven, and what is not
 
@@ -188,9 +198,7 @@ an account that does it. The switch is yours to flip and the risk is yours; Uno
 does not turn any of it on for you.
 
 A fifth switch draws a premium badge beside your own name. It is a look and
-nothing else: nothing is sent to Telegram, no limit moves, a larger upload still
-fails on the server, and premium media and stickers still come back as what your
-account may see. Section 1.4 of the Telegram API terms forbids presenting a
+nothing else: nothing is sent to Telegram, and that switch does not change the account’s upload limits, download speeds, or access to Premium media and stickers. Section 1.4 of the Telegram API terms forbids presenting a
 client as premium, so the setting says exactly that under the switch.
 
 Two more switches in the same section keep what the other side deletes: a

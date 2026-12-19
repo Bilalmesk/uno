@@ -64,8 +64,13 @@ type Dialog struct {
 	TopMessage     int    `json:"top_message"`
 	ReadOutbox     int    `json:"read_outbox"`
 	ReadInbox      int    `json:"read_inbox"`
-	Folder         int    `json:"folder"`
-	OrderTS        int64  `json:"order_ts"`
+	// ReadProvisional is viewport progress from an unread jump: how far the
+	// reader has actually looked, kept separate from the server-confirmed
+	// ReadInbox and the manual unread mark. It never changes Unread or
+	// UnreadMark; only Telegram's authoritative read update does that.
+	ReadProvisional int   `json:"read_provisional,omitempty"`
+	Folder          int   `json:"folder"`
+	OrderTS         int64 `json:"order_ts"`
 }
 
 // Message is one cached message.
@@ -212,6 +217,8 @@ CREATE TABLE IF NOT EXISTS downloads (
   part_size  INTEGER NOT NULL DEFAULT 0,
   parts_total INTEGER NOT NULL DEFAULT 0,
   parts_done BLOB,
+  vault_checkpoint BLOB,
+  vault_generation INTEGER NOT NULL DEFAULT 0,
   attempts   INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   retry_at   INTEGER NOT NULL DEFAULT 0,
@@ -288,6 +295,8 @@ func Open(path string) (*Store, error) {
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
+		{"downloads", "vault_checkpoint", "BLOB"},
+		{"downloads", "vault_generation", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureColumn(db, column.table, column.name, column.decl); err != nil {
 			db.Close()
@@ -328,6 +337,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "dialogs", "read_inbox", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "dialogs", "read_provisional", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -506,7 +519,7 @@ ON CONFLICT(peer_key) DO UPDATE SET
 
 // Dialogs returns chat-list rows newest first.
 func (s *Store) Dialogs() ([]Dialog, error) {
-	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
+	rows, err := s.db.Query(`SELECT peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, read_provisional, unread_mark, unread_mentions, mute_until FROM dialogs ORDER BY pinned DESC, order_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +528,7 @@ func (s *Store) Dialogs() ([]Dialog, error) {
 	for rows.Next() {
 		var d Dialog
 		var pinned, unreadMark int
-		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox, &unreadMark, &d.UnreadMentions, &d.MuteUntil); err != nil {
+		if err := rows.Scan(&d.PeerKey, &pinned, &d.Unread, &d.TopMessage, &d.Folder, &d.OrderTS, &d.ReadOutbox, &d.ReadInbox, &d.ReadProvisional, &unreadMark, &d.UnreadMentions, &d.MuteUntil); err != nil {
 			return nil, err
 		}
 		d.Pinned, d.UnreadMark = pinned == 1, unreadMark == 1
@@ -673,6 +686,21 @@ FROM messages WHERE peer_key = ?`
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	return msgs, err
+}
+
+// MessagesAfter returns the next page of messages newer than afterID, oldest
+// first, for a reader walking downward through history around a jump.
+func (s *Store) MessagesAfter(peerKey string, afterID int, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := `SELECT ` + messageColumns + `
+FROM messages WHERE peer_key = ? AND msg_id > ? ORDER BY msg_id ASC LIMIT ?`
+	rows, err := s.db.Query(q, peerKey, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
 }
 
 // MessagesAround returns a bounded, chronological cache window around a

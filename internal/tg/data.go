@@ -676,6 +676,15 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		hide := msg.EditHide
 		sm.EditHide = &hide
 	}
+	// Channel posts carry a view counter and, when comments exist, the number
+	// of replies in the linked discussion. Private and group messages have no
+	// view counter and Telegram omits the fields, so they stay 0.
+	if v, ok := msg.GetViews(); ok && v > 0 {
+		sm.Views = v
+	}
+	if r, ok := msg.GetReplies(); ok && r.Replies > 0 {
+		sm.Replies = r.Replies
+	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
 	}
@@ -2484,6 +2493,30 @@ func (m *Manager) onAnyReadOutbox(ctx context.Context, e tg.Entities, r tg.AnyRe
 		return nil
 	}
 	m.hub.Publish(Event{Type: "read", Data: map[string]any{"peer_key": key, "max_id": r.MaxID}})
+	return nil
+}
+
+// onChannelMessageViews records a channel post's refreshed view counter.
+// Telegram only sends the new count, so it is written to the cached row and
+// published as its own event: the open chat repaints just the counter instead
+// of replacing the bubble, which would interrupt a playing video.
+func (m *Manager) onChannelMessageViews(_ context.Context, _ tg.Entities, u *tg.UpdateChannelMessageViews) error {
+	if u == nil || u.ID <= 0 || u.Views < 0 {
+		return nil
+	}
+	key := fmt.Sprintf("channel:%d", u.ChannelID)
+	changed, err := m.st.SetMessageViews(key, u.ID, u.Views)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		// The row is not cached, is in another chat, or already knew a counter
+		// at least this high. None of those is an error.
+		return nil
+	}
+	m.hub.Publish(Event{Type: "message_views", Data: map[string]any{
+		"peer_key": key, "msg_id": u.ID, "views": u.Views,
+	}})
 	return nil
 }
 

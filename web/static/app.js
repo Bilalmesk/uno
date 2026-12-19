@@ -672,6 +672,22 @@ Object.assign(AR, {
   'Deleted account': 'حساب محذوف',
   '{shown} of {total} shown': 'المعروض {shown} من {total}',
   '{total} members': 'الأعضاء: {total}',
+  'Join requests': 'طلبات الانضمام',
+  'Loading join requests…': 'جارٍ تحميل طلبات الانضمام…',
+  'Nobody is waiting to join.': 'لا أحد ينتظر الانضمام.',
+  '{n} waiting': 'بانتظار الموافقة: {n}',
+  'Asked {when}': 'طُلب {when}',
+  'Approve': 'موافقة', 'Decline': 'رفض',
+  'Approving…': 'جارٍ الموافقة…', 'Declining…': 'جارٍ الرفض…',
+  'Only an admin of this channel can see who is waiting.': 'لا يرى المنتظرين إلا مشرف هذه القناة.',
+  "That channel's join requests are not available.": 'طلبات الانضمام لهذه القناة غير متاحة.',
+  'Uno could not verify the complete join-request list. Try again.': 'تعذّر على أونو التحقّق من قائمة طلبات الانضمام كاملة. حاول مرة أخرى.',
+  'This account is not the one that asked.': 'هذا ليس الحساب الذي طلب.',
+  'Could not load the join requests.': 'تعذّر تحميل طلبات الانضمام.',
+  'That request is no longer waiting.': 'ذلك الطلب لم يعد قيد الانتظار.',
+  'Only an admin of this channel can decide who joins.': 'لا يقرّر من ينضم إلا مشرف هذه القناة.',
+  'Uno could not send that decision.': 'تعذّر على أونو إرسال ذلك القرار.',
+  'This request cannot be decided yet.': 'لا يمكن البتّ في هذا الطلب بعد.',
   'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
   'Could not vote': 'تعذّر التصويت.',
   'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
@@ -4011,6 +4027,7 @@ const chatHeaderMenuItems = {
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
   members: ['Members', '<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 19a5 5 0 0 1 6-4.6"/>'],
+  join_requests: ['Join requests', '<circle cx="10" cy="8" r="3"/><path d="M4 19a6 6 0 0 1 9-5.2"/><path d="M18 8v6M15 11h6"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
 };
@@ -4122,6 +4139,190 @@ function membersBadge(text) {
   return badge;
 }
 
+// Join requests: the people a channel is holding at the door. The list is read
+// fresh every time the panel opens and never cached, and every decision carries
+// the one-use handle the core minted for that person in that listing. A decision
+// without one is refused on purpose: the list on screen can be minutes old, and
+// letting the wrong person into a channel is not a mistake that can be taken
+// back quietly.
+let joinRequestsView = null;
+
+function joinRequestsCurrent(view) {
+  return Boolean(view && joinRequestsView === view && chatHeaderMenuCurrent(view.target));
+}
+
+function openJoinRequests(target) {
+  if (!chatHeaderMenuCurrent(target) || joinRequestsView) return;
+  joinRequestsView = { target, request: null, deciding: false };
+  $('#join-requests-peer').textContent = target.title;
+  $('#join-requests').showModal();
+  void refreshJoinRequests(joinRequestsView);
+}
+
+function closeJoinRequests() {
+  const view = joinRequestsView;
+  joinRequestsView = null;
+  if (view?.request) view.request.abort();
+  $('#join-requests-list').replaceChildren();
+  $('#join-requests-list').hidden = true;
+  $('#join-requests-status').textContent = '';
+  $('#join-requests-count').textContent = '';
+  if ($('#join-requests').open) $('#join-requests').close();
+}
+
+// A refusal is an answer, not something to retry: Telegram says who may look,
+// and the words here are the ones the core sends back rather than a guess.
+function joinRequestsRefusal(err) {
+  switch (err?.status) {
+    case 403: return t('Only an admin of this channel can see who is waiting.');
+    case 404: return t("That channel's join requests are not available.");
+    case 409: return t('This account is not the one that asked.');
+    case 503: return t('Uno could not verify the complete join-request list. Try again.');
+    default: return t('Could not load the join requests.');
+  }
+}
+
+async function refreshJoinRequests(view) {
+  if (!joinRequestsCurrent(view) || view.request) return;
+  const status = $('#join-requests-status');
+  const list = $('#join-requests-list');
+  const count = $('#join-requests-count');
+  const button = $('#join-requests-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  count.textContent = '';
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading join requests…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/join-requests?peer=' + encodeURIComponent(view.target.peer) +
+      '&account_id=' + encodeURIComponent(view.target.account),
+      { cache: 'no-store', deadlineMs: 20000, signal: request.signal }), 20500);
+    if (!joinRequestsCurrent(view)) return;
+    if (data?.peer !== view.target.peer || !Array.isArray(data.requests)) throw new Error();
+    for (const row of data.requests) {
+      if (typeof row?.user_key !== 'string' || typeof row.name !== 'string') throw new Error();
+    }
+    if (!data.requests.length) {
+      status.textContent = t('Nobody is waiting to join.');
+      return;
+    }
+    list.replaceChildren(...data.requests.map((row) => joinRequestRow(view, row)));
+    list.hidden = false;
+    status.textContent = '';
+    count.textContent = t('{n} waiting').replace('{n}', String(data.requests.length));
+  } catch (err) {
+    if (!joinRequestsCurrent(view)) return;
+    status.textContent = joinRequestsRefusal(err);
+  } finally {
+    if (joinRequestsCurrent(view)) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+    }
+  }
+}
+
+function joinRequestRow(view, row) {
+  const item = document.createElement('li');
+  item.dataset.request = row.user_key;
+  const who = document.createElement('div');
+  who.className = 'join-request-who';
+  const name = document.createElement('strong');
+  name.dir = 'auto';
+  name.textContent = row.name;
+  who.append(name);
+  if (row.username) {
+    const handle = document.createElement('span');
+    handle.className = 'member-username';
+    handle.dir = 'ltr';
+    handle.textContent = '@' + row.username;
+    who.append(handle);
+  }
+  if (row.about) {
+    const about = document.createElement('p');
+    about.className = 'join-request-about';
+    about.dir = 'auto';
+    about.textContent = row.about;
+    who.append(about);
+  }
+  if (row.requested_at) {
+    const when = document.createElement('p');
+    when.className = 'join-request-when';
+    when.textContent = t('Asked {when}').replace('{when}', rowTime(row.requested_at));
+    who.append(when);
+  }
+  item.append(who);
+
+  // A row with no handle is display-only: the core could not verify the live
+  // identity Telegram sent for it, so it offers no decision rather than one
+  // that would be refused.
+  const actions = document.createElement('div');
+  actions.className = 'join-request-actions';
+  if (typeof row.revision === 'string' && row.revision) {
+    const approve = document.createElement('button');
+    approve.type = 'button';
+    approve.className = 'approve';
+    approve.textContent = t('Approve');
+    approve.addEventListener('click', () => void decideJoinRequest(view, row, true));
+    const decline = document.createElement('button');
+    decline.type = 'button';
+    decline.textContent = t('Decline');
+    decline.addEventListener('click', () => void decideJoinRequest(view, row, false));
+    actions.append(approve, decline);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'join-request-note';
+    note.textContent = t('This request cannot be decided yet.');
+    item.append(note);
+  }
+  item.append(actions);
+  return item;
+}
+
+async function decideJoinRequest(view, row, approve) {
+  if (!joinRequestsCurrent(view) || view.deciding) return;
+  view.deciding = true;
+  const status = $('#join-requests-status');
+  const buttons = view.target ? $('#join-requests-list').querySelectorAll('button') : [];
+  for (const button of buttons) button.setAttribute('aria-disabled', 'true');
+  status.textContent = approve ? t('Approving…') : t('Declining…');
+  let said = '';
+  try {
+    await api('/api/join-requests/decide', {
+      method: 'POST',
+      body: JSON.stringify({
+        account_id: view.target.account, peer: view.target.peer,
+        user: row.user_key, revision: row.revision, approve,
+      }),
+    });
+  } catch (err) {
+    if (!joinRequestsCurrent(view)) return;
+    // Someone else answered it, or the person withdrew: say that rather than
+    // leaving a row on screen that no longer exists.
+    said = err?.status === 409 ? t('That request is no longer waiting.')
+      : err?.status === 403 ? t('Only an admin of this channel can decide who joins.')
+      : err?.status === 503 ? t('Uno could not verify the complete join-request list. Try again.')
+      : t('Uno could not send that decision.');
+  } finally {
+    view.deciding = false;
+    for (const button of buttons) button.removeAttribute('aria-disabled');
+  }
+  if (!joinRequestsCurrent(view)) return;
+  // The list is re-read either way: after a decision because the row is gone,
+  // and after a refusal because the list that produced it is out of date.
+  await refreshJoinRequests(view);
+  if (said && joinRequestsCurrent(view)) status.textContent = said;
+}
+
+function bindJoinRequests() {
+  const box = $('#join-requests');
+  box.addEventListener('close', () => { if (!box.open) closeJoinRequests(); });
+  $('#join-requests-close').addEventListener('click', closeJoinRequests);
+  $('#join-requests-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshJoinRequests(joinRequestsView);
+  });
+}
+
 function chatHeaderMenuModel() {
   if (accountView.changing || state.status?.state !== 'ready' || !state.active || !signedInAccount() ||
       !chatMenuScope() || $('#chat-pane').hidden || $('#app').hidden) return null;
@@ -4136,6 +4337,11 @@ function chatHeaderMenuModel() {
   // A roster belongs to a chat: a person has no member list, and Saved Messages
   // is a conversation with yourself.
   if (!saved && !isDeletedPeer(peer) && (peer.kind === 'chat' || peer.kind === 'channel')) actions.push('members');
+  // Join requests belong to a channel that asks before letting someone in. The
+  // core asks Telegram whether this account administers it; a channel this
+  // account does not run answers with that refusal rather than hiding the entry,
+  // because hiding it would look like the feature does not exist.
+  if (!saved && !isDeletedPeer(peer) && peer.kind === 'channel') actions.push('join_requests');
   actions.push('vault');
   const entry = state.dialogs.find(d => d.peer.key === state.active);
   if (entry && !saved) {
@@ -4227,6 +4433,7 @@ function bindChatHeaderMenu() {
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
     if (action === 'scheduled') { openScheduled(target); return; }
     if (action === 'members') { openMembers(target); return; }
+    if (action === 'join_requests') { openJoinRequests(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
@@ -7635,6 +7842,7 @@ function chatHistoryFailure() {
 
 function resetConversation() {
   cancelDraftSave();
+  closeJoinRequests();
   closeChatHeaderMenu(false);
   closeScheduled();
   // A roster belongs to the chat it was opened on. Leaving it open across a
@@ -13515,6 +13723,7 @@ async function boot() {
         bindChatHeaderMenu();
         bindScheduled();
   bindMembers();
+  bindJoinRequests();
         bindLinks();
         bindAccounts();
         bound = true;

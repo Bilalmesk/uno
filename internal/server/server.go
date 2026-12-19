@@ -52,13 +52,14 @@ type Server struct {
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
 	// the part that goes wrong quietly.
-	joinReq joinRequestManager
-	hub     *tg.Hub
-	stream  *stream.Server
-	updates *update.Client
-	tmdb    *tmdb.Client
-	tmdbMu  sync.Mutex
-	mux     *http.ServeMux
+	joinReq      joinRequestManager
+	hub          *tg.Hub
+	stream       *stream.Server
+	updates      *update.Client
+	tmdb         *tmdb.Client
+	tmdbMu       sync.Mutex
+	mux          *http.ServeMux
+	uploadStages uploadStages
 }
 
 // New builds the server and registers every route.
@@ -114,6 +115,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
+	s.mux.HandleFunc("POST /api/large-upload/begin", s.handleLargeUploadBegin)
+	s.mux.HandleFunc("POST /api/large-upload/chunk", s.handleLargeUploadChunk)
+	s.mux.HandleFunc("POST /api/large-upload/cancel", s.handleLargeUploadCancel)
+	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
 	s.mux.HandleFunc("POST "+nativeexport.Path, s.handleVideoSave)
@@ -1017,7 +1022,7 @@ func (s *Server) handleTyping(w http.ResponseWriter, r *http.Request) {
 // The shell's pipe carries an upload base64 inside a single line, so this also
 // sizes the interface's own refusal: it says the same number before reading the
 // file, instead of letting the core drop the request.
-const maxUploadBytes = 64 << 20
+const maxUploadBytes = tg.SingleRequestUploadLimit
 
 // maxUploadB64 is that ceiling as base64, plus room for the JSON around it.
 const maxUploadB64 = maxUploadBytes/3*4 + 4096
@@ -1027,7 +1032,14 @@ func tooLargeError() error {
 }
 
 func failUpload(w http.ResponseWriter, err error) {
+	var wait *tg.WaitError
 	switch {
+	case errors.Is(err, tg.ErrUploadNotSubmitted) && errors.As(err, &wait):
+		seconds := int((wait.D + time.Second - 1) / time.Second)
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error": "Telegram asks you to wait before uploading again.", "code": "upload_wait",
+			"not_sent": true, "retry_after": max(seconds, 1),
+		})
 	case errors.Is(err, tg.ErrUploadOffline):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": err.Error(), "code": "upload_offline", "not_sent": true,
@@ -1121,7 +1133,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("no file data"))
 		return
 	}
-	if len(req.DataB64) > maxUploadB64 {
+	if int64(len(req.DataB64)) > maxUploadB64 {
 		fail(w, http.StatusRequestEntityTooLarge, tooLargeError())
 		return
 	}

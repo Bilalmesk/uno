@@ -6560,7 +6560,7 @@ function albumInfo(m) {
 // the header is its own line, never part of the text, the links or the sender.
 function forwardOriginHTML(m) {
   const name = typeof m.forward_name === 'string' ? m.forward_name.trim() : '';
-  if (!name && !m.forward_key) return '';
+  if (!name && !m.forward_key && !m.forwarded) return '';
   // The cache names an unnamed user "User <id>"; that placeholder is not a
   // source a person would recognise, so it is not shown as one.
   const user = /^user:([0-9]+)$/.exec(m.forward_key || '');

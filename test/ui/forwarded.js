@@ -33,16 +33,16 @@ const message = (id, text, extra = {}) => ({
   ...extra,
 });
 
-// Three cases side by side, so the rows can tell the header from the text:
-// a channel forward, a person's forward, and a message that was never forwarded.
+// Keep ordinary messages and all four kinds of forward side by side.
 const FROM_CHANNEL = message(900, 'The port reopens on Monday.', { forward_key: 'channel:77', forward_name: 'Oujda News' });
 const FROM_PERSON = message(901, 'Look at this.', { forward_key: 'user:88', forward_name: 'Sara Amrani' });
 const PLAIN = message(902, 'No header here.', {});
+const WITHHELD = message(903, 'Private source.', { forwarded: true });
 // A name-only attribution, which is what a private forward from a hidden author
 // looks like: literal text, not a key that could be looked up.
 const NAME_ONLY = message(904, 'Quoted from a private chat.', { forward_name: 'A friend' });
 
-const MESSAGES = [FROM_CHANNEL, FROM_PERSON, PLAIN, NAME_ONLY];
+const MESSAGES = [FROM_CHANNEL, FROM_PERSON, PLAIN, WITHHELD, NAME_ONLY];
 const DIALOGS = [{ peer, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 904,
   read_outbox: 904, read_inbox: 904, folder: 0, order_ts: MESSAGES[0].ts }, last: MESSAGES[0] }];
 
@@ -119,6 +119,11 @@ function serve() {
     check('a message that was not forwarded has no header at all',
       plainRow.hasHeader === false && plainRow.bodyText === 'No header here.', JSON.stringify(plainRow));
 
+    const withheld = await header(903);
+    check('a withheld source gets a bare header without a name or link',
+      withheld.header === 'Forwarded message' && !withheld.name && withheld.links === 0 &&
+      withheld.above && withheld.bodyText === 'Private source.', JSON.stringify(withheld));
+
     const nameOnly = await header(904);
     check('a name-only source shows that name and nothing that looks like a lookup',
       nameOnly.hasHeader === true && nameOnly.header === 'Forwarded from A friend' && nameOnly.links === 0,
@@ -131,11 +136,12 @@ function serve() {
       renderMessages();
       const row = document.querySelector('#messages .msg[data-id="900"]');
       const origin = row ? row.querySelector('.forward-origin') : null;
-      return { header: origin ? origin.textContent.trim() : null, dir: document.documentElement.dir };
+      const bare = document.querySelector('#messages .msg[data-id="903"] .forward-origin');
+      return { bare: bare?.textContent.trim(), header: origin ? origin.textContent.trim() : null, dir: document.documentElement.dir };
     });
     await page.evaluate(() => { LANG = 'en'; applyLocale(); renderMessages(); });
     check('the header is translated and follows the page direction',
-      arabic.dir === 'rtl' && arabic.header === 'أُعيد التوجيه من Oujda News', JSON.stringify(arabic));
+      arabic.dir === 'rtl' && arabic.bare === 'رسالة مُعاد توجيهها' && arabic.header === 'أُعيد التوجيه من Oujda News', JSON.stringify(arabic));
 
     check('no page errors', errors.length === 0, JSON.stringify(errors));
   } catch (err) {

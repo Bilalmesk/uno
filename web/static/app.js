@@ -412,6 +412,22 @@ const AR = {
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Active sessions': 'الجلسات النشطة',
+  'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
+  'Refresh': 'تحديث',
+  'Reading active sessions from Telegram…': 'جارٍ قراءة الجلسات النشطة من تيليجرام…',
+  'Sign in to see your active sessions.': 'سجّل الدخول لرؤية جلساتك النشطة.',
+  'No active sessions were reported.': 'لم يتم الإبلاغ عن أي جلسات نشطة.',
+  'Could not load active sessions.': 'تعذّر تحميل الجلسات النشطة.',
+  'This device': 'هذا الجهاز',
+  'Device': 'جهاز', 'Last active': 'آخر نشاط', 'Signed in': 'سُجّل الدخول',
+  'End session': 'إنهاء الجلسة',
+  'Confirm sign-out for this device': 'تأكيد تسجيل خروج هذا الجهاز',
+  'Ending the session on Telegram…': 'جارٍ إنهاء الجلسة على تيليجرام…',
+  'Session ended.': 'أُنهيت الجلسة.',
+  'Could not confirm whether the session ended.': 'تعذّر التأكد من إنهاء الجلسة.',
+  'Could not end that session.': 'تعذّر إنهاء تلك الجلسة.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
   'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
@@ -9268,6 +9284,7 @@ function closeOverlays() {
   restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
+  invalidateAccountSessions();
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
@@ -9460,6 +9477,174 @@ function bindMyProfile() {
 /* ---------- settings ---------- */
 
 const readTimeSettings = { request: 0, account: '', saved: null };
+const sessionsView = { request: 0, account: '', generation: '', confirmation: null, list: [], busy: false };
+
+function invalidateAccountSessions() {
+  sessionsView.request++;
+  sessionsView.account = '';
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
+  sessionsView.list = [];
+  sessionsView.busy = false;
+  const list = $('#sessions-list');
+  if (list) list.textContent = '';
+}
+
+// The active-sessions list in Settings: what Telegram says is signed in to
+// this account, which one is this device, and a way to end another one.
+// Ending the current session is Sign out (which clears this profile's cache),
+// so the current row carries no end button.
+async function loadAccountSessions(outcome = '') {
+  const request = ++sessionsView.request;
+  const account = signedInAccount();
+  const list = $('#sessions-list');
+  const status = $('#sessions-status');
+  sessionsView.account = account;
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
+  sessionsView.busy = false;
+  sessionsView.list = [];
+  list.innerHTML = '';
+  $('#sessions-refresh').disabled = !account;
+  status.textContent = account ? t('Reading active sessions from Telegram…') : t('Sign in to see your active sessions.');
+  if (!account) return;
+  const isCurrent = () => request === sessionsView.request && signedInAccount() === account;
+  try {
+    const data = await api('/api/account/sessions');
+    if (!isCurrent()) return;
+    if (data.account_id !== account || typeof data.generation !== 'string' || !data.generation ||
+        !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
+    sessionsView.generation = data.generation;
+    sessionsView.list = data.sessions;
+    status.textContent = outcome || (data.sessions.length ? '' : t('No active sessions were reported.'));
+    renderAccountSessions();
+  } catch (err) {
+    if (isCurrent()) {
+      const error = err.message || t('Could not load active sessions.');
+      status.textContent = outcome ? outcome + ' ' + error : error;
+    }
+  }
+}
+
+function sessionWhen(ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  return rowTime(ts, {});
+}
+
+function renderAccountSessions(focusSession) {
+  const list = $('#sessions-list');
+  list.innerHTML = '';
+  // This device leads the list, the rest newest-active first: Telegram's own
+  // order is not promised and one of these is the session the reader is using.
+  const rows = [...sessionsView.list].sort((a, b) =>
+    Number(!!b.current) - Number(!!a.current) || (b.date_active || 0) - (a.date_active || 0));
+  const modelFor = s => (s.device_model || s.app_name || s.platform || t('Device')).trim();
+  const models = rows.map(modelFor);
+  const modelCounts = new Map();
+  for (const model of models) modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
+  let focusButton = null;
+  for (const [index, s] of rows.entries()) {
+    const item = document.createElement('li');
+    item.className = 'session-row' + (s.current ? ' current' : '');
+    const model = models[index];
+    // List position only disambiguates presentation; the selected session object
+    // remains the identity used for focus and the confirmed action.
+    const duplicate = modelCounts.get(model) > 1;
+    const displayName = duplicate ? model + ' #' + (index + 1) : model;
+    const platform = s.platform && s.platform !== model ? s.platform : '';
+    const meta = [
+      s.app_name && s.app_name !== model ? s.app_name : '',
+      s.app_version ? 'v' + s.app_version : '',
+      s.ip || '',
+      s.country || '',
+    ].filter(Boolean).join(' · ');
+    const active = sessionWhen(s.date_active);
+    const created = sessionWhen(s.date_created);
+    const when = [active ? t('Last active') + ' ' + active : '', created ? t('Signed in') + ' ' + created : ''].filter(Boolean).join(' · ');
+    item.innerHTML = '<div class="session-info">' +
+      '<span class="session-name" dir="auto">' + esc(displayName) + (s.current ? ' <span class="session-this">' + esc(t('This device')) + '</span>' : '') + '</span>' +
+      (platform ? '<span class="session-platform"></span>' : '') +
+      (meta ? '<span class="session-meta" dir="ltr">' + esc(meta) + '</span>' : '') +
+      (when ? '<span class="session-when"></span>' : '') +
+      '</div>';
+    if (platform) item.querySelector('.session-platform').textContent = platform;
+    if (when) item.querySelector('.session-when').textContent = when;
+    if (!s.current) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost danger session-end';
+      button.textContent = t('End session');
+      const deviceLabel = duplicate ? [displayName, platform, meta, when].filter(Boolean).join(' · ') : displayName;
+      button.setAttribute('aria-label', t('End session') + ' · ' + deviceLabel);
+      if (s === focusSession) focusButton = button;
+      const confirmation = sessionsView.confirmation;
+      button.disabled = sessionsView.busy || !!confirmation;
+      button.addEventListener('click', () => {
+        if (sessionsView.busy || sessionsView.confirmation || !sessionsView.generation) return;
+        sessionsView.confirmation = { session: s, request: sessionsView.request, generation: sessionsView.generation };
+        renderAccountSessions();
+        list.querySelector('.session-end-cancel')?.focus();
+      });
+      item.appendChild(button);
+      if (confirmation?.session === s) {
+        const actions = document.createElement('div');
+        const label = t('Confirm sign-out for this device') + ' · ' + deviceLabel;
+        const prompt = document.createElement('p');
+        prompt.dir = 'auto';
+        prompt.textContent = label;
+        actions.setAttribute('role', 'group');
+        actions.setAttribute('aria-label', label);
+        const confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.className = 'ghost danger session-end-confirm';
+        confirmButton.textContent = t('End session');
+        confirmButton.setAttribute('aria-label', label);
+        confirmButton.addEventListener('click', () => void endAccountSession(confirmation));
+        const cancelButton = document.createElement('button');
+        cancelButton.type = 'button';
+        cancelButton.className = 'ghost session-end-cancel';
+        cancelButton.textContent = t('Cancel');
+        cancelButton.addEventListener('click', () => {
+          if (sessionsView.confirmation !== confirmation) return;
+          sessionsView.confirmation = null;
+          renderAccountSessions(confirmation.session);
+        });
+        actions.append(prompt, confirmButton, cancelButton);
+        item.appendChild(actions);
+      }
+    }
+    list.appendChild(item);
+  }
+  focusButton?.focus();
+}
+
+async function endAccountSession(confirmation) {
+  const { account, request, generation } = sessionsView;
+  const session = confirmation.session;
+  if (sessionsView.confirmation !== confirmation || confirmation.request !== request ||
+      confirmation.generation !== generation || !generation || !account || sessionsView.busy ||
+      signedInAccount() !== account || !sessionsView.list.includes(session) || session.current) return;
+  sessionsView.confirmation = null;
+  sessionsView.busy = true;
+  renderAccountSessions();
+  $('#sessions-status').textContent = t('Ending the session on Telegram…');
+  const isCurrent = () => request === sessionsView.request && generation === sessionsView.generation && signedInAccount() === account;
+  const uncertain = t('Could not confirm whether the session ended.');
+  let outcome = uncertain;
+  try {
+    const data = await api('/api/account/sessions/end', {
+      method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash), generation }),
+    });
+    if (data?.ok === true) outcome = t('Session ended.');
+  } catch (err) {
+    if (err.message) outcome += ' ' + err.message;
+  }
+  if (!isCurrent()) return;
+  sessionsView.busy = false;
+  // The acknowledgement alone cannot tell us which devices are still listed.
+  // Re-list once without issuing a second reset, even if the first timed out.
+  await loadAccountSessions(outcome);
+}
 
 function signedInAccount() {
   const id = state.status?.self?.id;
@@ -9494,6 +9679,8 @@ function selectSettingsTab(id, focus = false) {
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
+  if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
+  else invalidateAccountSessions();
 }
 
 function bindSettingsTabs() {
@@ -10022,11 +10209,19 @@ async function savePremium() {
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
   switch (name) {
+    case 'sessions_connection': {
+      invalidateAccountSessions();
+      if ($('#settings').open && $('#settings-tab-account').getAttribute('aria-selected') === 'true') {
+        void loadAccountSessions();
+      }
+      break;
+    }
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        invalidateAccountSessions();
         cancelUnknownChatRefresh();
         closeScheduled();
         closeViewer(false);
@@ -10332,7 +10527,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -12650,6 +12845,7 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;

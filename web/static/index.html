@@ -251,6 +251,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
           </button>
           <input type="file" id="audio-file" accept="audio/*" hidden />
+          <button type="button" class="icon-btn" id="btn-silent" title="Send without sound" aria-label="Send without sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
+          </button>
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
             <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
@@ -261,6 +264,7 @@
           </div>
           <div class="emoji-pop" id="emoji-pop" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
+          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
           <button class="send" id="btn-send" title="Send (Enter)" aria-label="Send message">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg>
           </button>
@@ -780,6 +784,13 @@
       </div>
     </div>
     <p id="viewer-name" dir="auto"></p>
+    <p id="viewer-count" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
+    <button type="button" class="viewer-nav viewer-prev" id="viewer-prev" aria-label="Previous photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <button type="button" class="viewer-nav viewer-next" id="viewer-next" aria-label="Next photo" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    </button>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">

@@ -2,9 +2,8 @@ const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
 // A message that arrives while the app is open must end up somewhere the person
-// can see it. Three shapes: a message for a chat the list has never loaded, a
-// message for a chat in another folder view, and a message that lands while the
-// reader is scrolled up in a long chat.
+// can see it, whether it opens a new chat, arrives during another dialog's
+// refresh, or lands while the reader is scrolled up in a long chat.
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -64,8 +63,62 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => { const box = document.querySelector('#messages'); box.scrollTop = box.scrollHeight; });
     await page.waitForSelector('#messages .msg[data-id="5000"]', { visible: true, timeout: 5000 });
 
-    assert.deepEqual(errors, [], 'no page errors');
-    console.log('Live messages: a new chat gets a row, its count arrives, and a message landing while scrolled up is drawn.');
+    // Hold the first snapshot while later, distinct chats arrive. Each
+    // synthetic dialog is visible only after one of the scripted snapshots.
+    await page.goto((process.argv[2] || 'http://127.0.0.1:8921/'), { waitUntil: 'networkidle2' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await page.evaluate(async () => {
+      const original = window.fetch.bind(window);
+      const base = await (await original('/api/dialogs')).json();
+      const rows = new Map();
+      const fixture = window.tailFixture = { requests: [], total: 0 };
+      fixture.arrive = id => {
+        const key = 'user:' + id;
+        const ts = Math.floor(Date.now() / 1000);
+        const message = { peer_key: key, msg_id: id * 10, sender_key: key, ts, text: 'Live first message ' + id,
+          media_kind: '', media_json: '', out: false, reply_to: 0, edit_ts: 0 };
+        rows.set(id, { peer: { key, id, kind: 'user', title: 'Fresh chat ' + id },
+          dialog: { peer_key: key, top_message: message.msg_id, order_ts: ts, unread: 1, folder: 0 }, last: message });
+        window.__unoEvent('message', { peer_key: key, message });
+      };
+      fixture.finish = (...ids) => fixture.requests.shift().resolve(Response.json({
+        ...base, dialogs: [...base.dialogs, ...ids.map(id => rows.get(id))],
+      }));
+      fixture.fail = () => fixture.requests.shift().reject(new Error('Synthetic dialog read failure'));
+      window.fetch = (url, options) => {
+        if (new URL(url, location.href).pathname !== '/api/dialogs') return original(url, options);
+        fixture.total++;
+        return new Promise((resolve, reject) => fixture.requests.push({ resolve, reject }));
+      };
+    });
+    await page.evaluate(() => window.tailFixture.arrive(90));
+    await page.waitForFunction(() => window.tailFixture.total === 1);
+    await page.evaluate(() => {
+      // This callback happens before the first snapshot settles. That
+      // snapshot cannot contain chat 91; a trailing request must show it.
+      window.tailFixture.arrive(91);
+      window.tailFixture.finish(90);
+    });
+    await page.waitForSelector('#chatlist .row[data-peer="user:90"]', { visible: true });
+    assert.equal(await page.$('#chatlist .row[data-peer="user:91"]'), null);
+    // A third chat arrives during the same cooldown and should be batched.
+    await page.evaluate(() => window.tailFixture.arrive(92));
+    assert.equal(await page.evaluate(() => window.tailFixture.total), 1);
+    try {
+      await page.waitForFunction(() => window.tailFixture.total === 2, { timeout: 7000 });
+    } catch {
+      assert.fail('a second and third unknown chat arriving around a snapshot did not trigger a trailing refresh');
+    }
+    await page.evaluate(() => window.tailFixture.fail());
+    await page.waitForFunction(() => window.tailFixture.total === 3, { timeout: 7000 });
+    await page.evaluate(() => window.tailFixture.finish(90, 91, 92));
+    for (const id of [91, 92]) {
+      await page.waitForSelector('#chatlist .row[data-peer="user:' + id + '"]', { visible: true });
+      assert.equal(await page.evaluate(id => state.dialogs.find(d => d.peer.id === id)?.dialog.unread, id), 1);
+    }
+
+    assert.deepEqual(errors, [], 'no page errors or uncaught refresh failures');
+    console.log('Live messages: unknown chats from busy and cooldown periods appear, a failed snapshot retries, and live history stays visible.');
   } finally {
     await browser.close();
   }

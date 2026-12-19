@@ -129,6 +129,7 @@ run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -140,6 +141,7 @@ run node test/ui/search-generation.js http://127.0.0.1:8901/
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
@@ -196,6 +198,7 @@ run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1
 stop_fixture
 
 SEND_MODE=settle start_fixture 8903 app || exit 1
@@ -305,6 +308,7 @@ stop_fixture
 # that fixture serves a long history in pages.
 start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
+run node test/ui/plain-quote.js
 stop_fixture
 
 # Custom emoji are documents keyed by id, with their own message list and their
@@ -376,6 +380,18 @@ run node test/ui/settings-shortcuts.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js
+# Self-contained: it serves web/static itself. A photo opens with its chat's other
+# pictures beside it: previous and next, a counter, the arrow keys, the ends
+# stopping rather than wrapping, and a one-time or no-forwards row left out.
+run node test/ui/gallery-nav.js
+# Self-contained: it serves web/static itself. A forwarded post says where it
+# came from on its own line, a name-only source shows that name, and a
+# message that was not forwarded shows no header.
+run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A message that mixes Arabic and
+# Latin starts each line on the side its own text reads from, measured on the
+# glyphs, and an entity that ends where the next begins leaves no empty span.
+run node test/ui/mixed-direction.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

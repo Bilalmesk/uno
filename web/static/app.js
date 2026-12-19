@@ -596,6 +596,19 @@ Object.assign(AR, {
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
 });
 
+// The strings the page asks for but the table above never answered: an Arabic
+// reader was shown these in English, in a menu title, a hover fact or a toast.
+// test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
+// fails it, which is how these were found rather than by noticing one at a time.
+Object.assign(AR, {
+  'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
+  'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
+  'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
+  'Could not vote': 'تعذّر التصويت.',
+  'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
+  'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
+});
+
 function pickLang() {
   let saved = '';
   try { saved = localStorage.getItem(profileKey('uno-lang')) || ''; } catch (e) { /* ignore */ }
@@ -6029,7 +6042,7 @@ function quoteHTML(m) {
   if (!target) {
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
-  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
+  const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
 }
 
@@ -10028,7 +10041,7 @@ async function enterApp() {
   // Signed in: the empty pane says what to do next, not that you are signed out.
   $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
-    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
     const key = 'user:' + state.status.self.id;
     if (avatarAccount !== key) {

@@ -212,6 +212,16 @@
           </div>
         </header>
 
+        <div class="pinned-bar" id="pinned-bar" hidden>
+          <button type="button" class="pinned-jump" id="pinned-jump" aria-label="Jump to the pinned message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>
+            <span class="pinned-label">Pinned</span>
+            <span class="pinned-preview" id="pinned-preview"></span>
+          </button>
+          <button type="button" class="icon-btn pinned-unpin" id="pinned-unpin" title="Unpin" aria-label="Unpin the pinned message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+          </button>
+        </div>
         <div class="search-context-bar" id="search-context" hidden>
           <span id="search-context-label">Cached search result</span><button type="button" class="link-btn" id="search-latest">Back to latest</button>
         </div>
@@ -262,6 +272,7 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
+          <div class="shortcode-pop" id="shortcode-pop" role="listbox" aria-label="Emoji" hidden></div>
           <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="group" aria-labelledby="btn-emoji" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
           <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>

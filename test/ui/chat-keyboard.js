@@ -26,6 +26,33 @@ const puppeteer = require('puppeteer-core');
       reachedHistory ||= target.inHistory;
     }
     assert.ok(reachedHistory, 'Tab did not reach message history');
+    // Focus can queue a scroll that arrives just after Enter. Deliver it
+    // deterministically, without waiting for scrolling to settle first.
+    const more = '#messages .msg-more';
+    await page.focus(more);
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => {
+      const history = document.querySelector('#messages');
+      history.dispatchEvent(new Event('scroll'));
+      return !document.querySelector('#message-menu').hidden;
+    }), true, 'a queued focus scroll dismissed the keyboard menu');
+    await page.waitForFunction(() => document.activeElement.dataset.messageMenuAction === 'reply');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval(more, el => el === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.dataset.messageMenuAction === 'reply');
+    assert.equal(await page.$eval(more, el => {
+      const history = document.querySelector('#messages');
+      const bottom = history.getBoundingClientRect().top - 1;
+      // Model the trigger leaving the viewport without starting another page load.
+      el.getBoundingClientRect = () => new DOMRect(0, bottom - 22, 22, 22);
+      try {
+        history.dispatchEvent(new Event('scroll'));
+        return document.querySelector('#message-menu').hidden;
+      } finally {
+        delete el.getBoundingClientRect;
+      }
+    }), true, 'an offscreen trigger kept its menu');
     const rows = await page.$$eval('#chatlist [data-peer]', (els) => els.map((el) => el.dataset.peer));
     assert.ok(rows.length > 2);
     assert.equal((await page.$$('#chatlist [data-peer][tabindex="0"]')).length, 1);

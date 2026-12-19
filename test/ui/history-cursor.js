@@ -98,7 +98,7 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => window.historyFixture.finish(Array.from({length: 30}, (_, i) => 40 + i), 40));
     await page.waitForFunction(() => !state.loadingOlder);
     const y = await page.$eval(`#messages .msg[data-id="${anchor.id}"]`, el => el.getBoundingClientRect().top);
-    assert.ok(Math.abs(y - anchor.y) <= 1, 'prepend moved the visible row');
+    assert.ok(Math.abs(y - anchor.y) <= 1, `prepend moved row ${anchor.id} from ${anchor.y} to ${y}`);
     assert.equal(await page.evaluate(() => state.memTo), 80);
     await page.evaluate(() => { void loadOlder(); });
     await page.waitForFunction(() => window.historyFixture.pending.length === 1);
@@ -110,6 +110,21 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await page.evaluate(() => ({
       cursor: state.historyBefore, leaked: state.messages.some(m => m.msg_id === 23), reads: window.historyFixture.reads.length,
     })), {cursor: 40, leaked: false, reads: anchor.reads});
+    await page.evaluate(() => {
+      accountView.changing = false;
+      void loadOlder();
+    });
+    await page.waitForFunction(() => window.historyFixture.pending.length === 1);
+    await page.evaluate(() => window.historyFixture.finish([32, 33], 0));
+    await page.waitForFunction(() => !state.loadingOlder);
+    const last = await page.$eval(`#messages .msg[data-id="${anchor.id}"]`, el => ({
+      y: el.getBoundingClientRect().top, hidden: document.querySelector('#history-older').hidden,
+      first: state.messages[0].msg_id, reads: window.historyFixture.reads.length,
+    }));
+    assert.equal(last.first, 32);
+    assert.equal(last.hidden, true);
+    assert.equal(last.reads, anchor.reads);
+    assert.ok(Math.abs(last.y - y) <= 1, `last page moved row ${anchor.id} from ${y} to ${last.y}`);
     console.log('PASS short and empty pages advance with no older-page reads; recovered and live bubbles stay unique after bottom scroll');
   } finally {
     await browser.close();

@@ -4043,6 +4043,110 @@ const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇
   '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
   '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
 
+// A shortcode is the emoji's name between colons, typed where a word starts:
+// ":smi" offers smile, ":tada" offers tada. Telegram Desktop offers the same
+// list, and it is the fastest way to an emoji without leaving the keyboard.
+// The names are Telegram's, including the two that are not words (:100:, :+1:).
+const EMOJI_SHORTCODES = {
+  smile: '😄', grinning: '😀', joy: '😂', laughing: '😆', sweat_smile: '😅', rofl: '🤣',
+  slight_smile: '🙂', upside_down: '🙃', wink: '😉', blush: '😊', innocent: '😇',
+  heart_eyes: '😍', star_struck: '🤩', kissing_heart: '😘', yum: '😋',
+  stuck_out_tongue: '😛', zany: '🤪', hugs: '🤗', thinking: '🤔', neutral_face: '😐',
+  expressionless: '😑', no_mouth: '😶', smirk: '😏', unamused: '😒', roll_eyes: '🙄',
+  grimacing: '😬', relieved: '😌', pensive: '😔', sleepy: '😪', sleeping: '😴',
+  mask: '😷', nauseated: '🤢', dizzy_face: '😵', exploding_head: '🤯', cowboy: '🤠',
+  partying: '🥳', sunglasses: '😎', nerd: '🤓', monocle: '🧐', confused: '😕',
+  worried: '😟', slightly_frowning: '🙁', open_mouth: '😮', hushed: '😯',
+  astonished: '😲', flushed: '😳', pleading: '🥺', fearful: '😨', cold_sweat: '😰',
+  cry: '😢', sob: '😭', scream: '😱', angry: '😠', rage: '😡',
+  skull: '💀', poop: '💩', clown: '🤡', ghost: '👻', alien: '👽', robot: '🤖',
+  heart: '❤️', orange_heart: '🧡', yellow_heart: '💛', green_heart: '💚',
+  blue_heart: '💙', purple_heart: '💜', black_heart: '🖤', broken_heart: '💔',
+  thumbsup: '👍', '+1': '👍', thumbsdown: '👎', ok_hand: '👌', victory: '✌️',
+  crossed_fingers: '🤞', muscle: '💪', clap: '👏', raised_hands: '🙌', pray: '🙏',
+  handshake: '🤝', eyes: '👀',
+  fire: '🔥', sparkles: '✨', tada: '🎉', confetti: '🎊', '100': '💯', zap: '⚡',
+  boom: '💥', white_check_mark: '✅', x: '❌', star: '⭐', rainbow: '🌈',
+  sunny: '☀️', moon: '🌙', coffee: '☕', pizza: '🍕', hamburger: '🍔', fries: '🍟',
+  cake: '🍰', birthday: '🎂', beer: '🍺', wine: '🍷', notes: '🎵',
+  headphones: '🎧', paperclip: '📎', pushpin: '📌', link: '🔗', camera: '📷',
+  video_game: '🎮', trophy: '🏆', rocket: '🚀',
+};
+const SHORTCODE_MAX = 8;
+let shortcodePicks = [];
+let shortcodePick = 0;
+let shortcodeAt = null;
+
+// The name being typed ends at the caret and starts at a colon that begins a
+// word. Both halves matter: ":smile" after a space is a shortcode, the colon in
+// "http://" and in "10:30" is punctuation, and a list that opens on either is a
+// list in the way of typing.
+function shortcodeToken(value, caret) {
+  const before = value.slice(0, caret);
+  const found = /(^|\s):([a-z0-9_+-]{2,32})$/i.exec(before);
+  if (!found) return null;
+  return { start: found.index + found[1].length, end: caret, name: found[2].toLowerCase() };
+}
+
+function closeShortcode() {
+  const list = $('#shortcode-pop');
+  shortcodePicks = [];
+  shortcodePick = 0;
+  shortcodeAt = null;
+  if (list) { list.hidden = true; list.textContent = ''; }
+}
+
+function paintShortcodeList() {
+  const list = $('#shortcode-pop');
+  if (!list) return;
+  list.innerHTML = shortcodePicks.map((name, i) => `<button type="button" role="option" aria-selected="${i === shortcodePick}" data-shortcode="${esc(name)}" tabindex="-1"><span class="shortcode-emoji">${EMOJI_SHORTCODES[name]}</span><span class="shortcode-name">:${esc(name)}:</span></button>`).join('');
+}
+
+// The order is the order a person wants: the exact name first, then the names
+// that start with what was typed, then the ones that merely contain it.
+function updateShortcodeSuggest() {
+  const box = $('#composer');
+  const list = $('#shortcode-pop');
+  if (!box || !list || state.selectMode) return closeShortcode();
+  const token = shortcodeToken(box.value, box.selectionStart ?? box.value.length);
+  if (!token) return closeShortcode();
+  const names = Object.keys(EMOJI_SHORTCODES);
+  const picks = [
+    ...names.filter((n) => n === token.name),
+    ...names.filter((n) => n !== token.name && n.startsWith(token.name)),
+    ...names.filter((n) => !n.startsWith(token.name) && n.includes(token.name)),
+  ].slice(0, SHORTCODE_MAX);
+  if (!picks.length) return closeShortcode();
+  const same = shortcodeAt && shortcodeAt.start === token.start && shortcodeAt.end === token.end;
+  shortcodeAt = token;
+  shortcodePicks = picks;
+  if (!same || shortcodePick >= picks.length) shortcodePick = 0;
+  paintShortcodeList();
+  list.hidden = false;
+}
+
+// The name goes and the emoji takes its place: the colon that opened it is
+// part of what was typed, so it goes too.
+function acceptShortcode(index = shortcodePick) {
+  const box = $('#composer');
+  const name = shortcodePicks[index];
+  if (!box || !name || !shortcodeAt) return false;
+  const emoji = EMOJI_SHORTCODES[name];
+  const { start, end } = shortcodeAt;
+  box.value = box.value.slice(0, start) + emoji + box.value.slice(end);
+  const caret = start + emoji.length;
+  box.setSelectionRange(caret, caret);
+  closeShortcode();
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
+function moveShortcode(delta) {
+  if (!shortcodePicks.length) return;
+  shortcodePick = (shortcodePick + delta + shortcodePicks.length) % shortcodePicks.length;
+  paintShortcodeList();
+}
+
 let emojiCurrent = null;
 
 function closeEmoji(restore = false) {
@@ -11857,12 +11961,44 @@ function bindApp() {
     updateComposerCount();
     scheduleDraftSave();
     maybeSendTyping();
+    updateShortcodeSuggest();
   });
+  // A click on the list must not take focus out of the composer first, or the
+  // caret is gone by the time the click lands.
+  $('#shortcode-pop').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#shortcode-pop').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-shortcode]');
+    if (!row) return;
+    const index = shortcodePicks.indexOf(row.dataset.shortcode);
+    if (index >= 0) acceptShortcode(index);
+    composer.focus();
+  });
+  composer.addEventListener('blur', closeShortcode);
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
     // even when composition has already ended.
+    // The shortcode list is in front of the composer, so the keys that move
+    // through it and the key that takes a row belong to it: Enter here picks an
+    // emoji, and the message is not sent by the same press.
+    if (shortcodePicks.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveShortcode(e.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (!e.repeat) acceptShortcode();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeShortcode();
+        return;
+      }
+    }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     if (!e.repeat) sendMessage();

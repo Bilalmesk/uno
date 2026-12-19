@@ -3412,11 +3412,9 @@ async function pinMessage(msgID, pin) {
     toast(err.message, true);
     return;
   }
-  // Telegram's own pin update carries the result; this only avoids a blank
-  // banner for the moment between the request and the update.
-  const dialog = state.dialogs.find(row => row.peer.key === key)?.dialog;
-  if (dialog && pin) dialog.pinned_message = msgID;
-  if (state.active === key) renderPinnedBar();
+  // Nothing is written here: the banner follows Telegram's own pin update, so a
+  // pin the account does not actually have never shows as one. The wait between
+  // the request and the update is the honest state, not a gap to paper over.
 }
 
 async function unpinMessage(msgID) {
@@ -3428,11 +3426,8 @@ async function unpinMessage(msgID) {
     toast(err.message, true);
     return;
   }
-  // Telegram's own update confirms it; hiding now keeps the banner from
-  // lingering over a request the core already accepted.
-  const dialog = state.dialogs.find(row => row.peer.key === key)?.dialog;
-  if (dialog && dialog.pinned_message === msgID) dialog.pinned_message = 0;
-  if (state.active === key) renderPinnedBar();
+  // As with pinning, the banner changes when Telegram says so, not when the
+  // request is accepted.
 }
 
 function messageMenuMessage(row) {

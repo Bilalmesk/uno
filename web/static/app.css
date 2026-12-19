@@ -53,6 +53,14 @@
   --deleted-border: rgba(240, 162, 74, .50);
 }
 
+/* This palette's quoted text, and only this one: it sits in its own block so a
+   theme that inherits the rest of the default palette still gets its own value.
+   At 0.60 of white on the outgoing bubble it was 2.67:1; 0.78 is quieter than
+   the message text and still readable, which is the whole job. */
+[data-theme="telegram-dark"] {
+  --quote-out-text: rgba(255, 255, 255, 0.78);
+}
+
 [data-theme="telegram-light"],
 [data-theme="daylight"] {
   /* --danger is 4.2:1 on this palette's white bubble; a call line that wants
@@ -81,6 +89,11 @@
   --bubble-out: #e1ffc7;
   --bubble-out-text: #000000;
   --bubble-out-meta: #4fae4e;
+  /* --muted on white is 2.31:1 and the green meta on this bubble is 2.58:1.
+     Both are darker here until the quoted text clears 3:1 and still reads
+     quieter than the message it sits under. */
+  --quote-text: #858d94;
+  --quote-out-text: #449643;
   --bubble-in-time: #4e565d;
   --bubble-out-time: #316b34;
   --radius: 16px;
@@ -170,6 +183,9 @@
      palette's other light outgoing bubbles already use dark ink. */
   --bubble-out-text: #2a1403;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
+  /* The same correction as --bubble-out-text, one layer down: white meta at
+     0.75 is 2.01:1 on this gradient, so the quote uses the ink's own colour. */
+  --quote-out-text: rgba(42, 20, 3, 0.75);
   --bubble-in-time: #aab3c4;
   --bubble-out-time: #251108;
   --radius: 14px;
@@ -766,8 +782,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .quote-name { font-size: 11.5px; font-weight: 600; color: var(--quote-colour, var(--accent)); }
-.quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }
+.quote-text { font-size: 12px; color: var(--quote-text, var(--muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg.out .quote-text { color: var(--quote-out-text, var(--bubble-out-meta, rgba(255,255,255,.72))); }
 /* The bar and the name are one colour, taken from the bubble they sit in: with
    the fill gone the bar is what marks where the quote starts, so it has to read
    on my own bubble as well as on someone else's. */

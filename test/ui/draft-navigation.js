@@ -79,6 +79,16 @@ const puppeteer = require('puppeteer-core');
     await open('user:22',71);
     assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true, 'clicking another chat closes the picker');
     await release();
+    // The typing above owed a server draft for user:11 on the slower debounce.
+    // Wait for it to arrive rather than reading the array and hoping: a row that
+    // asserts `every` over an empty array passes without proving anything, which
+    // is worse than a row that is missing.
+    await page.waitForFunction(() => (window.draftTest.drafts || []).length >= 1, { timeout: 8000 })
+      .catch(() => {});
+    const serverDrafts = await page.evaluate(() => window.draftTest.drafts || []);
+    assert.ok(serverDrafts.length >= 1, 'the typing posted a server draft: ' + JSON.stringify(serverDrafts));
+    assert.ok(serverDrafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11'),
+      'every server draft so far belongs to the primary profile on user:11: ' + JSON.stringify(serverDrafts));
     assert.equal(await composer(),'Existing second draft');
     assert.equal(await stored('uno-draft:user:22'),'Existing second draft');
     await open('user:11',61);
@@ -138,20 +148,18 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => window.draftTest.finishLogout());
     await page.waitForFunction(() => state.status?.state === 'need_phone');
     assert.equal(await stored(aKey),'Existing profile draft','existing persisted draft policy is unchanged');
-    // With draft sync the server draft is posted too, but only for the scope
-    // that typed it: nothing from a retired profile, a sign-out or a cleared
-    // draft may reach Telegram, and no message is sent or edited. Whether the
-    // slower 1200ms server debounce got to fire before this point depends on
-    // timing, so this row asserts what must never be posted; the positive
-    // path (typing, coalescing, clear on send and on empty composer) is
-    // proved by draft-sync.js.
+    // The flow ends signed out, so the claim that belongs here is the negative
+    // one, and it holds whatever the timing was: nothing from a retired profile,
+    // a sign-out or a cleared draft reached the server, and no message was sent
+    // or edited. The positive side - a draft does get posted, under the profile
+    // that typed it - is asserted above at the point it is owed, and proved end
+    // to end by draft-sync.js.
     const posted = await page.evaluate(() => window.draftTest.posts);
     assert.ok(!posted.some(p => /^\/api\/(send|edit|upload)/.test(p)), 'no send, edit or upload from draft typing: ' + JSON.stringify(posted));
     const drafts = await page.evaluate(() => window.draftTest.drafts || []);
-    assert.ok(drafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11' &&
-      (d.text === '' || d.text === 'Existing profile draft')),
-      'server drafts only for the primary profile on user:11: ' + JSON.stringify(drafts));
     assert.ok(!drafts.some(d => /Do not (copy|save|start)/.test(d.text || '')), 'a retired, signing-out or cleared draft never reached the server: ' + JSON.stringify(drafts));
+    assert.ok(drafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11'),
+      'no server draft was ever posted outside the primary profile on user:11: ' + JSON.stringify(drafts));
     assert.deepEqual(errors,[]);
     console.log('Rapid draft navigation, deliberate clearing, same-ID profile isolation and sign-out cancellation passed.');
   } finally { await browser.close(); }

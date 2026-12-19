@@ -16,13 +16,13 @@ function unreadBoundary() {
 
 // Run before the app starts. Move the stub's timestamps together so that its
 // real message IDs, input ordering, and read floor stay exactly as served.
-function fixFixtureDates(firstUnreadAt) {
+function fixFixtureDates(firstUnreadAt, firstUnreadId = 405) {
   const fetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await fetch(...args);
     if (!response.ok || !response.url || new URL(response.url).pathname !== '/api/messages') return response;
     const data = await response.clone().json();
-    const firstUnread = data.messages?.find(message => message.msg_id === 405);
+    const firstUnread = data.messages?.find(message => message.msg_id === firstUnreadId);
     if (!firstUnread) return response;
     const delta = firstUnreadAt - firstUnread.ts;
     return Response.json({

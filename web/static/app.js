@@ -252,7 +252,7 @@ const AR = {
   'The chat history was cleared.': 'مُسح سجل المحادثة.',
   'A payment was sent.': 'أُرسل دفع.',
   'Someone came near.': 'اقترب أحدهم.',
-  'A bot was added.': 'أُضيف روبوت.',
+  'The bot was allowed to send direct messages.': 'سُمح للروبوت بإرسال رسائل مباشرة.',
   'The topic changed.': 'تغيّر الموضوع.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
   'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
@@ -4870,7 +4870,7 @@ const SERVICE_LABELS = {
   historycleared: 'The chat history was cleared.',
   payment: 'A payment was sent.',
   proximity: 'Someone came near.',
-  botallowed: 'A bot was added.',
+  botallowed: 'The bot was allowed to send direct messages.',
   topic: 'The topic changed.',
 };
 

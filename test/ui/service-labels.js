@@ -31,7 +31,7 @@ const puppeteer = require('puppeteer-core');
       historycleared: 'The chat history was cleared.',
       payment: 'A payment was sent.',
       proximity: 'Someone came near.',
-      botallowed: 'A bot was added.',
+      botallowed: 'The bot was allowed to send direct messages.',
       topic: 'The topic changed.',
     };
     const drawn = await page.evaluate((names) => {

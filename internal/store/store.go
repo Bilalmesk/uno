@@ -676,7 +676,7 @@ func (s *Store) MessagesAfter(peerKey string, afterID int, limit int) ([]Message
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons
+	q := `SELECT ` + messageColumns + `
 FROM messages WHERE peer_key = ? AND msg_id > ? ORDER BY msg_id ASC LIMIT ?`
 	rows, err := s.db.Query(q, peerKey, afterID, limit)
 	if err != nil {

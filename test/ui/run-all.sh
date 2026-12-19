@@ -282,6 +282,9 @@ stop_fixture
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
+# Streamer mode: a local Appearance toggle that blurs names, avatars and times
+# on this device only, remembered per profile, nothing sent to Telegram.
+run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/download-preferences.js http://127.0.0.1:8909/
@@ -368,6 +371,10 @@ run node test/ui/theme-state-contrast.js
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained and sourceless: the Arabic table is read out of app.js itself, so
+# a string the page asks for with no entry - answered in English, silently - fails
+# here rather than being noticed one word at a time.
+run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js

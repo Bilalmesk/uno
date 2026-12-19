@@ -427,6 +427,9 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Streamer mode': 'وضع البثّ',
+  'Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.':
+    'تمويه أسماء وأرقام وصور رمزية مختارة على هذا الجهاز. تبقى الرسائل مقروءة، لذا افحص شاشتك قبل المشاركة. لا يتغيّر شيء على تيليجرام.',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
@@ -595,6 +598,19 @@ Object.assign(AR, {
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
+});
+
+// The strings the page asks for but the table above never answered: an Arabic
+// reader was shown these in English, in a menu title, a hover fact or a toast.
+// test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
+// fails it, which is how these were found rather than by noticing one at a time.
+Object.assign(AR, {
+  'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
+  'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
+  'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
+  'Could not vote': 'تعذّر التصويت.',
+  'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
+  'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
 });
 
 function pickLang() {
@@ -6061,7 +6077,7 @@ function quoteHTML(m) {
   if (!target) {
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
-  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
+  const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
 }
 
@@ -10092,7 +10108,7 @@ async function enterApp() {
   // Signed in: the empty pane says what to do next, not that you are signed out.
   $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
-    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
     const key = 'user:' + state.status.self.id;
     if (avatarAccount !== key) {
@@ -12212,6 +12228,19 @@ function bindApp() {
     document.documentElement.toggleAttribute('data-wide-messages', wideMessages.checked);
     try {
       localStorage.setItem(profileKey('uno-wide-messages'), wideMessages.checked ? '1' : '0');
+    } catch (e) { /* keep the choice for this window if storage is unavailable */ }
+  });
+  const streamerMode = $('#streamer-mode');
+  // A local look only: the blur is a CSS class on the root element, chosen
+  // here and remembered per profile. Off until asked for.
+  let streamer = false;
+  try { streamer = localStorage.getItem(profileKey('uno-streamer-mode')) === '1'; } catch (e) { /* default off */ }
+  streamerMode.checked = streamer;
+  document.documentElement.toggleAttribute('data-streamer', streamer);
+  streamerMode.addEventListener('change', () => {
+    document.documentElement.toggleAttribute('data-streamer', streamerMode.checked);
+    try {
+      localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
   });
   const folderPosition = $('#folder-position');

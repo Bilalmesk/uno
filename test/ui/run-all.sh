@@ -311,6 +311,9 @@ stop_fixture
 
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
+# Streamer mode: a local Appearance toggle that blurs names, avatars and times
+# on this device only, remembered per profile, nothing sent to Telegram.
+run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1

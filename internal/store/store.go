@@ -640,7 +640,8 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- View and comment counters only arrive on some copies (history and live
   -- updates carry them, a bare edit or a bot-button reply may not), so a copy
   -- without them keeps what an earlier one reported instead of blanking it.
-  views = CASE WHEN excluded.views > 0 THEN excluded.views ELSE messages.views END,
+  -- Delayed history can also carry fewer views than a live update.
+  views = MAX(messages.views, excluded.views),
   replies = CASE WHEN excluded.replies > 0 THEN excluded.replies ELSE messages.replies END,
   inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
                         WHEN excluded.edit_ts = messages.edit_ts AND excluded.inline_buttons = '' THEN messages.inline_buttons

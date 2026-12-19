@@ -84,4 +84,27 @@ func TestMessageCountersSurvivePartialCopies(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Views != 1350 || rows[0].Replies != 9 {
 		t.Fatalf("Messages projection: %+v, %v", rows, err)
 	}
+
+	// A delayed history response may predate a live view update. Even a
+	// higher edit revision can carry an old count or omit it altogether.
+	for _, step := range []struct{ edit, views, want int }{
+		{9, 1200, 1350},
+		{10, 0, 1350},
+		{11, 1250, 1350},
+		{11, 1400, 1400},
+	} {
+		snapshot := got
+		snapshot.EditTS, snapshot.Views, snapshot.Replies = int64(step.edit), step.views, 0
+		if err := st.UpsertMessage(snapshot); err != nil {
+			t.Fatal(err)
+		}
+		one, err := st.GetMessage("channel:10", 42)
+		if err != nil || one.Views != step.want || one.Replies != 9 {
+			t.Fatalf("GetMessage after %+v: %+v, %v", step, one, err)
+		}
+		page, err := st.Messages("channel:10", 0, 50)
+		if err != nil || len(page) != 1 || page[0].Views != step.want || page[0].Replies != 9 {
+			t.Fatalf("Messages after %+v: %+v, %v", step, page, err)
+		}
+	}
 }

@@ -210,7 +210,7 @@ something.
 | Service message time | Timestamps on "X joined" rows | done (they already carry one; measured at main 40eb2852) |
 | Voice and round-video seeking | Scrubbing inside a voice note, and inside a round video message | done (a waveform in a voice note; a strip over the bottom of a round video, the position kept for the next play) |
 | Top-centre notifications | Native-feeling toast placement | planned |
-| Read all chats button | One click to mark everything read | planned |
+| Read all chats button | One click to mark everything read | part (Mark all as read covers the current tab. All excludes archived chats. See [#294](https://github.com/Bilalmesk/uno/issues/294).) |
 | Inline button callback view | Shows the raw callback data | planned |
 | Reactions: show seconds | Timer on reaction display | planned |
 | Jump to beginning | Loads the very first message | planned |

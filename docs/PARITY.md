@@ -54,6 +54,7 @@ client, not a live account.
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |
 | Forward | done | Forward action opens a chat picker and sends `messages.forwardMessages` |
+| Forwarded source on a message | done | A forwarded post says where it came from on its own line above the text, never inside it: the original channel or person's name, resolved from the local peer cache so a rename shows up, a hidden author's name as plain text, and a bare "Forwarded message" when the source cannot be named. A message that was not forwarded shows no header. See `test/ui/forwarded.js` |
 | Copy text | done | Hover action copies the message text to the clipboard |
 | Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
@@ -66,8 +67,8 @@ client, not a live account.
 | Albums | part | Received photos and videos with the same `grouped_id` appear together with an item count. Each keeps its own caption. This covers viewing, not composing albums. See `internal/tg/album_test.go` and `test/ui/albums.js`. |
 | Polls, quizzes | part | A poll draws its question, its answers with voter counts and shares, and says when it is a quiz, closed, multiple-choice, subscriber-only, or only partially published. You can vote from the card and retract your vote. **Gap:** a poll whose results are hidden until it closes reads as "0 votes" instead of saying the results are withheld (#264), and no real poll with withheld results has been captured. See `test/ui/poll-card.js`. |
 | Location and contact sharing | done | A shared contact shows the name and number. A location shows its coordinates including a zero, says when it is a live location being shared for a while, and links to a map only when the coordinates are complete. A venue shows its title and address. A dice message shows the game and the number it landed on. A chat row draws the detail; the notification preview keeps it out and says "Attachment". See `test/ui/media-cards.js`. |
-| Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
-| Silent messages | missing | Flag exists on the request |
+| Scheduled messages | part | Right-click a chat header (or press Shift+F10 there) → **Scheduled messages**. Refresh to see the latest queue in local time, including reminders in Saved Messages. This [read-only snapshot](https://core.telegram.org/method/messages.getScheduledHistory) shows up to 200 entries; no scheduling, editing or sending. See `test/ui/scheduled.js`. |
+| Silent messages | done | The composer carries a send-without-sound mode: it shows when it is on, stays on until it is turned off, and every send while it is on asks the core for a silent message, retries included. A message sent with the mode off carries no flag. Telegram's notification behaviour for the other side is not captured here, so this is the request, not the delivered quiet. See `test/ui/silent-send.js` |
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
 | Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |
@@ -81,6 +82,7 @@ client, not a live account.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Photo viewer with zoom | done | A photo opens in its own in-app viewer over the dimmed chat, with the full image, a retry when it does not arrive, its name, and a menu. A double-click zooms to 200%, the wheel and the + and - keys step between 100% and 400%, a zoomed photo can be dragged, and 0 fits it back. The pan is bounded per axis by the rendered photo, so a drag stops with the photo's edge on the window's edge and an axis the photo does not fill stays centred, and the bounds are re-applied after a resize or a new photo. A zoom badge says the current size and the next photo opens fitted. Pinch and trackpad gestures are not implemented. See `test/ui/viewer-zoom.js` |
+| Photo gallery navigation | done | The viewer steps through the chat's own pictures: previous and next buttons, a counter that reads the position among the pictures this chat has loaded, and the left and right arrow keys. The ends stop rather than wrap, each picture opens fitted rather than where the last one was left, and a one-time, deleted or no-forwards row, a non-image payload and a video sticker are left out of the run. The run is the pictures of the open chat in the order the chat holds them, not a separate list. See `test/ui/gallery-nav.js` |
 | Inline video playback | done | A video is a poster card until you press it, then plays in the bubble with seeking and volume |
 | Audio playback | done | Plays in the bubble; nothing is downloaded until it is pressed |
 | Streaming while downloading | missing | Files download whole, then play |
@@ -200,7 +202,7 @@ something.
 | Context menu customisation | Choose which actions appear | planned |
 | Colourful replies removal | Drops the coloured quote background | done (a reply is a bar, a name and the text; a faint tint only on hover) |
 | Similar channels removal | Hides that block in profiles | done (nothing to hide: the peer profile dialog draws a name, a kind, a photo and its rows, and no recommendations request is made anywhere in `web/static` or `internal/`) |
-| Folder counter removal | Hides per-folder unread counts | planned |
+| Folder counter removal | Hides per-folder unread counts | done (not drawn; the count stays in the tab's accessible name) |
 | "All Chats" folder removal | Hides the default folder tab | planned |
 | Message details: sticker/emoji pack author | Shows who made a sticker | planned |
 | Stickerpack author retrieval | Opens the pack owner's profile | planned |

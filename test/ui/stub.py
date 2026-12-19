@@ -68,6 +68,10 @@ P = {
   # The demo conversations the site shows are about real work: the main chat is
   # Uno itself, and every other row is one of Bilal's own projects.
   "user:1": {**peer("user", 1, "Bilal Meskine", "bilalmesk"), "status": "online", "status_at": 0},
+  # Saved Messages is the account's own peer. It has to exist in the fixture:
+  # without it the chat that shows the account's own scheduled queue is only
+  # ever asserted, never opened.
+  "user:5012345678": {**peer("user", 5012345678, "Saved Messages", ""), "self": True},
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
@@ -87,6 +91,11 @@ DIALOGS = [
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
+SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key": "user:%d" % SELF["id"],
+                 "ts": now - 12000, "text": "note to self: the installer hash goes in the release",
+                 "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}
+
+
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
@@ -450,19 +459,26 @@ LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender=
 # The unread-jump fixture: a chat whose dialog carries a read floor far below
 # its top message, so opening it must land on the first unseen message and the
 # messages past the floor stay on the badge until they are scrolled into view.
+# The unread fixture is the one that asserts a boundary - the divider sits on
+# the first unseen message - so its clock is pinned rather than relative. Built
+# from the wall clock, its 45-minute window straddled midnight for part of every
+# hour, and a day divider then took the place the harness looks for: the same
+# code passed at 00:04 and failed at 00:29. 2023-11-14 22:13:20 UTC keeps the
+# whole window inside one day, whenever the suite runs.
+UNREAD_NOW = 1700000000
 UNREAD_DIALOG = {
   "peer": P["user:2"],
   "dialog": {"peer_key": "user:2", "pinned": False, "unread": 6, "unread_mark": False,
-             "top_message": 640, "read_inbox": 600, "folder": 0, "order_ts": now-30},
-  "last": {"peer_key": "user:2", "msg_id": 640, "sender_key": "user:2", "ts": now-30,
+             "top_message": 640, "read_inbox": 600, "folder": 0, "order_ts": UNREAD_NOW-30},
+  "last": {"peer_key": "user:2", "msg_id": 640, "sender_key": "user:2", "ts": UNREAD_NOW-30,
            "text": "the last of the unread ones", "media_kind": "", "media_json": "",
            "out": False, "reply_to": 0, "edit_ts": 0},
 }
 UNREAD_MESSAGES = [
-  {**msg(i, now - (640 - i) * 60, "seen history %d" % i, out=(i % 4 == 0), sender="user:1"), "peer_key": "user:2"}
+  {**msg(i, UNREAD_NOW - (640 - i) * 60, "seen history %d" % i, out=(i % 4 == 0), sender="user:1"), "peer_key": "user:2"}
   for i in range(595, 601)
 ] + [
-  {**msg(i, now - (640 - i) * 30, "unread message %d" % i, sender="user:2"), "peer_key": "user:2"}
+  {**msg(i, UNREAD_NOW - (640 - i) * 30, "unread message %d" % i, sender="user:2"), "peer_key": "user:2"}
   for i in range(601, 641)
 ]
 
@@ -663,6 +679,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            # Saved Messages is its own chat with its own peer key. A request
+            # for it gets a message that belongs to it, the way the core would
+            # answer, rather than the other chat's history under a new key.
+            asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            if asked == 'user:%d' % SELF["id"]:
+                msgs = [dict(SAVED_MESSAGE)]
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':

@@ -19,6 +19,9 @@ const state = {
   folderAccount: null,
   peers: {},
   active: null,
+  // Sending without a sound is a mode the composer shows, so it survives
+  // between messages until it is turned off again.
+  silent: false,
   chatLoad: 0,
   pendingHistory: null,
   pendingOlderHistory: null,
@@ -283,9 +286,14 @@ const AR = {
   '{count} selected': 'المحدد: {count}', 'Delete': 'حذف',
   'Delete {count} message(s) for you?': 'هل تريد حذف هذه الرسائل عندك؟ العدد: {count}',
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
+  'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
+  'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
+  'Message is too long': 'الرسالة طويلة جدًا',
   'Send message': 'إرسال الرسالة',
+  'Send without sound': 'أرسل دون صوت',
+  'Sending without sound': 'يُرسل دون صوت',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
@@ -494,6 +502,7 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -543,11 +552,22 @@ Object.assign(AR, {
 
 // Context menus for the chat header, photo viewer, and series episodes.
 Object.assign(AR, {
+  'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
+  'Read only · Local time': 'للقراءة فقط · التوقيت المحلي',
+  'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
+  'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
+  'Repeats': 'متكررة',
+  'Some scheduled messages could not be shown.': 'تعذّر عرض بعض الرسائل المجدولة.',
+  'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
+  'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
   'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
   'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
   'Viewer actions': 'إجراءات العارض',
+  'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
+  'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
+  'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
 });
 
 function pickLang() {
@@ -708,6 +728,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
         mime: file && file.type,
         data_b64: file ? await fileToBase64(file) : '',
       };
+      body.silent = options.body.get('silent') === '1';
       if (options.body.get('audio') === '1') {
         body.audio = true;
         body.duration = Number(options.body.get('duration')) || 0;
@@ -3274,7 +3295,9 @@ function messageMenuActions(row, message) {
   const actions = ['reply', 'react'];
   // Don't add clipboard actions: the cache doesn't retain Telegram's
   // content-protection flags. The existing editor still checks Telegram on save.
-  if (message.out === true && !message.media_kind && !message.ttl &&
+  // A media message's text is its caption, and Telegram edits captions through
+  // the same messages.editMessage call as a plain text message.
+  if (message.out === true && !message.ttl &&
       typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
     actions.push('edit');
   }
@@ -3551,7 +3574,96 @@ function menuItemMarkup(attr, action, label, icon) {
 
 /* ---------- chat header context menu ---------- */
 
+// Only a fresh, explicitly requested snapshot. Never decorate scheduled
+// previews with regular message actions: their IDs are a different namespace.
+let scheduledView = null;
+function closeScheduled() {
+  const view = scheduledView;
+  if (!view) return;
+  scheduledView = null;
+  view.request?.abort();
+  const box = $('#scheduled');
+  if (box.open) box.close();
+  $('#scheduled-status').textContent = '';
+  $('#scheduled-peer').textContent = '';
+  $('#scheduled-items').replaceChildren();
+  $('#scheduled-items').hidden = true;
+}
+
+function scheduledCurrent(view) {
+  return view && view === scheduledView && $('#scheduled').open && chatHeaderMenuCurrent(view.target) &&
+    chatHeaderMenuModel().actions.includes('scheduled');
+}
+
+function openScheduled(target) {
+  if (!chatHeaderMenuCurrent(target) || scheduledView) return;
+  scheduledView = { target };
+  $('#scheduled-peer').textContent = target.title;
+  $('#scheduled').showModal();
+  void refreshScheduled(scheduledView);
+}
+
+async function refreshScheduled(view) {
+  if (!scheduledCurrent(view) || view.request) return;
+  const status = $('#scheduled-status');
+  const list = $('#scheduled-items');
+  const button = $('#scheduled-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading scheduled messages…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/scheduled?peer=' + encodeURIComponent(view.target.peer),
+      { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
+    if (!scheduledCurrent(view)) return;
+    if (data?.peer !== view.target.peer || typeof data.partial !== 'boolean' ||
+        !Array.isArray(data.items) || data.items.length > 200) throw new Error();
+    // No timeZone is passed on purpose: the queue is shown in the zone the
+    // person is in, which is what docs/PARITY.md promises.
+    const dates = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const rows = data.items.map(item => {
+      if (!Number.isInteger(item?.date) || item.date <= 0 || item.date > 0x7fffffff ||
+          typeof item.preview !== 'string' || [...item.preview].length > 180 ||
+          typeof item.processing !== 'boolean' || typeof item.repeats !== 'boolean') throw new Error();
+      const row = document.createElement('li');
+      const when = document.createElement('strong');
+      const text = document.createElement('p');
+      const date = item.date === 0x7ffffffe ? t('When online') : dates.format(item.date * 1000);
+      when.textContent = item.processing ? t('Processing video') : date;
+      if (item.repeats) when.textContent += ' · ' + t('Repeats');
+      text.dir = 'auto';
+      text.textContent = item.preview || t('Preview unavailable');
+      row.append(when, text);
+      return row;
+    });
+    list.replaceChildren(...rows);
+    list.hidden = !rows.length;
+    status.textContent = data.partial ? t('Some scheduled messages could not be shown.') :
+      rows.length ? '' : t('No scheduled messages in this chat.');
+  } catch {
+    if (scheduledCurrent(view)) status.textContent = t('Could not load scheduled messages. Try refreshing.');
+  } finally {
+    request.abort();
+    if (view === scheduledView) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+      if (!scheduledCurrent(view)) closeScheduled();
+    }
+  }
+}
+
+function bindScheduled() {
+  const box = $('#scheduled');
+  box.addEventListener('close', () => { if (!box.open) closeScheduled(); });
+  $('#scheduled-close').addEventListener('click', closeScheduled);
+  $('#scheduled-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshScheduled(scheduledView);
+  });
+}
+
 const chatHeaderMenuItems = {
+  scheduled: ['Scheduled messages', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   archive: [chatMenuLabels.archive, chatMenuIcons.archive],
   unarchive: [chatMenuLabels.unarchive, chatMenuIcons.unarchive],
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
@@ -3571,7 +3683,9 @@ function chatHeaderMenuModel() {
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   const actions = [];
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
-  actions.push('profile', 'search', 'vault');
+  actions.push('profile', 'search');
+  if (!isDeletedPeer(peer) && (saved || state.dialogs.some(d => d.peer.key === state.active))) actions.push('scheduled');
+  actions.push('vault');
   const entry = state.dialogs.find(d => d.peer.key === state.active);
   if (entry && !saved) {
     const action = entry.dialog.folder === 1 ? 'unarchive' : 'archive';
@@ -3656,6 +3770,7 @@ function bindChatHeaderMenu() {
     }
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
+    if (action === 'scheduled') { openScheduled(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
@@ -3892,6 +4007,7 @@ function peerSubtitle(peer) {
 function renderChatHead(peer) {
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   if (chatHeaderMenuTarget && (chatHeaderMenuTarget.peer !== peer.key || chatHeaderMenuTarget.title !== title)) {
     closeChatHeaderMenu(false);
   }
@@ -5427,6 +5543,9 @@ function renderText(m) {
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
   if (!ents.length) return esc(text);
 
+  // Open the longer entity first when two start at the same offset, so nested
+  // spans cannot cross, and close before opening at a shared point.
+  ents.sort((a, b) => a.o - b.o || b.l - a.l);
   const marks = new Map();
   const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
   for (const e of ents) {
@@ -5449,8 +5568,8 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
-    out += mk.open.join('');
     out += mk.close.reverse().join('');
+    out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
@@ -5838,6 +5957,7 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
   $('#edit-bar').hidden = false;
   $('#edit-text').textContent = t('Editing message · Enter to save, Esc to cancel');
+  updateComposerCount();
 }
 
 function cancelEdit() {
@@ -5849,6 +5969,7 @@ function cancelEdit() {
   // The cancel control disappears. Hand focus back before hiding it.
   if (document.activeElement === $('#edit-cancel')) composer.focus({ preventScroll: true });
   $('#edit-bar').hidden = true;
+  updateComposerCount();
 }
 
 async function saveEdit() {
@@ -5863,6 +5984,7 @@ async function saveEdit() {
   const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
     account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
   if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
     const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text }) });
@@ -5888,7 +6010,7 @@ async function saveEdit() {
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !state.active) return;
-  const question = forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?';
+  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question)) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
@@ -6117,6 +6239,23 @@ function albumInfo(m) {
   return { gid, first: start === at, last: end === at, count: members.length, allPhotos };
 }
 
+// A forwarded message says where it came from, separately from what it says:
+// the header is its own line, never part of the text, the links or the sender.
+function forwardOriginHTML(m) {
+  const name = typeof m.forward_name === 'string' ? m.forward_name.trim() : '';
+  if (!name && !m.forward_key) return '';
+  // The cache names an unnamed user "User <id>"; that placeholder is not a
+  // source a person would recognise, so it is not shown as one.
+  const user = /^user:([0-9]+)$/.exec(m.forward_key || '');
+  let source = name;
+  if (user && name === 'User ' + user[1]) source = '';
+  if (user && isDeletedPeer(state.peers[m.forward_key])) source = t('Deleted Account');
+  const label = source
+    ? `${esc(t('Forwarded from'))} <bdi dir="auto">${esc(source)}</bdi>`
+    : esc(t('Forwarded message'));
+  return `<div class="forward-origin">${label}</div>`;
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -6147,6 +6286,7 @@ function messageMarkup(m, ctx) {
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
@@ -6589,6 +6729,7 @@ function chatHistoryFailure() {
 function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
+  closeScheduled();
   closeViewer(false);
   closeChannelJoin();
   if (state.selectMode) stopSelect();
@@ -6711,6 +6852,11 @@ async function openPeer(key, around = 0, linked = null) {
   } : null;
   discardAttachment();
   if (state.selectMode) stopSelect();
+  // A header menu opened on the chat being left targets a load that is about
+  // to stop being current, and every item in it would silently do nothing.
+  // Close it with the chat it belongs to, as the viewer and the profile are.
+  closeChatHeaderMenu(false);
+  closeScheduled();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -7139,12 +7285,43 @@ function textSendView(peer) {
     state.active === peer && state.chatLoad === load;
 }
 
+// Telegram's message and caption ceiling, in UTF-16 code units (what
+// String.length counts: an emoji outside the BMP is two units). Mirrors
+// MaxMessageTextUnits in internal/tg/message_limit.go and the server refuses
+// anything longer before it reaches Telegram.
+const MESSAGE_UNIT_LIMIT = 4096;
+const COUNTER_FROM = 3800;
+
+function messageTextUnits(text) {
+  return String(text || '').length;
+}
+
+// updateComposerCount shows the quiet counter only near the limit and marks
+// the overflow state the Send handler also refuses.
+function updateComposerCount() {
+  const box = $('#composer');
+  const count = $('#composer-count');
+  if (!box || !count) return;
+  const units = messageTextUnits(box.value);
+  const over = units > MESSAGE_UNIT_LIMIT;
+  count.hidden = units < COUNTER_FROM;
+  count.classList.toggle('over', over);
+  count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
+  const send = $('#btn-send');
+  if (send) {
+    send.disabled = over;
+    send.setAttribute('aria-disabled', String(over));
+    send.title = over ? t('Message is too long') : t('Send (Enter)');
+  }
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const text = box.value.trim();
   const peer = state.active;
   const current = textSendView(peer);
   if (!text || !current || state.selectMode) return;
+  if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   if (state.editing) { await saveEdit(); return; }
   const replyTo = state.replyTo || 0;
   box.value = '';
@@ -7159,6 +7336,7 @@ async function sendMessage() {
     ts: Math.floor(Date.now() / 1000),
     text,
     out: true,
+    silent: state.silent === true,
     media_kind: '',
     media_json: '',
   };
@@ -7176,7 +7354,7 @@ async function sendMessage() {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text, reply_to: replyTo }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
@@ -7231,7 +7409,7 @@ async function retrySend(id) {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0 }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
@@ -7553,7 +7731,9 @@ function reviewAttachment(file, target, { duration = 0 } = {}) {
   }
   const originalDraft = $('#composer').value;
   const seconds = Number.isFinite(duration) && duration > 0 ? Math.min(86400, Math.round(duration)) : 0;
-  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds };
+  // The mode is read when the file is picked, so the review and the send
+  // agree with what the composer showed at the time.
+  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds, silent: state.silent === true };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
@@ -7588,6 +7768,7 @@ async function sendAttachment() {
   form.append('peer', draft.target.peer);
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
+  form.append('silent', draft.silent === true ? '1' : '0');
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -8863,7 +9044,12 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        cancelUnknownChatRefresh();
+        closeScheduled();
         closeViewer(false);
+        // The header menu's target names the account as well as the chat, so a
+        // ready status for another account leaves it open with dead items.
+        closeChatHeaderMenu(false);
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();
@@ -8880,6 +9066,7 @@ function handleEvent(name, payload) {
       if (folderAdd && !folderAdd.current()) closeFolderAdd();
       if (payload.state === 'ready' && !wasReady) enterApp();
       if (payload.state !== 'ready') {
+        cancelUnknownChatRefresh();
         pendingDialogSnapshot = null;
         if (wasReady) { state.peers = {}; resetConversation(); resetCustomEmojiCache(); }
         else discardAttachment();
@@ -8978,6 +9165,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      cancelUnknownChatRefresh();
       ++linkNavigation;
       closeChannelJoin();
       closeChatInvite();
@@ -9042,6 +9230,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'reset':
+      cancelUnknownChatRefresh();
       retireNotifications();
       clearTypingPeers();
       pendingDialogSnapshot = null;
@@ -9156,18 +9345,57 @@ function sortDialogActivity() {
     ((b.dialog.order_ts || 0) - (a.dialog.order_ts || 0)));
 }
 
-// requestUnknownChatRefresh asks for the chat list when a message arrives for a
-// chat that has no row yet. One request at a time, and not more often than a
-// burst of messages needs.
-let unknownChatRefreshAt = 0;
-let unknownChatRefreshBusy = false;
+// First messages for unknown peers are already in the core. Coalesce list
+// reads, but keep an arrival that the current snapshot may not contain.
+const UNKNOWN_CHAT_REFRESH_MS = 5000;
+let unknownChatRefresh = null;
+
+function cancelUnknownChatRefresh() {
+  if (unknownChatRefresh?.timer != null) clearTimeout(unknownChatRefresh.timer);
+  unknownChatRefresh = null;
+}
+
 function requestUnknownChatRefresh() {
-  if (unknownChatRefreshBusy) return;
-  const now = Date.now();
-  if (unknownChatRefreshAt && now - unknownChatRefreshAt < 5000) return;
-  unknownChatRefreshAt = now;
-  unknownChatRefreshBusy = true;
-  void fetchDialogSnapshot(() => true).finally(() => { unknownChatRefreshBusy = false; });
+  const scope = chatMenuScope(), account = signedInAccount();
+  if (!scope || !account || accountView.changing) return;
+  if (unknownChatRefresh?.scope !== scope || unknownChatRefresh?.account !== account) {
+    cancelUnknownChatRefresh();
+    unknownChatRefresh = { scope, account, busy: false, queued: false, timer: null, nextAt: 0, retry: 0 };
+  }
+  const job = unknownChatRefresh;
+  job.queued = true;
+  job.retry = 1;
+  flushUnknownChatRefresh(job);
+}
+
+function flushUnknownChatRefresh(job) {
+  const current = () => unknownChatRefresh === job && !accountView.changing &&
+    job.scope === chatMenuScope() && job.account === signedInAccount();
+  if (!current() || !job.queued || job.busy || job.timer !== null) return;
+  const wait = job.nextAt - Date.now();
+  if (wait > 0) {
+    job.timer = setTimeout(() => {
+      job.timer = null;
+      flushUnknownChatRefresh(job);
+    }, wait);
+    return;
+  }
+  const retry = job.retry;
+  job.queued = false;
+  job.busy = true;
+  job.nextAt = Date.now() + UNKNOWN_CHAT_REFRESH_MS;
+  const finish = loaded => {
+    job.busy = false;
+    if (!current()) return;
+    // A newer arrival already owns a trailing read. Otherwise retry a failed
+    // or superseded snapshot once, without starting a permanent poll.
+    if (!loaded && !job.queued && retry > 0) {
+      job.queued = true;
+      job.retry = retry - 1;
+    }
+    flushUnknownChatRefresh(job);
+  };
+  void fetchDialogSnapshot(current).then(finish, () => finish(false));
 }
 
 function applyDialogMessage({ msg, edited, unread }) {
@@ -9212,6 +9440,7 @@ function applyDialogs(data, changes = []) {
     if (speaker?.key === key && isDeletedPeer(speaker)) showDeletedPeer(key, false);
     return { ...d, last, peer: rememberPeer(d.peer), speaker: speaker?.key === key ? speaker : null };
   });
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
@@ -10285,20 +10514,146 @@ function currentViewerMessage(target) {
     !!m.ttl === target.ttl && !!m.deleted === target.deleted);
 }
 
-function openViewer(m) {
-  const box = $('#viewer');
-  const target = { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+function viewerTargetFor(m) {
+  return { id: m.msg_id, peer: m.peer_key, kind: m.media_kind, media: m.media_json,
+    // Which picture this is, as the core stamped it. A photo the core could not
+    // stamp has none, and is fetched the way it always was.
+    revision: m.media_kind === 'photo' ? String(m.photo_revision || '') : '',
     scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
-  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
-      !['photo', 'sticker'].includes(target.kind) || !currentViewerMessage(target)) return;
-  viewerTarget = target;
+}
+
+// Only a still image the full-size viewer can draw belongs in the run: a video
+// sticker plays inline and a missing payload has nothing to show.
+function viewerImage(m, info = mediaInfoOf(m)) {
+  if (m.media_kind !== 'photo' && m.media_kind !== 'sticker') return false;
+  const mime = String(info.mime || '').split(';')[0].trim();
+  return !info.missing && (!mime || /^image\/(?:jpeg|png|webp|gif|avif|bmp)$/i.test(mime));
+}
+
+// The run a person steps through: the pictures of this chat, in the order the
+// chat holds them. A one-time, removed or no-forwards item is left out because
+// it needs its own opener, not because it is not a picture.
+function viewerCanNavigate(m) {
+  if (!m || m.ttl || m.deleted || m.noforwards ||
+      !Number.isSafeInteger(m.msg_id) || m.msg_id <= 0 || m.msg_id > 2147483647) return false;
+  return viewerImage(m);
+}
+
+function viewerGallery(target) {
+  const current = target && currentViewerMessage(target);
+  if (!current || !viewerCanNavigate(current)) return [];
+  return state.messages.filter(m => m.peer_key === target.peer && viewerCanNavigate(m));
+}
+
+function viewerGalleryIndex(target, gallery) {
+  return target ? gallery.findIndex(m => m.msg_id === target.id && m.peer_key === target.peer) : -1;
+}
+
+function updateViewerNav() {
+  const box = $('#viewer');
+  const prev = $('#viewer-prev');
+  const next = $('#viewer-next');
+  const count = $('#viewer-count');
+  if (!box || !prev || !next || !count) return;
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  const index = viewerGalleryIndex(target, gallery);
+  if (!box.open || index < 0 || gallery.length <= 1) {
+    prev.hidden = next.hidden = count.hidden = true;
+    prev.disabled = next.disabled = true;
+    count.textContent = '';
+    return;
+  }
+  const before = gallery[index - 1];
+  const after = gallery[index + 1];
+  prev.hidden = next.hidden = count.hidden = false;
+  prev.disabled = !before;
+  next.disabled = !after;
+  prev.setAttribute('aria-label', t(before?.media_kind === 'sticker' ? 'Previous sticker' : 'Previous photo'));
+  next.setAttribute('aria-label', t(after?.media_kind === 'sticker' ? 'Next sticker' : 'Next photo'));
+  count.textContent = t(target.kind === 'photo' ? 'Photo {n} of {total}' : 'Sticker {n} of {total}')
+    .replace('{n}', String(index + 1)).replace('{total}', String(gallery.length));
+}
+
+function paintViewerMessage(target, m) {
+  const box = $('#viewer');
   box.setAttribute('aria-label', t(target.kind === 'photo' ? 'Photo viewer' : 'Sticker viewer'));
   $('#viewer-img').alt = t(target.kind === 'photo' ? 'Photo' : 'Sticker');
   $('#viewer-name').textContent = m.text || '';
+  updateViewerNav();
+}
+
+// The open photo follows the chat: a caption edit repaints it, a replacement
+// photo reloads it, and a message that is gone closes it.
+function refreshOpenViewer() {
+  if (!viewerTarget) return;
+  const row = viewerContextCurrent(viewerTarget)
+    ? state.messages.find(m => m.msg_id === viewerTarget.id && m.peer_key === viewerTarget.peer) : null;
+  if (!row) { closeViewer(false); return; }
+  if (!currentViewerMessage(viewerTarget)) {
+    // The message is still here but its picture is not the one on screen: the
+    // photo was replaced. Show the one it holds now, with the bytes that go with
+    // it, rather than the old picture under a new caption.
+    if (!viewerImage(row) || !viewerCanNavigate(row)) { closeViewer(false); return; }
+    viewerTarget = viewerTargetFor(row);
+    paintViewerMessage(viewerTarget, row);
+    // A replaced picture is a new picture: it opens fitted, not through the
+    // zoom the old one was being looked at with.
+    resetViewerZoom();
+    void loadViewerImage(viewerTarget);
+    return;
+  }
+  if ($('#viewer-name').textContent !== (row.text || '')) {
+    $('#viewer-name').textContent = row.text || '';
+  }
+  updateViewerNav();
+}
+
+function showViewerMessage(m) {
+  const box = $('#viewer');
+  if (!box.open) return false;
+  const target = viewerTargetFor(m);
+  if (!target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !viewerCanNavigate(m) || !currentViewerMessage(target)) return false;
+  closeViewerMenu(false);
+  viewerTarget = target;
+  paintViewerMessage(target, m);
+  resetViewerZoom();
+  void loadViewerImage(target);
+  return true;
+}
+
+// One step through the chat's pictures. The ends stop rather than wrap, so a
+// held arrow key cannot spin through the chat.
+function stepViewer(delta) {
+  const target = viewerTarget;
+  const gallery = viewerGallery(target);
+  const index = viewerGalleryIndex(target, gallery);
+  if (index < 0) return false;
+  const next = gallery[index + delta];
+  if (!next) return false;
+  const focused = document.activeElement;
+  const moved = showViewerMessage(next);
+  if (moved && focused?.matches?.('#viewer-prev, #viewer-next') && focused.disabled) {
+    const other = focused.id === 'viewer-prev' ? $('#viewer-next') : $('#viewer-prev');
+    (other && !other.disabled ? other : $('#viewer-close')).focus({ preventScroll: true });
+  }
+  return moved;
+}
+
+function openViewer(m) {
+  const box = $('#viewer');
+  const target = viewerTargetFor(m);
+  if (box.open || !target.scope || !Number.isSafeInteger(target.id) || target.id <= 0 ||
+      !viewerImage(m) || !currentViewerMessage(target)) return;
+  viewerTarget = target;
+  paintViewerMessage(target, m);
   box.hidden = false;
   box.showModal();
   bindViewerZoom();
   resetViewerZoom();
+  // showModal flips box.open, which updateViewerNav checks.
+  updateViewerNav();
   void loadViewerImage(target);
 }
 
@@ -10316,12 +10671,24 @@ async function loadViewerImage(target, retry = false) {
   status.textContent = t('Loading full image…');
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
-  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`;
+  // Naming the revision is what stops a replaced photo being served as the one
+  // that was opened. A request without one behaves exactly as before.
+  const rev = target.revision ? `&rev=${encodeURIComponent(target.revision)}` : '';
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}${rev}`;
   // The small media queue can outlive a closed viewer. Do not start a full
   // fetch after the person has left its photo, chat, or account.
-  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  let src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  // A revision the message no longer holds means the photo was replaced while
+  // this one was loading. Ask once more for the picture the message holds now,
+  // rather than leaving the old one on screen or a dead retry button.
+  if (!src && rev) {
+    src = await mediaSrc(`/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`, retry,
+      () => viewerTarget === target && currentViewerMessage(target));
+    if (viewerTarget !== target) return;
+    if (!currentViewerMessage(target)) { closeViewer(false); return; }
+  }
   if (!src) {
     box.dataset.state = 'failed';
     status.textContent = t('Full image unavailable');
@@ -10466,6 +10833,13 @@ function bindViewerZoom() {
     if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
     else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
     else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      // In a right-to-left page the buttons swap sides, so the keys follow them:
+      // the left arrow then steps forward through the chat.
+      const rtl = document.documentElement.dir === 'rtl';
+      const forward = (event.key === 'ArrowRight') !== rtl;
+      if (stepViewer(forward ? 1 : -1)) event.preventDefault();
+    }
   });
 }
 
@@ -10640,6 +11014,8 @@ function bindPhotoViewer() {
     if (!event.isTrusted) return;
     if (event.target.id === 'viewer' || event.target.id === 'viewer-stage' || event.target.id === 'viewer-close') closeViewer();
     if (event.target.id === 'viewer-retry' && viewerTarget) void loadViewerImage(viewerTarget, true);
+    if (event.target.closest('#viewer-prev')) stepViewer(-1);
+    if (event.target.closest('#viewer-next')) stepViewer(1);
   });
   viewer.addEventListener('cancel', event => {
     event.preventDefault();
@@ -10647,12 +11023,7 @@ function bindPhotoViewer() {
   });
   // A reloaded or edited row can revoke or replace what the viewer opened.
   // Never show the old response under a newer caption or in another account.
-  new MutationObserver(() => {
-    if (!viewerTarget) return;
-    const message = currentViewerMessage(viewerTarget);
-    if (!message) closeViewer(false);
-    else if ($('#viewer-name').textContent !== (message.text || '')) $('#viewer-name').textContent = message.text || '';
-  }).observe(history, { childList: true, subtree: true });
+  new MutationObserver(() => refreshOpenViewer()).observe(history, { childList: true, subtree: true });
 }
 
 // jumpToMessage loads until the message is on screen, then marks it. A link
@@ -10895,9 +11266,11 @@ function bindApp() {
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    updateComposerCount();
     scheduleDraftSave();
     maybeSendTyping();
   });
+  updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
@@ -10932,6 +11305,11 @@ function bindApp() {
   $('#btn-audio').addEventListener('click', () => {
     audioPicker = attachmentTarget();
     if (audioPicker) $('#audio-file').click();
+  });
+  $('#btn-silent').addEventListener('click', () => {
+    state.silent = !state.silent;
+    $('#btn-silent').setAttribute('aria-pressed', String(state.silent));
+    $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
   });
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
@@ -11255,7 +11633,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -11385,7 +11763,11 @@ function openAccountSwitcher(origin) {
 }
 
 function setAccountSwitchBusy(busy) {
-  if (busy) closeViewer(false);
+  if (busy) {
+    cancelUnknownChatRefresh();
+    closeViewer(false);
+    closeScheduled();
+  }
   accountView.changing = busy;
   if (busy) {
     ++linkNavigation;
@@ -11550,6 +11932,7 @@ async function boot() {
         bindChatRowMenu();
   bindMessageMenu();
         bindChatHeaderMenu();
+        bindScheduled();
         bindLinks();
         bindAccounts();
         bound = true;

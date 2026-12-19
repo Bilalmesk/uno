@@ -554,7 +554,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 
 type messageHistorySource interface {
 	Status() tg.Status
-	History(context.Context, string, int, int) ([]store.Message, error)
+	HistoryPage(context.Context, string, int, int) (tg.MessagePage, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
 	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
@@ -653,12 +653,13 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
+	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
-			msgs = fetched
+		if fetched, ferr := history.HistoryPage(ctx, peer, before, limit); ferr == nil {
+			msgs, nextBefore = fetched.Messages, &fetched.NextBefore
 		} else if verifyLatest {
 			fail(w, http.StatusBadGateway, ferr)
 			return
@@ -702,10 +703,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"messages": msgs, "peers": peers,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "refresh_failed": refreshFailed,
-	})
+	}
+	if nextBefore != nil {
+		body["next_before"] = *nextBefore
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {

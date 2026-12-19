@@ -14,21 +14,30 @@ import (
 // fakeJoinRequests is the whole manager surface these routes use: one listing and
 // one decision, each answering with the error the test wants to see mapped.
 type fakeJoinRequests struct {
-	requests  []tg.JoinRequestInfo
-	listErr   error
-	decideErr error
-	listCalls int
+	requests            []tg.JoinRequestInfo
+	listErr             error
+	decideErr           error
+	listCalls           int
+	decideCalls         int
+	lastApproval        bool
+	beforeReturningList func()
+	stillCurrent        func() bool
 }
 
-func (f *fakeJoinRequests) JoinRequests(context.Context, string, string) ([]tg.JoinRequestInfo, error) {
+func (f *fakeJoinRequests) JoinRequests(context.Context, string, string) ([]tg.JoinRequestInfo, func() bool, error) {
 	f.listCalls++
-	if f.listErr != nil {
-		return nil, f.listErr
+	if f.beforeReturningList != nil {
+		f.beforeReturningList()
 	}
-	return f.requests, nil
+	if f.listErr != nil {
+		return nil, nil, f.listErr
+	}
+	return f.requests, f.stillCurrent, nil
 }
 
-func (f *fakeJoinRequests) DecideJoinRequest(context.Context, string, string, string, bool) error {
+func (f *fakeJoinRequests) DecideJoinRequest(_ context.Context, _, _, _ string, approve bool) error {
+	f.decideCalls++
+	f.lastApproval = approve
 	return f.decideErr
 }
 
@@ -44,7 +53,7 @@ func TestJoinRequestsSaysWhatWentWrong(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	hub := tg.NewHub()
 	s := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
-	fake := &fakeJoinRequests{}
+	fake := &fakeJoinRequests{stillCurrent: func() bool { return true }}
 	s.joinReq = fake
 
 	list := func() *httptest.ResponseRecorder {
@@ -78,7 +87,10 @@ func TestJoinRequestsSaysWhatWentWrong(t *testing.T) {
 		t.Fatalf("a stale account said %q, want the account sentence", stale.Body)
 	}
 
-	// The listing that works: one person waiting, stored and returned.
+	// A successful listing returns live data without persisting any of it.
+	if err := st.ReplaceJoinRequests("1", "channel:4", []store.JoinRequestRow{{UserKey: "user:8", UserID: 8, Name: "Earlier applicant"}}); err != nil {
+		t.Fatal(err)
+	}
 	fake.listErr = nil
 	fake.requests = []tg.JoinRequestInfo{{UserKey: "user:9", UserID: 9, Name: "Sara", RequestedAt: 1700000000}}
 	ok := list()
@@ -88,23 +100,32 @@ func TestJoinRequestsSaysWhatWentWrong(t *testing.T) {
 	if !strings.Contains(ok.Body.String(), `"user:9"`) {
 		t.Fatalf("the listing dropped the person waiting: %s", ok.Body)
 	}
-	if cached, err := st.ListJoinRequests("1", "channel:4"); err != nil || len(cached) != 1 {
-		t.Fatalf("the listing cached %d rows (err %v), want 1", len(cached), err)
+	if cached, err := st.ListJoinRequests("1", "channel:4"); err != nil || len(cached) != 1 || cached[0].UserKey != "user:8" {
+		t.Fatalf("live listing unexpectedly persisted applicant data or changed the old rows: %v", err)
+	}
+	if ok.Header().Get("Cache-Control") != "no-store" || strings.Contains(ok.Body.String(), "Earlier applicant") {
+		t.Fatal("a live list must not be cached or include legacy entries")
 	}
 
-	// The cached answer itself: the rows are already stored and the account is
-	// offline. This is the path the fallback exists for, so the rows have to come
-	// back marked cached rather than a 503.
-	fake.listErr = tg.ErrMessageActionOffline
-	cachedReply := list()
-	if cachedReply.Code != 200 {
-		t.Fatalf("an offline listing with a cache answered %d, want 200: %s", cachedReply.Code, cachedReply.Body)
-	}
-	if !strings.Contains(cachedReply.Body.String(), `"cached":true`) {
-		t.Fatalf("the offline answer did not say it was cached: %s", cachedReply.Body)
-	}
-	if !strings.Contains(cachedReply.Body.String(), `"user:9"`) {
-		t.Fatalf("the cached answer dropped the person waiting: %s", cachedReply.Body)
+	// Old cached rows do not confer current visibility. A failed live read
+	// must neither disclose the old rows nor replace the last complete list.
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{tg.ErrMessageActionOffline, 503},
+		{tg.ErrJoinRequestsUnavailable, 404},
+		{tg.ErrJoinRequestsNotAdmin, 403},
+	} {
+		fake.listErr = tc.err
+		got := list()
+		if got.Code != tc.code || strings.Contains(got.Body.String(), "user:9") ||
+			strings.Contains(got.Body.String(), "Sara") || strings.Contains(got.Body.String(), "Earlier applicant") {
+			t.Errorf("unverified listing returned status %d, want %d without applicant data", got.Code, tc.code)
+		}
+		if rows, err := st.ListJoinRequests("1", "channel:4"); err != nil || len(rows) != 1 || rows[0].UserKey != "user:8" {
+			t.Errorf("failed live read replaced the last complete list: %v", err)
+		}
 	}
 }
 
@@ -128,5 +149,124 @@ func TestADecisionOfflineIsNotAWrongAccount(t *testing.T) {
 	}
 	if strings.Contains(r.Body.String(), "not the one that asked") {
 		t.Fatalf("an offline decision blamed the account: %s", r.Body)
+	}
+}
+
+func TestJoinRequestDecisionRequiresAnExplicitUniqueChoice(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	hub := tg.NewHub()
+	server := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
+	fake := &fakeJoinRequests{}
+	server.joinReq = fake
+	decide := func(fields string) int {
+		r := httptest.NewRecorder()
+		body := `{"account_id":"1","peer":"channel:4","user":"user:9"` + fields + `}`
+		server.Handler().ServeHTTP(r, httptest.NewRequest("POST", "/api/join-requests/decide", strings.NewReader(body)))
+		return r.Code
+	}
+	for _, tc := range []struct{ name, fields string }{
+		{"not selected", ""},
+		{"selection cleared", `,"approve":null`},
+		{"contradictory draft", `,"approve":true,"approve":false`},
+		{"not a boolean", `,"approve":"false"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := fake.decideCalls
+			if code := decide(tc.fields); code != 400 || fake.decideCalls != before {
+				t.Errorf("unconfirmed form reached the decision manager: status=%d calls=%d", code, fake.decideCalls-before)
+			}
+		})
+	}
+	for _, approval := range []bool{true, false} {
+		before := fake.decideCalls
+		fields := `,"approve":false`
+		if approval {
+			fields = `,"approve":true`
+		}
+		if code := decide(fields); code != 200 || fake.decideCalls != before+1 || fake.lastApproval != approval {
+			t.Errorf("explicit selection was not delivered as chosen: approval=%t status=%d", approval, code)
+		}
+	}
+}
+
+func TestUnverifiedJoinRequestDecisionIsUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	hub := tg.NewHub()
+	server := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
+	p := httptest.NewRecorder()
+	body := `{"account_id":"1","peer":"channel:4","user":"user:9","approve":true}`
+	server.Handler().ServeHTTP(p, httptest.NewRequest("POST", "/api/join-requests/decide", strings.NewReader(body)))
+	if p.Code != 503 || !strings.Contains(p.Body.String(), "Join requests can be reviewed") ||
+		strings.Contains(p.Body.String(), `"ok":true`) {
+		t.Errorf("unverified decision should clearly say it was not sent (status %d)", p.Code)
+	}
+}
+
+func TestCancelledJoinRequestListDoesNotPublishOrReplace(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.ReplaceJoinRequests("1", "channel:4", []store.JoinRequestRow{{UserKey: "user:9", UserID: 9}}); err != nil {
+		t.Fatal(err)
+	}
+	hub := tg.NewHub()
+	server := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	server.joinReq = &fakeJoinRequests{
+		beforeReturningList: cancel,
+		stillCurrent:        func() bool { return true },
+		requests:            []tg.JoinRequestInfo{{UserKey: "user:10", UserID: 10, Name: "Synthetic applicant"}},
+	}
+	p := httptest.NewRecorder()
+	server.Handler().ServeHTTP(p, httptest.NewRequest("GET", "/api/join-requests?peer=channel:4&account_id=1", nil).WithContext(ctx))
+	rows, err := st.ListJoinRequests("1", "channel:4")
+	if p.Code == 200 || strings.Contains(p.Body.String(), "Synthetic applicant") || err != nil ||
+		len(rows) != 1 || rows[0].UserKey != "user:9" {
+		t.Error("cancelled live listing must not publish data or replace the last complete list")
+	}
+}
+
+func TestRetiredJoinRequestResultDoesNotPublish(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	hub := tg.NewHub()
+	server := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
+	for _, test := range []struct {
+		name         string
+		stillCurrent func() bool
+	}{
+		{"same profile starts a new authenticated session", func() bool { return false }},
+		{"result has no verified session", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server.joinReq = &fakeJoinRequests{
+				stillCurrent: test.stillCurrent,
+				requests:     []tg.JoinRequestInfo{{UserKey: "user:9", UserID: 9, Name: "Synthetic applicant"}},
+			}
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/join-requests?peer=channel:4&account_id=1", nil))
+			if rec.Code != 503 || strings.Contains(rec.Body.String(), "Synthetic applicant") ||
+				strings.Contains(rec.Body.String(), "user:9") {
+				t.Fatalf("retired or unverified result reached response handoff, status=%d", rec.Code)
+			}
+		})
 	}
 }

@@ -5,20 +5,21 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"uno/internal/store"
 )
 
-// joinRequestFake answers the three calls this file makes, and records whether
+// joinRequestFake answers the read calls this file makes, and records whether
 // a refusal was retried (it must not be).
 type joinRequestFake struct {
 	participant    *tg.ChannelsChannelParticipant
 	participantErr error
 	importers      *tg.MessagesChatInviteImporters
 	importersErr   error
-	hideErr        error
-	hideCalls      int
-	hideRequest    *tg.MessagesHideChatJoinRequestRequest
 	importerCalls  int
 	// pages answers the listing one answer at a time, so paging can be driven;
 	// the last page repeats once the answers run out, which is what a server
@@ -47,12 +48,6 @@ func (f *joinRequestFake) MessagesGetChatInviteImporters(_ context.Context, requ
 	return page, nil
 }
 
-func (f *joinRequestFake) MessagesHideChatJoinRequest(_ context.Context, request *tg.MessagesHideChatJoinRequestRequest) (tg.UpdatesClass, error) {
-	f.hideCalls++
-	f.hideRequest = request
-	return &tg.Updates{}, f.hideErr
-}
-
 func TestOnlyACreatorOrAnAdminWithTheInviteRightCounts(t *testing.T) {
 	channel := &tg.InputChannel{ChannelID: 42, AccessHash: 7}
 	for _, test := range []struct {
@@ -61,15 +56,15 @@ func TestOnlyACreatorOrAnAdminWithTheInviteRightCounts(t *testing.T) {
 		want        bool
 	}{
 		{name: "creator", participant: &tg.ChannelParticipantCreator{UserID: 1}, want: true},
-		{name: "admin with invite users", participant: &tg.ChannelParticipantAdmin{AdminRights: tg.ChatAdminRights{InviteUsers: true}}, want: true},
+		{name: "admin with invite users", participant: &tg.ChannelParticipantAdmin{UserID: 1, AdminRights: tg.ChatAdminRights{InviteUsers: true}}, want: true},
 		// An admin who may delete messages but not invite people cannot decide
 		// who gets in, and the record is what says so.
-		{name: "admin without it", participant: &tg.ChannelParticipantAdmin{AdminRights: tg.ChatAdminRights{DeleteMessages: true}}},
+		{name: "admin without it", participant: &tg.ChannelParticipantAdmin{UserID: 1, AdminRights: tg.ChatAdminRights{DeleteMessages: true}}},
 		{name: "plain member", participant: &tg.ChannelParticipant{UserID: 9}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := &joinRequestFake{participant: &tg.ChannelsChannelParticipant{Participant: test.participant}}
-			admin, err := channelAdmin(context.Background(), fake, channel)
+			admin, err := channelAdmin(context.Background(), fake, channel, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,9 +105,8 @@ func TestTheListKeepsOnlyPeopleWhoAreStillWaiting(t *testing.T) {
 	}
 }
 
-func TestARefusalIsTheAnswerAndIsNotRetried(t *testing.T) {
-	fake := &joinRequestFake{hideErr: tgerr.New(400, "CHAT_ADMIN_REQUIRED")}
-	err := joinRequestError(fake.hideErr)
+func TestJoinRequestRefusalMapsToTypedStatus(t *testing.T) {
+	err := joinRequestError(tgerr.New(400, "CHAT_ADMIN_REQUIRED"))
 	if !errors.Is(err, ErrJoinRequestsNotAdmin) {
 		t.Fatalf("err=%v", err)
 	}
@@ -128,16 +122,11 @@ func TestARefusalIsTheAnswerAndIsNotRetried(t *testing.T) {
 			t.Fatalf("%v mapped to %v, want %v", test.from, got, test.want)
 		}
 	}
-	// The mapping above is a pure function; what matters for "not retried" is
-	// that the call path returns on the first error, which the fake counts.
-	if fake.hideCalls != 0 {
-		t.Fatalf("the fake was called %d times for a mapping test", fake.hideCalls)
-	}
+
 }
 
-// A channel can have more people waiting than one answer holds, and the cache is
-// replaced from this list: a listing that stopped at the first page would write a
-// partial set as if it were the set.
+// A channel can have more people waiting than one answer holds. A listing that
+// stopped at the first page would present an incomplete set.
 func TestTheListPagesUntilTelegramRunsOut(t *testing.T) {
 	page := func(from, to int64, count int) *tg.MessagesChatInviteImporters {
 		out := &tg.MessagesChatInviteImporters{Count: count}
@@ -164,8 +153,17 @@ func TestTheListPagesUntilTelegramRunsOut(t *testing.T) {
 	}
 	// The second call has to carry the cursor: without it Telegram answers the
 	// first page again and the set never grows past one page.
-	if second := fake.offset[1]; second.OffsetDate != joinRequestPageSize || second.OffsetUser == nil {
-		t.Fatalf("the second page asked for %+v, want the first page's last importer", second)
+	var first bin.Buffer
+	if err := fake.offset[0].Encode(&first); err != nil {
+		t.Errorf("first page must carry the pinned TL empty-user cursor: %v", err)
+	}
+	if _, ok := fake.offset[0].OffsetUser.(*tg.InputUserEmpty); !ok {
+		t.Errorf("first page cursor must be empty, not an applicant: %T", fake.offset[0].OffsetUser)
+	}
+	second := fake.offset[1]
+	cursor, ok := second.OffsetUser.(*tg.InputUser)
+	if !ok || cursor.UserID != 100 || cursor.AccessHash != 1000 || second.OffsetDate != 100 {
+		t.Fatalf("the second page did not use the first page's last applicant")
 	}
 	if last := got[len(got)-1]; last.UserID != 120 {
 		t.Fatalf("the listing ends at user %d, want the last person on the second page", last.UserID)
@@ -174,7 +172,7 @@ func TestTheListPagesUntilTelegramRunsOut(t *testing.T) {
 
 // A server that repeats a page must not loop: the listing stops when an answer
 // adds nobody new.
-func TestARepeatedPageEndsTheListing(t *testing.T) {
+func TestARepeatedPageIsNotACompleteListing(t *testing.T) {
 	page := &tg.MessagesChatInviteImporters{Count: 500}
 	for id := int64(1); id <= joinRequestPageSize; id++ {
 		page.Importers = append(page.Importers, tg.ChatInviteImporter{UserID: id, Date: int(id), Requested: true})
@@ -183,11 +181,8 @@ func TestARepeatedPageEndsTheListing(t *testing.T) {
 	fake := &joinRequestFake{pages: []*tg.MessagesChatInviteImporters{page}}
 	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
 	got, err := listJoinRequests(context.Background(), fake, peer)
-	if err != nil {
-		t.Fatalf("listing: %v", err)
-	}
-	if len(got) != joinRequestPageSize {
-		t.Fatalf("a repeated page produced %d rows, want %d", len(got), joinRequestPageSize)
+	if err == nil || got != nil {
+		t.Fatal("a repeated incomplete page must not be accepted as the waiting set")
 	}
 	if fake.importerCalls != 2 {
 		t.Fatalf("a repeated page took %d calls, want 2 and then a stop", fake.importerCalls)
@@ -195,8 +190,8 @@ func TestARepeatedPageEndsTheListing(t *testing.T) {
 }
 
 // A page whose last importer has no access hash cannot be a cursor. The listing
-// has to end with what it has rather than page into a bad gateway.
-func TestAMissingAccessHashEndsTheListing(t *testing.T) {
+// cannot supply proof of a complete waiting set.
+func TestAMissingAccessHashCannotCompleteTheListing(t *testing.T) {
 	page := &tg.MessagesChatInviteImporters{Count: 200}
 	for id := int64(1); id <= joinRequestPageSize; id++ {
 		page.Importers = append(page.Importers, tg.ChatInviteImporter{UserID: id, Date: int(id), Requested: true})
@@ -209,13 +204,141 @@ func TestAMissingAccessHashEndsTheListing(t *testing.T) {
 	fake := &joinRequestFake{pages: []*tg.MessagesChatInviteImporters{page}}
 	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
 	got, err := listJoinRequests(context.Background(), fake, peer)
-	if err != nil {
-		t.Fatalf("a page without a cursor must not fail the listing: %v", err)
-	}
-	if len(got) != joinRequestPageSize {
-		t.Fatalf("the listing returned %d rows, want the %d it already had", len(got), joinRequestPageSize)
+	if err == nil || got != nil {
+		t.Fatal("an incomplete page without a cursor must not be accepted as the waiting set")
 	}
 	if fake.importerCalls != 1 {
 		t.Fatalf("the listing made %d calls, want 1 and then a stop", fake.importerCalls)
 	}
+}
+
+func TestJoinRequestsRequireACompleteConsistentWaitingSet(t *testing.T) {
+	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
+	person := tg.ChatInviteImporter{UserID: 4, Date: 101, Requested: true}
+	user := &tg.User{ID: 4, AccessHash: 40}
+	for _, tc := range []struct {
+		name string
+		page *tg.MessagesChatInviteImporters
+	}{
+		{"missing remainder", &tg.MessagesChatInviteImporters{Count: 2, Importers: []tg.ChatInviteImporter{person}, Users: []tg.UserClass{user}}},
+		{"not a pending request", &tg.MessagesChatInviteImporters{Count: 1, Importers: []tg.ChatInviteImporter{{UserID: 4, Date: 101}}}},
+		{"duplicate rows", &tg.MessagesChatInviteImporters{Count: 2, Importers: []tg.ChatInviteImporter{person, person}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := listJoinRequests(context.Background(), &joinRequestFake{importers: tc.page}, peer)
+			if err == nil || got != nil {
+				t.Errorf("incomplete or inconsistent live data was treated as a complete set")
+			}
+		})
+	}
+	got, err := listJoinRequests(context.Background(), &joinRequestFake{
+		importers: &tg.MessagesChatInviteImporters{},
+	}, peer)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("an explicit empty live set must remain a valid complete listing: %v", err)
+	}
+}
+
+func TestJoinRequestsRetainOnlyCurrentlyAuthorizedSessionResults(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		change     string
+		want       error
+		permission int
+		listings   int
+	}{
+		{"still authorized", "", nil, 2, 1},
+		{"permission removed while listing", "revoked", ErrJoinRequestsNotAdmin, 2, 1},
+		{"same account signs in again while listing", "sign-in", ErrMessageActionStale, 1, 1},
+		{"permission answer names another user", "wrong identity", ErrJoinRequestsNotAdmin, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := dialogPageManager(t)
+			if err := m.st.UpsertPeer(store.Peer{Key: "channel:42", Kind: store.KindChannel, ID: 42, AccessHash: 7}); err != nil {
+				t.Fatal(err)
+			}
+			m.state, m.self = StateReady, &Self{ID: 2}
+			m.profileVerified.Store(true)
+			var permission, listings int
+			m.client = telegram.NewClient(1, "unused-local-fixture", telegram.Options{
+				Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+					return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+						switch in.(type) {
+						case *tg.ChannelsGetParticipantRequest:
+							permission++
+							var participant tg.ChannelParticipantClass = &tg.ChannelParticipantAdmin{
+								UserID: 2, AdminRights: tg.ChatAdminRights{InviteUsers: true},
+							}
+							if tc.change == "wrong identity" {
+								participant = &tg.ChannelParticipantCreator{UserID: 3}
+							} else if tc.change == "revoked" && listings != 0 {
+								participant = &tg.ChannelParticipant{UserID: 2}
+							}
+							*out.(*tg.ChannelsChannelParticipant) = tg.ChannelsChannelParticipant{Participant: participant}
+						case *tg.MessagesGetChatInviteImportersRequest:
+							listings++
+							if tc.change == "sign-in" {
+								if err := m.setSelf(&tg.User{ID: 2, Photo: &tg.UserProfilePhotoEmpty{}}); err != nil {
+									t.Fatal(err)
+								}
+							}
+							*out.(*tg.MessagesChatInviteImporters) = tg.MessagesChatInviteImporters{
+								Count: 1, Importers: []tg.ChatInviteImporter{{UserID: 9, Date: 1, Requested: true}},
+								Users: []tg.UserClass{&tg.User{ID: 9, FirstName: "Synthetic applicant"}},
+							}
+						default:
+							t.Fatalf("unexpected non-read RPC: %T", in)
+						}
+						return nil
+					}
+				})},
+			})
+			rows, stillCurrent, err := m.JoinRequests(t.Context(), "2", "channel:42")
+			if !errors.Is(err, tc.want) || permission != tc.permission || listings != tc.listings {
+				t.Errorf("unexpected match: err=%v, permission checks=%d, list calls=%d", err, permission, listings)
+			}
+			if tc.want != nil && (rows != nil || stillCurrent != nil) || tc.want == nil && (len(rows) != 1 || rows[0].UserID != 9) {
+				t.Error("a live result was withheld or published under the wrong authorization")
+			}
+			if tc.want == nil {
+				if stillCurrent == nil || !stillCurrent() {
+					t.Fatal("the result lost its exact live session check")
+				}
+				if err := m.setSelf(&tg.User{ID: 2, Photo: &tg.UserProfilePhotoEmpty{}}); err != nil || stillCurrent() {
+					t.Fatal("a result was still current after the same account signed in again")
+				}
+			}
+		})
+	}
+}
+
+func TestJoinRequestPaginationRejectsCountDriftAndRespectsPageBudget(t *testing.T) {
+	peer := &tg.InputPeerChannel{ChannelID: 42, AccessHash: 7}
+	page := func(id int, count int) *tg.MessagesChatInviteImporters {
+		return &tg.MessagesChatInviteImporters{
+			Count: count, Importers: []tg.ChatInviteImporter{{UserID: int64(id), Date: id, Requested: true}},
+			Users: []tg.UserClass{&tg.User{ID: int64(id), AccessHash: int64(id * 10)}},
+		}
+	}
+	check := func(t *testing.T, pages []*tg.MessagesChatInviteImporters, calls int) {
+		t.Helper()
+		fake := &joinRequestFake{pages: pages}
+		got, err := listJoinRequests(t.Context(), fake, peer)
+		if !errors.Is(err, ErrJoinRequestsIncomplete) || got != nil || fake.importerCalls != calls {
+			t.Errorf("incomplete list: result=%t err=%v pages requested=%d want=%d", got != nil, err, fake.importerCalls, calls)
+		}
+	}
+	t.Run("reported total drifts", func(t *testing.T) {
+		check(t, []*tg.MessagesChatInviteImporters{page(3, 2), page(2, 3)}, 2)
+	})
+	t.Run("reported total exceeds maximum", func(t *testing.T) {
+		check(t, []*tg.MessagesChatInviteImporters{page(1, 2001)}, 1)
+	})
+	t.Run("distinct short pages must still stop", func(t *testing.T) {
+		var pages []*tg.MessagesChatInviteImporters
+		for id := 21; id >= 1; id-- {
+			pages = append(pages, page(id, 21))
+		}
+		check(t, pages, 20)
+	})
 }

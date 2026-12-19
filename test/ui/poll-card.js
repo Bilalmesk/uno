@@ -192,6 +192,24 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('the right answer is not marked as the account answer',
       right && !right.chosen && !right.marks.includes('Your answer'), JSON.stringify(right));
 
+    // Telegram's "hide results until the poll closes": an open poll with the
+    // flag says the results are hidden instead of reading as zero votes, and
+    // draws no percentages or voter counts; once closed, the counts appear.
+    const hiddenOpen = await cardAt(page, 13);
+    check('a poll with hidden results says they are hidden, not zero votes',
+      hiddenOpen && /Results hidden until closed/i.test(hiddenOpen.meta) && !/\b0 votes\b/.test(hiddenOpen.meta),
+      hiddenOpen && hiddenOpen.meta);
+    check('a poll with hidden results draws no percentages or voter counts',
+      hiddenOpen && hiddenOpen.answers.every((a) => a.pct === '' && a.voters === ''),
+      hiddenOpen && JSON.stringify(hiddenOpen.answers.map((a) => [a.pct, a.voters])));
+    check('a poll with hidden results still offers a vote',
+      hiddenOpen && hiddenOpen.answers.every((a) => a.control !== ''),
+      hiddenOpen && JSON.stringify(hiddenOpen.answers.map((a) => a.control)));
+    const hiddenClosed = await cardAt(page, 14);
+    check('a closed poll reveals its hidden results',
+      hiddenClosed && /7/.test(hiddenClosed.meta) && hiddenClosed.answers.map((a) => a.voters).join(',') === '5,2',
+      hiddenClosed && `${hiddenClosed.meta} :: ${JSON.stringify(hiddenClosed.answers.map((a) => a.voters))}`);
+
     // A poll Telegram named and never sent the body for: the sentence has to say
     // what it was, and no card may be built out of nothing. Nothing asserted
     // this after the poll fallback was removed.

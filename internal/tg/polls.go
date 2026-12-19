@@ -23,21 +23,26 @@ import (
 // card said "Poll" and nothing else, a cached poll showed nothing at all, and
 // there was no path to vote.
 type PollInfo struct {
-	ID               int64            `json:"id"`
-	Closed           bool             `json:"closed,omitempty"`
-	PublicVoters     bool             `json:"public_voters,omitempty"`
-	MultipleChoice   bool             `json:"multiple_choice,omitempty"`
-	Quiz             bool             `json:"quiz,omitempty"`
-	RevotingDisabled bool             `json:"revoting_disabled,omitempty"`
-	SubscribersOnly  bool             `json:"subscribers_only,omitempty"`
-	OpenAnswers      bool             `json:"open_answers,omitempty"`
-	CountriesISO2    []string         `json:"countries_iso2,omitempty"`
-	Question         string           `json:"question"`
-	QuestionEntities string           `json:"question_entities,omitempty"`
-	CloseDate        int              `json:"close_date,omitempty"`
-	Hash             int64            `json:"hash"`
-	Answers          []PollAnswerInfo `json:"answers"`
-	Results          *PollResultsInfo `json:"results,omitempty"`
+	ID               int64 `json:"id"`
+	Closed           bool  `json:"closed,omitempty"`
+	PublicVoters     bool  `json:"public_voters,omitempty"`
+	MultipleChoice   bool  `json:"multiple_choice,omitempty"`
+	Quiz             bool  `json:"quiz,omitempty"`
+	RevotingDisabled bool  `json:"revoting_disabled,omitempty"`
+	// HideResultsUntilClose is Telegram's "hide results until the poll closes":
+	// until it closes, a voter sees no counts, and a non-voter may not even
+	// see the own-answer mark. Without this flag the card read a withheld
+	// result as zero votes.
+	HideResultsUntilClose bool             `json:"hide_results_until_close,omitempty"`
+	SubscribersOnly       bool             `json:"subscribers_only,omitempty"`
+	OpenAnswers           bool             `json:"open_answers,omitempty"`
+	CountriesISO2         []string         `json:"countries_iso2,omitempty"`
+	Question              string           `json:"question"`
+	QuestionEntities      string           `json:"question_entities,omitempty"`
+	CloseDate             int              `json:"close_date,omitempty"`
+	Hash                  int64            `json:"hash"`
+	Answers               []PollAnswerInfo `json:"answers"`
+	Results               *PollResultsInfo `json:"results,omitempty"`
 }
 
 // PollAnswerInfo is one answer: what it says, and the token that votes for it.
@@ -75,20 +80,21 @@ func pollInfoFromTG(media *tg.MessageMediaPoll) *PollInfo {
 	}
 	poll := media.Poll
 	info := &PollInfo{
-		ID:               poll.ID,
-		Closed:           poll.Closed,
-		PublicVoters:     poll.PublicVoters,
-		MultipleChoice:   poll.MultipleChoice,
-		Quiz:             poll.Quiz,
-		RevotingDisabled: poll.RevotingDisabled,
-		SubscribersOnly:  poll.SubscribersOnly,
-		OpenAnswers:      poll.OpenAnswers,
-		CountriesISO2:    append([]string(nil), poll.CountriesISO2...),
-		Question:         poll.Question.Text,
-		QuestionEntities: entitiesToJSON(poll.Question.Entities),
-		CloseDate:        poll.CloseDate,
-		Hash:             poll.Hash,
-		Answers:          make([]PollAnswerInfo, 0, len(poll.Answers)),
+		ID:                    poll.ID,
+		Closed:                poll.Closed,
+		PublicVoters:          poll.PublicVoters,
+		MultipleChoice:        poll.MultipleChoice,
+		Quiz:                  poll.Quiz,
+		RevotingDisabled:      poll.RevotingDisabled,
+		HideResultsUntilClose: poll.HideResultsUntilClose,
+		SubscribersOnly:       poll.SubscribersOnly,
+		OpenAnswers:           poll.OpenAnswers,
+		CountriesISO2:         append([]string(nil), poll.CountriesISO2...),
+		Question:              poll.Question.Text,
+		QuestionEntities:      entitiesToJSON(poll.Question.Entities),
+		CloseDate:             poll.CloseDate,
+		Hash:                  poll.Hash,
+		Answers:               make([]PollAnswerInfo, 0, len(poll.Answers)),
 	}
 	for _, answer := range poll.Answers {
 		v, ok := answer.(*tg.PollAnswer)

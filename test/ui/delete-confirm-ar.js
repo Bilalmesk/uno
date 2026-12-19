@@ -1,0 +1,46 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// Deleting one message asks a confirmation, and that confirmation follows the
+// interface language. It used to be a bare English string for Arabic windows;
+// the selection-bar confirm was already translated, the single-message one was
+// not.
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const TARGET = process.argv[2] || 'http://127.0.0.1:8902/#peer=user:1';
+  try {
+    for (const [lang, own] of [['ar', false], ['ar', true], ['en', false]]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1000, height: 760 });
+      if (lang === 'ar') await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'ar'));
+      else await page.evaluateOnNewDocument(() => localStorage.removeItem('uno-lang'));
+      await page.goto(TARGET, { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg[data-id="405"]', { visible: true });
+      await page.waitForFunction(() => state.status?.state === 'ready');
+      // Pick an incoming message for "for me" and the own 406 for "for everyone".
+      const selector = own ? '.msg[data-id="406"] .msg-actions [data-act="delete"]' : '.msg[data-id="405"] .msg-actions [data-act="delete-me"]';
+      let message = '';
+      page.once('dialog', async (d) => { message = d.message(); await d.dismiss(); });
+      const bubble = own ? '.msg[data-id="406"] .bubble' : '.msg[data-id="405"] .bubble';
+      await page.$eval(bubble, (el) => el.scrollIntoView({ block: 'center' }));
+      await page.hover(bubble);
+      await page.click(selector);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(message, `${lang} own=${own}: the delete confirmation appeared`);
+      if (lang === 'ar') {
+        assert.match(message, /[\u0600-\u06ff]/, `${lang} own=${own}: the confirmation is Arabic: ${message}`);
+        assert.ok(!/Delete this message/.test(message), `${lang} own=${own}: no English fallback: ${message}`);
+      } else {
+        assert.match(message, /Delete this message for you only\?/, `English confirmation: ${message}`);
+      }
+      await page.close();
+    }
+    console.log('Delete confirmation: the single-message prompt follows the interface language.');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err.message); process.exit(1); });

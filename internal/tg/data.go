@@ -1426,17 +1426,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		return store.Message{}, err
 	}
 	randomID := rand.Int63()
-	req := &tg.MessagesSendMessageRequest{
-		Peer:     ip,
-		Message:  text,
-		RandomID: randomID,
-	}
-	if replyTo > 0 {
-		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
-	}
-	if silent {
-		req.SetSilent(true)
-	}
+	req := sendTextRequest(ip, text, replyTo, randomID, silent)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1449,6 +1439,25 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	// Telegram took the message; the update just did not ride along with the
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
 	return m.standInMessage(peerKey, randomID, text, "", "", replyTo), nil
+}
+
+// sendTextRequest builds the request SendText puts on the wire. It is separate
+// so the flags that decide how the message lands - the reply it answers and
+// whether it arrives without a sound - can be checked without a Telegram
+// connection.
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool) *tg.MessagesSendMessageRequest {
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     peer,
+		Message:  text,
+		RandomID: randomID,
+	}
+	if replyTo > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	return req
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {

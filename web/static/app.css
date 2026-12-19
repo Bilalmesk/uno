@@ -2389,6 +2389,17 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
 .peer-profile-status:empty { display: none; }
 .peer-profile-rows[hidden] { display: none; }
+/* Profile relationship actions: block/unblock, add to contacts, report. */
+.peer-profile-blocked { margin: 0; padding: 7px 10px; border-radius: 9px; background: var(--error-bg, rgba(255,107,107,.12)); color: var(--danger, #e5484d); font-size: 12.5px; }
+.peer-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.peer-profile-actions[hidden], .peer-profile-form[hidden], .peer-profile-blocked[hidden] { display: none; }
+.peer-profile-actions button { flex: 1 1 auto; min-inline-size: 110px; }
+.peer-profile-form { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 11px; }
+.peer-profile-form label { font-size: 12px; font-weight: 600; color: var(--profile-secondary, var(--muted)); }
+.peer-profile-form :is(input, select, textarea) { inline-size: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); color: var(--text); font: inherit; font-size: 13px; }
+.peer-profile-form textarea { resize: vertical; min-block-size: 54px; }
+.peer-profile-form-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.peer-profile-form-actions button { inline-size: auto; min-inline-size: 0; padding: 7px 14px; }
 .profile-gifts { min-inline-size: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); }
 .profile-gifts summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; min-block-size: 42px; list-style: none; cursor: pointer; font-size: 14px; font-weight: 650; border-radius: 11px; }
 .profile-gifts summary::-webkit-details-marker { display: none; }

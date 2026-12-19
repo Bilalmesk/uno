@@ -53,6 +53,7 @@ type Server struct {
 	// a fake: the mapping from an error to a status is user-visible, and it is
 	// the part that goes wrong quietly.
 	joinReq      joinRequestManager
+	peerActions  peerActionManager
 	hub          *tg.Hub
 	stream       *stream.Server
 	updates      *update.Client
@@ -64,7 +65,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -91,6 +92,9 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
+	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
+	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
+	s.mux.HandleFunc("POST /api/peer-profile/contact", s.handlePeerContactAdd)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)

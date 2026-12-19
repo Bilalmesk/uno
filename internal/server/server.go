@@ -549,6 +549,7 @@ type messageHistorySource interface {
 	Status() tg.Status
 	History(context.Context, string, int, int) ([]store.Message, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +621,23 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			}
 			return
 		}
+	} else if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+		id, parseErr := strconv.Atoi(rawAfter)
+		if parseErr != nil || id <= 0 {
+			fail(w, http.StatusBadRequest, errors.New("after must be a positive message id"))
+			return
+		}
+		msgs, err = s.st.MessagesAfter(peer, id, limit)
+		if err == nil && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
+				msgs = fetched
+			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				fail(w, http.StatusBadGateway, ferr)
+				return
+			}
+		}
 	} else {
 		msgs, err = s.st.Messages(peer, before, limit)
 	}
@@ -628,7 +646,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
-	if rawAround == "" && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+	rawAfterPresent := r.URL.Query().Get("after") != ""
+	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
@@ -740,10 +759,10 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// handleReadPartial records a read boundary below the chat's newest message.
-// Opening an unread chat lands the reader on the first unread message; until
-// they scroll to the bottom the chat stays unread with a badge that counts
-// down, so this route moves the floor without clearing the chat.
+// handleReadPartial records provisional viewport progress below the chat's
+// newest message and asks Telegram for the authoritative partial read: opening
+// an unread chat lands the reader on the first unread message, the chat stays
+// unread, and only Telegram's own read update may clear or recount the badge.
 func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
@@ -759,7 +778,11 @@ func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusInternalServerError, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

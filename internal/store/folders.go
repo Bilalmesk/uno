@@ -72,6 +72,9 @@ func (s *Store) SetDialogUnreadMark(peerKey string, unread bool) error {
 }
 
 func (s *Store) SetDialogReadInbox(peerKey string, maxID, remaining int) error {
-	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?, unread = ? WHERE peer_key = ? AND read_inbox <= ?`, maxID, remaining, peerKey, maxID)
+	// A confirmed read cursor is at least as far as any provisional viewport
+	// progress already made: keep the provisional floor from trailing it.
+	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?, unread = ?,
+ read_provisional = MAX(read_provisional, ?) WHERE peer_key = ? AND read_inbox <= ?`, maxID, remaining, maxID, peerKey, maxID)
 	return err
 }

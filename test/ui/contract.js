@@ -99,7 +99,25 @@ function serve(count) {
     if (p === '/api/messages') {
       const before = Number(url.searchParams.get('before') || 0);
       const limit = Number(url.searchParams.get('limit') || 50);
+      const around = Number(url.searchParams.get('around') || 0);
+      const after = Number(url.searchParams.get('after') || 0);
       seen.before.push(before);
+      if (around) {
+        // The real core's around window: radius 20, so at most 41 rows
+        // (20 older, the anchor, 20 newer), newest-first over the wire.
+        const age = 20;
+        const idx = messages.findIndex((m) => m.msg_id === around);
+        if (idx < 0) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'that message is no longer in the cache' }));
+        }
+        const page = messages.slice(Math.max(0, idx - age), idx + age + 1);
+        return json(res, { messages: page, peers: { 'user:1': PEER }, read_outbox: 430, read_inbox: READ_INBOX });
+      }
+      if (after) {
+        const page = messages.filter((m) => m.msg_id > after).slice(-limit);
+        return json(res, { messages: page, peers: { 'user:1': PEER }, read_outbox: 430, read_inbox: READ_INBOX });
+      }
       const page = messages.filter((m) => !before || m.msg_id < before).slice(0, limit);
       return json(res, { messages: page, peers: { 'user:1': PEER }, read_outbox: 430, read_inbox: READ_INBOX });
     }
@@ -168,9 +186,11 @@ async function openChat(browser, port) {
   const newest = 400 + COUNT;
 
   // 1. A conversation reads top to bottom, oldest first. The core hands the
-  //    page over newest first, so the interface has to put it back in order.
+  //    page over newest first, and an unread chat opens on its bounded around
+  //    window (radius 20 around the first unread message 431: 411..451).
   const ids = (await guard(page.$$eval('.msg', (rows) => rows.map((r) => Number(r.dataset.id))), 5000, 'listing messages')) || [];
-  const ascending = Array.isArray(ids) && ids.length === Math.min(COUNT, 50) && ids.every((v, i) => i === 0 || v > ids[i - 1]);
+  const ascending = Array.isArray(ids) && ids.length === 41 && ids[0] === 411 && ids[ids.length - 1] === 451 &&
+    ids.every((v, i) => i === 0 || v > ids[i - 1]);
   check('messages are shown oldest first, top to bottom', ascending, Array.isArray(ids) ? ids.join(',') : 'the page stopped responding');
 
   // 2. The unread divider belongs directly above the first message that was

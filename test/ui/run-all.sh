@@ -367,6 +367,10 @@ run node test/ui/theme-state-contrast.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+# Self-contained: emoji shortcodes in the composer, including the three colons
+# that are not shortcodes (an address, a time, the middle of a word) and Enter
+# taking the offered row instead of sending.
+run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.

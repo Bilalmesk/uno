@@ -9,16 +9,20 @@ import (
 )
 
 type fakeAccountSessions struct {
-	list     tg.AccountAuthorizations
-	listErr  error
-	resetErr error
-	reset    []int64
-	resetBy  map[int64]bool
+	list        tg.AccountAuthorizations
+	listErr     error
+	missingList bool
+	resetErr    error
+	reset       []int64
+	resetBy     map[int64]bool
 }
 
 func (f *fakeAccountSessions) AccountGetAuthorizations(context.Context) (*tg.AccountAuthorizations, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
+	}
+	if f.missingList {
+		return nil, nil
 	}
 	return &f.list, nil
 }
@@ -60,11 +64,7 @@ func TestAccountSessionsListKeepsEveryFactAndWhichIsCurrent(t *testing.T) {
 	if second.Current || second.Hash != "222" || second.AppName != "Telegram" || !second.OfficialApp || second.Country != "FR" {
 		t.Fatalf("the other session lost its facts: %+v", second)
 	}
-	// A nil reply is an empty list, never a crash or a null JSON array.
-	empty := accountSessionsFrom("42", nil)
-	if empty.Sessions == nil || len(empty.Sessions) != 0 {
-		t.Fatalf("nil reply should give an empty list: %+v", empty)
-	}
+
 }
 
 func TestAccountSessionsNotSignedInRefusesBothReadAndEnd(t *testing.T) {
@@ -122,5 +122,50 @@ func TestAccountSessionsListFailureIsReturned(t *testing.T) {
 	f.listErr = errors.New("Telegram unavailable")
 	if _, err := listAccountSessions(context.Background(), f, "42"); err == nil {
 		t.Fatal("list error was swallowed")
+	}
+}
+
+func TestAccountSessionsIncompleteListDoesNotAuthorizeChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*fakeAccountSessions)
+	}{
+		{"missing", func(f *fakeAccountSessions) { f.missingList = true }},
+		{"empty", func(f *fakeAccountSessions) { f.list.Authorizations = nil }},
+		{"no current", func(f *fakeAccountSessions) { f.list.Authorizations[0].Current = false }},
+		{"two current", func(f *fakeAccountSessions) { f.list.Authorizations[1].Current = true }},
+		{"duplicate handle", func(f *fakeAccountSessions) {
+			f.list.Authorizations = append(f.list.Authorizations, f.list.Authorizations[1])
+		}},
+		{"zero other handle", func(f *fakeAccountSessions) {
+			f.list.Authorizations = append(f.list.Authorizations, tg.Authorization{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := sessionsFixture()
+			tc.change(f)
+			if _, err := listAccountSessions(t.Context(), f, "42"); !errors.Is(err, ErrSessionsUnavailable) {
+				t.Error("incomplete list was offered as a verified list")
+			}
+			if _, err := endAccountSession(t.Context(), f, "222"); !errors.Is(err, ErrSessionsUnavailable) {
+				t.Error("incomplete list was accepted for session termination")
+			}
+			if len(f.reset) != 0 {
+				t.Error("reset called without a verified list")
+			}
+		})
+	}
+}
+
+func TestAccountSessionsAcceptsZeroHandleForCurrentDevice(t *testing.T) {
+	f := sessionsFixture()
+	f.list.Authorizations[0].Hash = 0
+	list, err := listAccountSessions(t.Context(), f, "42")
+	if err != nil || len(list.Sessions) != 2 || !list.Sessions[0].Current {
+		t.Fatalf("valid current device unavailable: %v", err)
+	}
+	ok, err := endAccountSession(t.Context(), f, "222")
+	if !ok || err != nil || len(f.reset) != 1 || f.reset[0] != 222 {
+		t.Fatalf("verified other device not terminated: ok=%v err=%v calls=%v", ok, err, f.reset)
 	}
 }

@@ -11,6 +11,7 @@ import (
 var (
 	ErrSessionsNotConnected   = errors.New("Sign in to Telegram to see your active sessions.")
 	ErrSessionsAccountChanged = errors.New("The active account changed. Reopen Settings.")
+	ErrSessionsUnavailable    = errors.New("The active sessions list could not be verified. Refresh the list.")
 	ErrSessionsUnknown        = errors.New("That session no longer exists. Refresh the list.")
 	ErrSessionsCurrent        = errors.New("This is the device you are using. Sign out to end this session.")
 )
@@ -73,16 +74,35 @@ func listAccountSessions(ctx context.Context, api accountSessionsAPI, account st
 	if err != nil {
 		return AccountSessions{}, humanError(err)
 	}
+	if !validAccountAuthorizations(res) {
+		return AccountSessions{}, ErrSessionsUnavailable
+	}
 	return accountSessionsFrom(account, res), nil
 }
 
-// accountSessionsFrom turns Telegram's authorizations reply into the list the
-// page draws. A nil reply is an empty list, never a crash or a null JSON array.
+// validAccountAuthorizations requires exactly one current device and a
+// unique handle for each row. Only the current device may use a zero handle.
+func validAccountAuthorizations(res *tg.AccountAuthorizations) bool {
+	if res == nil {
+		return false
+	}
+	current := 0
+	seen := make(map[int64]struct{}, len(res.Authorizations))
+	for _, a := range res.Authorizations {
+		if _, duplicate := seen[a.Hash]; duplicate || (!a.Current && a.Hash == 0) {
+			return false
+		}
+		seen[a.Hash] = struct{}{}
+		if a.Current {
+			current++
+		}
+	}
+	return current == 1
+}
+
+// accountSessionsFrom renders a previously verified authorization list.
 func accountSessionsFrom(account string, res *tg.AccountAuthorizations) AccountSessions {
 	out := AccountSessions{AccountID: account, Sessions: []AccountSession{}}
-	if res == nil {
-		return out
-	}
 	out.TTLDays = res.AuthorizationTTLDays
 	for _, a := range res.Authorizations {
 		out.Sessions = append(out.Sessions, AccountSession{
@@ -129,20 +149,22 @@ func endAccountSession(ctx context.Context, api accountSessionsAPI, hash string)
 	if err != nil {
 		return false, humanError(err)
 	}
-	if current != nil {
-		found := false
-		for _, a := range current.Authorizations {
-			if a.Hash != value {
-				continue
-			}
-			if a.Current {
-				return false, ErrSessionsCurrent
-			}
-			found = true
+	if !validAccountAuthorizations(current) {
+		return false, ErrSessionsUnavailable
+	}
+	found := false
+	for _, a := range current.Authorizations {
+		if a.Hash != value {
+			continue
 		}
-		if !found {
-			return false, ErrSessionsUnknown
+		if a.Current {
+			return false, ErrSessionsCurrent
 		}
+		found = true
+		break
+	}
+	if !found {
+		return false, ErrSessionsUnknown
 	}
 	ok, err := api.AccountResetAuthorization(ctx, value)
 	if err != nil {

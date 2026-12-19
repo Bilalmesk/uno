@@ -1300,9 +1300,12 @@ fn main() {
                     } else if menu_event.id == *quit_choice.id() {
                         action = CloseAction::Quit;
                     } else if menu_event.id == *quit_now.id() {
-                        stop_core(&mut child);
+                        let code = core_shutdown_exit_code(stop_core(&mut child));
                         tray = None;
                         *control_flow = ControlFlow::Exit;
+                        if code != 0 {
+                            std::process::exit(code);
+                        }
                         return;
                     } else {
                         continue;
@@ -1448,10 +1451,10 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Quit) => {
                 log_line("close: quitting, asked from outside");
-                stop_core(&mut child);
+                let code = core_shutdown_exit_code(stop_core(&mut child));
                 tray = None;
                 *control_flow = ControlFlow::Exit;
-                std::process::exit(0);
+                std::process::exit(code);
             }
             Event::UserEvent(UserEvent::CoreGone) => {
                 let code = child
@@ -1569,11 +1572,11 @@ fn main() {
                 }
                 ClosePlan::Exit => {
                     log_line("close: quitting");
-                    stop_core(&mut child);
+                    let code = core_shutdown_exit_code(stop_core(&mut child));
                     tray = None;
                     *control_flow = ControlFlow::Exit;
                     // A hidden/windowless process is not a completed quit.
-                    std::process::exit(0);
+                    std::process::exit(code);
                 }
             }
         }
@@ -1583,12 +1586,50 @@ fn main() {
     });
 }
 
-// stop_core ends the worker process, if there is one.
-fn stop_core(child: &mut Option<Child>) {
-    if let Some(mut c) = child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
+// An unsuccessful kill may simply mean the child already exited. Only a
+// successful wait confirms it is gone; keep the handle if the wait fails.
+fn stop_core(child: &mut Option<Child>) -> std::io::Result<()> {
+    stop_owned_core(child, |child| {
+        let _ = child.kill();
+        child.wait().map(|_| ())
+    })
+}
+
+fn stop_owned_core<T>(
+    child: &mut Option<T>,
+    stop: impl FnOnce(&mut T) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if let Some(owned) = child.as_mut() {
+        stop(owned)?;
+        *child = None;
     }
+    Ok(())
+}
+
+fn core_shutdown_exit_code(result: std::io::Result<()>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(err) => {
+            log_line(&format!("close: core shutdown not confirmed: {err}"));
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn requires_confirmed_worker_exit() {
+    let mut worker = Some(());
+    let code = core_shutdown_exit_code(stop_owned_core(&mut worker, |_| {
+        Err(std::io::Error::other("injected wait failure"))
+    }));
+    assert_ne!(code, 0);
+    assert!(worker.is_some(), "retain ownership when shutdown could not be confirmed");
+    assert_eq!(core_shutdown_exit_code(stop_owned_core(&mut worker, |_| Ok(()))), 0);
+    assert!(worker.is_none());
+    assert_eq!(core_shutdown_exit_code(stop_owned_core(&mut worker, |_| {
+        panic!("no wait required when no worker was spawned")
+    })), 0);
 }
 
 fn close_label(action: CloseAction) -> &'static str {

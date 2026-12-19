@@ -73,6 +73,20 @@ func TestPeerProfileUsesExactReadOnlyRPCAndKeepsLiveFieldsOutOfCache(t *testing.
 			t.Fatalf("unexpected information in projection: %q", raw)
 		}
 	}
+	// The numeric peer id is part of the projection as a decimal string so the
+	// local "Show peer ID in profile" setting can show it without rounding;
+	// the access hash is still nowhere in the payload (no such key, and the
+	// cached projection never stores it in a field that could leak).
+	if out.PeerID != "17" {
+		t.Fatalf("peer id = %q, want 17", out.PeerID)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil || fields["peer_id"] != "17" {
+		t.Fatalf("peer_id field: %v (%v)", fields["peer_id"], err)
+	}
+	if _, has := fields["access_hash"]; has {
+		t.Fatalf("access hash key in projection: %s", raw)
+	}
 	after, _ := m.st.GetPeer(cached.Key)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("a read-only profile updated local identity: before=%+v after=%+v", before, after)

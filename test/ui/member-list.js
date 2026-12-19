@@ -115,6 +115,26 @@ function serve() {
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e)));
       await page.evaluateOnNewDocument((l) => localStorage.setItem('uno-lang', l), lang);
+      // A response that has already resolved is not cancelled by an abort, and
+      // the await then runs straight on into the guard. The real server cannot
+      // model that race, so the shim does: while __holdMembers is set, a members
+      // request returns a promise that ignores init.signal and resolves only
+      // when the case releases it.
+      await page.evaluateOnNewDocument((payload) => {
+        const real = window.fetch.bind(window);
+        window.__membersPayload = payload;
+        window.__holdMembers = false;
+        window.__releaseMembers = null;
+        window.fetch = (input, init) => {
+          const url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.includes('/api/members') && window.__holdMembers) {
+            return new Promise((resolve) => {
+              window.__releaseMembers = () => resolve(new Response(window.__membersPayload, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            });
+          }
+          return real(input, init);
+        };
+      }, JSON.stringify(ROSTER));
       await page.goto(base + '#peer=channel:3', { waitUntil: 'networkidle2' });
       await page.waitForSelector('.row[data-peer]');
 
@@ -236,6 +256,28 @@ function serve() {
       check(`a roster answer that lands after the chat changed draws nothing (${lang})`,
         pending === true && late.open === false && late.rows === 0 && late.status === '', JSON.stringify({ pending, ...late }));
       state.mode = 'ok';
+
+      // The same race, but modelled so the abort cannot hide the guard: the
+      // response resolves after the panel is gone and the abort has no effect on
+      // it. Breaking membersCurrent alone must redden this one.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(500);
+      await page.evaluate(() => { window.__holdMembers = true; });
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await sleep(200);
+      const shimPending = await page.evaluate(() => document.querySelector('#members').open);
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(300);
+      await page.evaluate(() => { if (window.__releaseMembers) window.__releaseMembers(); window.__holdMembers = false; });
+      await sleep(500);
+      const shimLate = await page.evaluate(() => ({
+        open: document.querySelector('#members').open,
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      check(`an answer that resolved after the chat changed cannot repaint it (${lang})`,
+        shimPending === true && shimLate.open === false && shimLate.rows === 0 && shimLate.status === '', JSON.stringify({ shimPending, ...shimLate }));
 
       // A person has no roster, so the menu must not offer one.
       await page.evaluate(() => openPeer('user:1'));

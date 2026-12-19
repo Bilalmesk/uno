@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -33,7 +35,20 @@ const puppeteer = require('puppeteer-core');
       }, lang);
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
       await page.waitForSelector('.msg');
+      // The menu targets the chat and its load. A history load landing under
+      // the open menu closes it, so wait for the load to settle before
+      // opening rather than racing it for the harness's own setup.
+      const settled = async () => {
+        let last = -1;
+        for (let i = 0; i < 20; i++) {
+          const now = await page.evaluate(() => state.chatLoad);
+          if (now === last) return;
+          last = now;
+          await sleep(50);
+        }
+      };
       const open = async () => {
+        await settled();
         await page.focus('#btn-peer-profile');
         await page.keyboard.down('Shift');
         await page.keyboard.press('F10');

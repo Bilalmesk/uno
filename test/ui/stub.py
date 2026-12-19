@@ -1,6 +1,6 @@
 import base64
 import json
-import os, re, sys, time as _t, http.server, socketserver
+import os, re, sys, threading as _threading, time as _t, http.server, socketserver
 from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,6 +99,31 @@ SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key":
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
+# The message the app-pinned fixture pins: it sits in the cached window, so the
+# banner has something to preview and the jump has somewhere to land.
+# Events an action hands back to the page over the event stream. The real core
+# publishes Telegram's own update after it accepts a request, so a test that
+# wants the authoritative path has to deliver it the same way rather than let
+# the interface guess.
+PENDING_EVENTS = []
+# One queue per open event stream. An event is published to every stream that
+# is open at that moment, the way the core publishes to every client of the
+# account. A single shared queue looked equivalent and was not: when the page
+# reconnects, the old stream's thread is still reading, so whichever thread pops
+# an event first wins, and the one that lost is a stream nobody is listening to.
+# That is how an unpin publish went missing and a banner harness timed out on
+# one runner and passed on another.
+SUBSCRIBERS = []
+SUBSCRIBERS_LOCK = _threading.Lock()
+
+
+def publish(name, payload):
+    with SUBSCRIBERS_LOCK:
+        for queue in SUBSCRIBERS:
+            queue.append((name, payload))
+
+PINNED_MESSAGE_ID = 305
+
 MESSAGES = [
   msg(401, now-7200, "did the login flow finally work with the two-step password?"),
   # A custom emoji reaction is a document, not an emoji, and its id is wider
@@ -638,7 +663,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
-             'app-unread': STATE_READY,
+             'app-unread': STATE_READY, 'app-pinned': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -666,6 +691,15 @@ class H(http.server.SimpleHTTPRequestHandler):
                     key = entry["peer"]["key"]
                     dialogs.append(dict(entry, dialog=dict(entry["dialog"], top_message=msg_id),
                                         last=dict(result, peer_key=key, sender_key=key)))
+                return self._json({"dialogs": dialogs})
+            if MODE == 'app-pinned':
+                # The chat pins an old message that the first page does not
+                # contain, so the banner starts with a fallback label and the
+                # jump has to page back to reach it - the shape a real pinned
+                # message usually has.
+                dialogs = [dict(DIALOGS[0])]
+                dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=422,
+                                            order_ts=now - 5, pinned_message=PINNED_MESSAGE_ID)
                 return self._json({"dialogs": dialogs})
             if MODE == 'app-unread':
                 # user:2 with a read floor at 600 and the top at 640: opening
@@ -754,6 +788,15 @@ class H(http.server.SimpleHTTPRequestHandler):
                 query = parse_qs(urlparse(self.path).query)
                 peer = (query.get('peer') or ['user:1'])[0]
                 msgs = [LIVE_NEW_MESSAGE] if peer == LIVE_NEW_PEER else list(LIVE_FILLER)
+            if MODE == 'app-pinned':
+                # Pages of 50, oldest first in the reply, exactly as the core
+                # answers, so reaching the pinned message means walking back.
+                query = parse_qs(urlparse(self.path).query)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                rows = [m for m in PAGED if not before or m["msg_id"] < before]
+                return self._json({"messages": sorted(rows, key=lambda m: m["msg_id"])[-limit:],
+                                   "peers": P, "read_outbox": 422, "read_inbox": 422})
             if MODE == 'app-paged':
                 # Pages of 50, oldest first in the reply, so a jump has to walk
                 # back the way it would against the real core.
@@ -839,12 +882,32 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Anything the harness queued through /test/state is delivered here,
             # so a page can be taken out of the ready state and back as another
             # account without a reload.
-            for _ in range(150):
-                while PENDING_STATES:
-                    one = PENDING_STATES.pop(0)
-                    self.wfile.write(("event: state\ndata: " + json.dumps(one) + "\n\n").encode())
-                    self.wfile.flush()
-                _t.sleep(0.2)
+            # The stream stays open for as long as the page is up, the way the
+            # core's own stream does. It used to stop after thirty seconds, and
+            # every event queued after that was never delivered: a harness that
+            # waited for one of them was timing the clock, not the app, and
+            # failed on a slow runner and passed on a fast one.
+            idle = 0
+            queue = []
+            with SUBSCRIBERS_LOCK:
+                SUBSCRIBERS.append(queue)
+            try:
+                while True:
+                    while queue:
+                        name, payload = queue.pop(0)
+                        self.wfile.write(("event: " + name + "\ndata: " + json.dumps(payload) + "\n\n").encode())
+                        self.wfile.flush()
+                    _t.sleep(0.05)
+                    idle += 1
+                    if idle % 200 == 0:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            finally:
+                with SUBSCRIBERS_LOCK:
+                    if queue in SUBSCRIBERS:
+                        SUBSCRIBERS.remove(queue)
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
@@ -918,6 +981,18 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS.setdefault("full_reads", []).append(body)
             return self._json({"ok": True})
+        if route == '/api/pin':
+            # The real core sends messages.updatePinnedMessage and lets
+            # Telegram's own update carry the result back. Here the request is
+            # recorded and the dialog is moved directly, so the harness can
+            # check both what the interface asked for and what it then shows.
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("pins", []).append(body)
+            # Telegram decides: the core answers the request, then publishes the
+            # pin update, and only that changes what the page shows.
+            pinned = body.get("id") if body.get("pin") else 0
+            publish("dialog_meta", {"peer_key": body.get("peer"), "pinned_message": pinned})
+            return self._json({"ok": True})
         if route == '/api/edit':
             body = json.loads(raw or b'{}')
             for row in MESSAGES:
@@ -943,6 +1018,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             if body.get("self_id"):
                 state = dict(state, self=dict(SELF, id=body["self_id"]))
             PENDING_STATES.append(state)
+            publish("state", state)
             return self._json({"queued": len(PENDING_STATES)})
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the

@@ -677,6 +677,15 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		hide := msg.EditHide
 		sm.EditHide = &hide
 	}
+	// Channel posts carry a view counter and, when comments exist, the number
+	// of replies in the linked discussion. Private and group messages have no
+	// view counter and Telegram omits the fields, so they stay 0.
+	if v, ok := msg.GetViews(); ok && v > 0 {
+		sm.Views = v
+	}
+	if r, ok := msg.GetReplies(); ok && r.Replies > 0 {
+		sm.Replies = r.Replies
+	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
 	}
@@ -1318,76 +1327,156 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 // confirmed local auto-delete and its contents were not applied.
 var ErrHistoryRefillStale = errors.New("chat history changed while it was loading")
 
-// History loads a page of messages, caches it, and returns it from the cache.
-func (m *Manager) History(ctx context.Context, peerKey string, before int, limit int) ([]store.Message, error) {
-	client, current := m.linkReadSession(ctx)
-	if client == nil {
-		return nil, errors.New("not connected to Telegram yet, try again in a moment")
-	}
-	return m.historyPage(ctx, client.API(), peerKey, before, limit, current)
+// MessagePage carries an exclusive server history cursor independently of
+// the number and age of the rows Uno can display.
+type MessagePage struct {
+	Messages   []store.Message
+	NextBefore int
 }
 
-func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey string, before, limit int,
+// History refreshes a page for the background dialog catch-up.
+func (m *Manager) History(ctx context.Context, peerKey string, before, limit int) ([]store.Message, error) {
+	page, err := m.HistoryPage(ctx, peerKey, before, limit)
+	return page.Messages, err
+}
+
+// HistoryPage loads one scoped page for a user-visible conversation.
+func (m *Manager) HistoryPage(ctx context.Context, peerKey string, before, limit int) (MessagePage, error) {
+	client, current := m.linkReadSession(ctx)
+	if client == nil {
+		return MessagePage{}, errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	return m.readMessagePage(ctx, client.API(), peerKey, before, limit, current)
+}
+
+func (m *Manager) readMessagePage(ctx context.Context, rpc historyReadRPC, peerKey string, before, limit int,
 	current func() bool,
-) ([]store.Message, error) {
+) (MessagePage, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
-		return nil, err
+		return MessagePage{}, err
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	refill := m.st.CollectRefillEpoch()
 	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
-		Peer:     ip,
-		OffsetID: before,
-		Limit:    limit,
+		Peer: ip, OffsetID: before, Limit: limit,
 	}, current)
 	if err != nil {
-		return nil, err
+		return MessagePage{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+
+	modified, ok := res.AsModified()
+	if !ok {
+		return MessagePage{}, errChannelRead
 	}
 	msgs, users, chats := unpackMessages(res)
-	services := unpackServices(res)
+	raw := modified.GetMessages()
+	var cursor int
+	unavailable := make(map[int]bool)
+	acceptable := func(id int) bool { return id > 0 && (before == 0 || id < before) }
+	exactPeer := func(peer tg.PeerClass) bool {
+		switch p := peer.(type) {
+		case *tg.PeerUser:
+			if p == nil {
+				return false
+			}
+		case *tg.PeerChat:
+			if p == nil {
+				return false
+			}
+		case *tg.PeerChannel:
+			if p == nil {
+				return false
+			}
+		}
+		key, ok := PeerKey(peer)
+		return ok && key == peerKey
+	}
+	keepCursor := func(id int) {
+		if acceptable(id) && (cursor == 0 || id < cursor) {
+			cursor = id
+		}
+	}
+	for _, item := range raw {
+		switch v := item.(type) {
+		case *tg.MessageEmpty:
+			// A peerless placeholder can still advance this exact peer request.
+			// It does not authorize looking up or painting a cached body.
+			if v != nil && acceptable(v.ID) && (v.PeerID == nil || exactPeer(v.PeerID)) {
+				unavailable[v.ID] = true
+				keepCursor(v.ID)
+			}
+		case *tg.Message:
+			if v != nil && exactPeer(v.PeerID) {
+				keepCursor(v.ID)
+			}
+		case *tg.MessageService:
+			if v != nil && exactPeer(v.PeerID) {
+				keepCursor(v.ID)
+			}
+		}
+	}
+	if len(raw) != 0 && cursor == 0 {
+		// A repeated or malformed page is not proof that history ended.
+		return MessagePage{}, errors.New("Telegram did not return an older history page. Try again.")
+	}
+
+	var page MessagePage
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
-		if !current() {
+		if ctx.Err() != nil || !current() {
 			return errStaleLinkRead
 		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
-			if msg == nil {
+			if msg == nil || !acceptable(msg.ID) || !exactPeer(msg.PeerID) || unavailable[msg.ID] {
 				continue
-			}
-			if _, channel := ip.(*tg.InputPeerChannel); channel {
-				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
-					continue
-				}
 			}
 			if err := write(m.messageForCache(peerKey, msg)); err != nil {
 				return err
 			}
 		}
-		// Use the refill writer so service rows receive the same stale-response
-		// protection. The store limits existing-row updates to call enrichment.
-		for _, svc := range services {
-			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+		for _, msg := range unpackServices(res) {
+			if msg == nil || !acceptable(msg.ID) || !exactPeer(msg.PeerID) || unavailable[msg.ID] {
 				continue
 			}
-			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
+			// The guarded writer inserts service rows without overwriting an
+			// ordinary message and without reinstating a concurrent removal.
+			if err := m.cacheServiceUsing(peerKey, msg, write); err != nil {
 				return err
 			}
+		}
+
+		rows, err := m.st.Messages(peerKey, before, limit)
+		if err != nil {
+			return err
+		}
+		page.NextBefore = cursor
+		if cursor > 0 && len(rows) == limit && rows[0].MsgID > cursor {
+			// Additional cached rows may fill the display limit inside the
+			// wire page. Continue from the displayed boundary in that case
+			// rather than skipping fetched rows that did not fit.
+			page.NextBefore = rows[0].MsgID
+		}
+		for _, row := range rows {
+			if (cursor > 0 && row.MsgID < cursor) || unavailable[row.MsgID] {
+				continue
+			}
+			page.Messages = append(page.Messages, row)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return MessagePage{}, err
 	}
 	if !applied {
-		return nil, ErrHistoryRefillStale
+		return MessagePage{}, ErrHistoryRefillStale
 	}
-	return m.st.Messages(peerKey, before, limit)
+	if ctx.Err() != nil || !current() {
+		return MessagePage{}, errStaleLinkRead
+	}
+	return page, nil
 }
 
 // HistoryAfter loads the page of messages newer than afterID, caches it, and
@@ -2485,6 +2574,30 @@ func (m *Manager) onAnyReadOutbox(ctx context.Context, e tg.Entities, r tg.AnyRe
 		return nil
 	}
 	m.hub.Publish(Event{Type: "read", Data: map[string]any{"peer_key": key, "max_id": r.MaxID}})
+	return nil
+}
+
+// onChannelMessageViews records a channel post's refreshed view counter.
+// Telegram only sends the new count, so it is written to the cached row and
+// published as its own event: the open chat repaints just the counter instead
+// of replacing the bubble, which would interrupt a playing video.
+func (m *Manager) onChannelMessageViews(_ context.Context, _ tg.Entities, u *tg.UpdateChannelMessageViews) error {
+	if u == nil || u.ID <= 0 || u.Views < 0 {
+		return nil
+	}
+	key := fmt.Sprintf("channel:%d", u.ChannelID)
+	changed, err := m.st.SetMessageViews(key, u.ID, u.Views)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		// The row is not cached, is in another chat, or already knew a counter
+		// at least this high. None of those is an error.
+		return nil
+	}
+	m.hub.Publish(Event{Type: "message_views", Data: map[string]any{
+		"peer_key": key, "msg_id": u.ID, "views": u.Views,
+	}})
 	return nil
 }
 

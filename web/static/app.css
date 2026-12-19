@@ -764,6 +764,13 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped { margin-top: 0; }
 .msg .avatar { width: 30px; height: 30px; font-size: 11.5px; align-self: flex-end; }
 .msg.out .avatar { display: none; }
+/* Streamer mode: blur the identity-bearing text and avatars on this device.
+   Only painted output is blurred; the text stays in the DOM for copy and
+   accessibility, and nothing is sent to Telegram. */
+[data-streamer] :is(.row-name, .row-preview.typing, .chat-hover-title, .chat-head-text h3, .sender, .forward-origin bdi, .quote-name, .hit-title, .chat-row-menu-title bdi, .peer-profile-identity-text h4) { filter: blur(5px); }
+[data-streamer] :is(.row-time, .chat-hover-time, .msg .meta, .peer-profile-rows dd, #chat-sub) { filter: blur(4px); }
+[data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
+[data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }
 
 .bubble { padding: 8px 11px; border-radius: 16px; max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
 /* Even at the default wide setting, leave a gutter and
@@ -1164,6 +1171,25 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-2); font-size: 13px; transition: background .15s, color .15s; }
 .ghost:hover { background: var(--panel-2); color: var(--text); }
 .ghost.danger { border-color: rgba(255, 107, 107, .35); color: var(--danger); }
+/* Active sessions: a list of signed-in devices under Account. Each row is a
+   device name, how to recognise it, when it was last seen, and - for every
+   row that is not this device - the button that ends it. */
+.sessions { padding: 14px 2px; border-top: 1px solid var(--line-soft); }
+.sessions-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sessions-head h4 { margin: 0; font-size: 13.5px; }
+.sessions > p { margin: 4px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
+#sessions-status:empty { display: none; }
+#sessions-status { color: var(--text-2); }
+.sessions-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg-2); }
+.session-row.current { border-color: var(--accent); }
+.session-info { min-inline-size: 0; display: grid; gap: 2px; }
+.session-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.session-this { font-size: 11px; font-weight: 500; color: var(--accent); margin-inline-start: 6px; white-space: nowrap; }
+.session-platform, .session-when { font-size: 11.5px; color: var(--muted); }
+.session-meta { font-size: 11.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.session-end { flex: none; }
+.session-end:disabled { opacity: .55; cursor: default; }
 .soon { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); padding: 4px 8px; border-radius: 7px; }
 .about { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); font-size: 11.8px; color: var(--muted); line-height: 1.6; }
 
@@ -1318,6 +1344,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble ins.diff-add, .msg.out .bubble del.diff-del { color: inherit; }
 .msg.out .bubble ins.diff-add { text-decoration: underline; }
 .bubble .meta .edited { margin-inline-end: 5px; font-size: 10.5px; font-style: italic; }
+/* Channel post counters sit beside the time, quieter than it. */
+.bubble .meta .msg-views, .bubble .meta .msg-comments { margin-inline-end: 6px; font-size: 10.5px; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }
@@ -1325,6 +1353,39 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 /* unread divider */
 .divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
+
+/* The shortcode list answers ":smi" above the composer. It is a list, not a
+   grid: every row is a name with the emoji it stands for, so the arrow keys and
+   the eye are looking at the same thing. */
+.shortcode-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: min(260px, calc(100% - 2 * var(--composer-pad)));
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  z-index: 21;
+}
+/* A grid wins over the hidden attribute's own display rule, so say it here. */
+.shortcode-pop[hidden] { display: none; }
+.shortcode-pop button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: start;
+}
+.shortcode-pop button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.shortcode-pop .shortcode-emoji { font-size: 18px; line-height: 1; }
+.shortcode-pop .shortcode-name { font-variant-numeric: tabular-nums; }
 
 /* emoji picker */
 .emoji-pop {
@@ -1693,6 +1754,17 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }
 
 
+/* The pinned message sits directly under the chat header, where Telegram
+   Desktop puts it, and is one line high so it costs the history almost nothing. */
+.pinned-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); }
+.pinned-bar[hidden] { display: none; }
+.pinned-jump { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  background: none; border: 0; padding: 2px 0; color: var(--text-2); text-align: left; cursor: pointer; }
+.pinned-jump svg { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.pinned-label { flex: 0 0 auto; font-weight: 600; color: var(--accent, var(--text-1)); }
+.pinned-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pinned-unpin svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .search-context-bar { display: flex; justify-content: space-between; padding: 6px 16px; color: var(--text-2); background: var(--panel); }
 .chat-pane.search-context .composer,
 .chat-pane.search-context .jump,
@@ -2394,6 +2466,36 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 #scheduled-items strong { color: var(--text-2); font-size: 12px; }
 #scheduled-items p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 #scheduled :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The member list borrows the scheduled panel's frame, and differs where a
+   roster differs from a queue: a row is a person, so the name leads, the
+   handle follows it, and the badges sit at the inline end where the eye
+   finishes rather than where it starts. */
+#members { color: var(--text); padding: 0; max-block-size: 85vh; }
+#members[open] { display: flex; flex-direction: column; }
+#members::backdrop { background: rgb(5 7 11 / 62%); }
+#members header, #members footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
+#members header { border-block-end: 1px solid var(--line); }
+#members header div { min-inline-size: 0; }
+#members h2 { font-size: 18px; margin: 0 0 3px; }
+#members-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#members-peer, #members footer, #members-status { color: var(--text-2); font-size: 13px; }
+#members footer { border-block-start: 1px solid var(--line); padding-block: 10px; }
+#members-refresh { font-weight: 600; background: var(--panel-2); border-radius: 12px; padding: 10px 14px; }
+#members-refresh:hover { background: var(--accent-soft); }
+#members-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
+#members-status { text-align: center; padding: 24px 16px; margin: 0; }
+#members-status:empty { display: none; }
+#members-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
+#members-list li { display: flex; align-items: baseline; gap: 8px; padding-block: 11px; min-inline-size: 0; }
+#members-list li + li { border-block-start: 1px solid var(--line-soft); }
+#members-list strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#members-list .member-username { color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The badges take the inline end and never wrap the name: a long name is
+   ellipsised, a badge is not, because "Owner" is the fact being looked for. */
+#members-list .member-badge { flex: none; margin-inline-start: auto; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--text-2); font-size: 11.5px; }
+#members-list .member-badge + .member-badge { margin-inline-start: 0; }
+#members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* A hover card for a chat row: the facts the list already holds. Positioned by
    script so it never leaves the window, and pointer-events none so resting on

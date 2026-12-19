@@ -159,7 +159,9 @@ func TestResolvedPublicChannelReadsOnlyTheRequestedHistory(t *testing.T) {
 			}
 			var history []store.Message
 			if post == 0 {
-				history, err = m.historyPage(t.Context(), f, key, 0, 50, func() bool { return live })
+				var page MessagePage
+				page, err = m.readMessagePage(t.Context(), f, key, 0, 50, func() bool { return live })
+				history = page.Messages
 			} else {
 				history, err = m.historyAroundPage(t.Context(), f, key, post, func() bool { return live })
 			}
@@ -176,7 +178,7 @@ func TestResolvedPublicChannelReadsOnlyTheRequestedHistory(t *testing.T) {
 			}
 			f.historyReply = []tg.MessageClass{&tg.Message{ID: 999, Date: 1700000000, PeerID: &tg.PeerChannel{ChannelID: 51}, Message: "STALE"}}
 			f.retireHistory = func() { live = false }
-			if _, err := m.historyPage(t.Context(), f, key, 0, 50, func() bool { return live }); !errors.Is(err, errStaleLinkRead) {
+			if _, err := m.readMessagePage(t.Context(), f, key, 0, 50, func() bool { return live }); !errors.Is(err, errStaleLinkRead) {
 				t.Fatalf("retired history read published a result: %v", err)
 			}
 			if _, err := m.st.GetMessage(key, 999); err == nil {

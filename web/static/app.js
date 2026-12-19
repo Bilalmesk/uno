@@ -59,6 +59,7 @@ const state = {
   loadingOlder: false,
   loadingNewer: false,
   hasMore: true,
+  historyBefore: null,
   // The message list keeps a window of what is on screen instead of the whole
   // chat: memFrom is the index in state.messages of the first bubble in the
   // DOM, and msgCtx is the day, last sender and unread divider the next bubble
@@ -411,6 +412,22 @@ const AR = {
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Active sessions': 'الجلسات النشطة',
+  'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
+  'Refresh': 'تحديث',
+  'Reading active sessions from Telegram…': 'جارٍ قراءة الجلسات النشطة من تيليجرام…',
+  'Sign in to see your active sessions.': 'سجّل الدخول لرؤية جلساتك النشطة.',
+  'No active sessions were reported.': 'لم يتم الإبلاغ عن أي جلسات نشطة.',
+  'Could not load active sessions.': 'تعذّر تحميل الجلسات النشطة.',
+  'This device': 'هذا الجهاز',
+  'Device': 'جهاز', 'Last active': 'آخر نشاط', 'Signed in': 'سُجّل الدخول',
+  'End session': 'إنهاء الجلسة',
+  'Confirm sign-out for this device': 'تأكيد تسجيل خروج هذا الجهاز',
+  'Ending the session on Telegram…': 'جارٍ إنهاء الجلسة على تيليجرام…',
+  'Session ended.': 'أُنهيت الجلسة.',
+  'Could not confirm whether the session ended.': 'تعذّر التأكد من إنهاء الجلسة.',
+  'Could not end that session.': 'تعذّر إنهاء تلك الجلسة.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
   'Applies when you click Download video in a chat. Nothing downloads in the background.': 'ينطبق عند النقر على «تنزيل الفيديو» في محادثة. لا يُنزَّل شيء في الخلفية.',
@@ -427,6 +444,9 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Streamer mode': 'وضع البثّ',
+  'Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.':
+    'تمويه أسماء وأرقام وصور رمزية مختارة على هذا الجهاز. تبقى الرسائل مقروءة، لذا افحص شاشتك قبل المشاركة. لا يتغيّر شيء على تيليجرام.',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
@@ -514,6 +534,8 @@ const AR = {
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
   'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
+  'Load older messages': 'تحميل الرسائل الأقدم',
+  'No messages in this part of the history.': 'لا توجد رسائل في هذا الجزء من السجل.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
   'Could not load this chat.': 'تعذّر تحميل هذه المحادثة.',
   'Linked Telegram post': 'منشور تيليجرام مرتبط',
@@ -535,6 +557,7 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
+  'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
@@ -594,6 +617,38 @@ Object.assign(AR, {
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
+});
+
+// The strings the page asks for but the table above never answered: an Arabic
+// reader was shown these in English, in a menu title, a hover fact or a toast.
+// test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
+// fails it, which is how these were found rather than by noticing one at a time.
+Object.assign(AR, {
+  'Archive all chats': 'أرشفة كل المحادثات', 'Unarchive all': 'إخراج الكل من الأرشيف',
+  'Archive 1 chat?': 'هل تريد أرشفة محادثة واحدة؟', 'Unarchive 1 chat?': 'هل تريد إخراج محادثة واحدة من الأرشيف؟',
+  'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
+  'Unarchive all {n} chats?': 'هل تريد إخراج كل المحادثات من الأرشيف ({n})؟',
+  'Archived 1 chat.': 'أُرشفت محادثة واحدة.', 'Archived {n} chats.': 'أُرشفت {n} محادثة.',
+  'Unarchived 1 chat.': 'أُخرجت محادثة واحدة من الأرشيف.', 'Unarchived {n} chats.': 'أُخرجت {n} محادثة من الأرشيف.',
+  'Could not archive all chats.': 'تعذّرت أرشفة كل المحادثات.',
+  'Could not archive all chats. {n} moved.': 'تعذّرت أرشفة كل المحادثات. نُقلت {n}.',
+  'Could not unarchive all chats. {n} moved.': 'تعذّر إخراج كل المحادثات من الأرشيف. نُقلت {n}.',
+  'Could not unarchive all chats.': 'تعذّر إخراج كل المحادثات من الأرشيف.',
+  'Nothing to archive.': 'لا شيء لأرشفته.', 'Nothing to unarchive.': 'لا شيء لإخراجه من الأرشيف.',
+  'Moving {done} of {total}': 'جارٍ نقل {done} من {total}',
+  'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
+  'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
+  'Members': 'الأعضاء', 'Loading members…': 'جارٍ تحميل الأعضاء…',
+  'Nobody is listed here.': 'لا أحد مُدرج هنا.',
+  'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
+  'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
+  'Deleted account': 'حساب محذوف',
+  '{shown} of {total} shown': 'المعروض {shown} من {total}',
+  '{total} members': 'الأعضاء: {total}',
+  'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
+  'Could not vote': 'تعذّر التصويت.',
+  'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
+  'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
 });
 
 function pickLang() {
@@ -2384,7 +2439,11 @@ function previewOf(d, context = {}) {
       return marker + [callSentence(info), mediaDuration(info.duration)].filter(Boolean).join(' · ');
     }
   }
-  const prefix = marker + previewPrefix(d, m);
+  // Only the on-screen row and its hover card omit group speakers.
+  // Notification previews retain the account's normal attribution.
+  const hideSpeaker = context.chatList && folderCategory(d.peer) === 'group' &&
+    document.documentElement.hasAttribute('data-streamer');
+  const prefix = marker + (hideSpeaker ? '' : previewPrefix(d, m));
   if (m.media_kind === 'dice') {
     const { game, result } = dicePresentation(m);
     return prefix + `${t(game.label)} · ${result}`;
@@ -2449,6 +2508,89 @@ async function markAllReadInTab() {
   await fetchDialogSnapshot(current);
 }
 
+// Custom folders can include archived pins even outside Archive.
+function canMoveChat(row, inArchive) {
+  return row.peer?.key && (row.dialog.folder === 1) === inArchive;
+}
+
+/* Archives or unarchives every chat the view you are standing in shows. The
+   archive is a place, so the action follows it: the chat list archives, the
+   Archive unarchives. The core has no batch route, so each chat goes through
+   the same call the row button and the menu use, and the run stops at the first
+   refusal rather than half-moving the list and calling it done. */
+let archiveAllRunning = false;
+async function archiveAllInView() {
+  // A second press while the run is out would start a second loop over the same
+  // chats, and the two would post each other's peers and report each other's
+  // counts. One run at a time, whatever the pointer does.
+  if (archiveAllRunning) return;
+  const inArchive = state.folder === 'archive';
+  const action = inArchive ? 'unarchive' : 'archive';
+  const scope = chatMenuScope();
+  const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+  if (!current()) return;
+  const { rows } = folderRows(activeTelegramFolder(), Date.now() / 1000, state.folder);
+  const targets = rows.filter((row) => canMoveChat(row, inArchive));
+  if (!targets.length) {
+    toast(t(inArchive ? 'Nothing to unarchive.' : 'Nothing to archive.'));
+    return;
+  }
+  const question = targets.length === 1
+    ? t(inArchive ? 'Unarchive 1 chat?' : 'Archive 1 chat?')
+    : t(inArchive ? 'Unarchive all {n} chats?' : 'Archive all {n} chats?').replace('{n}', String(targets.length));
+  if (!confirm(question) || !current()) return;
+  const button = $('#archive-all');
+  archiveAllRunning = true;
+  button?.setAttribute('aria-busy', 'true');
+  button?.setAttribute('aria-disabled', 'true');
+  let done = 0;
+  try {
+    for (const d of targets) {
+      // Re-checked before every call: an account switch mid-run would otherwise
+      // post the old account's peer keys at the new one.
+      if (!current()) return;
+      try {
+        const result = await api('/api/dialog/action', {
+          method: 'POST',
+          body: JSON.stringify({ peer: d.peer.key, action }),
+        });
+        if (!current()) return;
+        if (result?.ok !== true) throw new Error('action not confirmed');
+      } catch (err) {
+        if (!current()) return;
+        // The count that did move belongs in the sentence: the list shows what
+        // is left, and only this can say how much of the run landed.
+        toast(done
+          ? t(inArchive ? 'Could not unarchive all chats. {n} moved.' : 'Could not archive all chats. {n} moved.').replace('{n}', String(done))
+          : t(inArchive ? 'Could not unarchive all chats.' : 'Could not archive all chats.'), true);
+        break;
+      }
+      done += 1;
+      // The list moves as it goes: a bulk action that shows nothing until the
+      // end reads as a hang on a long list.
+      const shown = state.dialogs.find((row) => row.peer.key === d.peer.key);
+      if (shown) shown.dialog.folder = action === 'archive' ? 1 : 0;
+      renderDialogs();
+      if (button) button.setAttribute('aria-label', t('Moving {done} of {total}').replace('{done}', String(done)).replace('{total}', String(targets.length)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } finally {
+    archiveAllRunning = false;
+    button?.removeAttribute('aria-busy');
+    button?.removeAttribute('aria-disabled');
+    if (button) button.setAttribute('aria-label', button.title);
+  }
+  if (!current()) return;
+  if (done === targets.length) {
+    const one = done === 1;
+    const said = inArchive
+      ? (one ? 'Unarchived 1 chat.' : 'Unarchived {n} chats.')
+      : (one ? 'Archived 1 chat.' : 'Archived {n} chats.');
+    toast(t(said).replace('{n}', String(done)));
+  }
+  await fetchDialogSnapshot(current);
+}
+
 function renderSkeletons(count = 9) {
   const list = $('#chatlist');
   list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
@@ -2484,6 +2626,16 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const { rows, pins } = folderRows(folder, now, state.folder);
+  // One control, two meanings, and the meaning is said before it is pressed:
+  // the chat list archives, the Archive unarchives. It is hidden when there is
+  // nothing for it to move, so it never offers an action with no target.
+  const bulk = $('#archive-all');
+  if (bulk) {
+    const label = inArchive ? 'Unarchive all' : 'Archive all chats';
+    bulk.hidden = !rows.some((row) => canMoveChat(row, inArchive));
+    bulk.title = t(label);
+    bulk.setAttribute('aria-label', t(label));
+  }
   if (!rows.length) {
     closeChatRowMenu();
     const label = folder ? 'No chats match this folder.'
@@ -3322,7 +3474,8 @@ function bindChatRowMenu() {
 
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
-  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me' };
+  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
+  pin: 'Pin', unpin: 'Unpin' };
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -3353,6 +3506,10 @@ function messageMenuActions(row, message) {
     actions.push('edit');
   }
   if (messageLinkFor(message)) actions.push('copy_link');
+  // Offer Unpin for the pin currently displayed in this chat.
+  if (message.msg_id > 0 && message.msg_id <= 2147483647) {
+    actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
+  }
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -3364,6 +3521,64 @@ function messageMenuActions(row, message) {
   if (message.out === true) actions.push('delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
+}
+
+// activePinnedMessage is the message id the current chat pins, or 0. The core
+// keeps it from Telegram's own pin update, so the interface never invents one.
+function activePinnedMessage() {
+  const dialog = state.dialogs.find(row => row.peer.key === state.active)?.dialog;
+  const id = Number(dialog?.pinned_message);
+  return Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? id : 0;
+}
+
+// pinnedPreview is the one line the banner shows: the text if there is any,
+// otherwise what kind of thing is pinned, so a photo or a voice note is still
+// recognisable without opening it.
+function pinnedPreview(message) {
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (text) return text.length > 120 ? text.slice(0, 119) + '…' : text;
+  const kind = message?.media_kind || '';
+  if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
+  if (kind) return t('Pinned attachment');
+  return t('Pinned message');
+}
+
+function renderPinnedBar() {
+  const bar = $('#pinned-bar');
+  if (!bar) return;
+  const id = activePinnedMessage();
+  bar.dataset.peer = state.active || '';
+  bar.dataset.load = String(state.chatLoad);
+  if (!state.active || !id) {
+    bar.hidden = true;
+    bar.dataset.id = '';
+    $('#pinned-preview').textContent = '';
+    return;
+  }
+  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
+  bar.dataset.id = String(id);
+  $('#pinned-preview').textContent = pinnedPreview(message);
+  bar.hidden = false;
+}
+
+function currentBannerPin() {
+  const bar = $('#pinned-bar');
+  const id = activePinnedMessage();
+  return !bar.hidden && !accountView.changing && bar.dataset.peer === state.active &&
+    bar.dataset.load === String(state.chatLoad) && Number(bar.dataset.id) === id ? id : 0;
+}
+
+async function pinMessage(msgID, pin) {
+  if (!state.active || accountView.changing || !chatMenuScope() || state.status?.state !== 'ready' ||
+      !Number.isSafeInteger(msgID) || msgID <= 0 || msgID > 2147483647) return;
+  const key = state.active, load = state.chatLoad, scope = chatMenuScope();
+  try {
+    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin})});
+  } catch (err) {
+    if (state.active === key && state.chatLoad === load && chatMenuScope() === scope && !accountView.changing) {
+      toast(err.message, true);
+    }
+  }
 }
 
 function messageMenuMessage(row) {
@@ -3410,13 +3625,13 @@ function closeMessageMenu(restore = false) {
   }
 }
 
-function showMessageMenu(row, point, trigger = null) {
+function showMessageMenu(row, point, trigger = null, keyboard = false) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+  messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
   const actions = messageMenuActions(row, message);
@@ -3424,6 +3639,15 @@ function showMessageMenu(row, point, trigger = null) {
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
+  positionMessageMenu(menu, row, point, trigger);
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function positionMessageMenu(menu, row, point, trigger) {
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
@@ -3432,11 +3656,6 @@ function showMessageMenu(row, point, trigger = null) {
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
-  const target = messageMenuTarget;
-  requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
-  });
-  return true;
 }
 
 function bindMessageMenu() {
@@ -3466,7 +3685,7 @@ function bindMessageMenu() {
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
-      if (showMessageMenu(row, null, trigger)) event.preventDefault();
+      if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
     } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       const index = rows.indexOf(row);
@@ -3487,6 +3706,8 @@ function bindMessageMenu() {
       startEdit(message.msg_id, message);
     }
     if (action === 'reply') startReply(message.msg_id);
+    if (action === 'pin') void pinMessage(message.msg_id, true);
+    if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
@@ -3524,7 +3745,23 @@ function bindMessageMenu() {
   document.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target)) closeMessageMenu();
   });
-  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  history.addEventListener('scroll', () => {
+    const target = messageMenuTarget;
+    if (!target) return;
+    // Tab can queue a scroll before Enter opens the menu. Follow the same
+    // visible keyboard trigger, but never carry actions to a replacement row.
+    const { trigger, row } = target;
+    if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
+        messageMenuMessage(row) === target.message) {
+      const box = history.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) {
+        positionMessageMenu(menu, row, null, trigger);
+        return;
+      }
+    }
+    closeMessageMenu(true);
+  }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
@@ -3729,6 +3966,15 @@ function bindScheduled() {
   });
 }
 
+function bindMembers() {
+  const box = $('#members');
+  box.addEventListener('close', () => { if (!box.open) closeMembers(); });
+  $('#members-close').addEventListener('click', closeMembers);
+  $('#members-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshMembers(membersView);
+  });
+}
+
 const chatHeaderMenuItems = {
   scheduled: ['Scheduled messages', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   archive: [chatMenuLabels.archive, chatMenuIcons.archive],
@@ -3736,10 +3982,117 @@ const chatHeaderMenuItems = {
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
+  members: ['Members', '<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 19a5 5 0 0 1 6-4.6"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
 };
 let chatHeaderMenuTarget = null;
+
+// The member list is read when the panel opens and never cached: a roster that
+// is a day old names people who have left. The rows are the core's projection -
+// names, usernames, owner, admin, self - and this draws them in that order
+// rather than sorting them again, because two orders that disagree is worse
+// than either.
+let membersView = null;
+
+function membersCurrent(view) {
+  return Boolean(view && membersView === view && chatHeaderMenuCurrent(view.target));
+}
+
+function openMembers(target) {
+  if (!chatHeaderMenuCurrent(target) || membersView) return;
+  membersView = { target, request: null };
+  $('#members-peer').textContent = target.title;
+  $('#members').showModal();
+  void refreshMembers(membersView);
+}
+
+function closeMembers() {
+  const view = membersView;
+  membersView = null;
+  if (view?.request) view.request.abort();
+  $('#members-list').replaceChildren();
+  $('#members-list').hidden = true;
+  $('#members-status').textContent = '';
+  $('#members-count').textContent = '';
+  if ($('#members').open) $('#members').close();
+}
+
+async function refreshMembers(view) {
+  if (!membersCurrent(view) || view.request) return;
+  const status = $('#members-status');
+  const list = $('#members-list');
+  const count = $('#members-count');
+  const button = $('#members-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  count.textContent = '';
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading members…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/members?peer=' + encodeURIComponent(view.target.peer),
+      { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
+    if (!membersCurrent(view)) return;
+    if (data?.peer !== view.target.peer || !Array.isArray(data.members) ||
+        !Number.isInteger(data.total) || data.total < 0 || data.members.length > 200) throw new Error();
+    for (const member of data.members) {
+      if (typeof member?.key !== 'string' || typeof member.name !== 'string' ||
+          !['user', 'bot', 'deleted'].includes(member.kind)) throw new Error();
+    }
+    if (!data.members.length) {
+      status.textContent = t('Nobody is listed here.');
+      return;
+    }
+    const rows = data.members.map((member) => {
+      const row = document.createElement('li');
+      row.className = 'member-row';
+      row.dataset.member = member.key;
+      const name = document.createElement('strong');
+      name.dir = 'auto';
+      name.textContent = member.name;
+      row.append(name);
+      if (member.username) {
+        const handle = document.createElement('span');
+        handle.className = 'member-username';
+        handle.dir = 'ltr';
+        handle.textContent = '@' + member.username;
+        row.append(handle);
+      }
+      // Who someone is comes before what they may do: "owner" and "admin" are
+      // answers to a different question than "which of these is me".
+      if (member.owner) row.append(membersBadge(t('Owner')));
+      else if (member.admin) row.append(membersBadge(t('Admin')));
+      if (member.self) row.append(membersBadge(t('You')));
+      if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
+      if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
+      return row;
+    });
+    list.replaceChildren(...rows);
+    list.hidden = false;
+    status.textContent = '';
+    // The page is what Uno asked for; the total is what the chat holds. Saying
+    // both is the difference between a short roster and a truncated one.
+    count.textContent = data.members.length < data.total
+      ? t('{shown} of {total} shown').replace('{shown}', String(data.members.length)).replace('{total}', String(data.total))
+      : t('{total} members').replace('{total}', String(data.total));
+  } catch (err) {
+    if (!membersCurrent(view)) return;
+    status.textContent = t('Could not load the member list.');
+  } finally {
+    if (membersCurrent(view)) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+    }
+  }
+}
+
+function membersBadge(text) {
+  const badge = document.createElement('span');
+  badge.className = 'member-badge';
+  badge.textContent = text;
+  return badge;
+}
 
 function chatHeaderMenuModel() {
   if (accountView.changing || state.status?.state !== 'ready' || !state.active || !signedInAccount() ||
@@ -3752,6 +4105,9 @@ function chatHeaderMenuModel() {
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
   actions.push('profile', 'search');
   if (!isDeletedPeer(peer) && (saved || state.dialogs.some(d => d.peer.key === state.active))) actions.push('scheduled');
+  // A roster belongs to a chat: a person has no member list, and Saved Messages
+  // is a conversation with yourself.
+  if (!saved && !isDeletedPeer(peer) && (peer.kind === 'chat' || peer.kind === 'channel')) actions.push('members');
   actions.push('vault');
   const entry = state.dialogs.find(d => d.peer.key === state.active);
   if (entry && !saved) {
@@ -3838,6 +4194,7 @@ function bindChatHeaderMenu() {
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
     if (action === 'scheduled') { openScheduled(target); return; }
+    if (action === 'members') { openMembers(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
@@ -3938,6 +4295,110 @@ const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇
   '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
   '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
   '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
+
+// A shortcode is the emoji's name between colons, typed where a word starts:
+// ":smi" offers smile, ":tada" offers tada. Telegram Desktop offers the same
+// list, and it is the fastest way to an emoji without leaving the keyboard.
+// The names are Telegram's, including the two that are not words (:100:, :+1:).
+const EMOJI_SHORTCODES = {
+  smile: '😄', grinning: '😀', joy: '😂', laughing: '😆', sweat_smile: '😅', rofl: '🤣',
+  slight_smile: '🙂', upside_down: '🙃', wink: '😉', blush: '😊', innocent: '😇',
+  heart_eyes: '😍', star_struck: '🤩', kissing_heart: '😘', yum: '😋',
+  stuck_out_tongue: '😛', zany: '🤪', hugs: '🤗', thinking: '🤔', neutral_face: '😐',
+  expressionless: '😑', no_mouth: '😶', smirk: '😏', unamused: '😒', roll_eyes: '🙄',
+  grimacing: '😬', relieved: '😌', pensive: '😔', sleepy: '😪', sleeping: '😴',
+  mask: '😷', nauseated: '🤢', dizzy_face: '😵', exploding_head: '🤯', cowboy: '🤠',
+  partying: '🥳', sunglasses: '😎', nerd: '🤓', monocle: '🧐', confused: '😕',
+  worried: '😟', slightly_frowning: '🙁', open_mouth: '😮', hushed: '😯',
+  astonished: '😲', flushed: '😳', pleading: '🥺', fearful: '😨', cold_sweat: '😰',
+  cry: '😢', sob: '😭', scream: '😱', angry: '😠', rage: '😡',
+  skull: '💀', poop: '💩', clown: '🤡', ghost: '👻', alien: '👽', robot: '🤖',
+  heart: '❤️', orange_heart: '🧡', yellow_heart: '💛', green_heart: '💚',
+  blue_heart: '💙', purple_heart: '💜', black_heart: '🖤', broken_heart: '💔',
+  thumbsup: '👍', '+1': '👍', thumbsdown: '👎', ok_hand: '👌', victory: '✌️',
+  crossed_fingers: '🤞', muscle: '💪', clap: '👏', raised_hands: '🙌', pray: '🙏',
+  handshake: '🤝', eyes: '👀',
+  fire: '🔥', sparkles: '✨', tada: '🎉', confetti: '🎊', '100': '💯', zap: '⚡',
+  boom: '💥', white_check_mark: '✅', x: '❌', star: '⭐', rainbow: '🌈',
+  sunny: '☀️', moon: '🌙', coffee: '☕', pizza: '🍕', hamburger: '🍔', fries: '🍟',
+  cake: '🍰', birthday: '🎂', beer: '🍺', wine: '🍷', notes: '🎵',
+  headphones: '🎧', paperclip: '📎', pushpin: '📌', link: '🔗', camera: '📷',
+  video_game: '🎮', trophy: '🏆', rocket: '🚀',
+};
+const SHORTCODE_MAX = 8;
+let shortcodePicks = [];
+let shortcodePick = 0;
+let shortcodeAt = null;
+
+// The name being typed ends at the caret and starts at a colon that begins a
+// word. Both halves matter: ":smile" after a space is a shortcode, the colon in
+// "http://" and in "10:30" is punctuation, and a list that opens on either is a
+// list in the way of typing.
+function shortcodeToken(value, caret) {
+  const before = value.slice(0, caret);
+  const found = /(^|\s):([a-z0-9_+-]{2,32})$/i.exec(before);
+  if (!found) return null;
+  return { start: found.index + found[1].length, end: caret, name: found[2].toLowerCase() };
+}
+
+function closeShortcode() {
+  const list = $('#shortcode-pop');
+  shortcodePicks = [];
+  shortcodePick = 0;
+  shortcodeAt = null;
+  if (list) { list.hidden = true; list.textContent = ''; }
+}
+
+function paintShortcodeList() {
+  const list = $('#shortcode-pop');
+  if (!list) return;
+  list.innerHTML = shortcodePicks.map((name, i) => `<button type="button" role="option" aria-selected="${i === shortcodePick}" data-shortcode="${esc(name)}" tabindex="-1"><span class="shortcode-emoji">${EMOJI_SHORTCODES[name]}</span><span class="shortcode-name">:${esc(name)}:</span></button>`).join('');
+}
+
+// The order is the order a person wants: the exact name first, then the names
+// that start with what was typed, then the ones that merely contain it.
+function updateShortcodeSuggest() {
+  const box = $('#composer');
+  const list = $('#shortcode-pop');
+  if (!box || !list || state.selectMode) return closeShortcode();
+  const token = shortcodeToken(box.value, box.selectionStart ?? box.value.length);
+  if (!token) return closeShortcode();
+  const names = Object.keys(EMOJI_SHORTCODES);
+  const picks = [
+    ...names.filter((n) => n === token.name),
+    ...names.filter((n) => n !== token.name && n.startsWith(token.name)),
+    ...names.filter((n) => !n.startsWith(token.name) && n.includes(token.name)),
+  ].slice(0, SHORTCODE_MAX);
+  if (!picks.length) return closeShortcode();
+  const same = shortcodeAt && shortcodeAt.start === token.start && shortcodeAt.end === token.end;
+  shortcodeAt = token;
+  shortcodePicks = picks;
+  if (!same || shortcodePick >= picks.length) shortcodePick = 0;
+  paintShortcodeList();
+  list.hidden = false;
+}
+
+// The name goes and the emoji takes its place: the colon that opened it is
+// part of what was typed, so it goes too.
+function acceptShortcode(index = shortcodePick) {
+  const box = $('#composer');
+  const name = shortcodePicks[index];
+  if (!box || !name || !shortcodeAt) return false;
+  const emoji = EMOJI_SHORTCODES[name];
+  const { start, end } = shortcodeAt;
+  box.value = box.value.slice(0, start) + emoji + box.value.slice(end);
+  const caret = start + emoji.length;
+  box.setSelectionRange(caret, caret);
+  closeShortcode();
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
+function moveShortcode(delta) {
+  if (!shortcodePicks.length) return;
+  shortcodePick = (shortcodePick + delta + shortcodePicks.length) % shortcodePicks.length;
+  paintShortcodeList();
+}
 
 let emojiCurrent = null;
 
@@ -4111,6 +4572,11 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
+  // The header is painted for the chat that is now open, so this is the one
+  // place that knows a roster on screen belongs to a chat nobody is reading:
+  // every path that changes the chat repaints it, including the ones that do
+  // not go through a conversation reset.
+  if (membersView && membersView.target.peer !== (peer?.key || '')) closeMembers();
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
@@ -4846,7 +5312,38 @@ function tickFor(m) {
   const read = m.msg_id <= state.readOutbox;
   const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
   const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
-  return `${tick}${edited}${timeOf(m.ts)}`;
+  return `${tick}${edited}${bubbleCounters(m)}${timeOf(m.ts)}`;
+}
+
+// Telegram Desktop compacts large counters: 1200 reads 1.2K, 12000 reads 12K.
+function compactCount(n) {
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1000) return String(Math.floor(n));
+  if (n < 999500) {
+    const k = n / 1000;
+    return (k >= 100 ? String(Math.round(k)) : String(Math.round(k * 10) / 10)) + 'K';
+  }
+  const m = n / 1e6;
+  return (m >= 100 ? String(Math.round(m)) : String(Math.round(m * 10) / 10)) + 'M';
+}
+
+function counterText(n, one, many) {
+  return `${compactCount(n)} ${t(n === 1 ? one : many)}`;
+}
+
+// A channel post shows the view counter and the number of comments Telegram
+// reported for it. Only broadcast channels carry views: a supergroup is stored
+// as the channel kind with group=true and has neither counter. A post with no
+// reported counter draws nothing rather than a zero.
+function bubbleCounters(m) {
+  const peer = peerOf(m.peer_key);
+  if (!peer || peer.kind !== 'channel' || peer.group) return '';
+  const views = Number.isFinite(m.views) && m.views > 0 ? Math.floor(m.views) : 0;
+  const replies = Number.isFinite(m.replies) && m.replies > 0 ? Math.floor(m.replies) : 0;
+  let html = '';
+  if (views) html += `<span class="msg-views">${esc(counterText(views, 'view', 'views'))}</span>`;
+  if (replies) html += `<span class="msg-comments">${esc(counterText(replies, 'comment', 'comments'))}</span>`;
+  return html;
 }
 
 // A stable shape for a voice note, derived from its id and length so it does not
@@ -5944,7 +6441,7 @@ function quoteHTML(m) {
   if (!target) {
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
-  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
+  const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
 }
 
@@ -5959,7 +6456,7 @@ async function jumpToQuote(msgID) {
     chatMenuScope() === scope && !accountView.changing;
   if (state.messages.some((m) => m.msg_id === msgID && !hiddenTimedService(m))) return landOnMessage(msgID);
   const collected = [];
-  let cursor = state.messages[0]?.msg_id || 0;
+  let cursor = state.historyBefore ?? state.messages[0]?.msg_id ?? 0;
   let found = false;
   let exhausted = false, hiddenTarget = false;
   let pages = 0;
@@ -5967,16 +6464,25 @@ async function jumpToQuote(msgID) {
     pages++;
     let data;
     try {
-      data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${cursor}&limit=50`);
+      data = await api(historyPageURL(key, cursor));
     } catch (err) {
       if (current()) toast(err.message, true);
       return;
     }
     if (!current()) return;
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
+    const next = wireHistoryCursor(data, cursor);
+    if (state.historyBefore !== null && next === null) {
+      toast(t('Could not load this chat.'), true);
+      return;
+    }
     const pageRows = snapshot
       .filter((m) => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 && m.msg_id < cursor)
       .sort((a, b) => a.msg_id - b.msg_id);
+    if (!pageRows.length && next > 0) {
+      cursor = next;
+      continue;
+    }
     if (!pageRows.length) {
       // History ends here, but that is only written down if the pages are kept
       // below: a failed jump must leave the chat exactly as it was, including
@@ -5991,7 +6497,8 @@ async function jumpToQuote(msgID) {
     rememberPeers(data.peers || {});
     collected.unshift(...older);
     // Even when every valid row on a page is hidden, its cursor can advance.
-    cursor = pageRows[0].msg_id;
+    cursor = next ?? pageRows[0].msg_id;
+    exhausted = cursor === 0;
   }
   if (!current()) return;
   // A timer can be learned while a later page is pending. Check previously
@@ -6007,6 +6514,7 @@ async function jumpToQuote(msgID) {
     return;
   }
   state.messages = retained.concat(state.messages);
+  if (state.historyBefore !== null) state.historyBefore = cursor;
   // The pages are in memory now, so knowing that history ends here is true.
   if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
@@ -6518,9 +7026,56 @@ function messageBox() {
   const empty = box.querySelector('.hit-empty');
   if (empty) empty.remove();
   if (!$('#load-more', box)) {
-    box.insertAdjacentHTML('afterbegin', '<div class="load-more" id="load-more" hidden>Loading older messages…</div>');
+    box.insertAdjacentHTML('afterbegin', olderHistoryControls());
   }
   return box;
+}
+
+function olderHistoryControls() {
+  return `<div class="load-more" id="load-more" hidden>Loading older messages…</div>
+    <button type="button" class="btn-ghost" id="history-older" hidden>${esc(t('Load older messages'))}</button>`;
+}
+
+function paintOlderHistoryControl() {
+  const more = $('#history-older');
+  if (!more) return;
+  more.hidden = !(state.historyBefore > 0 && state.hasMore && !state.searchTarget);
+  more.setAttribute('aria-disabled', String(state.loadingOlder));
+}
+
+function wireHistoryCursor(data, before = 0) {
+  const value = data.next_before;
+  return !data.refresh_failed && Number.isSafeInteger(value) && value >= 0 &&
+    (before === 0 || value < before) ? value : null;
+}
+
+function historyPageURL(peer, before) {
+  const params = new URLSearchParams({ peer, before: String(before), limit: '50' });
+  if (channelJoinCurrent(channelJoin) && channelJoin.peer === peer && !channelJoin.joined) {
+    params.set('verify_access', '1');
+  }
+  return '/api/messages?' + params;
+}
+
+function visibleMessageAnchors(box) {
+  const anchors = [];
+  const top = box.getBoundingClientRect().top;
+  const bottom = top + box.clientHeight;
+  for (const row of box.querySelectorAll('.msg')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= bottom) break;
+    if (rect.bottom > top) anchors.push({ id: row.dataset.id, top: rect.top });
+  }
+  return anchors;
+}
+
+function restoreMessageAnchor(box, anchors) {
+  for (const anchor of anchors) {
+    const row = box.querySelector(`.msg[data-id="${CSS.escape(anchor.id)}"]`);
+    if (!row) continue;
+    box.scrollTop += row.getBoundingClientRect().top - anchor.top;
+    break;
+  }
 }
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
@@ -6535,16 +7090,8 @@ function renderMessages(forceFrom) {
   const wasScroll = box.scrollTop;
   // An edit or deletion can change the height of rows above the reader.
   // Keep a visible message in place, not its old absolute scroll coordinate.
-  const anchors = [];
-  if (!atBottom && !state.pinBottom && typeof forceFrom !== 'number') {
-    const top = box.getBoundingClientRect().top;
-    const bottom = top + box.clientHeight;
-    for (const row of box.querySelectorAll('.msg')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.top >= bottom) break;
-      if (rect.bottom > top) anchors.push({ id: row.dataset.id, top: rect.top });
-    }
-  }
+  const anchors = !atBottom && !state.pinBottom && typeof forceFrom !== 'number'
+    ? visibleMessageAnchors(box) : [];
   const len = state.messages.length;
   let from;
   let to;
@@ -6575,12 +7122,14 @@ function renderMessages(forceFrom) {
     const failed = state.chatEmpty === 'failed';
     const message = failed
       ? chatHistoryFailure()
-      : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
+      : state.historyBefore > 0 ? t('No messages in this part of the history.')
+        : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
     const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
-  box.innerHTML = `<div class="load-more" id="load-more" hidden>Loading older messages…</div>` + html;
+  box.innerHTML = olderHistoryControls() + html;
+  paintOlderHistoryControl();
   hydrateAvatars(box);
   hydrateImages(box);
   if (atBottom || state.pinBottom) {
@@ -6588,12 +7137,7 @@ function renderMessages(forceFrom) {
     state.pinBottom = false;
   } else {
     box.scrollTop = wasScroll;
-    for (const anchor of anchors) {
-      const row = box.querySelector(`.msg[data-id="${CSS.escape(anchor.id)}"]`);
-      if (!row) continue;
-      box.scrollTop += row.getBoundingClientRect().top - anchor.top;
-      break;
-    }
+    restoreMessageAnchor(box, anchors);
   }
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus
@@ -6607,6 +7151,9 @@ function renderMessages(forceFrom) {
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
   }
+  // The banner shows what the chat pins, so it is redrawn with the window it
+  // refers to rather than kept as its own piece of state.
+  renderPinnedBar();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.
@@ -6638,7 +7185,7 @@ function trimTop(box) {
   let node = box.firstElementChild;
   while (node && left > 0) {
     const next = node.nextElementSibling;
-    if (node.id !== 'load-more') {
+    if (node.id !== 'load-more' && node.id !== 'history-older') {
       if (node.classList.contains('msg')) left--;
       node.remove();
     }
@@ -6697,24 +7244,26 @@ function prependWindow(from, to) {
   const oldHead = to < state.messages.length ? state.messages[to] : null;
   if (oldHead) html += messageMarkup(oldHead, ctx);
   const head = box.querySelector('.msg');
-  // The row that was at the top is the anchor: whatever is added above and
-  // dropped below, that row stays exactly where the reader had it. Measuring
-  // the scroll height instead is what made a page that trims as it adds look
-  // like no movement at all, and load the next page on top of itself.
-  const anchorID = head ? head.dataset.id : '';
-  const anchorTop = head ? head.getBoundingClientRect().top : 0;
+  // The insertion point can be offscreen and regrouping changes its
+  // bottom margin. Keep a visible bubble steady across the whole update.
+  const anchors = visibleMessageAnchors(box);
   if (head) {
     const above = head.previousElementSibling;
     if (above && above.classList.contains('divider')) above.remove();
   }
-  const marker = $('#load-more', box);
+  const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
   box.insertBefore(nodesFromHTML(html), at);
   if (head) head.remove();
   state.memFrom = from;
+  if (!head) {
+    // A placeholder-only page can leave no old DOM window to extend.
+    state.memTo = to + (oldHead ? 1 : 0);
+    state.msgCtx = ctx;
+  }
   trimBottom(box);
-  const anchor = anchorID ? box.querySelector(`.msg[data-id="${anchorID}"]`) : null;
-  if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+  paintOlderHistoryControl();
+  restoreMessageAnchor(box, anchors);
 }
 
 // If the date, sender, ordering key and unread contribution are unchanged,
@@ -6918,6 +7467,9 @@ function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
   closeScheduled();
+  // A roster belongs to the chat it was opened on. Leaving it open across a
+  // switch would show one group's members under another group's title.
+  closeMembers();
   closeViewer(false);
   closeChannelJoin();
   if (state.selectMode) stopSelect();
@@ -6930,9 +7482,11 @@ function resetConversation() {
   setSearchContext(0);
   state.chatLoad++;
   state.pendingHistory = null;
+  state.historyBefore = null;
   state.pendingOlderHistory = null;
   state.active = null;
   state.messages = [];
+  renderPinnedBar();
   state.loadingOlder = false;
   state.readOutbox = 0;
   state.readInbox = 0;
@@ -6954,6 +7508,18 @@ function mergeEditVisibility(previous, incoming) {
   return incoming;
 }
 
+// A channel post's view and comment counters only ride on some copies of it
+// (history and live updates carry them, a bare edit may not), and they only
+// grow. A copy without them, or with a lower count, keeps what is known so an
+// edit cannot blank the counters or move them backwards.
+function mergeCounters(previous, incoming) {
+  if (!previous) return incoming;
+  const views = Math.max(Number(previous.views) || 0, Number(incoming.views) || 0);
+  const replies = Math.max(Number(previous.replies) || 0, Number(incoming.replies) || 0);
+  if (views === (Number(incoming.views) || 0) && replies === (Number(incoming.replies) || 0)) return incoming;
+  return { ...incoming, views, replies };
+}
+
 function hiddenTimedService(message) {
   return message?.media_kind === 'service' &&
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
@@ -6969,7 +7535,7 @@ function applyHistory(key, data, changes) {
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
           !staleCallUpdate(known, change.message)) {
-        byID.set(id, mergeEditVisibility(known, change.message));
+        byID.set(id, mergeCounters(known, mergeEditVisibility(known, change.message)));
       }
     } else {
       for (const id of change.ids) {
@@ -6999,7 +7565,7 @@ function applyHistory(key, data, changes) {
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
   if (changed || wasEmpty) renderMessages();
-  if (!messages.length && !data.refresh_failed) loadBotIntro();
+  if (!messages.length && !data.refresh_failed && !(state.historyBefore > 0)) loadBotIntro();
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
@@ -7068,6 +7634,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     (!linkView || linkedPostCurrent(linkView));
   const changes = [];
   state.pendingHistory = around ? null : changes;
+  state.historyBefore = null;
   state.pendingOlderHistory = null;
   state.pendingNewerHistory = null;
   state.active = key;
@@ -7076,6 +7643,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
   state.messages = [];
+  renderPinnedBar();
   state.memFrom = state.memTo = 0;
   state.msgCtx = null;
   state.pinBottom = true;
@@ -7145,6 +7713,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       jumpView.post = 0;
       setSearchContext(0, null, null);
     }
+    state.historyBefore = aroundID ? null : wireHistoryCursor(data);
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
@@ -7154,7 +7723,10 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
     state.hasMore = jumpView ? true :
-      (!around && (data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)));
+      (!around && (state.historyBefore === null
+        ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
+        : state.historyBefore > 0));
+    paintOlderHistoryControl();
     if (aroundID) {
       const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
@@ -7273,7 +7845,7 @@ function noteOlderDeletion(ids, kept) {
 
 async function loadOlder() {
   if ((state.searchTarget && !(unreadJumpView && unreadJumpCurrent(unreadJumpView))) ||
-      state.loadingOlder || !state.active || !state.messages.length) return;
+      state.loadingOlder || !state.active || accountView.changing) return;
   // Rows the window dropped while the reader was at the bottom are still in
   // memory: they come back before the core is asked for anything.
   if (state.memFrom > 0) {
@@ -7282,7 +7854,8 @@ async function loadOlder() {
   }
   if (!state.hasMore) return;
   const load = state.chatLoad, key = state.active, scope = chatMenuScope();
-  const before = state.messages[0].msg_id;
+  const before = state.historyBefore ?? state.messages.find(m => m.msg_id > 0)?.msg_id;
+  if (!Number.isSafeInteger(before) || before <= 0) return;
   const pending = {
     before, deleted: new Map(), overflow: false,
     current: () => state.pendingOlderHistory === pending && state.chatLoad === load &&
@@ -7290,15 +7863,23 @@ async function loadOlder() {
   };
   state.pendingOlderHistory = pending;
   state.loadingOlder = true;
+  paintOlderHistoryControl();
   const marker = $('#load-more');
-  if (marker) marker.hidden = false;
+  if (marker && state.historyBefore === null) marker.hidden = false;
   try {
-    const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&before=${before}&limit=50`);
+    const data = await api(historyPageURL(key, before));
     if (!pending.current() || pending.overflow) return;
+    const next = wireHistoryCursor(data, before);
+    if (state.historyBefore !== null && next === null) {
+      // Cache fallback cannot tell us that a live page ended or advanced.
+      toast(t('Could not load this chat.'), true);
+      return;
+    }
+    const known = new Set(state.messages.map(m => m.msg_id));
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -7306,11 +7887,26 @@ async function loadOlder() {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
     }
     rememberPeers(peers);
-    if (!older.length) {
-      if (!data.refresh_failed && !snapshot.length) state.hasMore = false;
-    } else {
+    if (next !== null) {
+      state.historyBefore = next;
+      state.hasMore = next > 0;
+    } else if (!older.length && !data.refresh_failed && !snapshot.length) {
+      state.hasMore = false;
+    }
+    if (older.length) {
       state.messages = older.concat(state.messages);
+      // The old window shifted right in the backing array.
+      state.memTo += older.length;
       prependWindow(0, older.length);
+    } else if (!state.messages.length && next === 0) {
+      renderMessages();
+      loadBotIntro();
+    } else if (next === 0) {
+      // Even an empty last page removes the control above the reader.
+      const box = $('#messages');
+      const anchors = visibleMessageAnchors(box);
+      paintOlderHistoryControl();
+      restoreMessageAnchor(box, anchors);
     }
   } catch (err) {
     if (pending.current()) toast(err.message, true);
@@ -7320,6 +7916,7 @@ async function loadOlder() {
       state.loadingOlder = false;
       const m2 = $('#load-more');
       if (m2) m2.hidden = true;
+      paintOlderHistoryControl();
     }
   }
 }
@@ -7399,7 +7996,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
-    msg = mergeEditVisibility(previous, msg);
+    msg = mergeCounters(previous, mergeEditVisibility(previous, msg));
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {
@@ -8687,6 +9284,7 @@ function closeOverlays() {
   restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
+  invalidateAccountSessions();
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
@@ -8879,6 +9477,174 @@ function bindMyProfile() {
 /* ---------- settings ---------- */
 
 const readTimeSettings = { request: 0, account: '', saved: null };
+const sessionsView = { request: 0, account: '', generation: '', confirmation: null, list: [], busy: false };
+
+function invalidateAccountSessions() {
+  sessionsView.request++;
+  sessionsView.account = '';
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
+  sessionsView.list = [];
+  sessionsView.busy = false;
+  const list = $('#sessions-list');
+  if (list) list.textContent = '';
+}
+
+// The active-sessions list in Settings: what Telegram says is signed in to
+// this account, which one is this device, and a way to end another one.
+// Ending the current session is Sign out (which clears this profile's cache),
+// so the current row carries no end button.
+async function loadAccountSessions(outcome = '') {
+  const request = ++sessionsView.request;
+  const account = signedInAccount();
+  const list = $('#sessions-list');
+  const status = $('#sessions-status');
+  sessionsView.account = account;
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
+  sessionsView.busy = false;
+  sessionsView.list = [];
+  list.innerHTML = '';
+  $('#sessions-refresh').disabled = !account;
+  status.textContent = account ? t('Reading active sessions from Telegram…') : t('Sign in to see your active sessions.');
+  if (!account) return;
+  const isCurrent = () => request === sessionsView.request && signedInAccount() === account;
+  try {
+    const data = await api('/api/account/sessions');
+    if (!isCurrent()) return;
+    if (data.account_id !== account || typeof data.generation !== 'string' || !data.generation ||
+        !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
+    sessionsView.generation = data.generation;
+    sessionsView.list = data.sessions;
+    status.textContent = outcome || (data.sessions.length ? '' : t('No active sessions were reported.'));
+    renderAccountSessions();
+  } catch (err) {
+    if (isCurrent()) {
+      const error = err.message || t('Could not load active sessions.');
+      status.textContent = outcome ? outcome + ' ' + error : error;
+    }
+  }
+}
+
+function sessionWhen(ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  return rowTime(ts, {});
+}
+
+function renderAccountSessions(focusSession) {
+  const list = $('#sessions-list');
+  list.innerHTML = '';
+  // This device leads the list, the rest newest-active first: Telegram's own
+  // order is not promised and one of these is the session the reader is using.
+  const rows = [...sessionsView.list].sort((a, b) =>
+    Number(!!b.current) - Number(!!a.current) || (b.date_active || 0) - (a.date_active || 0));
+  const modelFor = s => (s.device_model || s.app_name || s.platform || t('Device')).trim();
+  const models = rows.map(modelFor);
+  const modelCounts = new Map();
+  for (const model of models) modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
+  let focusButton = null;
+  for (const [index, s] of rows.entries()) {
+    const item = document.createElement('li');
+    item.className = 'session-row' + (s.current ? ' current' : '');
+    const model = models[index];
+    // List position only disambiguates presentation; the selected session object
+    // remains the identity used for focus and the confirmed action.
+    const duplicate = modelCounts.get(model) > 1;
+    const displayName = duplicate ? model + ' #' + (index + 1) : model;
+    const platform = s.platform && s.platform !== model ? s.platform : '';
+    const meta = [
+      s.app_name && s.app_name !== model ? s.app_name : '',
+      s.app_version ? 'v' + s.app_version : '',
+      s.ip || '',
+      s.country || '',
+    ].filter(Boolean).join(' · ');
+    const active = sessionWhen(s.date_active);
+    const created = sessionWhen(s.date_created);
+    const when = [active ? t('Last active') + ' ' + active : '', created ? t('Signed in') + ' ' + created : ''].filter(Boolean).join(' · ');
+    item.innerHTML = '<div class="session-info">' +
+      '<span class="session-name" dir="auto">' + esc(displayName) + (s.current ? ' <span class="session-this">' + esc(t('This device')) + '</span>' : '') + '</span>' +
+      (platform ? '<span class="session-platform"></span>' : '') +
+      (meta ? '<span class="session-meta" dir="ltr">' + esc(meta) + '</span>' : '') +
+      (when ? '<span class="session-when"></span>' : '') +
+      '</div>';
+    if (platform) item.querySelector('.session-platform').textContent = platform;
+    if (when) item.querySelector('.session-when').textContent = when;
+    if (!s.current) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost danger session-end';
+      button.textContent = t('End session');
+      const deviceLabel = duplicate ? [displayName, platform, meta, when].filter(Boolean).join(' · ') : displayName;
+      button.setAttribute('aria-label', t('End session') + ' · ' + deviceLabel);
+      if (s === focusSession) focusButton = button;
+      const confirmation = sessionsView.confirmation;
+      button.disabled = sessionsView.busy || !!confirmation;
+      button.addEventListener('click', () => {
+        if (sessionsView.busy || sessionsView.confirmation || !sessionsView.generation) return;
+        sessionsView.confirmation = { session: s, request: sessionsView.request, generation: sessionsView.generation };
+        renderAccountSessions();
+        list.querySelector('.session-end-cancel')?.focus();
+      });
+      item.appendChild(button);
+      if (confirmation?.session === s) {
+        const actions = document.createElement('div');
+        const label = t('Confirm sign-out for this device') + ' · ' + deviceLabel;
+        const prompt = document.createElement('p');
+        prompt.dir = 'auto';
+        prompt.textContent = label;
+        actions.setAttribute('role', 'group');
+        actions.setAttribute('aria-label', label);
+        const confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.className = 'ghost danger session-end-confirm';
+        confirmButton.textContent = t('End session');
+        confirmButton.setAttribute('aria-label', label);
+        confirmButton.addEventListener('click', () => void endAccountSession(confirmation));
+        const cancelButton = document.createElement('button');
+        cancelButton.type = 'button';
+        cancelButton.className = 'ghost session-end-cancel';
+        cancelButton.textContent = t('Cancel');
+        cancelButton.addEventListener('click', () => {
+          if (sessionsView.confirmation !== confirmation) return;
+          sessionsView.confirmation = null;
+          renderAccountSessions(confirmation.session);
+        });
+        actions.append(prompt, confirmButton, cancelButton);
+        item.appendChild(actions);
+      }
+    }
+    list.appendChild(item);
+  }
+  focusButton?.focus();
+}
+
+async function endAccountSession(confirmation) {
+  const { account, request, generation } = sessionsView;
+  const session = confirmation.session;
+  if (sessionsView.confirmation !== confirmation || confirmation.request !== request ||
+      confirmation.generation !== generation || !generation || !account || sessionsView.busy ||
+      signedInAccount() !== account || !sessionsView.list.includes(session) || session.current) return;
+  sessionsView.confirmation = null;
+  sessionsView.busy = true;
+  renderAccountSessions();
+  $('#sessions-status').textContent = t('Ending the session on Telegram…');
+  const isCurrent = () => request === sessionsView.request && generation === sessionsView.generation && signedInAccount() === account;
+  const uncertain = t('Could not confirm whether the session ended.');
+  let outcome = uncertain;
+  try {
+    const data = await api('/api/account/sessions/end', {
+      method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash), generation }),
+    });
+    if (data?.ok === true) outcome = t('Session ended.');
+  } catch (err) {
+    if (err.message) outcome += ' ' + err.message;
+  }
+  if (!isCurrent()) return;
+  sessionsView.busy = false;
+  // The acknowledgement alone cannot tell us which devices are still listed.
+  // Re-list once without issuing a second reset, even if the first timed out.
+  await loadAccountSessions(outcome);
+}
 
 function signedInAccount() {
   const id = state.status?.self?.id;
@@ -8913,6 +9679,8 @@ function selectSettingsTab(id, focus = false) {
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
+  if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
+  else invalidateAccountSessions();
 }
 
 function bindSettingsTabs() {
@@ -9441,11 +10209,19 @@ async function savePremium() {
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
   switch (name) {
+    case 'sessions_connection': {
+      invalidateAccountSessions();
+      if ($('#settings').open && $('#settings-tab-account').getAttribute('aria-selected') === 'true') {
+        void loadAccountSessions();
+      }
+      break;
+    }
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        invalidateAccountSessions();
         cancelUnknownChatRefresh();
         closeScheduled();
         closeViewer(false);
@@ -9523,6 +10299,10 @@ function handleEvent(name, payload) {
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
         if (Object.hasOwn(payload, name)) d[name] = payload[name];
       }
+      if (Object.hasOwn(payload, 'pinned_message')) {
+        d.pinned_message = payload.pinned_message;
+        if (state.active === payload.peer_key) renderPinnedBar();
+      }
       // The core has confirmed the read cursor, which is the only thing that
       // makes the toast stale. A navigation that never loaded changes nothing.
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
@@ -9564,6 +10344,26 @@ function handleEvent(name, payload) {
         // invisible until something else refreshed the list. Ask for it now.
         requestUnknownChatRefresh();
       }
+      break;
+    }
+    case 'message_views': {
+      // A channel post's view counter moved. Only the counter is repainted in
+      // place: replacing the whole bubble would interrupt a video or audio
+      // player the reader has open in that message.
+      const key = payload?.peer_key, id = Number(payload?.msg_id), views = Number(payload?.views);
+      if (!key || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(views) || views <= 0) break;
+      const last = state.dialogs.find((d) => d.peer.key === key)?.last;
+      if (last && last.msg_id === id) last.views = Math.max(Number(last.views) || 0, views);
+      if (key !== state.active || accountView.changing) break;
+      const at = state.messages.findIndex((m) => m.msg_id === id && m.peer_key === key);
+      if (at < 0) break;
+      const previous = state.messages[at];
+      if (views <= (Number(previous.views) || 0)) break;
+      const next = { ...previous, views };
+      state.messages[at] = next;
+      state.pendingHistory?.push({ message: next, edited: true });
+      const row = $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(id))}"]`);
+      for (const meta of row ? row.querySelectorAll('.meta') : []) meta.innerHTML = tickFor(next);
       break;
     }
     case 'message_gone': {
@@ -9727,7 +10527,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -9934,7 +10734,7 @@ async function enterApp() {
   // Signed in: the empty pane says what to do next, not that you are signed out.
   $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
-    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
     const key = 'user:' + state.status.self.id;
     if (avatarAccount !== key) {
@@ -11681,12 +12481,44 @@ function bindApp() {
     updateComposerCount();
     scheduleDraftSave();
     maybeSendTyping();
+    updateShortcodeSuggest();
   });
+  // A click on the list must not take focus out of the composer first, or the
+  // caret is gone by the time the click lands.
+  $('#shortcode-pop').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#shortcode-pop').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-shortcode]');
+    if (!row) return;
+    const index = shortcodePicks.indexOf(row.dataset.shortcode);
+    if (index >= 0) acceptShortcode(index);
+    composer.focus();
+  });
+  composer.addEventListener('blur', closeShortcode);
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
     // even when composition has already ended.
+    // The shortcode list is in front of the composer, so the keys that move
+    // through it and the key that takes a row belong to it: Enter here picks an
+    // emoji, and the message is not sent by the same press.
+    if (shortcodePicks.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveShortcode(e.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (!e.repeat) acceptShortcode();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeShortcode();
+        return;
+      }
+    }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     if (!e.repeat) sendMessage();
@@ -11752,6 +12584,14 @@ function bindApp() {
     sendAttachment();
   });
   $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
+  $('#pinned-jump').addEventListener('click', () => {
+    const id = currentBannerPin();
+    if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
+  });
+  $('#pinned-unpin').addEventListener('click', () => {
+    const id = currentBannerPin();
+    if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
+  });
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -11819,6 +12659,10 @@ function bindApp() {
       reloadCurrentHistory();
       return;
     }
+    if (e.target.closest('#history-older')) {
+      void loadOlder();
+      return;
+    }
     const inline = e.target.closest('.inline-key');
     if (inline) {
       if (e.isTrusted) void activateInlineButton(inline);
@@ -11847,7 +12691,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');
@@ -12001,6 +12845,7 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;
@@ -12035,6 +12880,21 @@ function bindApp() {
     localStorage.setItem(profileKey('uno-theme'), e.target.value);
   });
 
+  const streamerMode = $('#streamer-mode');
+  // A local look only: the blur is a CSS class on the root element, chosen
+  // here and remembered per profile. Off until asked for.
+  let streamer = false;
+  try { streamer = localStorage.getItem(profileKey('uno-streamer-mode')) === '1'; } catch (e) { /* default off */ }
+  streamerMode.checked = streamer;
+  document.documentElement.toggleAttribute('data-streamer', streamer);
+  streamerMode.addEventListener('change', () => {
+    document.documentElement.toggleAttribute('data-streamer', streamerMode.checked);
+    hideChatHover();
+    renderDialogs();
+    try {
+      localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
+    } catch (e) { /* keep the choice for this window if storage is unavailable */ }
+  });
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.
@@ -12359,11 +13219,13 @@ async function boot() {
         bindChatList();
         bindNotifications();
         $('#btn-mark-all-read').addEventListener('click', () => void markAllReadInTab());
+        $('#archive-all').addEventListener('click', () => void archiveAllInView());
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();
         bindChatHeaderMenu();
         bindScheduled();
+  bindMembers();
         bindLinks();
         bindAccounts();
         bound = true;

@@ -157,6 +157,7 @@ type Manager struct {
 	self  *Self
 
 	channelJoin *channelJoinSession // guarded by mu
+	joinReview  *joinRequestReview  // guarded by mu
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	credentialsRoot string     // account set root; empty for local-only setup
@@ -195,22 +196,23 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
-	updaterMu         sync.Mutex
-	updater           updateApplier
-	newUpdater        func() updateApplier
-	reloadForGap      func(context.Context) error
-	client            *telegram.Client
-	inlineButtonKey   [32]byte
-	dispatcher        *tg.UpdateDispatcher
-	cancel            context.CancelFunc
-	runContext        context.Context
-	runDone           chan struct{}
-	connected         chan struct{}
-	connectOnce       sync.Once
-	sessionIO         sync.Mutex
-	sessionPath       string
-	legacySessionPath string
-	verifyAccount     func(int64) error
+	updaterMu          sync.Mutex
+	updater            updateApplier
+	newUpdater         func() updateApplier
+	reloadForGap       func(context.Context) error
+	client             *telegram.Client
+	sessionsConnection *sessionConnection
+	inlineButtonKey    [32]byte
+	dispatcher         *tg.UpdateDispatcher
+	cancel             context.CancelFunc
+	runContext         context.Context
+	runDone            chan struct{}
+	connected          chan struct{}
+	connectOnce        sync.Once
+	sessionIO          sync.Mutex
+	sessionPath        string
+	legacySessionPath  string
+	verifyAccount      func(int64) error
 	// downloadMedia is the downloader MediaFile uses. It is a field so a test
 	// can drive the thumbnail path, including its recovery from an expired
 	// file reference, without a Telegram client. nil means the connected
@@ -385,11 +387,15 @@ func (m *Manager) Start() {
 	m.dispatcher.OnAnyDeleteMessages(m.onAnyDeleteMessages)
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)
+	m.dispatcher.OnChannelMessageViews(m.onChannelMessageViews)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 	m.dispatcher.OnUser(m.onUserInfo)
 	m.folderUpdateHandlers()
+	m.bindPinnedMessages()
 
 	m.profileVerified.Store(false)
+	sessionsConn := newSessionConnection()
+	sessionsChanges := make(chan struct{}, 1)
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
 		Resolver:       m.resolver,
 		SessionStorage: m.sessionStorage(ctx),
@@ -402,6 +408,13 @@ func (m *Manager) Start() {
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
+		OnConnectionState: func(state telegram.ConnectionState) {
+			sessionsConn.update(state)
+			select {
+			case sessionsChanges <- struct{}{}:
+			default:
+			}
+		},
 		OnSelfError: func(ctx context.Context, err error) error { return nil },
 		OnAuthLost: func(ctx context.Context, err error) error {
 			m.profileVerified.Store(false)
@@ -411,10 +424,25 @@ func (m *Manager) Start() {
 	})
 	m.mu.Lock()
 	m.client = client
+	m.sessionsConnection = sessionsConn
 	m.inlineButtonKey = newInlineButtonKey()
 	m.mu.Unlock()
 
 	m.setState(StateConnecting, "")
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-runDone:
+				return
+			case <-sessionsChanges:
+				if m.hub != nil && ctx.Err() == nil {
+					m.hub.Publish(Event{Type: "sessions_connection"})
+				}
+			}
+		}
+	}()
 	go func() {
 		defer close(runDone)
 		// A crash in this goroutine would take the whole core down and leave the
@@ -670,6 +698,7 @@ func (m *Manager) setSelf(u *tg.User) error {
 	}
 	m.profileVerified.Store(true)
 	m.self = self
+	m.joinReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -693,6 +722,7 @@ func (m *Manager) StopForAccount() {
 func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
+	m.joinReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()
@@ -717,6 +747,7 @@ func (m *Manager) stop(wait bool) bool {
 	if stopped {
 		m.cancel = nil
 		m.client = nil
+		m.sessionsConnection = nil
 		m.runContext = nil
 	}
 	m.mu.Unlock()

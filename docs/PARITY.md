@@ -19,7 +19,7 @@ client, not a live account.
 | Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
 | QR-code login | missing | `auth.exportLoginToken`; faster than typing a code |
 | Multiple accounts side by side | done | Separate session, drafts, settings, cache and download queue per profile; only the selected account connects. `internal/accountset`, the switcher on the account portrait, and `test/ui/account-switcher.js` and `test/ui/send-scope.js` |
-| Active sessions list / terminate others | missing | `account.getAuthorizations` |
+| Active sessions list / terminate others | done | Settings → Account lists Telegram's `account.getAuthorizations` sessions (device, app, IP, last active) with this device marked, and ends any other through `account.resetAuthorization`; the current session ends through Sign out. `internal/tg/sessions.go`, `test/ui/account-sessions.js` |
 | Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |
 | Change phone number | missing | `account.changePhone` |
 | Delete account | missing | `account.deleteAccount` |
@@ -210,7 +210,7 @@ something.
 | Service message time | Timestamps on "X joined" rows | done (they already carry one; measured at main 40eb2852) |
 | Voice and round-video seeking | Scrubbing inside a voice note, and inside a round video message | done (a waveform in a voice note; a strip over the bottom of a round video, the position kept for the next play) |
 | Top-centre notifications | Native-feeling toast placement | planned |
-| Read all chats button | One click to mark everything read | planned |
+| Read all chats button | One click to mark everything read | part (Mark all as read covers the current tab. All excludes archived chats. See [#294](https://github.com/Bilalmesk/uno/issues/294).) |
 | Inline button callback view | Shows the raw callback data | planned |
 | Reactions: show seconds | Timer on reaction display | planned |
 | Jump to beginning | Loads the very first message | planned |

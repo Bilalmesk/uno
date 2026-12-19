@@ -189,6 +189,16 @@ function serve() {
 
       // The quote is still the way back to the message it quotes.
       const jumps = await page.evaluate(() => !!document.querySelector('.quote[data-quote]'));
+      // The name in a quote is the page's own word for a person, so it is a
+      // translated word like any other: "You" is what an Arabic reader was
+      // shown here, in the middle of an Arabic sentence.
+      const selfName = await page.evaluate(() => {
+        const name = document.querySelector('.msg:not(.out) .quote-name');
+        return name ? name.textContent.trim() : '';
+      });
+      const expectedSelf = lang === 'ar' ? 'أنت' : 'You';
+      check(`a quote of my own message names me in the page's language (${lang}/${theme})`,
+        selfName === expectedSelf, `"${selfName}" expected "${expectedSelf}"`);
       check(`the quote is still a way back to the original (${lang}/${theme})`, jumps, `data-quote=${jumps}`);
       check(`no page errors (${lang}/${theme})`, errors.length === 0, errors.join(' | '));
       await context.close();

@@ -4337,6 +4337,11 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
+  // The header is painted for the chat that is now open, so this is the one
+  // place that knows a roster on screen belongs to a chat nobody is reading:
+  // every path that changes the chat repaints it, including the ones that do
+  // not go through a conversation reset.
+  if (membersView && membersView.target.peer !== (peer?.key || '')) closeMembers();
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
@@ -7178,6 +7183,9 @@ function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
   closeScheduled();
+  // A roster belongs to the chat it was opened on. Leaving it open across a
+  // switch would show one group's members under another group's title.
+  closeMembers();
   closeViewer(false);
   closeChannelJoin();
   if (state.selectMode) stopSelect();

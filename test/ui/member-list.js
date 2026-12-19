@@ -113,6 +113,10 @@ function serve() {
 
       // The menu is opened the way a reader opens it: right-click on the header.
       const openMenu = async () => {
+        // Whatever was open before belongs to the previous case: a menu that is
+        // already up swallows the right-click that is meant to open it.
+        await page.keyboard.press('Escape').catch(() => {});
+        await sleep(120);
         const box = await page.$eval('.chat-head', (el) => {
           const r = el.getBoundingClientRect();
           return { x: Math.round(r.left + Math.min(60, r.width / 2)), y: Math.round(r.top + r.height / 2) };
@@ -190,6 +194,18 @@ function serve() {
       await page.click('#members-close');
       await sleep(150);
       state.mode = 'ok';
+
+      // The panel belongs to the chat it was opened on: switching chats must not
+      // leave one group's members under another group's title.
+      state.mode = 'ok';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(500);
+      const afterSwitch = await page.evaluate(() => ({ open: document.querySelector('#members').open, rows: document.querySelectorAll('#members-list .member-row').length }));
+      check(`switching chats closes the roster it belonged to (${lang})`,
+        afterSwitch.open === false && afterSwitch.rows === 0, JSON.stringify(afterSwitch));
 
       // A person has no roster, so the menu must not offer one.
       await page.evaluate(() => openPeer('user:1'));

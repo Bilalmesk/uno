@@ -25,7 +25,7 @@ func TestForwardOriginUpgradeAndIsolation(t *testing.T) {
 	}
 	defer first.Close()
 	old, err := first.GetMessage("chat:10", 42)
-	if err != nil || old.Text != "old text" || old.SenderKey != "user:7" || old.ForwardKey != "" || old.ForwardName != "" {
+	if err != nil || old.Text != "old text" || old.SenderKey != "user:7" || old.Forwarded || old.ForwardKey != "" || old.ForwardName != "" {
 		t.Fatalf("legacy row: %+v, %v", old, err)
 	}
 	second := openTest(t)
@@ -55,4 +55,27 @@ func TestForwardOriginUpgradeAndIsolation(t *testing.T) {
 	}
 	check(first, DeletedAccountTitle)
 	check(second, "")
+}
+
+func TestBareForwardSurvivesPartialAndStaleCopies(t *testing.T) {
+	st := openTest(t)
+	msg := Message{PeerKey: "chat:9", MsgID: 42, EditTS: 20, Text: "Body", ForwardName: "Earlier name"}
+	if err := st.UpsertMessage(msg); err != nil {
+		t.Fatal(err)
+	}
+	msg.ForwardName = ""
+	msg.Forwarded = true
+	for _, row := range []Message{
+		msg,
+		{PeerKey: msg.PeerKey, MsgID: msg.MsgID, EditTS: 20},
+		{PeerKey: msg.PeerKey, MsgID: msg.MsgID, EditTS: 19, ForwardKey: "user:8"},
+	} {
+		if err := st.UpsertMessage(row); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.GetMessage(msg.PeerKey, msg.MsgID)
+		if err != nil || !got.Forwarded || got.ForwardKey != "" || got.ForwardName != "" {
+			t.Fatalf("after %+v: %+v, %v", row, got, err)
+		}
+	}
 }

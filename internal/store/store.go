@@ -81,6 +81,7 @@ type Message struct {
 	// A forwarded message still belongs to SenderKey. Keep the original peer, or
 	// a name-only attribution, never a copy of another peer's title: a rename or
 	// a deleted account must show up on the header instead of a stale name.
+	Forwarded     bool   `json:"forwarded,omitempty"`
 	ForwardKey    string `json:"forward_key,omitempty"`
 	ForwardName   string `json:"forward_name,omitempty"`
 	TS            int64  `json:"ts"`
@@ -308,6 +309,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "forwarded", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -573,8 +578,8 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		m.ForwardName = ""
 	}
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forward_key, forward_name)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -601,13 +606,15 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
     WHEN excluded.edit_ts > messages.edit_ts THEN excluded.edit_hide
     WHEN messages.edit_hide = 1 THEN 1
     ELSE COALESCE(excluded.edit_hide, messages.edit_hide) END,
-  -- Both halves move together: a name-only header replaces a linked one, and a
-  -- partial copy that carries neither is not a new origin.
+  -- A header with no visible source is distinct from a partial snapshot
+  -- without a header. Never keep an old attribution on an explicit bare forward.
+  forwarded = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.forwarded
+                   ELSE MAX(messages.forwarded, excluded.forwarded) END,
   forward_key = CASE WHEN excluded.edit_ts < messages.edit_ts OR
-                          (excluded.edit_ts = messages.edit_ts AND excluded.forward_key = '' AND excluded.forward_name = '')
+                          (excluded.edit_ts = messages.edit_ts AND excluded.forwarded = 0)
                       THEN messages.forward_key ELSE excluded.forward_key END,
   forward_name = CASE WHEN excluded.edit_ts < messages.edit_ts OR
-                           (excluded.edit_ts = messages.edit_ts AND excluded.forward_key = '' AND excluded.forward_name = '')
+                           (excluded.edit_ts = messages.edit_ts AND excluded.forwarded = 0)
                        THEN messages.forward_name ELSE excluded.forward_name END,
   edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
   reactions = excluded.reactions,
@@ -620,7 +627,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- auto-delete message eligible for Keep Deleted.
   auto_delete = MAX(messages.auto_delete, excluded.auto_delete)
 RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), m.ForwardKey, m.ForwardName).Scan(&text, &deleted, &autoDelete)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
 		return false, err
 	}
@@ -658,7 +665,7 @@ RETURNING text, deleted, auto_delete`,
 // same query, so a renamed or deleted source is what the header says. A
 // name-only attribution is literal text, not a lookup key.
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons,
-    forward_key, CASE WHEN forward_key = '' THEN forward_name
+    forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
@@ -734,7 +741,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var isOut int
 		var deleted int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -753,7 +760,7 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
-		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName)
+		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.StampPhotoRevision()

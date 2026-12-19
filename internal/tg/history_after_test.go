@@ -40,9 +40,13 @@ func TestHistoryAfterPagesNewerMessagesOldestFirst(t *testing.T) {
 		}
 	}
 	peer := &tg.PeerUser{UserID: 4}
+	forwarded := &tg.Message{ID: 16, PeerID: peer, Date: 16, Message: "newer, forwarded", Out: false}
+	// A forwarded copy on the newer page keeps its origin through the same
+	// messageColumns projection every other history read uses.
+	forwarded.SetFwdFrom(tg.MessageFwdHeader{FromName: "Uno News", Date: 15})
 	rpc := &afterHistoryFixture{msgs: []*tg.Message{
 		{ID: 17, PeerID: peer, Date: 17, Message: "newest", Out: false},
-		{ID: 16, PeerID: peer, Date: 16, Message: "newer", Out: false},
+		forwarded,
 	}}
 	rows, err := m.historyAfterPage(t.Context(), rpc, key, 15, 50, func() bool { return true })
 	if err != nil {
@@ -53,6 +57,9 @@ func TestHistoryAfterPagesNewerMessagesOldestFirst(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[0].MsgID != 16 || rows[1].MsgID != 17 {
 		t.Fatalf("rows not oldest-first after boundary: %+v", rows)
+	}
+	if rows[0].ForwardName != "Uno News" {
+		t.Fatalf("forwarded origin was lost on the newer page: %+v", rows[0])
 	}
 	// The cache now also holds what Telegram returned even when it was absent.
 	if _, err := m.st.GetMessage(key, 16); err != nil || func() bool { _, e := m.st.GetMessage(key, 17); return e != nil }() {

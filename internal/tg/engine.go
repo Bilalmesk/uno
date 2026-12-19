@@ -12,6 +12,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tgerr"
 
+	"uno/internal/nativeexport"
 	"uno/internal/store"
 )
 
@@ -88,62 +89,108 @@ func (q *Queue) Run(ctx context.Context) {
 
 // run fetches one claimed file and records the outcome.
 func (q *Queue) run(ctx context.Context, dl store.Download) {
+	q.runDownload(ctx, dl, q.m.DownloadAttachment)
+}
+
+type vaultDownloadFunc func(context.Context, store.Download, func(int64, int64)) (vaultDownloadResult, error)
+
+func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultDownloadFunc) {
 	started := time.Now()
-	_, err := q.m.DownloadAttachment(ctx, dl, func(done, total int64) {
+	result, err := fetch(ctx, dl, func(done, total int64) {
+		if ctx.Err() != nil || !q.m.st.DownloadRunCurrent(dl) {
+			return
+		}
 		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
 			"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
 			"state": store.DownloadRunning, "done": done, "total": total,
 		}})
 	})
+	if ctx.Err() != nil {
+		return // startup requeues an interrupted run; Pause stays paused.
+	}
 	if err == nil {
 		final := strings.TrimSuffix(dl.Path, ".part")
-		if final != dl.Path {
-			if rerr := os.Rename(dl.Path, final); rerr != nil {
-				log.Printf("uno: a finished download could not be renamed into place")
+		var changed bool
+		changed, err = q.m.st.FinishDownloadRun(dl, store.DownloadDone, "", 0, func() error {
+			if result.AlreadyPublished {
+				existing, err := os.Lstat(final)
+				if err != nil || !existing.Mode().IsRegular() || result.File == nil ||
+					!os.SameFile(existing, result.File) || existing.Size() != result.Bytes {
+					return errVaultDestination
+				}
+				return nil
 			}
+			return publishVaultFile(dl.Path, final, result.File)
+		})
+		if err == nil {
+			if changed {
+				removeVaultPartLink(dl.Path, final, result.File)
+				q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
+					"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
+					"state": store.DownloadDone, "path": final,
+				}})
+				log.Printf("uno: download finished in %s", time.Since(started).Round(time.Second))
+			}
+			return // a paused, removed or replaced claim must not rename or publish.
 		}
-		_ = q.m.st.SetDownloadState(dl.ID, store.DownloadDone, "", 0)
-		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-			"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
-			"state": store.DownloadDone, "path": final,
-		}})
-		log.Printf("uno: download finished in %s", time.Since(started).Round(time.Second))
+	}
+	if errors.Is(err, store.ErrDownloadRunStale) {
 		return
 	}
 
-	// A throttle is not a failure of the file: every stream waits, the pause is
-	// written down, and the file comes back when it expires.
+	// A throttle keeps the existing shared wait even if an explicit Pause
+	// wins the state transition for this row.
 	if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
 		q.m.gate.Note(wait, "flood wait")
 		until, _ := q.m.gate.Until()
 		_ = q.m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
-		_ = q.m.st.SetDownloadState(dl.ID, store.DownloadFailed, "Telegram is rate limiting downloads, retrying", until.Unix())
-		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-			"id": dl.ID, "state": store.DownloadFailed, "retry_at": until.Unix(),
-			"reason": "Telegram is rate limiting downloads",
-		}})
+		q.failDownload(dl, "Telegram is rate limiting downloads, retrying", until.Unix())
 		return
 	}
+	var retryAt int64
+	idx := max(0, dl.Attempts-1)
+	if !errors.Is(err, errVaultPartial) && !errors.Is(err, errVaultDestination) && idx < len(downloadRetryBackoff) {
+		retryAt = time.Now().Add(downloadRetryBackoff[idx]).Unix()
+	}
+	q.failDownload(dl, messageOf(err), retryAt)
+}
 
-	// Everything else climbs a short ladder, and stops at the top rather than
-	// retrying for ever.
-	attempt := dl.Attempts
-	if attempt < 1 {
-		attempt = 1
+func (q *Queue) failDownload(dl store.Download, reason string, retryAt int64) {
+	changed, err := q.m.st.FinishDownloadRun(dl, store.DownloadFailed, reason, retryAt, nil)
+	if err != nil {
+		log.Printf("uno: could not record the download outcome: %v", err)
 	}
-	idx := attempt - 1
-	if idx >= len(downloadRetryBackoff) {
-		_ = q.m.st.SetDownloadState(dl.ID, store.DownloadFailed, messageOf(err), 0)
+	if changed {
 		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-			"id": dl.ID, "state": store.DownloadFailed, "reason": messageOf(err),
+			"id": dl.ID, "state": store.DownloadFailed, "retry_at": retryAt, "reason": reason,
 		}})
-		return
 	}
-	retryAt := time.Now().Add(downloadRetryBackoff[idx]).Unix()
-	_ = q.m.st.SetDownloadState(dl.ID, store.DownloadFailed, messageOf(err), retryAt)
-	q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-		"id": dl.ID, "state": store.DownloadFailed, "retry_at": retryAt, "reason": messageOf(err),
-	}})
+}
+
+// Use the platform's existing same-directory, no-replace publication.
+// If the platform cannot publish without replacing, keep the partial. An
+// already-linked name for exactly this file is safe to recognize on retry.
+func publishVaultFile(part, final string, verified os.FileInfo) error {
+	actual, err := os.Lstat(part)
+	if err != nil || part == final || !actual.Mode().IsRegular() || verified == nil || !os.SameFile(actual, verified) || actual.Size() != verified.Size() {
+		return errVaultPartial
+	}
+	if err := nativeexport.PublishStagedFile(part, final); err != nil {
+		existing, statErr := os.Lstat(final)
+		if statErr != nil || !existing.Mode().IsRegular() || !os.SameFile(existing, verified) {
+			return errVaultDestination
+		}
+	}
+	return nil
+}
+
+func removeVaultPartLink(part, final string, verified os.FileInfo) {
+	src, srcErr := os.Lstat(part)
+	dst, dstErr := os.Lstat(final)
+	if srcErr == nil && dstErr == nil && src.Mode().IsRegular() && dst.Mode().IsRegular() &&
+		os.SameFile(src, verified) && os.SameFile(dst, verified) {
+		_ = os.Remove(part) // the exact complete file remains available at final.
+	}
 }
 
 // messageOf is the sentence a person sees. An internal error string with a file

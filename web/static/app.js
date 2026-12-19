@@ -428,8 +428,8 @@ const AR = {
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
   'Streamer mode': 'وضع البثّ',
-  'Blur names, phone numbers and avatars on this device so a stream or screenshot does not show who you talk to. Nothing is changed on Telegram.':
-    'تمويه الأسماء وأرقام الهاتف والصور الرمزية على هذا الجهاز حتى لا يُظهر البثّ أو لقطة الشاشة من تتحدث معهم. لا يتغيّر شيء على تيليجرام.',
+  'Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.':
+    'تمويه أسماء وأرقام وصور رمزية مختارة على هذا الجهاز. تبقى الرسائل مقروءة، لذا افحص شاشتك قبل المشاركة. لا يتغيّر شيء على تيليجرام.',
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',

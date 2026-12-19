@@ -54,6 +54,7 @@ type Server struct {
 	// the part that goes wrong quietly.
 	joinReq      joinRequestManager
 	peerActions  peerActionManager
+	draft        draftSaver
 	hub          *tg.Hub
 	stream       *stream.Server
 	updates      *update.Client
@@ -65,7 +66,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, draft: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -114,6 +115,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
+	s.mux.HandleFunc("POST /api/draft", s.handleDraft)
 	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)

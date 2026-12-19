@@ -911,7 +911,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
-            "message_requests": STATS.get("message_requests", [])})
+            "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.
@@ -1052,6 +1052,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({"ok": True})
         if route == '/api/typing':
             STATS["typing"] += 1
+        if route == '/api/draft':
+            # The composer's server-side draft sync: record what was sent so a
+            # harness can see the text, the clear (empty text) and the peer.
+            try:
+                STATS.setdefault("drafts", []).append(json.loads(raw or b'{}'))
+            except Exception:
+                pass
+            return self._json({"ok": True})
         if route == '/api/send':
             # SEND_MODE: "settle" answers after a pause with the message the
             # server stored; "silent" answers with no message at all, the case

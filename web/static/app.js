@@ -4271,11 +4271,17 @@ function draftKey() {
 }
 
 let pendingDraftSave = null;
+let pendingServerDraft = null;
 let draftSignOutPending = false;
 
 function cancelDraftSave() {
   if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
   pendingDraftSave = null;
+}
+
+function cancelServerDraft() {
+  if (pendingServerDraft) clearTimeout(pendingServerDraft.timer);
+  pendingServerDraft = null;
 }
 
 function flushDraftSave() {
@@ -4297,6 +4303,37 @@ function scheduleDraftSave() {
   pendingDraftSave = draft;
 }
 
+// The server-side half of a draft (messages.saveDraft): the text is sent on a
+// slower debounce so the other devices see what is being written. It is bound
+// to the account and scope it was typed under, never to the next account, and
+// it is best-effort: an offline core or a refused draft leaves the local copy
+// in place without a toast mid-sentence.
+function scheduleServerDraft(text) {
+  cancelServerDraft();
+  const account = signedInAccount(), scope = chatMenuScope();
+  if (!state.active || !account || !scope || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
+  const item = { peer: state.active, account, scope, text };
+  item.timer = setTimeout(() => { if (pendingServerDraft === item) void flushServerDraft(item); }, 1200);
+  pendingServerDraft = item;
+}
+
+async function flushServerDraft(item) {
+  if (pendingServerDraft === item) pendingServerDraft = null;
+  if (accountView.changing || draftSignOutPending || item.account !== signedInAccount() || item.scope !== chatMenuScope()) return;
+  try {
+    await api('/api/draft', { method: 'POST', body: JSON.stringify({ peer: item.peer, text: item.text }) });
+  } catch (e) { /* best effort; the local draft is kept */ }
+}
+
+// A sent message ends the draft on Telegram too: the server copy is cleared by
+// an empty draft for the chat the message went to.
+function clearServerDraft(peer) {
+  if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
+  const account = signedInAccount(), scope = chatMenuScope();
+  if (!peer || !account || !scope || accountView.changing || draftSignOutPending) return;
+  api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text: '' }) }).catch(() => {});
+}
+
 function saveDraft() {
   cancelDraftSave();
   if (!state.active || state.editing || draftSignOutPending) return;
@@ -4306,6 +4343,7 @@ function saveDraft() {
     else localStorage.removeItem(draftKey());
     if (!accountView.changing) refreshRowPreview(state.active);
   } catch (e) { /* storage can be full or blocked; drafts are best effort */ }
+  if (!accountView.changing && !state.searchTarget) scheduleServerDraft(text);
 }
 
 function restoreDraft() {
@@ -7635,6 +7673,7 @@ function chatHistoryFailure() {
 
 function resetConversation() {
   cancelDraftSave();
+  cancelServerDraft();
   closeChatHeaderMenu(false);
   closeScheduled();
   // A roster belongs to the chat it was opened on. Leaving it open across a
@@ -8449,6 +8488,8 @@ async function sendMessage() {
   const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
+  // The message replaces the draft on the server as well as locally.
+  clearServerDraft(peer);
   refreshRowPreview(peer);
   box.style.height = 'auto';
   const pending = {
@@ -13092,6 +13133,7 @@ function bindApp() {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;
     cancelDraftSave();
+    cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       retireNotifications();

@@ -28,7 +28,7 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
-run() {
+run_harness() {
   echo "--- $*"
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
@@ -74,7 +74,7 @@ owned_fixture_job() {
   done <<< "$listing"
   return 1
 }
-stop_fixture() {
+reap_fixture() {
   local job
   if job=$(owned_fixture_job); then
     fixture_job=$job
@@ -93,14 +93,14 @@ stop_fixture() {
   fixture_job=
 }
 cleanup() {
-  stop_fixture
+  reap_fixture
   rm -rf -- "$fixture_dir"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-start_fixture() {
+launch_fixture() {
   local port=$1 mode=${2:-app} receipt deadline
   fixture_next=$((fixture_next + 1))
   local ready=$fixture_dir/$fixture_next.ready log=$fixture_dir/$fixture_next.log
@@ -123,6 +123,36 @@ start_fixture() {
   echo "the fixture for port $port did not bind within 10s" >&2
   cat "$log" >&2
   return 1
+}
+
+# Register the complete suite before starting a fixture. A group identifies
+# one fixture lifetime, even when a later group reuses its port. Group zero
+# runs without a shared listener. Keep arguments as arrays, including URL
+# fragments and the send harness's optional mode, without re-parsing text.
+ports=(0)
+modes=(none)
+orders=("")
+sends=("")
+groups=()
+argc=()
+argv=()
+group=0
+start_fixture() {
+  if (( group != 0 )); then echo "nested fixture on port $1" >&2; return 1; fi
+  group=${#ports[@]}
+  ports+=("$1")
+  modes+=("${2:-app}")
+  orders+=("${ORDER-}")
+  sends+=("${SEND_MODE-settle}")
+}
+stop_fixture() {
+  if (( group == 0 )); then echo "unmatched fixture stop" >&2; exit 1; fi
+  group=0
+}
+run() {
+  groups+=("$group")
+  argc+=("$#")
+  argv+=("$@")
 }
 
 start_fixture 8901 || exit 1
@@ -444,5 +474,32 @@ run node test/ui/albums.js
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
+
+if (( group != 0 || ${#groups[@]} == 0 )); then
+  echo "incomplete or empty harness plan" >&2
+  exit 1
+fi
+
+# Keep the loop in this shell so readiness, job ownership and the aggregate
+# failure flag survive each group. Timings include one retry when needed.
+active=0
+offset=0
+for i in "${!groups[@]}"; do
+  group=${groups[i]}
+  if (( group != active )); then
+    reap_fixture
+    if (( group != 0 )); then
+      ORDER=${orders[group]} SEND_MODE=${sends[group]} \
+        launch_fixture "${ports[group]}" "${modes[group]}" || exit 1
+    fi
+    active=$group
+  fi
+  started=$SECONDS
+  run_harness "${argv[@]:offset:argc[i]}"
+  printf 'harness time: %ss group=%s mode=%s port=%s %s\n' \
+    "$((SECONDS - started))" "$group" "${modes[group]}" "${ports[group]}" "${argv[offset+1]}"
+  offset=$((offset + argc[i]))
+done
+reap_fixture
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

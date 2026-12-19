@@ -1,6 +1,7 @@
 import base64
 import json
 import os, re, sys, time as _t, http.server, socketserver
+from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..', 'web', 'static')
@@ -67,6 +68,10 @@ P = {
   # The demo conversations the site shows are about real work: the main chat is
   # Uno itself, and every other row is one of Bilal's own projects.
   "user:1": {**peer("user", 1, "Bilal Meskine", "bilalmesk"), "status": "online", "status_at": 0},
+  # Saved Messages is the account's own peer. It has to exist in the fixture:
+  # without it the chat that shows the account's own scheduled queue is only
+  # ever asserted, never opened.
+  "user:5012345678": {**peer("user", 5012345678, "Saved Messages", ""), "self": True},
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
@@ -86,6 +91,11 @@ DIALOGS = [
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
+SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key": "user:%d" % SELF["id"],
+                 "ts": now - 12000, "text": "note to self: the installer hash goes in the release",
+                 "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}
+
+
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
@@ -275,6 +285,156 @@ MEDIA_MESSAGES = [
 # MessageMediaDice.Emoticon is the emoji character itself, as TDLib documents it.
 # The fixture serves what Telegram sends, not a name the page happens to accept:
 # a stub that agrees with the code proves nothing about the real payload.
+def _poll(i, poll):
+  return {**msg(i, now - 100 + i, "", sender="user:1"), "media_kind": "poll",
+          "media_json": json.dumps({"kind": "poll", "poll": poll})}
+
+
+def _option(n):
+  return base64.b64encode(bytes([n, 0x40 + n])).decode()
+
+
+POLL_OPEN = {
+  "id": 9001,
+  "question": "Where do we eat?",
+  "answers": [{"text": "Café", "option": _option(1)},
+              {"text": "Home", "option": _option(2)},
+              {"text": "Street food", "option": _option(3)},
+              {"text": "Skip lunch", "option": _option(4)}],
+  "results": {"total": 4, "answers": [{"option": _option(1), "voters": 1},
+                                      {"option": _option(2), "voters": 1},
+                                      {"option": _option(3), "voters": 1},
+                                      {"option": _option(4), "voters": 1}]},
+  "public_voters": False,
+}
+POLL_CHOSEN = {
+  "id": 9003,
+  "question": "Tea or coffee?",
+  "answers": [{"text": "Tea", "option": _option(5)}, {"text": "Coffee", "option": _option(6)}],
+  "results": {"total": 5, "answers": [{"option": _option(5), "voters": 4, "chosen": True},
+                                      {"option": _option(6), "voters": 1}]},
+  "public_voters": True,
+}
+POLL_CLOSED = {
+  "id": 9002,
+  "question": "Where did we eat?",
+  "answers": [{"text": "Café", "option": _option(7)}, {"text": "Home", "option": _option(8)}],
+  "results": {"total": 9, "answers": [{"option": _option(7), "voters": 6}, {"option": _option(8), "voters": 3}]},
+  "closed": True,
+}
+# Three equal answers are where rounding shows: floor alone gives 33/33/33 and
+# loses a point, so the bars have to be handed the missing point back.
+POLL_THIRDS = {
+  "id": 9004,
+  "question": "Which day?",
+  "answers": [{"text": "Friday", "option": _option(9)},
+              {"text": "Saturday", "option": _option(10)},
+              {"text": "Sunday", "option": _option(11)}],
+  "results": {"total": 3, "answers": [{"option": _option(9), "voters": 1},
+                                      {"option": _option(10), "voters": 1},
+                                      {"option": _option(11), "voters": 1}]},
+}
+POLL_QUIZ = {
+  "id": 9005,
+  "question": "Which one is a colour?",
+  "quiz": True,
+  "answers": [{"text": "Tuesday", "option": _option(12)}, {"text": "Green", "option": _option(13)}],
+  "results": {"total": 2, "answers": [{"option": _option(12), "voters": 1}, {"option": _option(13), "voters": 1}]},
+}
+POLL_MULTI = {
+  "id": 9006,
+  "question": "Pick any you like",
+  "multiple_choice": True,
+  "answers": [{"text": "One", "option": _option(14)}, {"text": "Two", "option": _option(15)}],
+  "results": {"total": 4, "answers": [{"option": _option(14), "voters": 2}, {"option": _option(15), "voters": 2}]},
+}
+# A partial result omits the account's own answer, so nothing may be marked
+# chosen and the card must not claim the account has not voted.
+POLL_PARTIAL = {
+  "id": 9007,
+  "question": "Lunch?",
+  "answers": [{"text": "Soup", "option": _option(16)}, {"text": "Salad", "option": _option(17)}],
+  "results": {"total": 6, "min": True, "answers": [{"option": _option(16), "voters": 4}, {"option": _option(17), "voters": 2}]},
+}
+# An answer whose text carries a link: clicking the link must navigate, not vote.
+POLL_LINK = {
+  "id": 9008,
+  "question": "Read more?",
+  "answers": [{"text": "https://core.telegram.org/api/poll", "option": _option(18),
+               "entities": json.dumps([{"t": "url", "o": 0, "l": 31}])},
+              {"text": "No", "option": _option(19)}],
+  "results": {"total": 1, "answers": [{"option": _option(18), "voters": 1}, {"option": _option(19), "voters": 0}]},
+}
+# One answer and no changes. A full, empty result knows there is no vote yet, so
+# the first answer is allowed; the same poll with a partial result is not.
+POLL_NOREVOTE_EMPTY = {
+  "id": 9009,
+  "question": "One answer only",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(20)}, {"text": "No", "option": _option(21)}],
+  "results": {"total": 2, "answers": [{"option": _option(20), "voters": 1}, {"option": _option(21), "voters": 1}]},
+}
+POLL_NOREVOTE_PARTIAL = {
+  "id": 9010,
+  "question": "One answer, unknown state",
+  "revoting_disabled": True,
+  "answers": [{"text": "Yes", "option": _option(22)}, {"text": "No", "option": _option(23)}],
+  "results": {"total": 4, "min": True, "answers": [{"option": _option(22), "voters": 2}, {"option": _option(23), "voters": 2}]},
+}
+# A subscribers-only poll is drawn and left alone.
+POLL_RESTRICTED = {
+  "id": 9011,
+  "question": "Members only",
+  "subscribers_only": True,
+  "answers": [{"text": "In", "option": _option(24)}, {"text": "Out", "option": _option(25)}],
+  "results": {"total": 2, "answers": [{"option": _option(24), "voters": 1}, {"option": _option(25), "voters": 1}]},
+}
+# A partial result that does carry the account's own answer: the mark is
+# evidence even though the counts are not final, so the vote must be drawn.
+POLL_PARTIAL_CHOSEN = {
+  "id": 9012,
+  "question": "Soup or salad?",
+  "answers": [{"text": "Soup", "option": _option(26)}, {"text": "Salad", "option": _option(27)}],
+  "results": {"total": 5, "min": True, "answers": [{"option": _option(26), "voters": 3, "chosen": True},
+                                                   {"option": _option(27), "voters": 2}]},
+}
+# A quiz the account has already answered: Telegram says which answer is right
+# and which one this account picked. The card has to show both marks, and the
+# wrong one has to look wrong rather than merely unchosen.
+POLL_QUIZ_ANSWERED = {
+  "id": 9012,
+  "question": "Which one is a colour?",
+  "quiz": True,
+  "answers": [{"text": "Tuesday", "option": _option(28)}, {"text": "Green", "option": _option(29)}],
+  "results": {"total": 2, "answers": [{"option": _option(28), "voters": 1, "chosen": True},
+                                      {"option": _option(29), "voters": 1, "correct": True}]},
+}
+POLL_HIDDEN_OPEN = {
+  "id": 9013,
+  "question": "Hidden until close?",
+  "hide_results_until_close": True,
+  "answers": [{"text": "Yes", "option": _option(30)}, {"text": "No", "option": _option(31)}],
+  "results": {"total": 0, "answers": [{"option": _option(30), "voters": 0}, {"option": _option(31), "voters": 0}]},
+}
+POLL_HIDDEN_CLOSED = {
+  "id": 9014,
+  "question": "What was hidden?",
+  "hide_results_until_close": True,
+  "closed": True,
+  "answers": [{"text": "Alpha", "option": _option(32)}, {"text": "Beta", "option": _option(33)}],
+  "results": {"total": 7, "answers": [{"option": _option(32), "voters": 5}, {"option": _option(33), "voters": 2}]},
+}
+POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
+                 _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
+                 _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
+                 _poll(821, POLL_PARTIAL_CHOSEN), _poll(822, POLL_QUIZ_ANSWERED),
+                 # Telegram named a poll and never sent its body. The card must say what it
+                 # was rather than draw an empty one built out of nothing.
+                 {**msg(823, now - 100 + 23, "", sender="user:1"), "media_kind": "poll",
+                  "media_json": json.dumps({"kind": "poll"})},
+                 _poll(824, POLL_HIDDEN_OPEN), _poll(825, POLL_HIDDEN_CLOSED)]
+VOTES = []
+
 DICE_MESSAGES = [
   {**_media(490, "dice", {"emoticon": "\U0001F3B2", "value": 4}), "text": ""},
   {**_media(491, "dice", {"emoticon": "\U0001F3AF", "value": 3}), "text": ""},
@@ -295,6 +455,35 @@ LIVE_FILLER = [msg(1000 + i, now - (500 - i), "history line %d" % i, sender="use
 LIVE_NEW_PEER = "user:77"
 LIVE_NEW_MESSAGE = {**msg(900, now, "arrived while you were elsewhere", sender=LIVE_NEW_PEER), "peer_key": LIVE_NEW_PEER}
 LIVE_LATE_MESSAGE = msg(5000, now, "arrived while you were scrolled up", sender="user:1")
+
+# The unread-jump fixture: a chat whose dialog carries a read floor far below
+# its top message, so opening it must land on the first unseen message and the
+# messages past the floor stay on the badge until they are scrolled into view.
+# The unread fixture is the one that asserts a boundary - the divider sits on
+# the first unseen message - so its clock is pinned rather than relative. Built
+# from the wall clock, its 45-minute window straddled midnight for part of every
+# hour, and a day divider then took the place the harness looks for: the same
+# code passed at 00:04 and failed at 00:29. 2023-11-14 22:13:20 UTC keeps the
+# whole window inside one day, whenever the suite runs.
+# There are rows on both sides of the bounded around window (radius 20 around
+# 601: 581..621), so the paging checks walk up through loadOlder and down
+# through loadNewer (after=) against the same fixture.
+UNREAD_NOW = 1700000000
+UNREAD_DIALOG = {
+  "peer": P["user:2"],
+  "dialog": {"peer_key": "user:2", "pinned": False, "unread": 6, "unread_mark": False,
+             "top_message": 640, "read_inbox": 600, "folder": 0, "order_ts": UNREAD_NOW-30},
+  "last": {"peer_key": "user:2", "msg_id": 640, "sender_key": "user:2", "ts": UNREAD_NOW-30,
+           "text": "the last of the unread ones", "media_kind": "", "media_json": "",
+           "out": False, "reply_to": 0, "edit_ts": 0},
+}
+UNREAD_MESSAGES = [
+  {**msg(i, UNREAD_NOW - (640 - i) * 60, "seen history %d" % i, out=(i % 4 == 0), sender="user:1"), "peer_key": "user:2"}
+  for i in range(561, 601)
+] + [
+  {**msg(i, UNREAD_NOW - (640 - i) * 30, "unread message %d" % i, sender="user:2"), "peer_key": "user:2"}
+  for i in range(601, 641)
+]
 
 # One message per entity type the vendored package carries, so the harness can
 # assert the exact span each one renders as. Offsets are UTF-16 code units, the
@@ -431,15 +620,25 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def _json_error(self, status, message):
+        body = json.dumps({"error": message}).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
     def do_GET(self):
         p = self.path.split('?')[0]
+        if p == '/test/votes':
+            return self._json({'votes': list(VOTES)})
         if p == '/api/state':
             return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
-             'app-dice': STATE_READY,
+             'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
+             'app-unread': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -468,6 +667,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                     dialogs.append(dict(entry, dialog=dict(entry["dialog"], top_message=msg_id),
                                         last=dict(result, peer_key=key, sender_key=key)))
                 return self._json({"dialogs": dialogs})
+            if MODE == 'app-unread':
+                # user:2 with a read floor at 600 and the top at 640: opening
+                # it must land on 601, not the bottom.
+                return self._json({"dialogs": [UNREAD_DIALOG] + DIALOGS})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})
             # The first list is what the app loads with. After that the chat a
@@ -486,6 +689,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            # Saved Messages is its own chat with its own peer key. A request
+            # for it gets a message that belongs to it, the way the core would
+            # answer, rather than the other chat's history under a new key.
+            asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            if asked == 'user:%d' % SELF["id"]:
+                msgs = [dict(SAVED_MESSAGE)]
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':
@@ -504,10 +713,43 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(BLANK_MESSAGES)
             if MODE == 'app-calls':
                 msgs = list(CALL_MESSAGES)
+            if MODE == 'app-unread':
+                msgs = list(UNREAD_MESSAGES)
+                query = parse_qs(urlparse(self.path).query)
+                around = int((query.get('around') or ['0'])[0] or 0)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                after = int((query.get('after') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                STATS.setdefault("message_requests", []).append(
+                    {"around": around, "before": before, "after": after, "limit": limit})
+                if around:
+                    # The production shape: a bounded window (radius 20, so at
+                    # most 41 rows), newest-first over the wire like the core.
+                    earlier = [m for m in UNREAD_MESSAGES if m["msg_id"] < around][-20:]
+                    later = [m for m in UNREAD_MESSAGES if m["msg_id"] >= around][:21]
+                    window = earlier + later
+                    if not any(m["msg_id"] == around for m in UNREAD_MESSAGES):
+                        # Missing anchor: the core answers 404 for a jump whose
+                        # boundary is gone.
+                        return self._json_error(404, "that message is no longer in the cache")
+                    return self._json({"messages": list(reversed(window)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                if after:
+                    rows = [m for m in UNREAD_MESSAGES if m["msg_id"] > after][:limit]
+                    return self._json({"messages": list(reversed(rows)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                if before:
+                    rows = [m for m in UNREAD_MESSAGES if m["msg_id"] < before][-limit:]
+                    return self._json({"messages": list(reversed(rows)), "peers": P,
+                                       "read_outbox": 404, "read_inbox": 600})
+                return self._json({"messages": list(reversed(UNREAD_MESSAGES[-limit:])), "peers": P,
+                                   "read_outbox": 404, "read_inbox": 600})
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
             if MODE == 'app-dice':
                 msgs = list(DICE_MESSAGES)
+            if MODE == 'app-polls':
+                msgs = list(POLL_MESSAGES)
             if MODE == 'app-live':
                 query = parse_qs(urlparse(self.path).query)
                 peer = (query.get('peer') or ['user:1'])[0]
@@ -529,7 +771,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
-            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": 404})
+            read_inbox = 600 if MODE == 'app-unread' else 404
+            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": read_inbox})
         if p == '/api/emoji':
             # The core answers by document id; two ids in one request is the
             # batch the page is supposed to make.
@@ -583,9 +826,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            payload = json.dumps({"user_key": "user:1", "action": "typing"})
-            self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
-            self.wfile.flush()
+            # A typing event is what a live client sends when the other side is
+            # typing. It is not part of the dice fixture, and in that mode it
+            # used to overwrite the chat-list preview the dice harness reads, so
+            # the row could pass or fail on timing alone. The dice mode leaves it
+            # out; every other mode still gets it, and typing-header.js is the
+            # harness that measures the typing row itself.
+            if MODE != 'app-dice':
+                payload = json.dumps({"user_key": "user:1", "action": "typing"})
+                self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
+                self.wfile.flush()
             # Anything the harness queued through /test/state is delivered here,
             # so a page can be taken out of the ready state and back as another
             # account without a reload.
@@ -596,7 +846,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     self.wfile.flush()
                 _t.sleep(0.2)
             return
-        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"]})
+        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
+            "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
+            "message_requests": STATS.get("message_requests", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.
@@ -654,12 +906,29 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/read-partial' and MODE == 'app-unread':
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("partial_reads", []).append(body)
+            # Production keeps provisional viewport progress separate from the
+            # confirmed cursor and the badge: this only records how far the
+            # reader looked and leaves the unread count for Telegram's own read
+            # update (delivered in the harness as a dialog_meta event).
+            return self._json({"ok": True})
+        if route == '/api/read' and MODE == 'app-unread':
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("full_reads", []).append(body)
+            return self._json({"ok": True})
         if route == '/api/edit':
             body = json.loads(raw or b'{}')
             for row in MESSAGES:
                 if row.get('peer_key') == body.get('peer') and row.get('msg_id') == body.get('id') and row.get('out'):
                     return self._json({'message': dict(row, text=body['text'], edit_ts=row['ts'] + 1)})
             return self._json({'error': 'Unknown message'})
+        if route == '/api/vote':
+            body = json.loads(raw or b'{}')
+            VOTES.append(body)
+            time.sleep(0.25)
+            return self._json({'ok': True, 'votes': len(VOTES)})
         if route == '/test/bot-answer':
             # Test-only: what the next bot answer says, and whether Telegram
             # marked it as a dialog. Set per press so the shared keyboard
@@ -751,5 +1020,14 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 port = int(sys.argv[1])
-with socketserver.ThreadingTCPServer(("127.0.0.1", port), H) as httpd:
+handler = H
+if MODE == 'site':
+    handler = partial(http.server.SimpleHTTPRequestHandler, directory=os.path.join(HERE, '..', '..', 'docs'))
+with socketserver.ThreadingTCPServer(("127.0.0.1", port), handler) as httpd:
+    ready = os.environ.get("UNO_UI_FIXTURE_READY")
+    if ready:
+        # Construction already bound and activated this process's loopback socket.
+        # The receipt is exclusive to this invocation; standalone use needs none.
+        with open(ready, "x", encoding="ascii") as receipt:
+            print(os.getpid(), httpd.server_address[1], file=receipt)
     httpd.serve_forever()

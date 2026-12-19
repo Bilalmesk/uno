@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -46,6 +47,9 @@ type MediaInfo struct {
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
 	Missing bool `json:"missing,omitempty"`
+	// Poll carries a poll's question, answers, votes and hash. A poll is not
+	// drawable from its kind alone, so it travels with the card.
+	Poll *PollInfo `json:"poll,omitempty"`
 	// Pending marks a preview Telegram is still generating. It is not withheld
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
@@ -76,6 +80,34 @@ type MediaInfo struct {
 	CallDirection string `json:"call_direction,omitempty"`
 	CallReason    string `json:"call_reason,omitempty"`
 	Video         bool   `json:"video,omitempty"`
+	// Payloads for read-only message cards. Older cache rows have only Kind.
+	// Poll travels above, with the other media facts.
+	Location *LocationInfo `json:"location,omitempty"`
+	Venue    *VenueInfo    `json:"venue,omitempty"`
+	Contact  *ContactInfo  `json:"contact,omitempty"`
+}
+
+// LocationInfo always serializes both coordinates, including on the equator
+// and prime meridian. A missing point is a nil *LocationInfo instead.
+type LocationInfo struct {
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
+	// Live marks a shared location that keeps moving for a while.
+	Live   bool `json:"live,omitempty"`
+	Period int  `json:"period,omitempty"`
+}
+
+// VenueInfo describes a place, even if Telegram sent no usable coordinates.
+type VenueInfo struct {
+	Title   string `json:"title,omitempty"`
+	Address string `json:"address,omitempty"`
+}
+
+// ContactInfo is a shared contact card.
+type ContactInfo struct {
+	Name  string `json:"name,omitempty"`
+	Phone string `json:"phone,omitempty"`
+	User  int64  `json:"user,omitempty"`
 }
 
 // PeerKey turns a Telegram peer into the stable cache key used everywhere.
@@ -602,6 +634,18 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	sm := m.messageForCache(peerKey, msg)
 	_ = m.st.UpsertMessage(sm)
+	return m.withForwardTitle(sm)
+}
+
+// A live event does not go through the history query that resolves a forwarded
+// message's origin, so the title is read here from local storage. Only an
+// explicit original peer is looked up: a name-only attribution is text.
+func (m *Manager) withForwardTitle(sm store.Message) store.Message {
+	if sm.ForwardKey != "" {
+		if peer, err := m.st.GetPeer(sm.ForwardKey); err == nil {
+			sm.ForwardName = peer.Title
+		}
+	}
 	return sm
 }
 
@@ -616,8 +660,20 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
 	}
+	// The original source, not the sharer. SavedFrom* can name an intermediate
+	// chat and a signed post names its author, so neither is the origin; an
+	// imported or PSA post has no source a person can point at.
+	if f, ok := msg.GetFwdFrom(); ok && !f.Imported && f.PsaType == "" {
+		if name := strings.TrimSpace(f.FromName); name != "" {
+			sm.ForwardName = name
+		} else {
+			sm.ForwardKey, _ = PeerKey(f.FromID)
+		}
+	}
 	if msg.EditDate != 0 {
 		sm.EditTS = int64(msg.EditDate)
+		hide := msg.EditHide
+		sm.EditHide = &hide
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
@@ -646,6 +702,7 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	if kind != "" {
 		if b, err := json.Marshal(info); err == nil {
 			sm.MediaJSON = string(b)
+			sm.StampPhotoRevision()
 		}
 	}
 	// A link or a button that goes missing on a real account has to be traceable
@@ -721,6 +778,26 @@ func serviceName(a tg.MessageActionClass) string {
 		return "titlechanged"
 	case *tg.MessageActionChatEditPhoto, *tg.MessageActionChatDeletePhoto:
 		return "photochanged"
+	case *tg.MessageActionSetMessagesTTL:
+		return "ttlchanged"
+	case *tg.MessageActionScreenshotTaken:
+		return "screenshot"
+	case *tg.MessageActionGameScore:
+		return "gamescore"
+	case *tg.MessageActionChatCreate, *tg.MessageActionChannelCreate:
+		return "created"
+	case *tg.MessageActionContactSignUp:
+		return "signedup"
+	case *tg.MessageActionHistoryClear:
+		return "historycleared"
+	case *tg.MessageActionPaymentSent, *tg.MessageActionPaymentSentMe:
+		return "payment"
+	case *tg.MessageActionGeoProximityReached:
+		return "proximity"
+	case *tg.MessageActionBotAllowed:
+		return "botallowed"
+	case *tg.MessageActionTopicCreate, *tg.MessageActionTopicEdit:
+		return "topic"
 	}
 	return "other"
 }
@@ -835,6 +912,15 @@ func unpackServices(res tg.MessagesMessagesClass) []*tg.MessageService {
 		}
 	}
 	return out
+}
+
+// Telegram distinguishes a real point at (0, 0) from GeoPointEmpty.
+func locationFromTG(geo tg.GeoPointClass, live bool, period int) *LocationInfo {
+	g, ok := geo.(*tg.GeoPoint)
+	if !ok || g == nil || !(g.Lat >= -90 && g.Lat <= 90 && g.Long >= -180 && g.Long <= 180) {
+		return nil
+	}
+	return &LocationInfo{Lat: g.Lat, Long: g.Long, Live: live, Period: period}
 }
 
 // mediaFromTG flattens Telegram's media tree into a kind plus fetch info.
@@ -989,12 +1075,40 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		// WebPageEmpty and anything else terminal: nothing is coming.
 		return "", MediaInfo{}
-	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
-		return "geo", MediaInfo{Kind: "geo"}
+	case *tg.MessageMediaGeo:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, false, 0)}
+	case *tg.MessageMediaGeoLive:
+		if v == nil {
+			return "geo", MediaInfo{Kind: "geo"}
+		}
+		return "geo", MediaInfo{Kind: "geo", Location: locationFromTG(v.Geo, true, v.Period)}
+	case *tg.MessageMediaVenue:
+		info := MediaInfo{Kind: "geo"}
+		if v != nil {
+			info.Location = locationFromTG(v.Geo, false, 0)
+			venue := VenueInfo{Title: strings.TrimSpace(v.Title), Address: strings.TrimSpace(v.Address)}
+			if venue.Title != "" || venue.Address != "" {
+				info.Venue = &venue
+			}
+		}
+		return "geo", info
 	case *tg.MessageMediaContact:
-		return "contact", MediaInfo{Kind: "contact"}
+		if v == nil {
+			return "contact", MediaInfo{Kind: "contact"}
+		}
+		return "contact", MediaInfo{Kind: "contact", Contact: &ContactInfo{
+			Name:  strings.TrimSpace(strings.Join([]string{v.FirstName, v.LastName}, " ")),
+			Phone: strings.TrimSpace(v.PhoneNumber),
+			User:  v.UserID,
+		}}
 	case *tg.MessageMediaPoll:
-		return "poll", MediaInfo{Kind: "poll"}
+		// A poll is its question, its answers and its votes. Sending only the
+		// kind drew a card that said "Poll", showed nothing from cache and left
+		// no way to vote.
+		return "poll", MediaInfo{Kind: "poll", Poll: pollInfoFromTG(v)}
 	case *tg.MessageMediaDice:
 		// The whole point of a dice message is the number it landed on, so the
 		// value and the game travel with the card: a page that cannot fetch the
@@ -1006,7 +1120,41 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	}
 	// Keep a generic card for media formats this build does not support.
 	// Do not flatten their captions into indistinguishable text messages.
-	return "unsupported", MediaInfo{Kind: "unsupported", Name: "Unsupported attachment"}
+	// Name the kind Telegram sent when this build knows the constructor, so the
+	// card says "A story: Uno cannot show this kind of message yet." rather
+	// than a generic attachment label.
+	return "unsupported", MediaInfo{Kind: "unsupported", Name: unsupportedMediaName(media)}
+}
+
+// unsupportedMediaName names a media constructor this build classifies as
+// unsupported, in words a person recognises. Empty when the constructor is
+// not one of the known shapes, and the card then falls back to its generic
+// "Uno cannot show this kind of message yet." sentence.
+func unsupportedMediaName(media tg.MessageMediaClass) string {
+	switch m := media.(type) {
+	case *tg.MessageMediaStory:
+		return "story"
+	case *tg.MessageMediaGiveaway:
+		return "giveaway"
+	case *tg.MessageMediaGiveawayResults:
+		return "giveawayresults"
+	case *tg.MessageMediaInvoice:
+		return "invoice"
+	case *tg.MessageMediaGame:
+		return "game"
+	case *tg.MessageMediaPaidMedia:
+		return "paidmedia"
+	case *tg.MessageMediaToDo:
+		return "todo"
+	case *tg.MessageMediaUnsupported:
+		_ = m
+		return "unsupported"
+	case *tg.MessageMediaWidget:
+		return "widget"
+	case *tg.MessageMediaVideoStream:
+		return "videostream"
+	}
+	return ""
 }
 
 func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {
@@ -1240,6 +1388,81 @@ func (m *Manager) historyPage(ctx context.Context, rpc historyReadRPC, peerKey s
 	return m.st.Messages(peerKey, before, limit)
 }
 
+// HistoryAfter loads the page of messages newer than afterID, caches it, and
+// returns it oldest-first from the cache. A reader who landed on an unread
+// boundary walks downward with this; Telegram's getHistory reads newest-first,
+// so OffsetID=afterID with AddOffset=-limit starts the window at the messages
+// immediately newer than afterID.
+func (m *Manager) HistoryAfter(ctx context.Context, peerKey string, afterID, limit int) ([]store.Message, error) {
+	client, current := m.linkReadSession(ctx)
+	if client == nil {
+		return nil, errors.New("not connected to Telegram yet, try again in a moment")
+	}
+	return m.historyAfterPage(ctx, client.API(), peerKey, afterID, limit, current)
+}
+
+func (m *Manager) historyAfterPage(ctx context.Context, rpc historyReadRPC, peerKey string, afterID, limit int,
+	current func() bool,
+) ([]store.Message, error) {
+	ip, err := m.messagePeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if afterID <= 0 {
+		afterID = 1
+	}
+	refill := m.st.CollectRefillEpoch()
+	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+		Peer: ip, OffsetID: afterID, AddOffset: -limit, Limit: limit, MinID: afterID,
+	}, current)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		if !current() {
+			return errStaleLinkRead
+		}
+		m.absorbEntities(users, chats)
+		for _, msg := range msgs {
+			if msg == nil {
+				continue
+			}
+			if _, channel := ip.(*tg.InputPeerChannel); channel {
+				if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
+					continue
+				}
+			}
+			if err := write(m.messageForCache(peerKey, msg)); err != nil {
+				return err
+			}
+		}
+		for _, svc := range services {
+			if actualPeer, ok := PeerKey(svc.PeerID); !ok || actualPeer != peerKey {
+				continue
+			}
+			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, ErrHistoryRefillStale
+	}
+	return m.st.MessagesAfter(peerKey, afterID, limit)
+}
+
 // HistoryAround opens an exact linked message not already in the local cache.
 // Telegram history is newest-first and AddOffset moves the window above the
 // anchor so the anchor itself and nearby newer messages are included.
@@ -1320,8 +1543,13 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	return nil, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
-// SendText sends a message and returns the cached copy.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+// SendText sends a message and returns the cached copy. A silent send asks
+// Telegram to deliver the message silently; whether the other side is actually
+// quiet is Telegram's to decide and is not verified here.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool) (store.Message, error) {
+	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1330,14 +1558,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		return store.Message{}, err
 	}
 	randomID := rand.Int63()
-	req := &tg.MessagesSendMessageRequest{
-		Peer:     ip,
-		Message:  text,
-		RandomID: randomID,
-	}
-	if replyTo > 0 {
-		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
-	}
+	req := sendTextRequest(ip, text, replyTo, randomID, silent)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1350,6 +1571,25 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	// Telegram took the message; the update just did not ride along with the
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
 	return m.standInMessage(peerKey, randomID, text, "", "", replyTo), nil
+}
+
+// sendTextRequest builds the request SendText puts on the wire. It is separate
+// so the flags that decide how the message lands - the reply it answers and
+// whether it arrives without a sound - can be checked without a Telegram
+// connection.
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool) *tg.MessagesSendMessageRequest {
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     peer,
+		Message:  text,
+		RandomID: randomID,
+	}
+	if replyTo > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	return req
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
@@ -1370,6 +1610,23 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 	return nil
 }
 
+// sendMediaRequest builds the request that carries an attachment. It is
+// separate for the same reason sendTextRequest is: the flags that decide how
+// the message lands - including whether it arrives without a sound - can be
+// checked without an upload, a client or a Telegram connection.
+func sendMediaRequest(peer tg.InputPeerClass, media tg.InputMediaClass, caption string, randomID int64, silent bool) *tg.MessagesSendMediaRequest {
+	req := &tg.MessagesSendMediaRequest{
+		Peer:     peer,
+		Media:    media,
+		Message:  caption,
+		RandomID: randomID,
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	return req
+}
+
 // ErrUploadOffline means the upload did not start because no client existed.
 var ErrUploadOffline = errors.New("Telegram is not connected")
 
@@ -1377,24 +1634,30 @@ var ErrUploadOffline = errors.New("Telegram is not connected")
 // parts may have been staged on Telegram, but MessagesSendMedia was not called.
 var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat")
 
-// SendFile uploads a local file and sends it to a chat.
-func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0)
+// SendFile uploads a local file and sends it to a chat. A silent send asks
+// Telegram to deliver it silently, the same request flag a text send sets.
+func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
 // track (DocumentAttributeAudio) instead of a generic document. Duration is in
 // seconds and is clamped to the range Telegram accepts.
-func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int) (store.Message, error) {
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool) (store.Message, error) {
 	if duration < 0 {
 		duration = 0
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool) (store.Message, error) {
+	// Before anything is uploaded: a caption over the ceiling costs the whole
+	// file and is refused by Telegram only after it arrives.
+	if err := ValidCaption(caption); err != nil {
+		return store.Message{}, err
+	}
 	client := m.connectedClient()
 	if client == nil {
 		return store.Message{}, ErrUploadOffline
@@ -1444,12 +1707,8 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
-	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
-		Peer:     ip,
-		Media:    media,
-		Message:  caption,
-		RandomID: randomID,
-	})
+	req := sendMediaRequest(ip, media, caption, randomID, silent)
+	res, err := client.API().MessagesSendMedia(ctx, req)
 	if err != nil {
 		return store.Message{}, err
 	}
@@ -1650,6 +1909,76 @@ func (m *Manager) markRead(ctx context.Context, api readHistoryRPC, current func
 	return nil
 }
 
+// PartialMarkRead records how far the reader has looked while walking an
+// unread chat from its first unseen message. It keeps two things apart:
+//
+//   - Provisional viewport progress (read_provisional) is local only and never
+//     changes the unread count, the manual unread mark or the confirmed cursor.
+//     The cache can be incomplete, so cached rows are not evidence of what
+//     Telegram still counts as unread.
+//   - Telegram's own read (messages.readHistory / channels.readHistory) is the
+//     authoritative evidence. Its updateReadHistoryInbox reply carries the
+//     remaining count and advances the cursor through the normal update
+//     handler, which publishes the confirmed dialog_meta.
+//
+// Ghost mode's hidden read stays local-only and sends Telegram nothing.
+func (m *Manager) PartialMarkRead(ctx context.Context, peerKey string, maxID int) error {
+	if maxID <= 0 || maxID > 1<<31-1 {
+		return errors.New("invalid Telegram read marker")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	client, current := m.linkReadSession(ctx)
+	var api readHistoryRPC
+	if client != nil {
+		api = client.API()
+	}
+	return m.partialMarkRead(ctx, api, current, peerKey, maxID)
+}
+
+func (m *Manager) partialMarkRead(ctx context.Context, api readHistoryRPC, current func() bool, peerKey string, maxID int) error {
+	// Validate the boundary against the cached chat before telling Telegram
+	// anything: a boundary at or past the newest message is a whole-chat read
+	// (ConfirmReadThrough's job), and a stale or unknown boundary must not
+	// make Telegram mark more as read than the reader actually saw.
+	readInbox, provisional, top, found, err := m.st.DialogReadCursors(ctx, peerKey)
+	if err != nil {
+		return err
+	}
+	if !found || maxID <= readInbox || maxID <= provisional || top <= 0 || top > 2147483647 || maxID >= top {
+		return nil
+	}
+	if !m.Ghost().HideRead {
+		if api == nil || !current() {
+			return ErrReadOffline
+		}
+		peer, err := m.messagePeer(peerKey)
+		if err != nil {
+			return err
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+		if err := readDialogHistory(ctx, api, peer, maxID); err != nil {
+			return humanError(err)
+		}
+		if !current() {
+			return ErrReadOffline
+		}
+	}
+	changed, provisional, err := m.st.ProvisionalReadThrough(ctx, peerKey, maxID)
+	if err != nil || !changed {
+		return err
+	}
+	if m.hub != nil {
+		m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+			"peer_key": peerKey, "read_provisional": provisional, "provisional_read": true,
+		}})
+	}
+	return nil
+}
+
 // mediaDownloader is the downloader MediaFile uses: the manager's own when a
 // test supplied one, otherwise the connected client's.
 func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloader.Builder, error), error) {
@@ -1667,9 +1996,23 @@ func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloade
 
 // MediaFile makes sure one attachment is on disk and returns its path and mime.
 func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thumb bool) (string, string, error) {
+	return m.MediaFileRevision(ctx, peerKey, msgID, thumb, "")
+}
+
+var errPhotoChanged = errors.New("This photo changed. Reopen the message to see the latest photo.")
+
+// MediaFileRevision requires the renderer's picture to still be that message's
+// photo. Callers without a revision get the current media as before.
+func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	if err := safePeerKey(peerKey); err != nil {
+		return "", "", err
+	}
 	msg, err := m.st.GetMessage(peerKey, msgID)
 	if err != nil {
 		return "", "", fmt.Errorf("message not cached")
+	}
+	if expected != "" && expected != msg.PhotoRevision {
+		return "", "", errPhotoChanged
 	}
 	if msg.MediaJSON == "" {
 		return "", "", fmt.Errorf("message has no media")
@@ -1681,6 +2024,14 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if thumb {
 		cacheID = fmt.Sprintf("%s:%d:thumb", peerKey, msgID)
+	}
+	tag := cacheTag(thumb)
+	// Only a photo that knows its own revision gets a revisioned key. A row
+	// cached before the revision existed has none, and keeps the key and the
+	// download it has always had rather than failing to render at all.
+	if msg.MediaKind == "photo" && msg.PhotoRevision != "" {
+		cacheID += ":" + msg.PhotoRevision
+		tag += "_" + msg.PhotoRevision
 	}
 	if path, ok := m.st.MediaPath(cacheID); ok {
 		if _, err := os.Stat(path); err == nil {
@@ -1701,9 +2052,18 @@ func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thum
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s_%d_%s%s", strings.ReplaceAll(peerKey, ":", "-"), msgID, cacheTag(thumb), extFor(info)))
+	// The file name is a hash of the peer key rather than the key itself: it
+	// keeps two chats' files apart without a key choosing any part of a path.
+	// Clearing a chat still works from the media row's id, not from the name.
+	sum := sha256.Sum256([]byte(peerKey))
+	path, err := containedIn(dir, filepath.Join(dir, fmt.Sprintf("%x_%d_%s%s", sum[:16], msgID, tag, extFor(info))))
+	if err != nil {
+		return "", "", err
+	}
 	started, generation := time.Now(), m.SupportGeneration()
-	if thumb && recoverableVideoPreview(msg, info) {
+	if msg.PhotoRevision != "" {
+		err = m.writePhotoRevision(ctx, msg, loc, build, dir, path)
+	} else if thumb && recoverableVideoPreview(msg, info) {
 		err = m.downloadVideoPreview(ctx, client, build, msg, info, path)
 	} else {
 		var builder *downloader.Builder
@@ -2051,7 +2411,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
 	return nil
 }
 

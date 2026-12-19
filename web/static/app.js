@@ -5448,18 +5448,23 @@ function pollCardHTML(m, peer) {
   const rows = pollRows(poll);
   const percents = pollPercents(rows);
   const closed = pollClosed(poll);
+  // Telegram's "hide results until the poll closes": until it closes the
+  // counts are withheld, so a zero is not "nobody voted" — it is "not shown
+  // yet". The card says so instead of drawing empty bars and "0 votes".
+  const resultsHidden = poll.hide_results_until_close === true && !closed;
   const sending = state.pollVotes.has(pollKeyOf(peer, m.msg_id));
   const total = Number(poll.results && poll.results.total) || rows.reduce((n, r) => n + r.voters, 0);
   const [chosen, choiceKnown] = pollChoice(poll);
   const votable = pollVotable(poll) && !sending;
   const meta = [];
-  meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
+  if (resultsHidden) meta.push(t('Results hidden until closed'));
+  else meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
   meta.push(poll.public_voters === true ? t('Public') : t('Anonymous'));
   if (closed) meta.push(t('Closed'));
   if (poll.quiz === true) meta.push(t('Quiz'));
   if (poll.multiple_choice === true) meta.push(t('Multiple answers'));
   if (!closed && (poll.quiz === true || poll.multiple_choice === true || pollRestricted(poll))) meta.push(t('Display only'));
-  if (poll.results && poll.results.min === true) meta.push(t('Partial results'));
+  if (!resultsHidden && poll.results && poll.results.min === true) meta.push(t('Partial results'));
   const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
   const answers = rows.map((row, i) => {
     const marks = [];
@@ -5484,10 +5489,10 @@ function pollCardHTML(m, peer) {
     const label = { text: row.text, entities: row.entities };
     return `<li class="poll-answer${picked ? ' chosen' : ''}${votable ? '' : ' locked'}" data-poll-option="${esc(row.option)}"`
       + `${votable ? '' : ' aria-disabled="true"'}>`
-      + `<span class="poll-bar" style="width:${percents[i]}%"></span>`
+      + `<span class="poll-bar" style="width:${resultsHidden ? 0 : percents[i]}%"></span>`
       + `<span class="poll-label">${renderText(label)}</span>`
-      + `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
-      + `<span class="poll-voters" dir="ltr">${row.voters}</span>`
+      + (resultsHidden ? '' : `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
+        + `<span class="poll-voters" dir="ltr">${row.voters}</span>`)
       + `${marks.join('')}${control}</li>`;
   }).join('');
   return `<div class="poll-card${closed ? ' closed' : ''}" data-poll-id="${esc(String(poll.id || ''))}">`

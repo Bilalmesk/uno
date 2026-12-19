@@ -634,6 +634,18 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 func (m *Manager) cacheMessage(peerKey string, msg *tg.Message) store.Message {
 	sm := m.messageForCache(peerKey, msg)
 	_ = m.st.UpsertMessage(sm)
+	return m.withForwardTitle(sm)
+}
+
+// A live event does not go through the history query that resolves a forwarded
+// message's origin, so the title is read here from local storage. Only an
+// explicit original peer is looked up: a name-only attribution is text.
+func (m *Manager) withForwardTitle(sm store.Message) store.Message {
+	if sm.ForwardKey != "" {
+		if peer, err := m.st.GetPeer(sm.ForwardKey); err == nil {
+			sm.ForwardName = peer.Title
+		}
+	}
 	return sm
 }
 
@@ -647,6 +659,16 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
+	}
+	// The original source, not the sharer. SavedFrom* can name an intermediate
+	// chat and a signed post names its author, so neither is the origin; an
+	// imported or PSA post has no source a person can point at.
+	if f, ok := msg.GetFwdFrom(); ok && !f.Imported && f.PsaType == "" {
+		if name := strings.TrimSpace(f.FromName); name != "" {
+			sm.ForwardName = name
+		} else {
+			sm.ForwardKey, _ = PeerKey(f.FromID)
+		}
 	}
 	if msg.EditDate != 0 {
 		sm.EditTS = int64(msg.EditDate)
@@ -1390,8 +1412,10 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	return nil, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
-// SendText sends a message and returns the cached copy.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+// SendText sends a message and returns the cached copy. A silent send asks
+// Telegram to deliver the message silently; whether the other side is actually
+// quiet is Telegram's to decide and is not verified here.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool) (store.Message, error) {
 	if err := ValidMessageText(text); err != nil {
 		return store.Message{}, err
 	}
@@ -1403,14 +1427,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		return store.Message{}, err
 	}
 	randomID := rand.Int63()
-	req := &tg.MessagesSendMessageRequest{
-		Peer:     ip,
-		Message:  text,
-		RandomID: randomID,
-	}
-	if replyTo > 0 {
-		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
-	}
+	req := sendTextRequest(ip, text, replyTo, randomID, silent)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1423,6 +1440,25 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	// Telegram took the message; the update just did not ride along with the
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
 	return m.standInMessage(peerKey, randomID, text, "", "", replyTo), nil
+}
+
+// sendTextRequest builds the request SendText puts on the wire. It is separate
+// so the flags that decide how the message lands - the reply it answers and
+// whether it arrives without a sound - can be checked without a Telegram
+// connection.
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool) *tg.MessagesSendMessageRequest {
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     peer,
+		Message:  text,
+		RandomID: randomID,
+	}
+	if replyTo > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	return req
 }
 
 func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
@@ -1450,24 +1486,25 @@ var ErrUploadOffline = errors.New("Telegram is not connected")
 // parts may have been staged on Telegram, but MessagesSendMedia was not called.
 var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat")
 
-// SendFile uploads a local file and sends it to a chat.
-func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0)
+// SendFile uploads a local file and sends it to a chat. A silent send asks
+// Telegram to deliver it silently, the same request flag a text send sets.
+func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
 // track (DocumentAttributeAudio) instead of a generic document. Duration is in
 // seconds and is clamped to the range Telegram accepts.
-func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int) (store.Message, error) {
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool) (store.Message, error) {
 	if duration < 0 {
 		duration = 0
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -1522,12 +1559,16 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
-	res, err := client.API().MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{
+	req := &tg.MessagesSendMediaRequest{
 		Peer:     ip,
 		Media:    media,
 		Message:  caption,
 		RandomID: randomID,
-	})
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	res, err := client.API().MessagesSendMedia(ctx, req)
 	if err != nil {
 		return store.Message{}, err
 	}
@@ -2181,7 +2222,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm, "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
 	return nil
 }
 

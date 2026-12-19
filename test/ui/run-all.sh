@@ -129,6 +129,7 @@ run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -379,6 +380,18 @@ run node test/ui/settings-shortcuts.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js
+# Self-contained: it serves web/static itself. A photo opens with its chat's other
+# pictures beside it: previous and next, a counter, the arrow keys, the ends
+# stopping rather than wrapping, and a one-time or no-forwards row left out.
+run node test/ui/gallery-nav.js
+# Self-contained: it serves web/static itself. A forwarded post says where it
+# came from on its own line, a name-only source shows that name, and a
+# message that was not forwarded shows no header.
+run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A message that mixes Arabic and
+# Latin starts each line on the side its own text reads from, measured on the
+# glyphs, and an entity that ends where the next begins leaves no empty span.
+run node test/ui/mixed-direction.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

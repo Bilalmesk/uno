@@ -953,15 +953,15 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) svg {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
@@ -1007,16 +1007,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
      windows. Keep the 46px targets and give the editor the first row. */
   .composer {
     display: grid;
-    grid-template-columns: var(--composer-tool-size) var(--composer-tool-size) var(--composer-tool-size) 1fr;
+    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
     grid-template-areas:
-      "input input input send"
-      "emoji attach audio .";
+      "input input input input send"
+      "emoji attach audio silent .";
     align-items: center;
     row-gap: 6px;
   }
   .composer > #btn-emoji { grid-area: emoji; }
   .composer > #btn-attach { grid-area: attach; }
   .composer > #btn-audio { grid-area: audio; }
+  .composer > #btn-silent { grid-area: silent; }
   .composer > #btn-send { grid-area: send; }
   .composer > textarea { grid-area: input; }
 }
@@ -1531,6 +1532,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .forward-origin {
+  margin-block-end: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid currentColor;
+  color: var(--accent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bubble .forward-origin bdi { font-weight: 650; }
+.msg.out .forward-origin { color: var(--bubble-out-text, #fff); }
 .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid var(--line-soft); -webkit-app-region: drag; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }
@@ -1620,6 +1632,21 @@ body { padding-top: 34px; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
 .viewer #viewer-name:empty { display: none; }
+.viewer .viewer-nav {
+  position: absolute; inset-block-start: 50%; translate: 0 -50%; z-index: 2;
+  display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(42, 50, 64, .72); color: #fff; cursor: pointer;
+}
+.viewer .viewer-nav[hidden] { display: none; }
+.viewer .viewer-nav:hover:not(:disabled) { background: rgba(42, 50, 64, .9); }
+.viewer .viewer-nav:active:not(:disabled) { transform: scale(.94); }
+.viewer .viewer-nav:disabled { opacity: .28; cursor: default; }
+.viewer .viewer-nav svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.viewer .viewer-prev { inset-inline-start: clamp(8px, 2vw, 22px); }
+.viewer .viewer-next { inset-inline-end: clamp(8px, 2vw, 22px); }
+html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
+.viewer #viewer-count { margin: -6px 0 0; color: #aeb6c4; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.viewer #viewer-count:empty { display: none; }
 .viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
 .viewer-feedback p { margin: 0; color: #e9edf5; }
 .viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
@@ -2324,3 +2351,6 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .chat-hover-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-preview { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
+
+/* A composer mode that changes what the send does, so it stays visibly on. */
+#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

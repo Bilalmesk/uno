@@ -776,6 +776,26 @@ func serviceName(a tg.MessageActionClass) string {
 		return "titlechanged"
 	case *tg.MessageActionChatEditPhoto, *tg.MessageActionChatDeletePhoto:
 		return "photochanged"
+	case *tg.MessageActionSetMessagesTTL:
+		return "ttlchanged"
+	case *tg.MessageActionScreenshotTaken:
+		return "screenshot"
+	case *tg.MessageActionGameScore:
+		return "gamescore"
+	case *tg.MessageActionChatCreate, *tg.MessageActionChannelCreate:
+		return "created"
+	case *tg.MessageActionContactSignUp:
+		return "signedup"
+	case *tg.MessageActionHistoryClear:
+		return "historycleared"
+	case *tg.MessageActionPaymentSent, *tg.MessageActionPaymentSentMe:
+		return "payment"
+	case *tg.MessageActionGeoProximityReached:
+		return "proximity"
+	case *tg.MessageActionBotAllowed:
+		return "botallowed"
+	case *tg.MessageActionTopicCreate, *tg.MessageActionTopicEdit:
+		return "topic"
 	}
 	return "other"
 }

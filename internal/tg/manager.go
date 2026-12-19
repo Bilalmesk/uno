@@ -157,6 +157,7 @@ type Manager struct {
 	self  *Self
 
 	channelJoin *channelJoinSession // guarded by mu
+	joinReview  *joinRequestReview  // guarded by mu
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	credentialsRoot string     // account set root; empty for local-only setup
@@ -672,6 +673,7 @@ func (m *Manager) setSelf(u *tg.User) error {
 	}
 	m.profileVerified.Store(true)
 	m.self = self
+	m.joinReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -695,6 +697,7 @@ func (m *Manager) StopForAccount() {
 func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
+	m.joinReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()

@@ -145,6 +145,7 @@ func (m *Manager) logout(ctx context.Context, endSession func(context.Context) e
 
 	m.mu.Lock()
 	m.self = nil
+	m.joinReview = nil
 	m.phone = ""
 	m.codeHash = ""
 	// Stop granting local access at once, even while the client drains

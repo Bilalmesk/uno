@@ -35,7 +35,7 @@ func (f *fakeJoinRequests) JoinRequests(context.Context, string, string) ([]tg.J
 	return f.requests, f.stillCurrent, nil
 }
 
-func (f *fakeJoinRequests) DecideJoinRequest(_ context.Context, _, _, _ string, approve bool) error {
+func (f *fakeJoinRequests) DecideJoinRequest(_ context.Context, _, _, _, _ string, approve bool) error {
 	f.decideCalls++
 	f.lastApproval = approve
 	return f.decideErr
@@ -142,7 +142,7 @@ func TestADecisionOfflineIsNotAWrongAccount(t *testing.T) {
 	s := New(config.Config{}, dir, st, tg.New(dir, config.Config{}, st, hub), hub, nil)
 	s.joinReq = &fakeJoinRequests{decideErr: tg.ErrMessageActionOffline}
 	r := httptest.NewRecorder()
-	body := `{"account_id":"1","peer":"channel:4","user":"user:9","approve":true}`
+	body := `{"account_id":"1","peer":"channel:4","user":"user:9","revision":"selection","approve":true}`
 	s.Handler().ServeHTTP(r, httptest.NewRequest("POST", "/api/join-requests/decide", strings.NewReader(body)))
 	if r.Code != 503 {
 		t.Fatalf("an offline decision answered %d, want 503: %s", r.Code, r.Body)
@@ -165,12 +165,14 @@ func TestJoinRequestDecisionRequiresAnExplicitUniqueChoice(t *testing.T) {
 	server.joinReq = fake
 	decide := func(fields string) int {
 		r := httptest.NewRecorder()
-		body := `{"account_id":"1","peer":"channel:4","user":"user:9"` + fields + `}`
+		body := `{"account_id":"1","peer":"channel:4","user":"user:9","revision":"selection"` + fields + `}`
 		server.Handler().ServeHTTP(r, httptest.NewRequest("POST", "/api/join-requests/decide", strings.NewReader(body)))
 		return r.Code
 	}
 	for _, tc := range []struct{ name, fields string }{
 		{"not selected", ""},
+		{"duplicate revision", `,"revision":"other","approve":true`},
+		{"unexpected field", `,"extra":1,"approve":true`},
 		{"selection cleared", `,"approve":null`},
 		{"contradictory draft", `,"approve":true,"approve":false`},
 		{"not a boolean", `,"approve":"false"`},
@@ -194,7 +196,7 @@ func TestJoinRequestDecisionRequiresAnExplicitUniqueChoice(t *testing.T) {
 	}
 }
 
-func TestUnverifiedJoinRequestDecisionIsUnavailable(t *testing.T) {
+func TestJoinRequestDecisionWithoutRevisionIsRejected(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir + "/uno.db")
 	if err != nil {
@@ -206,7 +208,7 @@ func TestUnverifiedJoinRequestDecisionIsUnavailable(t *testing.T) {
 	p := httptest.NewRecorder()
 	body := `{"account_id":"1","peer":"channel:4","user":"user:9","approve":true}`
 	server.Handler().ServeHTTP(p, httptest.NewRequest("POST", "/api/join-requests/decide", strings.NewReader(body)))
-	if p.Code != 503 || !strings.Contains(p.Body.String(), "Join requests can be reviewed") ||
+	if p.Code != 400 || !strings.Contains(p.Body.String(), "review revision") ||
 		strings.Contains(p.Body.String(), `"ok":true`) {
 		t.Errorf("unverified decision should clearly say it was not sent (status %d)", p.Code)
 	}

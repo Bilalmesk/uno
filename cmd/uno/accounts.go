@@ -103,7 +103,8 @@ func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (
 	if err != nil {
 		log.Printf("uno: playback is unavailable: %v", err)
 	}
-	api := server.New(cfg, paths.Dir, st, mgr, hub, media).Handler()
+	accountServer := server.New(cfg, paths.Dir, st, mgr, hub, media)
+	api := accountServer.Handler()
 	queueDone := make(chan struct{})
 	started := false
 	return accountset.Instance{
@@ -114,7 +115,7 @@ func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (
 			// may run. A profile opened with the wrong authorization never
 			// gets a chance to access cached data or use account actions.
 			allowedWhenBlocked := path == "/api/state" || path == "/api/about"
-			allowedWhileConnecting := safeWhileConnecting(path) || server.IsSyntheticPlaybackProbe(req)
+			allowedWhileConnecting := safeWhileConnecting(path) || localAttachmentCleanup(req) || server.IsSyntheticPlaybackProbe(req)
 			if (blocked.Load() && !allowedWhenBlocked) || (!allowedWhileConnecting && mgr.Status().State != tg.StateReady) {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
@@ -137,6 +138,7 @@ func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (
 			}()
 		},
 		Invalidate: func() {
+			accountServer.CancelStagedUploads()
 			mediaMu.Lock()
 			mediaRetiring = true
 			mediaMu.Unlock()
@@ -163,4 +165,11 @@ func safeWhileConnecting(path string) bool {
 	default:
 		return strings.HasPrefix(path, "/api/auth/")
 	}
+}
+
+// Only a scoped discard capability is allowed to retire locally staged bytes
+// while Telegram reconnects. The account router still rejects stale scope,
+// and an account blocked for the wrong authorization stays blocked.
+func localAttachmentCleanup(req *http.Request) bool {
+	return req.Method == http.MethodPost && req.URL.EscapedPath() == "/api/large-upload/cancel" && req.URL.RawQuery == ""
 }

@@ -252,6 +252,7 @@ run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1

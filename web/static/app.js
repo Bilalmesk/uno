@@ -286,6 +286,8 @@ const AR = {
   '{count} selected': 'المحدد: {count}', 'Delete': 'حذف',
   'Delete {count} message(s) for you?': 'هل تريد حذف هذه الرسائل عندك؟ العدد: {count}',
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
+  'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
+  'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Message is too long': 'الرسالة طويلة جدًا',
@@ -6003,7 +6005,7 @@ async function saveEdit() {
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !state.active) return;
-  const question = forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?';
+  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question)) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });

@@ -43,7 +43,7 @@ const peerMembersLimit = 200
 
 type peerMembersRPC interface {
 	MessagesGetFullChat(context.Context, int64) (*tg.MessagesChatFull, error)
-	ChannelsGetParticipants(context.Context, *tg.ChannelsGetParticipantsRequest) (*tg.ChannelsChannelParticipants, error)
+	ChannelsGetParticipants(context.Context, *tg.ChannelsGetParticipantsRequest) (tg.ChannelsChannelParticipantsClass, error)
 }
 
 // ChatPeerMembers lists the people in a group or a channel. Users have no
@@ -79,7 +79,7 @@ func (m *Manager) ChatPeerMembers(ctx context.Context, key string) (PeerMembers,
 }
 
 func fetchPeerMembers(ctx context.Context, api peerMembersRPC, peer store.Peer, selfID int64) (PeerMembers, bool) {
-	out := PeerMembers{Peer: peer.Key, Live: true}
+	out := PeerMembers{Peer: peer.Key, Live: true, Members: []PeerMember{}}
 	var ids []int64
 	var users []tg.UserClass
 	var flags map[int64]PeerMember
@@ -95,20 +95,22 @@ func fetchPeerMembers(ctx context.Context, api peerMembersRPC, peer store.Peer, 
 		// A basic group carries its roster inside the full-chat object, as
 		// ChatParticipants; the envelope around it only lists users.
 		roster, _ := info.Participants.(*tg.ChatParticipants)
-		if roster == nil {
+		if roster == nil || roster.ChatID != peer.ID {
 			return PeerMembers{}, false
 		}
 		ids, flags = chatParticipantIDs(roster.Participants)
 		out.Total = len(ids)
 		users = full.Users
 	} else {
-		list, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
+		result, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
 			Channel: &tg.InputChannel{ChannelID: peer.ID, AccessHash: peer.AccessHash},
 			Filter:  &tg.ChannelParticipantsRecent{},
 			Offset:  0,
 			Limit:   peerMembersLimit,
 		})
-		if err != nil || list == nil {
+		// There is no cached roster to reuse on a not-modified response.
+		list, ok := result.(*tg.ChannelsChannelParticipants)
+		if err != nil || !ok || list == nil {
 			return PeerMembers{}, false
 		}
 		ids, flags = channelParticipantIDs(list.Participants)

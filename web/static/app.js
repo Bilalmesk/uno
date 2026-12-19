@@ -522,6 +522,7 @@ const AR = {
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
+  'Copy message link': 'نسخ رابط الرسالة',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
@@ -3303,7 +3304,26 @@ function bindChatRowMenu() {
 }
 
 let messageMenuTarget = null;
-const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select' };
+const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
+  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me' };
+
+// messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
+// when the chat has no message link (private users and basic groups have none
+// in Telegram). A public username is preferred; otherwise the private /c/
+// form, which works for members of the chat.
+function messageLinkFor(message) {
+  const peer = peerOf(message?.peer_key);
+  if (!peer || peer.kind !== 'channel') return '';
+  const id = Number(message.msg_id);
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) return '';
+  if (typeof peer.username === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{2,}$/.test(peer.username)) {
+    return `https://t.me/${peer.username}/${id}`;
+  }
+  if (Number.isSafeInteger(Number(peer.id)) && Number(peer.id) > 0) {
+    return `https://t.me/c/${Number(peer.id)}/${id}`;
+  }
+  return '';
+}
 
 function messageMenuActions(row, message) {
   const actions = ['reply', 'react'];
@@ -3315,7 +3335,17 @@ function messageMenuActions(row, message) {
       typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
     actions.push('edit');
   }
+  if (messageLinkFor(message)) actions.push('copy_link');
   actions.push('select');
+  // Deleting your own message deletes it for everyone; another person's
+  // message can only be deleted for this account. In a channel or supergroup
+  // Telegram has no "delete for me" for someone else's post: the core can only
+  // hide a local cache row without a Telegram request, so that action is left
+  // out there rather than showing a success that may not hold. It is never
+  // turned into delete-for-everyone.
+  const peer = peerOf(message.peer_key);
+  if (message.out === true) actions.push('delete');
+  else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
 }
 
@@ -3445,6 +3475,12 @@ function bindMessageMenu() {
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
     }
     if (action === 'select') startSelect(message.msg_id);
+    if (action === 'copy_link') {
+      const link = messageLinkFor(message);
+      if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    }
+    if (action === 'delete') void deleteMessage(message.msg_id, true);
+    if (action === 'delete_me') void deleteMessage(message.msg_id, false);
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -6087,16 +6123,24 @@ async function saveEdit() {
 
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
-  if (!target || !state.active) return;
+  const peer = state.active;
+  if (!target || !peer) return;
+  // Bind the request and its completion to the view it started in: a delayed
+  // answer after a chat switch or an account change must not filter another
+  // chat's message with the same id or toast in the wrong account.
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
+    signedInAccount() === account && !accountView.changing;
   const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
-  if (!confirm(question)) return;
+  if (!confirm(question) || !current()) return;
   try {
-    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
+    await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
+    if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
     toast(t('Deleted'));
   } catch (err) {
-    toast(err.message, true);
+    if (current()) toast(err.message, true);
   }
 }
 

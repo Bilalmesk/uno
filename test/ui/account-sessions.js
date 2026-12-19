@@ -20,6 +20,7 @@ const puppeteer = require('puppeteer-core');
   const reads = [];
   const ends = [];
   let failEnd = false;
+  let uncertainEnd = false;
   let failList = false;
   try {
     await page.setRequestInterception(true);
@@ -34,6 +35,7 @@ const puppeteer = require('puppeteer-core');
         const body = JSON.parse(request.postData() || '{}');
         ends.push(body);
         if (failEnd) return request.respond({ status: 502, contentType: 'application/json', body: '{"error":"Telegram said no."}' });
+        if (uncertainEnd) return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":false}' });
         sessions = sessions.filter((s) => s.hash !== body.hash);
         return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
       }
@@ -42,6 +44,7 @@ const puppeteer = require('puppeteer-core');
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
     await page.waitForSelector('#btn-settings', { visible: true });
     await page.click('#btn-settings');
+    assert.equal(reads.length, 0, 'opening other Settings tabs does not fetch device details');
     await page.click('#settings-tab-account');
     await page.waitForFunction(() => document.querySelectorAll('#sessions-list .session-row').length === 2);
 
@@ -72,12 +75,23 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$$eval('#sessions-list .session-row', (rows) => rows.length), 2, 'a failed end keeps the row');
     assert.equal(await page.$eval('#sessions-list .session-end', (el) => el.disabled), false, 'the button returns after a failure');
 
-    // A successful end posts again, drops the row, and re-reads the list.
+    // A false acknowledgement is not proof of sign-out. Re-list exactly
+    // once and keep the still-present device rather than repeating the reset.
     failEnd = false;
+    uncertainEnd = true;
+    const readsBeforeUncertain = reads.length;
+    await page.click('#sessions-list .session-row .session-end');
+    await page.waitForFunction(() => document.querySelector('#sessions-status').textContent.includes('Could not confirm'));
+    assert.equal(reads.length, readsBeforeUncertain + 1);
+    assert.equal(ends.length, 2, 'the reset was never retried');
+    assert.equal(await page.$$eval('#sessions-list .session-row', rows => rows.length), 2);
+
+    // A successful end posts again, drops the row, and re-reads the list.
+    uncertainEnd = false;
     const readsBefore = reads.length;
     await page.click('#sessions-list .session-row .session-end');
     await page.waitForFunction(() => document.querySelectorAll('#sessions-list .session-row').length === 1);
-    assert.equal(ends.length, 2, 'the second click sends the end');
+    assert.equal(ends.length, 3, 'the deliberate retry sends one end');
     await page.waitForFunction(() => true);
     assert.ok(reads.length > readsBefore, 'the list is re-read from Telegram after an end');
     assert.match(await page.$eval('#sessions-list .session-name', (el) => el.textContent), /Uno Desktop/);

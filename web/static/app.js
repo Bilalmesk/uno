@@ -412,7 +412,7 @@ const AR = {
   'End session': 'إنهاء الجلسة',
   'Ending the session on Telegram…': 'جارٍ إنهاء الجلسة على تيليجرام…',
   'Session ended.': 'أُنهيت الجلسة.',
-  'That session was already gone.': 'تلك الجلسة انتهت بالفعل.',
+  'Could not confirm whether the session ended.': 'تعذّر التأكد من إنهاء الجلسة.',
   'Could not end that session.': 'تعذّر إنهاء تلك الجلسة.',
 
   'Daily check off. The button still works.': 'التحقق اليومي متوقف. الزر ما زال يعمل.',
@@ -8431,8 +8431,7 @@ function closeOverlays() {
   restoreFolderSettingsFocus(folderReturn);
   invalidateSupportView();
   readTimeSettings.request++;
-  sessionsView.request++;
-  sessionsView.busy = false;
+  invalidateAccountSessions();
   ++tmdbSettings.revision;
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
@@ -8627,11 +8626,20 @@ function bindMyProfile() {
 const readTimeSettings = { request: 0, account: '', saved: null };
 const sessionsView = { request: 0, account: '', list: [], busy: false };
 
+function invalidateAccountSessions() {
+  sessionsView.request++;
+  sessionsView.account = '';
+  sessionsView.list = [];
+  sessionsView.busy = false;
+  const list = $('#sessions-list');
+  if (list) list.textContent = '';
+}
+
 // The active-sessions list in Settings: what Telegram says is signed in to
 // this account, which one is this device, and a way to end another one.
 // Ending the current session is Sign out (which clears this profile's cache),
 // so the current row carries no end button.
-async function loadAccountSessions() {
+async function loadAccountSessions(outcome = '') {
   const request = ++sessionsView.request;
   const account = signedInAccount();
   const list = $('#sessions-list');
@@ -8648,10 +8656,13 @@ async function loadAccountSessions() {
     if (!isCurrent()) return;
     if (data.account_id !== account || !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
     sessionsView.list = data.sessions;
-    status.textContent = data.sessions.length ? '' : t('No active sessions were reported.');
+    status.textContent = outcome || (data.sessions.length ? '' : t('No active sessions were reported.'));
     renderAccountSessions();
   } catch (err) {
-    if (isCurrent()) status.textContent = err.message || t('Could not load active sessions.');
+    if (isCurrent()) {
+      const error = err.message || t('Could not load active sessions.');
+      status.textContent = outcome ? outcome + ' ' + error : error;
+    }
   }
 }
 
@@ -8704,33 +8715,27 @@ function renderAccountSessions() {
 }
 
 async function endAccountSession(session) {
-  const account = sessionsView.account;
+  const { account, request } = sessionsView;
   if (!account || sessionsView.busy || signedInAccount() !== account) return;
   sessionsView.busy = true;
   renderAccountSessions();
-  const status = $('#sessions-status');
-  status.textContent = t('Ending the session on Telegram…');
-  const isCurrent = () => signedInAccount() === account;
+  $('#sessions-status').textContent = t('Ending the session on Telegram…');
+  const isCurrent = () => request === sessionsView.request && signedInAccount() === account;
+  const uncertain = t('Could not confirm whether the session ended.');
+  let outcome = uncertain;
   try {
     const data = await api('/api/account/sessions/end', {
       method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash) }),
     });
-    if (!isCurrent()) return;
-    sessionsView.busy = false;
-    sessionsView.list = sessionsView.list.filter((s) => s.hash !== session.hash);
-    status.textContent = data && data.ok ? t('Session ended.') : t('That session was already gone.');
-    renderAccountSessions();
-    if (data && data.ok) {
-      // Telegram is the source of truth after an end: re-read the list.
-      void loadAccountSessions();
-    }
+    if (data?.ok === true) outcome = t('Session ended.');
   } catch (err) {
-    sessionsView.busy = false;
-    if (isCurrent()) {
-      status.textContent = err.message || t('Could not end that session.');
-      renderAccountSessions();
-    }
+    if (err.message) outcome += ' ' + err.message;
   }
+  if (!isCurrent()) return;
+  sessionsView.busy = false;
+  // The acknowledgement alone cannot tell us which devices are still listed.
+  // Re-list once without issuing a second reset, even if the first timed out.
+  await loadAccountSessions(outcome);
 }
 
 function signedInAccount() {
@@ -8766,6 +8771,8 @@ function selectSettingsTab(id, focus = false) {
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
+  if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
+  else invalidateAccountSessions();
 }
 
 function bindSettingsTabs() {
@@ -8834,7 +8841,6 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
-  loadAccountSessions();
 }
 
 const downloadPreferences = { value: null, busy: false };

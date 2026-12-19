@@ -9,20 +9,18 @@ import (
 	"strconv"
 	"time"
 
-	"uno/internal/store"
 	"uno/internal/tg"
 )
 
 // joinRequestManager is the two calls these routes make, so a test can drive the
 // status each answer produces without a Telegram session.
 type joinRequestManager interface {
-	JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]tg.JoinRequestInfo, error)
+	JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]tg.JoinRequestInfo, func() bool, error)
 	DecideJoinRequest(ctx context.Context, expectedAccount, channelKey, userKey string, approve bool) error
 }
 
-// handleJoinRequests lists the people waiting to be let into a channel this
-// account administers, and caches them per account and channel so a channel
-// opened offline still says who is waiting instead of pretending nobody is.
+// The cache is not a permission check. Applicant data is only returned
+// from a current, complete live listing.
 func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	values := r.URL.Query()["peer"]
@@ -34,59 +32,87 @@ func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	peer := values[0]
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	requests, err := s.joinReq.JoinRequests(ctx, account, peer)
+	requests, stillCurrent, err := s.joinReq.JoinRequests(ctx, account, peer)
 	if err != nil {
-		// A channel this account does not administer is refused by Telegram, and
-		// the cache is not a substitute for the right: nothing is served for it.
-		// Being offline is not that refusal. The manager reports it as
-		// ErrMessageActionOffline, and serving the cache is the whole point of
-		// keeping one: a channel opened without a connection still says who is
-		// waiting instead of telling the user they are on the wrong account.
-		if cached, cacheErr := s.st.ListJoinRequests(account, peer); cacheErr == nil && len(cached) > 0 &&
-			(errors.Is(err, tg.ErrJoinRequestsUnavailable) || errors.Is(err, tg.ErrMessageActionOffline)) {
-			writeJSON(w, http.StatusOK, map[string]any{"peer": peer, "requests": cached, "cached": true})
-			return
-		}
 		failJoinRequests(w, err)
 		return
 	}
-	if err := s.st.ReplaceJoinRequests(account, peer, joinRequestRows(account, peer, requests)); err != nil {
-		fail(w, http.StatusInternalServerError, errors.New("Uno could not store who is waiting."))
+	// Prepare the reply before the last local session check. A fresh listing
+	// is never cached, and neither serialization nor writing takes a manager
+	// lease. This checks authority at handoff, not after bytes are sent.
+	payload, err := json.Marshal(map[string]any{"peer": peer, "requests": requests})
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not prepare the join-request list."))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"peer": peer, "requests": requests})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if stillCurrent == nil || !stillCurrent() || ctx.Err() != nil {
+		failJoinRequests(w, tg.ErrJoinRequestsIncomplete)
+		return
+	}
+	_, _ = w.Write(payload)
 }
 
-// handleJoinRequestDecision lets one person in or refuses them, and drops their
-// cached row so the next read does not still say they are waiting.
-func (s *Server) handleJoinRequestDecision(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	var request struct {
-		Account string `json:"account_id"`
-		Peer    string `json:"peer"`
-		User    string `json:"user"`
-		Approve bool   `json:"approve"`
+type joinRequestDecision struct {
+	account, peer, user string
+	approve             *bool
+}
+
+// An omitted or null choice is not a decline. Reject duplicate keys
+// (including ambiguous account/peer fields) instead of choosing one.
+func readJoinRequestDecision(body io.Reader) (joinRequestDecision, bool) {
+	var request joinRequestDecision
+	decoder := json.NewDecoder(body)
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return request, false
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validDialogActionPeer(request.Peer) || !validAccountID(request.Account) ||
-		!validDialogActionPeer(request.User) || !channelUserKey(request.User) {
-		fail(w, http.StatusBadRequest, errors.New("a decision needs the channel, the person and the account"))
+	seen := make(map[string]bool, 4)
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, stringKey := token.(string)
+		if err != nil || !stringKey || seen[name] {
+			return request, false
+		}
+		seen[name] = true
+		var destination any
+		switch name {
+		case "account_id":
+			destination = &request.account
+		case "peer":
+			destination = &request.peer
+		case "user":
+			destination = &request.user
+		case "approve":
+			destination = &request.approve
+		default:
+			return request, false
+		}
+		if decoder.Decode(destination) != nil {
+			return request, false
+		}
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim('}') || decoder.Decode(new(any)) != io.EOF {
+		return request, false
+	}
+	return request, request.approve != nil && validAccountID(request.account) &&
+		validDialogActionPeer(request.peer) && validDialogActionPeer(request.user) && channelUserKey(request.user)
+}
+
+func (s *Server) handleJoinRequestDecision(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	request, valid := readJoinRequestDecision(http.MaxBytesReader(w, r.Body, 1024))
+	if !valid {
+		fail(w, http.StatusBadRequest, errors.New("a decision needs the channel, the person, the account and an explicit choice"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.joinReq.DecideJoinRequest(ctx, request.Account, request.Peer, request.User, request.Approve); err != nil {
+	if err := s.joinReq.DecideJoinRequest(ctx, request.account, request.peer, request.user, *request.approve); err != nil {
 		failJoinRequests(w, err)
 		return
 	}
-	dropped, err := s.st.DropJoinRequest(request.Account, request.Peer, request.User)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, errors.New("The decision was sent, but Uno could not update who is waiting."))
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": request.Peer, "user": request.User, "approve": request.Approve, "cached_row_dropped": dropped})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": request.peer, "user": request.user, "approve": *request.approve})
 }
 
 func validAccountID(account string) bool {
@@ -101,22 +127,6 @@ func channelUserKey(key string) bool {
 	return len(key) > len("user:") && key[:len("user:")] == "user:"
 }
 
-func joinRequestRows(account, peer string, requests []tg.JoinRequestInfo) []store.JoinRequestRow {
-	rows := make([]store.JoinRequestRow, 0, len(requests))
-	for _, request := range requests {
-		rows = append(rows, store.JoinRequestRow{
-			Account:     account,
-			Channel:     peer,
-			UserKey:     request.UserKey,
-			UserID:      request.UserID,
-			Name:        request.Name,
-			Username:    request.Username,
-			RequestedAt: request.RequestedAt,
-		})
-	}
-	return rows
-}
-
 // failJoinRequests says what happened in the words the rest of the app uses: a
 // refusal from Telegram is the answer, not something to retry.
 func failJoinRequests(w http.ResponseWriter, err error) {
@@ -129,6 +139,8 @@ func failJoinRequests(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, err)
 	case errors.Is(err, tg.ErrMessageActionStale):
 		fail(w, http.StatusConflict, errors.New("This account is not the one that asked."))
+	case errors.Is(err, tg.ErrJoinRequestsIncomplete), errors.Is(err, tg.ErrJoinRequestDecisionUnavailable):
+		fail(w, http.StatusServiceUnavailable, err)
 	case errors.Is(err, tg.ErrMessageActionOffline):
 		// Not an account problem: say what it is rather than blaming the login.
 		fail(w, http.StatusServiceUnavailable, err)

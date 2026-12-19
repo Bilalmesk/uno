@@ -253,6 +253,15 @@ kill() {{
         self.assertFalse(self.npm.exists(), output)
         self.assertFalse(self.trace.exists(), output)
 
+    def test_lockfile_install_failure_stops_before_any_fixture_or_harness(self):
+        self.shim("npm", 'printf "%s\\n" "$*" > "$UNO_TEST_NPM"; exit 7')
+        process = self.launch("success")
+        output, _ = process.communicate(timeout=12)
+        self.assertEqual(process.returncode, 1, output)
+        self.assertEqual(self.npm.read_text().strip(), "ci --prefix test/ui --no-audit --no-fund")
+        self.assertFalse(self.nodes.exists(), output)
+        self.assertFalse(self.trace.exists(), output)
+
     def test_a_harness_that_fails_fails_the_run(self):
         # The failure-becomes-a-pass hole: with run() swallowing its status the
         # script exits 0 with every harness red, and the interface job is green

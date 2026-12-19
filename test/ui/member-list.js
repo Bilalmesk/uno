@@ -1,0 +1,228 @@
+// The member list. A group can finally say who is in it, and the parts worth
+// proving are the ones a list gets wrong: the owner and the admins come first
+// and stay first, the account itself is marked, a bot says it is a bot, the
+// total is the chat's and not the page's, and a refusal says so instead of
+// drawing an empty list that looks like an empty group.
+//
+//   node test/ui/member-list.js
+//
+// Self-contained: it serves web/static and its own two-chat fixture, so no stub
+// and no fixed port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const NOW = Math.floor(Date.UTC(2026, 11, 19, 11, 0) / 1000);
+const CHANNEL = { key: 'channel:3', kind: 'channel', id: 3, access_hash: 77, title: 'Build Room', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
+const PERSON = { key: 'user:1', kind: 'user', id: 1, access_hash: 5, title: 'Hamza Amrani', username: 'hamza_a', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
+const ROSTER = {
+  peer: 'channel:3',
+  total: 4,
+  live: true,
+  members: [
+    { key: 'user:5012345678', kind: 'user', name: 'Bilal Meskine', username: 'Bilalmesk', self: true, admin: true, owner: true },
+    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true },
+    { key: 'user:2', kind: 'user', name: 'Sara Bennani' },
+    { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
+  ],
+};
+const state = { mode: 'ok' };
+
+function serve() {
+  const json = (res, obj, code = 200) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const last = (peer) => ({ peer_key: peer.key, msg_id: 40, sender_key: peer.key, ts: NOW, media_kind: '', media_json: '', text: 'hello', out: false, reply_to: 0, edit_ts: 0, reactions: '' });
+  return http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 5012345678, first_name: 'Bilal', last_name: 'Meskine', username: 'Bilalmesk', phone: '', photo_id: 0 } });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, { dialogs: [
+        { peer: CHANNEL, dialog: { peer_key: CHANNEL.key, pinned: false, unread: 0, top_message: 40, read_outbox: 40, read_inbox: 40, folder: 0, order_ts: NOW }, last: last(CHANNEL) },
+        { peer: PERSON, dialog: { peer_key: PERSON.key, pinned: false, unread: 0, top_message: 40, read_outbox: 40, read_inbox: 40, folder: 0, order_ts: NOW - 60 }, last: last(PERSON) },
+      ] });
+    }
+    if (p === '/api/messages') {
+      const key = url.searchParams.get('peer') || CHANNEL.key;
+      const peer = key === PERSON.key ? PERSON : CHANNEL;
+      return json(res, { messages: [last(peer)], peers: { [peer.key]: peer }, read_outbox: 40, read_inbox: 40 });
+    }
+    if (p === '/api/members') {
+      const peer = url.searchParams.get('peer');
+      if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
+      if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
+      if (state.mode === 'paged') return json(res, { ...ROSTER, total: 40 });
+      return json(res, ROSTER);
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      return;
+    }
+    if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
+    if (req.method === 'GET' && p.startsWith('/api/')) return json(res, {});
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+(async () => {
+  const results = [];
+  const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+  const server = serve();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--window-size=1200,900'],
+    defaultViewport: { width: 1200, height: 900 },
+  });
+  try {
+    // The words the panel draws, per language: the badges are translated, so an
+    // assertion written in English would pass in one language and fail in the
+    // other for the wrong reason.
+    const WORDS = {
+      en: { owner: 'Owner', admin: 'Admin', bot: 'Bot', you: 'You', total: '4 members', paged: '4 of 40 shown', refused: 'Could not load the member list.' },
+      ar: { owner: 'المالك', admin: 'مشرف', bot: 'بوت', you: 'أنت', total: 'الأعضاء: 4', paged: 'المعروض 4 من 40', refused: 'تعذّر تحميل قائمة الأعضاء.' },
+    };
+    for (const lang of ['en', 'ar']) {
+      const words = WORDS[lang];
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      page.setDefaultTimeout(20000);
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.evaluateOnNewDocument((l) => localStorage.setItem('uno-lang', l), lang);
+      await page.goto(base + '#peer=channel:3', { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.row[data-peer]');
+
+      // The menu is opened the way a reader opens it: right-click on the header.
+      const openMenu = async () => {
+        // Whatever was open before belongs to the previous case: a menu that is
+        // already up swallows the right-click that is meant to open it.
+        await page.keyboard.press('Escape').catch(() => {});
+        await sleep(120);
+        const box = await page.$eval('.chat-head', (el) => {
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left + Math.min(60, r.width / 2)), y: Math.round(r.top + r.height / 2) };
+        });
+        await page.mouse.click(box.x, box.y, { button: 'right' });
+        await page.waitForFunction(() => document.querySelector('#chat-header-menu')?.hidden === false, { timeout: 5000 });
+        return page.evaluate(() => Array.from(document.querySelectorAll('#chat-header-menu [data-chat-header-action]')).map((el) => el.dataset.chatHeaderAction));
+      };
+
+      const actions = await openMenu();
+      check(`a channel's header menu offers the member list (${lang})`, actions.includes('members'), JSON.stringify(actions));
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelector('#members')?.open === true, { timeout: 5000 });
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+
+      const roster = await page.evaluate(() => ({
+        title: document.querySelector('#members-title').textContent.trim(),
+        peer: document.querySelector('#members-peer').textContent.trim(),
+        count: document.querySelector('#members-count').textContent.trim(),
+        status: document.querySelector('#members-status').textContent.trim(),
+        rows: Array.from(document.querySelectorAll('#members-list .member-row')).map((row) => ({
+          key: row.dataset.member,
+          name: row.querySelector('strong').textContent.trim(),
+          handle: row.querySelector('.member-username')?.textContent.trim() || '',
+          badges: Array.from(row.querySelectorAll('.member-badge')).map((b) => b.textContent.trim()),
+        })),
+      }));
+      const names = roster.rows.map((row) => row.name);
+      check(`the roster draws every member in the order the core sent (${lang})`,
+        names.join('|') === 'Bilal Meskine|Hamza Amrani|Sara Bennani|Uno Bot', JSON.stringify(names));
+      check(`the owner is first and marked as the owner and as me (${lang})`,
+        roster.rows[0].badges.includes(words.owner) && roster.rows[0].badges.includes(words.you), JSON.stringify(roster.rows[0].badges));
+      check(`an admin is marked as an admin and not as the owner (${lang})`,
+        roster.rows[1].badges.includes(words.admin) && !roster.rows[1].badges.includes(words.owner), JSON.stringify(roster.rows[1].badges));
+      check(`a plain member carries no badge (${lang})`, roster.rows[2].badges.length === 0, JSON.stringify(roster.rows[2].badges));
+      check(`a bot says it is a bot (${lang})`, roster.rows[3].badges.includes(words.bot), JSON.stringify(roster.rows[3].badges));
+      check(`handles are drawn where there is one (${lang})`,
+        roster.rows[0].handle === '@Bilalmesk' && roster.rows[2].handle === '',
+        JSON.stringify(roster.rows.map((row) => row.handle)));
+      check(`the footer says how many the chat holds (${lang})`, roster.count === words.total, roster.count);
+      check(`the panel names the chat it belongs to (${lang})`, roster.peer === 'Build Room', roster.peer);
+
+      // Closing and reopening reads again: the roster is never a cache.
+      await page.click('#members-close');
+      await sleep(200);
+      const closed = await page.evaluate(() => ({ open: document.querySelector('#members').open, rows: document.querySelectorAll('#members-list .member-row').length }));
+      check(`closing the panel empties it (${lang})`, closed.open === false && closed.rows === 0, JSON.stringify(closed));
+
+      // A page shorter than the chat says so rather than looking like the whole group.
+      state.mode = 'paged';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      const paged = await page.$eval('#members-count', (el) => el.textContent.trim());
+      check(`a page shorter than the chat says how much is missing (${lang})`, paged === words.paged, paged);
+      await page.click('#members-close');
+      await sleep(150);
+
+      // A refusal says so; an empty list would read as an empty group.
+      state.mode = 'refuse';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      // Waiting for the failure itself, not for any text: the loading line is
+      // text too, and a row that accepts it proves nothing.
+      const saidFailure = await page.waitForFunction(
+        (want) => document.querySelector('#members-status')?.textContent.trim() === want,
+        { timeout: 5000 }, words.refused).then(() => true).catch(() => false);
+      const refused = await page.evaluate(() => ({
+        status: document.querySelector('#members-status').textContent.trim(),
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        list: document.querySelector('#members-list').hidden,
+      }));
+      check(`a refusal is said, and the list is not drawn empty (${lang})`,
+        saidFailure && refused.rows === 0 && refused.list === true, JSON.stringify({ saidFailure, ...refused }));
+      await page.click('#members-close');
+      await sleep(150);
+      state.mode = 'ok';
+
+      // The panel belongs to the chat it was opened on: switching chats must not
+      // leave one group's members under another group's title.
+      state.mode = 'ok';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(500);
+      const afterSwitch = await page.evaluate(() => ({ open: document.querySelector('#members').open, rows: document.querySelectorAll('#members-list .member-row').length }));
+      check(`switching chats closes the roster it belonged to (${lang})`,
+        afterSwitch.open === false && afterSwitch.rows === 0, JSON.stringify(afterSwitch));
+
+      // A person has no roster, so the menu must not offer one.
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(500);
+      const personActions = await openMenu();
+      check(`a person's header menu offers no member list (${lang})`, !personActions.includes('members'), JSON.stringify(personActions));
+      await page.keyboard.press('Escape');
+
+      check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  const failed = results.filter((r) => !r.ok);
+  for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
+  console.log(`\n${results.length - failed.length}/${results.length} passed`);
+  if (failed.length) process.exitCode = 1;
+})();

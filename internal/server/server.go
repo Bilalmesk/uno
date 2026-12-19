@@ -90,6 +90,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
+	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)

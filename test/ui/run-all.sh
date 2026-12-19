@@ -412,6 +412,10 @@ run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js
+# Self-contained: a group's member list - the order the core sent, the owner and
+# admin badges, the account marked, a page shorter than the chat saying so, and a
+# refusal that is said rather than drawn as an empty group.
+run node test/ui/member-list.js
 # Self-contained: clearing the tab you are reading, and proving an archived
 # chat is out of reach until you stand in Archive.
 run node test/ui/mark-all-read.js

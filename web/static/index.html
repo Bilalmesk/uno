@@ -334,6 +334,19 @@
     <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
   </dialog>
 
+  <!-- The people in a group, read from Telegram when it opens. -->
+  <dialog id="members" class="modal" aria-labelledby="members-title" aria-describedby="members-peer">
+    <header>
+      <div><h2 id="members-title">Members</h2><bdi id="members-peer"></bdi></div>
+      <button type="button" id="members-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="members-status" role="status" aria-atomic="true"></p>
+    <ol id="members-list" tabindex="0" aria-labelledby="members-title" hidden></ol>
+    <footer><span id="members-count"></span><button type="button" id="members-refresh">Refresh</button></footer>
+  </dialog>
+
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>
     <div class="palette">

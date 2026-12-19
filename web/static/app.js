@@ -3354,8 +3354,7 @@ function messageMenuActions(row, message) {
     actions.push('edit');
   }
   if (messageLinkFor(message)) actions.push('copy_link');
-  // Pin and unpin are one action with two labels: the chat holds at most one
-  // pinned message, so the entry says which way it will go for this message.
+  // Offer Unpin for the pin currently displayed in this chat.
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
@@ -3396,38 +3395,38 @@ function renderPinnedBar() {
   const bar = $('#pinned-bar');
   if (!bar) return;
   const id = activePinnedMessage();
-  if (!state.active || !id) { bar.hidden = true; bar.dataset.id = ''; return; }
+  bar.dataset.peer = state.active || '';
+  bar.dataset.load = String(state.chatLoad);
+  if (!state.active || !id) {
+    bar.hidden = true;
+    bar.dataset.id = '';
+    $('#pinned-preview').textContent = '';
+    return;
+  }
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   bar.dataset.id = String(id);
   $('#pinned-preview').textContent = pinnedPreview(message);
   bar.hidden = false;
 }
 
-async function pinMessage(msgID, pin) {
-  if (!state.active || !Number.isSafeInteger(msgID) || msgID <= 0) return;
-  const key = state.active;
-  try {
-    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin: Boolean(pin)})});
-  } catch (err) {
-    toast(err.message, true);
-    return;
-  }
-  // Nothing is written here: the banner follows Telegram's own pin update, so a
-  // pin the account does not actually have never shows as one. The wait between
-  // the request and the update is the honest state, not a gap to paper over.
+function currentBannerPin() {
+  const bar = $('#pinned-bar');
+  const id = activePinnedMessage();
+  return !bar.hidden && !accountView.changing && bar.dataset.peer === state.active &&
+    bar.dataset.load === String(state.chatLoad) && Number(bar.dataset.id) === id ? id : 0;
 }
 
-async function unpinMessage(msgID) {
-  if (!state.active || !Number.isSafeInteger(msgID) || msgID <= 0) return;
-  const key = state.active;
+async function pinMessage(msgID, pin) {
+  if (!state.active || accountView.changing || !chatMenuScope() || state.status?.state !== 'ready' ||
+      !Number.isSafeInteger(msgID) || msgID <= 0 || msgID > 2147483647) return;
+  const key = state.active, load = state.chatLoad, scope = chatMenuScope();
   try {
-    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin: false})});
+    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin})});
   } catch (err) {
-    toast(err.message, true);
-    return;
+    if (state.active === key && state.chatLoad === load && chatMenuScope() === scope && !accountView.changing) {
+      toast(err.message, true);
+    }
   }
-  // As with pinning, the banner changes when Telegram says so, not when the
-  // request is accepted.
 }
 
 function messageMenuMessage(row) {
@@ -3552,7 +3551,7 @@ function bindMessageMenu() {
     }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'pin') void pinMessage(message.msg_id, true);
-    if (action === 'unpin') void unpinMessage(message.msg_id);
+    if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
@@ -7002,6 +7001,7 @@ function resetConversation() {
   state.pendingOlderHistory = null;
   state.active = null;
   state.messages = [];
+  renderPinnedBar();
   state.loadingOlder = false;
   state.readOutbox = 0;
   state.readInbox = 0;
@@ -7145,6 +7145,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
   state.messages = [];
+  renderPinnedBar();
   state.memFrom = state.memTo = 0;
   state.msgCtx = null;
   state.pinBottom = true;
@@ -11826,12 +11827,12 @@ function bindApp() {
   });
   $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
   $('#pinned-jump').addEventListener('click', () => {
-    const id = Number($('#pinned-bar').dataset.id);
+    const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
   });
   $('#pinned-unpin').addEventListener('click', () => {
-    const id = Number($('#pinned-bar').dataset.id);
-    if (Number.isSafeInteger(id) && id > 0) void unpinMessage(id);
+    const id = currentBannerPin();
+    if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
   });
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');

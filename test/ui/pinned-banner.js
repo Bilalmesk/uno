@@ -80,6 +80,22 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').hidden === true, { timeout: 10000 });
     assert.deepEqual(pins.at(-1), { peer: 'user:1', id: 305, pin: false });
 
+    // Switch chats while both cache and live history are still pending.
+    // No previous preview or action can remain bound to the new chat.
+    const switching = await page.evaluate(() => {
+      handleEvent('dialog_meta', {peer_key: 'user:1', pinned_message: 305});
+      const bar = document.querySelector('#pinned-bar');
+      const shown = !bar.hidden;
+      const original = window.fetch;
+      window.fetch = (url, options) => new URL(url, location.href).pathname === '/api/messages'
+        ? new Promise(() => {}) : original(url, options);
+      void openPeer('user:2');
+      document.querySelector('#pinned-unpin').click();
+      return {shown, peer: state.active, hidden: bar.hidden, preview: document.querySelector('#pinned-preview').textContent};
+    });
+    assert.deepEqual(switching, {shown: true, peer: 'user:2', hidden: true, preview: ''});
+    assert.equal(pins.length, 1, 'the previous pin was sent to a different chat');
+
     console.log('The pinned banner pages to the pin, follows Telegram\'s own update, and unpins through the core.');
   } finally {
     await browser.close();

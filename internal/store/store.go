@@ -943,3 +943,29 @@ func (s *Store) SetDialogPinnedMessage(peerKey string, msgID int) error {
 	_, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ?`, msgID, peerKey)
 	return err
 }
+
+// ClearDialogPinIfListed clears the banner only when the update actually
+// unpins its message. Telegram may unpin another message in the same chat.
+func (s *Store) ClearDialogPinIfListed(peerKey string, ids []int) (bool, error) {
+	var pinned int
+	err := s.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peerKey).Scan(&pinned)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil || pinned == 0 {
+		return false, err
+	}
+	for _, id := range ids {
+		if id != pinned {
+			continue
+		}
+		// A concurrent pin must survive even if it arrived after the read.
+		res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, pinned)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		return n == 1, err
+	}
+	return false, nil
+}

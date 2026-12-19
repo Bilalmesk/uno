@@ -59,6 +59,10 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-streamer-mode')), null);
     assert.equal(await page.$eval('#streamer-mode', el => el.checked), false);
 
+    const group = '#chatlist .row[data-peer="chat:3"]';
+    const preview = () => page.$eval(group + ' .row-preview', el => el.textContent);
+    const plain = await preview();
+    assert.match(plain, /^Karim El Yaagoubi: streamcue:/);
     await toggle(true);
     const on = await filters();
     assert.equal(on.on, true);
@@ -68,20 +72,27 @@ const puppeteer = require('puppeteer-core');
     assert.equal(on.rowTime, true, 'timestamps are blurred');
     assert.equal(on.meta, true, 'message times are blurred');
     assert.equal(on.body, 'none', 'the message body itself stays readable');
-    // Sender names in a group bubble are blurred by the same rule. The fixture
-    // does not carry a group chat, so the rule is measured on a temporary
-    // bubble element with the class the markup uses.
-    const sender = await page.evaluate(() => {
-      const host = document.querySelector('#messages .msg .bubble');
-      const probe = document.createElement('span');
-      probe.className = 'sender';
-      probe.textContent = 'Probe Sender';
-      host.append(probe);
-      const filter = getComputedStyle(probe).filter;
-      probe.remove();
-      return filter;
+    const text = plain.slice('Karim El Yaagoubi: '.length);
+    assert.equal(await preview(), text, 'the group preview keeps the message without its speaker');
+    // The default history endpoint serves the private chat. Give the real
+    // group row its own last message through the normal history renderer.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      const dialog = state.dialogs.find(d => d.peer.key === 'chat:3');
+      window.fetch = (url, init) => {
+        const u = new URL(url, location.href);
+        if (u.pathname === '/api/messages' && u.searchParams.get('peer') === dialog.peer.key) {
+          return Promise.resolve(Response.json({ messages: [dialog.last], peers: state.peers }));
+        }
+        return original(url, init);
+      };
     });
-    assert.ok(/\d+(\.\d+)?px/.test(sender), 'sender names in group bubbles are blurred: ' + sender);
+    await page.click(group);
+    const sender = '#messages .msg[data-id="88"] .sender';
+    await page.waitForSelector(sender);
+    assert.equal(await page.$eval(sender, el => el.textContent), 'Karim El Yaagoubi');
+    assert.equal((await filters()).sender, true, 'the actual group sender must be blurred');
+    assert.equal(await preview(), text);
     assert.equal(on.composer, 'none', 'the composer stays readable');
     assert.ok(on.rowText.length > 0, 'the name is still in the DOM (blur is paint only)');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-streamer-mode')), '1');
@@ -96,6 +107,7 @@ const puppeteer = require('puppeteer-core');
     await toggle(false);
     const off = await filters();
     assert.equal(off.on, false);
+    assert.equal(await preview(), plain, 'turning off restores the speaker');
     assert.equal(off.rowName, false);
     assert.equal(off.avatar, false);
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-streamer-mode')), '0');

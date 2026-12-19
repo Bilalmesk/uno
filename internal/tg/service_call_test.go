@@ -192,7 +192,8 @@ func TestHistoryRefillEnrichesLivePhoneCall(t *testing.T) {
 	ended := *started
 	ended.Action = &tg.MessageActionPhoneCall{CallID: 2, Duration: 75, Reason: &tg.PhoneCallDiscardReasonHangup{}}
 	rpc := callHistoryFixture{message: &ended}
-	rows, err := m.historyPage(t.Context(), rpc, key, 0, 50, func() bool { return true })
+	page, err := m.readMessagePage(t.Context(), rpc, key, 0, 50, func() bool { return true })
+	rows := page.Messages
 	var info MediaInfo
 	if err != nil || len(rows) != 1 || json.Unmarshal([]byte(rows[0].MediaJSON), &info) != nil ||
 		info.Name != "callended" || info.CallReason != "ended" || info.Duration != 75 {
@@ -276,8 +277,8 @@ func TestTimedCallsStayOutOfDialogsHistoryAndLive(t *testing.T) {
 					t.Fatalf("earlier ordinary preview was lost: %+v, %v", row, err)
 				}
 			case "history":
-				if rows, err := m.historyPage(t.Context(), callHistoryFixture{&timed}, key, 0, 50, func() bool { return true }); err != nil || len(rows) != 0 {
-					t.Fatalf("timed call in history: %+v, %v", rows, err)
+				if page, err := m.readMessagePage(t.Context(), callHistoryFixture{&timed}, key, 0, 50, func() bool { return true }); err != nil || len(page.Messages) != 0 || page.NextBefore != timed.ID {
+					t.Fatalf("timed call in history: %+v, %v", page, err)
 				}
 			case "exact":
 				if rows, err := m.historyAroundPage(t.Context(), callHistoryFixture{&timed}, key, 10, func() bool { return true }); err != nil || len(rows) != 0 {

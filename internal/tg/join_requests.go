@@ -2,9 +2,14 @@ package tg
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"strconv"
+	"time"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 )
@@ -20,6 +25,8 @@ type JoinRequestInfo struct {
 	Username    string `json:"username"`
 	About       string `json:"about,omitempty"`
 	RequestedAt int64  `json:"requested_at"`
+	Revision    string `json:"revision,omitempty"`
+	accessHash  int64
 }
 
 var (
@@ -33,17 +40,18 @@ var (
 	// waiting: someone else answered it, or the person withdrew it.
 	ErrJoinRequestStale               = errors.New("That request is no longer waiting.")
 	ErrJoinRequestsIncomplete         = errors.New("Uno could not verify the complete current join-request list.")
-	ErrJoinRequestDecisionUnavailable = errors.New("Join requests can be reviewed, but Uno cannot verify this selection for a decision yet. No decision was sent.")
+	ErrJoinRequestDecisionUnavailable = errors.New("Reload the pending requests to verify this selection. No decision was sent.")
 )
 
-// joinRequestRPC is the live read surface. Decisions are paused until a current selection can be verified.
+// joinRequestRPC is the live read surface.
 type joinRequestRPC interface {
 	ChannelsGetParticipant(context.Context, *tg.ChannelsGetParticipantRequest) (*tg.ChannelsChannelParticipant, error)
 	MessagesGetChatInviteImporters(context.Context, *tg.MessagesGetChatInviteImportersRequest) (*tg.MessagesChatInviteImporters, error)
 }
 
 type joinRequestSession struct {
-	api     joinRequestRPC
+	client  *telegram.Client
+	self    *Self
 	selfID  int64
 	current func() bool
 }
@@ -59,7 +67,7 @@ func (m *Manager) joinRequestSession() (joinRequestSession, error) {
 	// the Client and numeric ID match. A gotd transport reconnect is not
 	// itself a new sign-in; both Telegram admin checks are live RPCs.
 	client, self := m.client, m.self
-	return joinRequestSession{api: client.API(), selfID: self.ID, current: func() bool {
+	return joinRequestSession{client: client, self: self, selfID: self.ID, current: func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return m.state == StateReady && m.client == client && m.self == self && m.logoutCleanup == 0 && m.profileVerified.Load()
@@ -124,6 +132,49 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 	if err != nil {
 		return nil, nil, err
 	}
+	if !validJoinChannel(peer, channelKey) {
+		return nil, nil, ErrMessageActionStale
+	}
+	rows, err := verifiedJoinRequests(ctx, session, channel, peer)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Only the latest complete list can authorize a decision. Keep opaque
+	// one-use handles and fingerprints in memory, never applicant records.
+	review := &joinRequestReview{
+		client:     session.client,
+		self:       session.self,
+		channel:    channelKey,
+		access:     peer.(*tg.InputPeerChannel).AccessHash,
+		expires:    time.Now().Add(5 * time.Minute),
+		selections: make(map[string][32]byte),
+	}
+	for i := range rows {
+		if rows[i].accessHash == 0 {
+			continue // display-only when Telegram omitted the full input user
+		}
+		token := rand.Text()
+		review.selections[token] = joinFingerprint(rows[i])
+		rows[i].Revision = token
+	}
+	m.mu.Lock()
+	if ctx.Err() != nil || m.client != session.client || m.self != session.self || m.state != StateReady || m.logoutCleanup != 0 || !m.profileVerified.Load() {
+		m.mu.Unlock()
+		return nil, nil, ErrMessageActionStale
+	}
+	m.joinReview = review
+	m.mu.Unlock()
+	return rows, func() bool {
+		return session.current() && m.reviewCurrent(review)
+	}, nil
+}
+
+func validJoinChannel(peer tg.InputPeerClass, key string) bool {
+	ch, ok := peer.(*tg.InputPeerChannel)
+	return ok && ch != nil && ch.ChannelID > 0 && ch.AccessHash != 0 && folderPeerKey(ch, 0) == key
+}
+
+func verifiedJoinRequests(ctx context.Context, session joinRequestSession, channel tg.InputChannelClass, peer tg.InputPeerClass) ([]JoinRequestInfo, error) {
 	checkAdmin := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -131,7 +182,7 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 		if !session.current() {
 			return ErrMessageActionStale
 		}
-		admin, err := channelAdmin(ctx, session.api, channel, session.selfID)
+		admin, err := channelAdmin(ctx, session.client.API(), channel, session.selfID)
 		if err != nil {
 			return joinRequestError(err)
 		}
@@ -147,18 +198,18 @@ func (m *Manager) JoinRequests(ctx context.Context, expectedAccount, channelKey 
 		return nil
 	}
 	if err := checkAdmin(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	rows, err := listJoinRequests(ctx, session.api, peer)
+	rows, err := listJoinRequests(ctx, session.client.API(), peer)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// The pages may have taken several RPCs. Recheck current authority
 	// before allowing that data to be returned.
 	if err := checkAdmin(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return rows, session.current, nil
+	return rows, nil
 }
 
 // listJoinRequests requires a consistent reported total and unique pending
@@ -250,12 +301,84 @@ func joinRequestOffset(importers *tg.MessagesChatInviteImporters) (int, tg.Input
 	return last.Date, &tg.InputUser{UserID: last.UserID, AccessHash: access}, true
 }
 
-// DecideJoinRequest is paused until the caller can establish a currently
-// reviewed request in the same login generation. Telegram's mutation only
-// accepts a channel and user, not an exact request revision; a generic peer
-// cache or an explicit boolean alone is not current selection authority.
-func (m *Manager) DecideJoinRequest(context.Context, string, string, string, bool) error {
-	return ErrJoinRequestDecisionUnavailable
+type joinRequestReview struct {
+	client     *telegram.Client
+	self       *Self
+	channel    string
+	access     int64
+	expires    time.Time
+	selections map[string][32]byte
+}
+
+func joinFingerprint(row JoinRequestInfo) [32]byte {
+	row.Revision = ""
+	// The public fields include the applicant, request date and displayed
+	// details. Include the live input identity without serializing it to HTTP.
+	data, _ := json.Marshal(struct {
+		JoinRequestInfo
+		Access int64
+	}{row, row.accessHash})
+	return sha256.Sum256(data)
+}
+
+func (m *Manager) reviewCurrent(review *joinRequestReview) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.joinReview == review && time.Now().Before(review.expires)
+}
+
+// DecideJoinRequest rechecks a complete listing and both admin checks. The
+// final Telegram call accepts only peer and user, so this is a last live
+// check, not an atomic server-side comparison. Never retry a mutation.
+func (m *Manager) DecideJoinRequest(ctx context.Context, account, key, user, revision string, approve bool) error {
+	session, err := m.joinRequestSession()
+	if err != nil {
+		return err
+	}
+	if strconv.FormatInt(session.selfID, 10) != account {
+		return ErrMessageActionStale
+	}
+	m.mu.Lock()
+	review := m.joinReview
+	if review == nil || review.client != session.client || review.self != session.self || review.channel != key || !time.Now().Before(review.expires) {
+		m.mu.Unlock()
+		return ErrJoinRequestDecisionUnavailable
+	}
+	want, ok := review.selections[revision]
+	delete(review.selections, revision)
+	m.mu.Unlock()
+	if !ok {
+		return ErrJoinRequestDecisionUnavailable
+	}
+	channel, peer, err := m.channelInputs(key)
+	if err != nil || !validJoinChannel(peer, key) || peer.(*tg.InputPeerChannel).AccessHash != review.access {
+		return ErrMessageActionStale
+	}
+	rows, err := verifiedJoinRequests(ctx, session, channel, peer)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.UserKey != user || row.accessHash == 0 || joinFingerprint(row) != want {
+			continue
+		}
+		_, latest, err := m.channelInputs(key)
+		if err != nil || !validJoinChannel(latest, key) || latest.(*tg.InputPeerChannel).AccessHash != review.access ||
+			ctx.Err() != nil || !session.current() || !m.reviewCurrent(review) {
+			return ErrMessageActionStale
+		}
+		result, err := session.client.API().MessagesHideChatJoinRequest(ctx, &tg.MessagesHideChatJoinRequestRequest{
+			Peer: latest, UserID: &tg.InputUser{UserID: row.UserID, AccessHash: row.accessHash}, Approved: approve,
+		})
+		if err != nil {
+			return joinRequestError(err)
+		}
+		if result == nil || ctx.Err() != nil || !session.current() || m.handleRawUpdates(ctx, result) != nil {
+			return ErrMessageActionUnconfirmed
+		}
+		return nil
+	}
+	return ErrJoinRequestStale
 }
 
 // joinRequestsFromTL keeps the people whose request is still waiting. The list
@@ -265,7 +388,11 @@ func joinRequestsFromTL(importers *tg.MessagesChatInviteImporters) []JoinRequest
 	names := map[int64]*tg.User{}
 	for _, class := range importers.Users {
 		if user, ok := class.(*tg.User); ok && user != nil {
-			names[user.ID] = user
+			if _, exists := names[user.ID]; exists {
+				names[user.ID] = nil
+			} else {
+				names[user.ID] = user
+			}
 		}
 	}
 	out := make([]JoinRequestInfo, 0, len(importers.Importers))
@@ -279,7 +406,10 @@ func joinRequestsFromTL(importers *tg.MessagesChatInviteImporters) []JoinRequest
 			About:       importer.About,
 			RequestedAt: int64(importer.Date),
 		}
-		if user, ok := names[importer.UserID]; ok {
+		if user := names[importer.UserID]; user != nil {
+			if !user.Min && !user.Deleted {
+				info.accessHash = user.AccessHash
+			}
 			info.Name = userName(user)
 			info.Username = user.Username
 		}

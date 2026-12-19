@@ -28,7 +28,7 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
-run() {
+run_harness() {
   echo "--- $*"
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
@@ -74,7 +74,7 @@ owned_fixture_job() {
   done <<< "$listing"
   return 1
 }
-stop_fixture() {
+reap_fixture() {
   local job
   if job=$(owned_fixture_job); then
     fixture_job=$job
@@ -93,14 +93,14 @@ stop_fixture() {
   fixture_job=
 }
 cleanup() {
-  stop_fixture
+  reap_fixture
   rm -rf -- "$fixture_dir"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-start_fixture() {
+launch_fixture() {
   local port=$1 mode=${2:-app} receipt deadline
   fixture_next=$((fixture_next + 1))
   local ready=$fixture_dir/$fixture_next.ready log=$fixture_dir/$fixture_next.log
@@ -125,6 +125,36 @@ start_fixture() {
   return 1
 }
 
+# Register the complete suite before starting a fixture. A group identifies
+# one fixture lifetime, even when a later group reuses its port. Group zero
+# runs without a shared listener. Keep arguments as arrays, including URL
+# fragments and the send harness's optional mode, without re-parsing text.
+ports=(0)
+modes=(none)
+orders=("")
+sends=("")
+groups=()
+argc=()
+argv=()
+group=0
+start_fixture() {
+  if (( group != 0 )); then echo "nested fixture on port $1" >&2; return 1; fi
+  group=${#ports[@]}
+  ports+=("$1")
+  modes+=("${2:-app}")
+  orders+=("${ORDER-}")
+  sends+=("${SEND_MODE-settle}")
+}
+stop_fixture() {
+  if (( group == 0 )); then echo "unmatched fixture stop" >&2; exit 1; fi
+  group=0
+}
+run() {
+  groups+=("$group")
+  argc+=("$#")
+  argv+=("$@")
+}
+
 start_fixture 8901 || exit 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
@@ -136,6 +166,7 @@ run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
+run node test/ui/history-cursor.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
 run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
@@ -153,6 +184,7 @@ run node test/ui/peer-profile.js http://127.0.0.1:8901/
 run node test/ui/account-switcher.js http://127.0.0.1:8901/
 run node test/ui/signout-cache-warning.js http://127.0.0.1:8901/
 run node test/ui/read-time-privacy.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/account-sessions.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/my-profile.js http://127.0.0.1:8901/
 run node test/ui/send-scope.js http://127.0.0.1:8901/
 stop_fixture
@@ -281,10 +313,13 @@ stop_fixture
 
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
-run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
+# Message typography: a local bubble typeface and text size (13-18 px), code
+# keeps its monospace face, the composer and chat list are untouched.
+run node test/ui/message-font.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/download-preferences.js http://127.0.0.1:8909/
@@ -370,6 +405,10 @@ run node test/ui/theme-state-contrast.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+# Self-contained: emoji shortcodes in the composer, including the three colons
+# that are not shortcodes (an address, a time, the middle of a word) and Enter
+# taking the offered row instead of sending.
+run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
 # Self-contained and sourceless: the Arabic table is read out of app.js itself, so
 # a string the page asks for with no entry - answered in English, silently - fails
@@ -378,9 +417,16 @@ run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js
+# Self-contained: a group's member list - the order the core sent, the owner and
+# admin badges, the account marked, a page shorter than the chat saying so, and a
+# refusal that is said rather than drawn as an empty group.
+run node test/ui/member-list.js
 # Self-contained: clearing the tab you are reading, and proving an archived
 # chat is out of reach until you stand in Archive.
 run node test/ui/mark-all-read.js
+# Self-contained: archive all and unarchive all, including a cancelled question,
+# a refusal that stops the run, and a control that goes away with nothing to move.
+run node test/ui/archive-all.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js
@@ -440,5 +486,32 @@ run node test/ui/albums.js
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
+
+if (( group != 0 || ${#groups[@]} == 0 )); then
+  echo "incomplete or empty harness plan" >&2
+  exit 1
+fi
+
+# Keep the loop in this shell so readiness, job ownership and the aggregate
+# failure flag survive each group. Timings include one retry when needed.
+active=0
+offset=0
+for i in "${!groups[@]}"; do
+  group=${groups[i]}
+  if (( group != active )); then
+    reap_fixture
+    if (( group != 0 )); then
+      ORDER=${orders[group]} SEND_MODE=${sends[group]} \
+        launch_fixture "${ports[group]}" "${modes[group]}" || exit 1
+    fi
+    active=$group
+  fi
+  started=$SECONDS
+  run_harness "${argv[@]:offset:argc[i]}"
+  printf 'harness time: %ss group=%s mode=%s port=%s %s\n' \
+    "$((SECONDS - started))" "$group" "${modes[group]}" "${ports[group]}" "${argv[offset+1]}"
+  offset=$((offset + argc[i]))
+done
+reap_fixture
 echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

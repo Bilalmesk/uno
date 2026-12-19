@@ -159,6 +159,12 @@
             <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
             </button>
+            <!-- Tidying the whole list at once. The action follows the view you
+                 are standing in: the chat list archives, the Archive unarchives,
+                 and the label says which before you press it. -->
+            <button type="button" class="icon-btn" id="archive-all" title="Archive all chats" aria-label="Archive all chats" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v12H4z"/><path d="M3 4h18v4H3z"/><path d="M10 12h4"/></svg>
+            </button>
             <span class="sync" id="sync-dot" title="Connected"></span>
           </div>
         </div>
@@ -272,6 +278,7 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
+          <div class="shortcode-pop" id="shortcode-pop" role="listbox" aria-label="Emoji" hidden></div>
           <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="group" aria-labelledby="btn-emoji" hidden></div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off"></textarea>
           <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
@@ -331,6 +338,19 @@
     <p id="scheduled-status" role="status" aria-atomic="true"></p>
     <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
     <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+  </dialog>
+
+  <!-- The people in a group, read from Telegram when it opens. -->
+  <dialog id="members" class="modal" aria-labelledby="members-title" aria-describedby="members-peer">
+    <header>
+      <div><h2 id="members-title">Members</h2><bdi id="members-peer"></bdi></div>
+      <button type="button" id="members-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="members-status" role="status" aria-atomic="true"></p>
+    <ol id="members-list" tabindex="0" aria-labelledby="members-title" hidden></ol>
+    <footer><span id="members-count"></span><button type="button" id="members-refresh">Refresh</button></footer>
   </dialog>
 
   <!-- Search overlay -->
@@ -397,6 +417,13 @@
           </select>
         </div>
           <div class="setting-row">
+            <div>
+              <label for="streamer-mode"><strong>Streamer mode</strong></label>
+              <p id="streamer-mode-note">Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="streamer-mode" aria-describedby="streamer-mode-note" />
+          </div>
+          <div class="setting-row">
           <div>
             <label for="wide-messages"><strong>Wider message bubbles</strong></label>
             <p id="wide-messages-note">Give long messages more room on this device. Off by default; turn it on and it stays on here.</p>
@@ -405,10 +432,20 @@
         </div>
           <div class="setting-row">
             <div>
-              <label for="streamer-mode"><strong>Streamer mode</strong></label>
-              <p id="streamer-mode-note">Blur selected names, numbers and avatars on this device. Messages stay readable, so check your screen before sharing. Nothing changes on Telegram.</p>
+              <label for="message-font"><strong>Message font</strong></label>
+              <p id="message-font-note">Typeface for message bubbles on this device only. Code keeps its monospace face.</p>
             </div>
-            <input type="checkbox" id="streamer-mode" aria-describedby="streamer-mode-note" />
+            <select id="message-font" aria-describedby="message-font-note">
+              <option value="system">System</option>
+              <option value="mono">Monospace</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="message-size"><strong>Message text size</strong></label>
+              <p id="message-size-note">Size of message text on this device only. <output id="message-size-value" for="message-size">15</output> px</p>
+            </div>
+            <input type="range" id="message-size" min="13" max="18" step="1" value="15" aria-describedby="message-size-note" />
           </div>
           <div class="setting-row">
             <div>
@@ -428,6 +465,15 @@
             <div><strong>Telegram profile</strong><p>Update your name and bio.</p></div>
             <button type="button" class="ghost" id="my-profile-open" aria-haspopup="dialog">Edit my profile</button>
           </div>
+          <section class="sessions" id="account-sessions" aria-labelledby="account-sessions-title">
+            <div class="sessions-head">
+              <h4 id="account-sessions-title">Active sessions</h4>
+              <button type="button" class="ghost" id="sessions-refresh">Refresh</button>
+            </div>
+            <p id="sessions-note">Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.</p>
+            <p id="sessions-status" role="status"></p>
+            <ul id="sessions-list" class="sessions-list" aria-labelledby="account-sessions-title"></ul>
+          </section>
           <div class="setting-row">
           <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
           <span class="soon">soon</span>

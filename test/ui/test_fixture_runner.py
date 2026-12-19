@@ -43,6 +43,7 @@ class FixtureRunnerTest(unittest.TestCase):
         self.bin = self.path / "bin"
         self.bin.mkdir()
         self.trace = self.path / "trace"
+        self.modes = self.path / "modes"
         self.nodes = self.path / "nodes"
         self.release = self.path / "release"
         self.regression = self.path / "test/ui/test_fixture_runner.py"
@@ -59,11 +60,29 @@ class FixtureRunnerTest(unittest.TestCase):
         finally:
             for listener in allocations:
                 listener.close()
+        self.expected = [
+            PORTS.sub(lambda m: ports[m[0]], line.removeprefix("run "))
+            for line in original.splitlines() if line.startswith("run node ")
+        ]
+        self.expected_modes = []
+        for line in original.splitlines():
+            if "start_fixture " not in line or not line.endswith("|| exit 1"):
+                continue
+            env, args = line.split("start_fixture ", 1)
+            fields = args.split(" ||", 1)[0].split()
+            mode = fields[1] if len(fields) > 1 else "app"
+            order = "desc" if env.startswith("ORDER=desc") else "-"
+            send = env.split("=")[1].strip() if env.startswith("SEND_MODE=") else "settle"
+            self.expected_modes.append(f"{ports[fields[0]]} {mode} {order} {send}")
         self.first = int(ports["8901"])
         self.site = int(ports["8666"])
         (self.path / "test/ui/run-all.sh").write_text(PORTS.sub(lambda m: ports[m[0]], original))
         for fixture in ("stub.py", "clip.mp4"):
             (self.path / "test/ui" / fixture).symlink_to(HERE / fixture)
+        # Mock runs spawn no browser. Never touch host swap or unrelated
+        # Chrome processes during these launcher regressions.
+        self.shim("sudo", "exit 0")
+        self.shim("pkill", "exit 1")
         self.shim("npm", 'touch "$UNO_TEST_NPM"')
         self.shim("node", '''
 printf '%s\n' "$1" >> "$UNO_TEST_NODES"
@@ -88,6 +107,7 @@ else
     selected_port=$2
 fi
 printf '%s %s\n' "$selected_port" "$$" >> "$UNO_TEST_TRACE"
+printf '%s %s %s %s\n' "$selected_port" "$3" "${{ORDER:--}}" "${{SEND_MODE:-settle}}" >> "$UNO_TEST_MODES"
 if [ "$selected_port" = "$UNO_TEST_FIRST" ]; then
     case "$UNO_TEST_SCENARIO" in
         race)
@@ -118,6 +138,9 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
             "UNO_TEST_RELEASE": str(self.release), "TMPDIR": str(self.path),
             "UNO_TEST_NPM": str(self.npm),
         }
+        env["UNO_TEST_MODES"] = str(self.modes)
+        env.pop("ORDER", None)
+        env.pop("SEND_MODE", None)
         env.pop("BASH_ENV", None)
         if bash_startup is not None:
             startup = self.path / "bash-startup"
@@ -290,6 +313,12 @@ kill() {{
         self.assertTrue((self.path / "regression-ran").exists(), output)
         self.assertIn("test/ui/test.js", self.nodes.read_text())
         self.assertIn("test/ui/site.js", self.nodes.read_text())
+        executed = [line[4:] for line in output.splitlines() if line.startswith("--- node ")]
+        self.assertEqual(executed, self.expected)
+        self.assertEqual(self.modes.read_text().splitlines(), self.expected_modes)
+        timings = [line for line in output.splitlines() if line.startswith("harness time: ")]
+        self.assertEqual(len(timings), len(self.expected))
+        self.assertTrue(any("group=0 mode=none port=0 test/ui/avatar.js" in line for line in timings))
         ports = set()
         for line in self.trace.read_text().splitlines():
             port, pid = map(int, line.split())

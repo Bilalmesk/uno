@@ -16,7 +16,7 @@ import (
 // status each answer produces without a Telegram session.
 type joinRequestManager interface {
 	JoinRequests(ctx context.Context, expectedAccount, channelKey string) ([]tg.JoinRequestInfo, func() bool, error)
-	DecideJoinRequest(ctx context.Context, expectedAccount, channelKey, userKey string, approve bool) error
+	DecideJoinRequest(ctx context.Context, expectedAccount, channelKey, userKey, revision string, approve bool) error
 }
 
 // The cache is not a permission check. Applicant data is only returned
@@ -24,12 +24,12 @@ type joinRequestManager interface {
 func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	values := r.URL.Query()["peer"]
-	account := r.URL.Query().Get("account_id")
-	if len(values) != 1 || !validDialogActionPeer(values[0]) || !validAccountID(account) {
+	accounts := r.URL.Query()["account_id"]
+	if len(values) != 1 || !validDialogActionPeer(values[0]) || len(accounts) != 1 || !validAccountID(accounts[0]) {
 		fail(w, http.StatusBadRequest, errors.New("listing join requests needs a channel and the account"))
 		return
 	}
-	peer := values[0]
+	peer, account := values[0], accounts[0]
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	requests, stillCurrent, err := s.joinReq.JoinRequests(ctx, account, peer)
@@ -54,8 +54,8 @@ func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 }
 
 type joinRequestDecision struct {
-	account, peer, user string
-	approve             *bool
+	account, peer, user, revision string
+	approve                      *bool
 }
 
 // An omitted or null choice is not a decline. Reject duplicate keys
@@ -66,7 +66,7 @@ func readJoinRequestDecision(body io.Reader) (joinRequestDecision, bool) {
 	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
 		return request, false
 	}
-	seen := make(map[string]bool, 4)
+	seen := make(map[string]bool, 5)
 	for decoder.More() {
 		token, err := decoder.Token()
 		name, stringKey := token.(string)
@@ -82,6 +82,8 @@ func readJoinRequestDecision(body io.Reader) (joinRequestDecision, bool) {
 			destination = &request.peer
 		case "user":
 			destination = &request.user
+		case "revision":
+			destination = &request.revision
 		case "approve":
 			destination = &request.approve
 		default:
@@ -95,7 +97,7 @@ func readJoinRequestDecision(body io.Reader) (joinRequestDecision, bool) {
 	if err != nil || end != json.Delim('}') || decoder.Decode(new(any)) != io.EOF {
 		return request, false
 	}
-	return request, request.approve != nil && validAccountID(request.account) &&
+	return request, request.approve != nil && request.revision != "" && validAccountID(request.account) &&
 		validDialogActionPeer(request.peer) && validDialogActionPeer(request.user) && channelUserKey(request.user)
 }
 
@@ -103,12 +105,12 @@ func (s *Server) handleJoinRequestDecision(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	request, valid := readJoinRequestDecision(http.MaxBytesReader(w, r.Body, 1024))
 	if !valid {
-		fail(w, http.StatusBadRequest, errors.New("a decision needs the channel, the person, the account and an explicit choice"))
+		fail(w, http.StatusBadRequest, errors.New("a decision needs the channel, the person, the account, the review revision and an explicit choice"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.joinReq.DecideJoinRequest(ctx, request.account, request.peer, request.user, *request.approve); err != nil {
+	if err := s.joinReq.DecideJoinRequest(ctx, request.account, request.peer, request.user, request.revision, *request.approve); err != nil {
 		failJoinRequests(w, err)
 		return
 	}

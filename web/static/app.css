@@ -1287,7 +1287,6 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .qblock { display: block; padding-inline-start: 9px; border-inline-start: 3px solid var(--accent); color: var(--text-2); }
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
-<<<<<<< HEAD
 .bubble .spoiler:not(.revealed) * { visibility: hidden; }
 .bubble .spoiler.revealed { background: none; color: inherit; cursor: default; }
 /* A spoiler is a control the person has to be able to reach without a mouse. */

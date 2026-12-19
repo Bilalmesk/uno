@@ -81,3 +81,29 @@ func TestADecisionUnderAnotherAccountLeavesTheRowAlone(t *testing.T) {
 		t.Fatalf("the row went missing: %+v %v", got, err)
 	}
 }
+
+// Profiles have separate store files. Wiping the one that signs out must
+// include its old join-request rows without touching another profile.
+func TestWipeAccountClearsOnlyItsLegacyJoinRequests(t *testing.T) {
+	signingOut, stayingIn := openTest(t), openTest(t)
+	for _, entry := range []struct {
+		account string
+		st      *Store
+	}{
+		{"7", signingOut},
+		{"8", stayingIn},
+	} {
+		if err := entry.st.ReplaceJoinRequests(entry.account, "channel:42", []JoinRequestRow{{UserID: 9, Name: "Fixture applicant"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := signingOut.WipeAccount(); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := signingOut.ListJoinRequests("7", "channel:42"); err != nil || len(rows) != 0 {
+		t.Errorf("signed-out profile did not clear its legacy applicant rows: %v", err)
+	}
+	if rows, err := stayingIn.ListJoinRequests("8", "channel:42"); err != nil || len(rows) != 1 || rows[0].UserKey != "user:9" {
+		t.Errorf("clearing one profile altered another profile: %v", err)
+	}
+}

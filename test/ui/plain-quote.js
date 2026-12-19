@@ -193,6 +193,90 @@ function serve() {
       check(`no page errors (${lang}/${theme})`, errors.length === 0, errors.join(' | '));
       await context.close();
     }
+
+    // The quoted text itself, in every theme rather than the two the rest of
+    // this file needs. It is drawn quieter than the message's own text, which
+    // is the whole point of it, and quieter had drifted below the 3:1 a reader
+    // needs: 3.47 and 2.67 in dark, 2.31 and 2.58 in light, measured while
+    // reviewing the background fill. A quote you cannot read is not quieter,
+    // it is gone.
+    for (const theme of ['telegram-light', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern']) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      page.setDefaultTimeout(20000);
+      await page.evaluateOnNewDocument((t) => {
+        localStorage.setItem('uno-lang', 'en');
+        localStorage.setItem('uno-theme', t);
+      }, theme);
+      await page.goto(base, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('.quote-text', { timeout: 20000 });
+      await sleep(300);
+      const rows = await page.evaluate(() => {
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+        const parse = (value) => (value.match(/[\d.]+/g) || []).map(Number);
+        const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+        // Every colour behind the text, not one of them: a bubble painted with a
+        // gradient is measured at each stop, and the worst stop is the one that
+        // decides whether the text can be read.
+        const bubbleColours = (el) => {
+          let node = el.parentElement;
+          while (node && !node.classList.contains('bubble')) node = node.parentElement;
+          if (!node) return [[0, 0, 0]];
+          const behind = (() => {
+            const parts = [];
+            for (let n = node.parentElement; n; n = n.parentElement) {
+              const c = parse(getComputedStyle(n).backgroundColor);
+              if (c.length >= 3 && (c[3] === undefined || c[3] > 0)) { parts.push([c[0], c[1], c[2], c[3] === undefined ? 1 : c[3]]); if (c[3] === undefined || c[3] === 1) break; }
+            }
+            let out = parts.length ? parts[parts.length - 1].slice(0, 3) : [0, 0, 0];
+            for (let i = parts.length - 2; i >= 0; i--) {
+              const [r, g, b, a] = parts[i];
+              out = [r * a + out[0] * (1 - a), g * a + out[1] * (1 - a), b * a + out[2] * (1 - a)];
+            }
+            return out;
+          })();
+          const cs = getComputedStyle(node);
+          const stops = (cs.backgroundImage.match(/rgba?\([^)]+\)/g) || []).map((value) => {
+            const c = parse(value);
+            const a = c[3] === undefined ? 1 : c[3];
+            return [c[0] * a + behind[0] * (1 - a), c[1] * a + behind[1] * (1 - a), c[2] * a + behind[2] * (1 - a)];
+          });
+          if (stops.length) return stops;
+          const own = parse(cs.backgroundColor);
+          const a = own.length >= 4 ? own[3] : 1;
+          return [[own[0] * a + behind[0] * (1 - a), own[1] * a + behind[1] * (1 - a), own[2] * a + behind[2] * (1 - a)]];
+        };
+        const worst = (colour, backgrounds) => {
+          const c = parse(colour);
+          const a = c[3] === undefined ? 1 : c[3];
+          return Math.round(Math.min(...backgrounds.map((b) => ratio(
+            [c[0] * a + b[0] * (1 - a), c[1] * a + b[1] * (1 - a), c[2] * a + b[2] * (1 - a)], b))) * 100) / 100;
+        };
+        return Array.from(document.querySelectorAll('.quote')).map((q) => {
+          const text = q.querySelector('.quote-text');
+          const backgrounds = bubbleColours(q);
+          const body = q.closest('.bubble')?.querySelector('.body');
+          return {
+            out: !!q.closest('.msg.out'),
+            quoteColour: text ? getComputedStyle(text).color : '',
+            quoteContrast: text ? worst(getComputedStyle(text).color, backgrounds) : 0,
+            bodyContrast: body ? worst(getComputedStyle(body).color, backgrounds) : 0,
+            bubble: backgrounds.map((b) => `rgb(${b.map((n) => Math.round(n)).join(', ')})`).join(' / '),
+          };
+        });
+      });
+      check(`the fixture draws quoted text in a message of mine and one of someone else's (${theme})`,
+        rows.length >= 2 && rows.some((r) => r.out) && rows.some((r) => !r.out),
+        JSON.stringify(rows.map((r) => ({ out: r.out, quote: r.quoteColour }))));
+      check(`quoted text reaches 3:1 against its bubble (${theme})`,
+        rows.every((r) => r.quoteContrast >= 3),
+        rows.map((r) => `${r.out ? 'out' : 'in'} ${r.quoteColour} on ${r.bubble} = ${r.quoteContrast}`).join(' | '));
+      check(`quoted text stays quieter than the message's own text (${theme})`,
+        rows.every((r) => r.quoteContrast < r.bodyContrast),
+        rows.map((r) => `${r.out ? 'out' : 'in'} quote ${r.quoteContrast} vs body ${r.bodyContrast}`).join(' | '));
+      await context.close();
+    }
   } finally {
     await browser.close();
     server.close();

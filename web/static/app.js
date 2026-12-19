@@ -12641,6 +12641,7 @@ function bindApp() {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
     // even when composition has already ended.
+    if (e.isComposing || e.keyCode === 229 || e.shiftKey) return;
     // The shortcode list is in front of the composer, so the keys that move
     // through it and the key that takes a row belong to it: Enter here picks an
     // emoji, and the message is not sent by the same press.
@@ -12650,18 +12651,19 @@ function bindApp() {
         moveShortcode(e.key === 'ArrowDown' ? 1 : -1);
         return;
       }
-      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && e.keyCode !== 229) {
+      if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         if (!e.repeat) acceptShortcode();
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         closeShortcode();
         return;
       }
     }
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
     e.preventDefault();
     if (!e.repeat) sendMessage();
   });
@@ -13094,6 +13096,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

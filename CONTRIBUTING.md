@@ -16,11 +16,15 @@ If you are refreshing a branch you did not open - merging current `main` in so b
 
 A refresh moves the head, and a head that has been reviewed or cleared is cleared only at that commit. A silent refresh throws that away and makes the review be done again.
 
-## Editing `.github/workflows/build.yml` needs a decision, not a retry
+## What the Windows close probe does when you touch the close path
 
-Any edit to `build.yml` fails the Windows close probe before it runs a single case, because the probe checks the workflow against the head it is running. It is not a flake and re-running it will not help: the same edit was refused twice at two different heads in [#321](https://github.com/Bilalmesk/uno/issues/321), and the failure was recorded in [#326](https://github.com/Bilalmesk/uno/issues/326).
+`.github/workflows/build.yml` is one of the files the close probe treats as the close path, along with `web/static/app.js`, `app.css`, `index.html`, `shell/` and `test/windows/close-prompt/`. A change to any of them does not fail the probe: it makes the probe **run**, where an unrelated change lets it be skipped. That is the intended behaviour and it is cheap - most interface changes tonight were close-path and the probe ran its steps and passed.
 
-Treat a `build.yml` change as a decision that needs an owner, made deliberately with the probe's constraint in mind, not as something to push and retry until it goes green.
+The trap is next to it, in `gate.py`. The probe refuses to run unless its checkout is the event's exact candidate commit, and for a pull request that the candidate's parents are exactly `[base, head]`. A refresh or a push that moves the head at the wrong moment leaves a run whose checkout no longer matches its event, and the gate refuses before a single case runs. Re-running that run does not help, because the event still names the old candidate.
+
+So when the gate refuses, the answer is a new run from a correct head - re-dispatch, or push a commit that makes the head current - not a retry of the run that failed. This cost two refusals at two different heads on [#321](https://github.com/Bilalmesk/uno/issues/321), recorded in [#326](https://github.com/Bilalmesk/uno/issues/326).
+
+A `build.yml` change also deserves a deliberate decision rather than a quick edit, because the workflow is what runs every other proof.
 
 ## The rest
 

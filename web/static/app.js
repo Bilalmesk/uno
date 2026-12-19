@@ -608,6 +608,8 @@ Object.assign(AR, {
   'Archived 1 chat.': 'أُرشفت محادثة واحدة.', 'Archived {n} chats.': 'أُرشفت {n} محادثة.',
   'Unarchived 1 chat.': 'أُخرجت محادثة واحدة من الأرشيف.', 'Unarchived {n} chats.': 'أُخرجت {n} محادثة من الأرشيف.',
   'Could not archive all chats.': 'تعذّرت أرشفة كل المحادثات.',
+  'Could not archive all chats. {n} moved.': 'تعذّرت أرشفة كل المحادثات. نُقلت {n}.',
+  'Could not unarchive all chats. {n} moved.': 'تعذّر إخراج كل المحادثات من الأرشيف. نُقلت {n}.',
   'Could not unarchive all chats.': 'تعذّر إخراج كل المحادثات من الأرشيف.',
   'Nothing to archive.': 'لا شيء لأرشفته.', 'Nothing to unarchive.': 'لا شيء لإخراجه من الأرشيف.',
   'Moving {done} of {total}': 'جارٍ نقل {done} من {total}',
@@ -2477,7 +2479,12 @@ async function markAllReadInTab() {
    Archive unarchives. The core has no batch route, so each chat goes through
    the same call the row button and the menu use, and the run stops at the first
    refusal rather than half-moving the list and calling it done. */
+let archiveAllRunning = false;
 async function archiveAllInView() {
+  // A second press while the run is out would start a second loop over the same
+  // chats, and the two would post each other's peers and report each other's
+  // counts. One run at a time, whatever the pointer does.
+  if (archiveAllRunning) return;
   const inArchive = state.folder === 'archive';
   const action = inArchive ? 'unarchive' : 'archive';
   const scope = chatMenuScope();
@@ -2492,7 +2499,9 @@ async function archiveAllInView() {
   if (!confirm(question) || !current()) return;
   const button = $('#archive-all');
   const label = button?.getAttribute('aria-label');
+  archiveAllRunning = true;
   button?.setAttribute('aria-busy', 'true');
+  button?.setAttribute('aria-disabled', 'true');
   let done = 0;
   try {
     for (const d of targets) {
@@ -2506,7 +2515,11 @@ async function archiveAllInView() {
         });
         if (result?.ok !== true) throw new Error('action not confirmed');
       } catch (err) {
-        toast(t(inArchive ? 'Could not unarchive all chats.' : 'Could not archive all chats.'), true);
+        // The count that did move belongs in the sentence: the list shows what
+        // is left, and only this can say how much of the run landed.
+        toast(done
+          ? t(inArchive ? 'Could not unarchive all chats. {n} moved.' : 'Could not archive all chats. {n} moved.').replace('{n}', String(done))
+          : t(inArchive ? 'Could not unarchive all chats.' : 'Could not archive all chats.'), true);
         break;
       }
       done += 1;
@@ -2519,7 +2532,9 @@ async function archiveAllInView() {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   } finally {
+    archiveAllRunning = false;
     button?.removeAttribute('aria-busy');
+    button?.removeAttribute('aria-disabled');
     if (button && label !== null) button.setAttribute('aria-label', label);
   }
   if (done === targets.length) {

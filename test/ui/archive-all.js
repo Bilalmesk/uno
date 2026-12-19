@@ -190,8 +190,28 @@ function serve() {
     check('a refusal stops the run at the chat that was refused',
       attempted.length === 2 && attempted[1] === 'user:2', JSON.stringify(attempted));
     const refusedSaid = await toasts();
-    check('a refusal is reported as a failure, not as success',
-      refusedSaid.some((line) => line === 'Could not archive all chats.'), JSON.stringify(refusedSaid));
+    check('a refusal is reported as a failure, with the count that did move',
+      refusedSaid.some((line) => line === 'Could not archive all chats. 1 moved.'), JSON.stringify(refusedSaid));
+
+    // Two presses in the same breath: a second loop would post the same peers
+    // again and report its own count, and the list would end up disagreeing with
+    // the core about what moved.
+    state.posts.length = 0;
+    state.refused = '';
+    await page.evaluate(() => { state.folder = 'all'; renderDialogs(); });
+    await sleep(300);
+    const before = state.dialogs.filter((d) => d.dialog.folder !== 1).length;
+    const pressedTwice = await page.evaluate(() => {
+      const button = document.querySelector('#archive-all');
+      if (!button || button.hidden) return false;
+      button.click();
+      button.click();
+      return true;
+    });
+    await sleep(1200);
+    check('a second press while the run is out starts nothing',
+      pressedTwice && state.posts.length === before,
+      JSON.stringify({ expected: before, posted: state.posts.map((post) => post.peer) }));
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

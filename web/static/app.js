@@ -23,7 +23,6 @@ const state = {
   pendingHistory: null,
   pendingOlderHistory: null,
   pendingNewerHistory: null,
-  scrollToLatest: false,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -6241,7 +6240,6 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.pendingHistory = around ? null : changes;
   state.pendingOlderHistory = null;
   state.pendingNewerHistory = null;
-  state.scrollToLatest = false;
   state.active = key;
   state.loadingOlder = false;
   state.loadingNewer = false;
@@ -10352,9 +10350,6 @@ function bindApp() {
     if (unreadJumpView && !unreadJumpCurrent(unreadJumpView)) return;
     // Leaving an unread jump is an explicit exit to the newest messages: it
     // must not recompute the unread anchor and land in the same window again.
-    // If the newest messages are not all loaded yet, loadNewer walks down to
-    // them pinned to the bottom.
-    state.scrollToLatest = true;
     void openPeer(state.active, 0, null, { latest: true });
   });
   $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay') closeOverlays(); });

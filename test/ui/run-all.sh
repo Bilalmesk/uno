@@ -378,6 +378,9 @@ run node test/ui/notifications.js
 # Self-contained: clearing the tab you are reading, and proving an archived
 # chat is out of reach until you stand in Archive.
 run node test/ui/mark-all-read.js
+# Self-contained: archive all and unarchive all, including a cancelled question,
+# a refusal that stops the run, and a control that goes away with nothing to move.
+run node test/ui/archive-all.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js

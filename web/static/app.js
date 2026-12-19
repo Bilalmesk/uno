@@ -602,6 +602,15 @@ Object.assign(AR, {
 // test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
 // fails it, which is how these were found rather than by noticing one at a time.
 Object.assign(AR, {
+  'Archive all chats': 'أرشفة كل المحادثات', 'Unarchive all': 'إخراج الكل من الأرشيف',
+  'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
+  'Unarchive all {n} chats?': 'هل تريد إخراج كل المحادثات من الأرشيف ({n})؟',
+  'Archived 1 chat.': 'أُرشفت محادثة واحدة.', 'Archived {n} chats.': 'أُرشفت {n} محادثة.',
+  'Unarchived 1 chat.': 'أُخرجت محادثة واحدة من الأرشيف.', 'Unarchived {n} chats.': 'أُخرجت {n} محادثة من الأرشيف.',
+  'Could not archive all chats.': 'تعذّرت أرشفة كل المحادثات.',
+  'Could not unarchive all chats.': 'تعذّر إخراج كل المحادثات من الأرشيف.',
+  'Nothing to archive.': 'لا شيء لأرشفته.', 'Nothing to unarchive.': 'لا شيء لإخراجه من الأرشيف.',
+  'Moving {done} of {total}': 'جارٍ نقل {done} من {total}',
   'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
   'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
   'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
@@ -2463,6 +2472,66 @@ async function markAllReadInTab() {
   await fetchDialogSnapshot(current);
 }
 
+/* Archives or unarchives every chat the view you are standing in shows. The
+   archive is a place, so the action follows it: the chat list archives, the
+   Archive unarchives. The core has no batch route, so each chat goes through
+   the same call the row button and the menu use, and the run stops at the first
+   refusal rather than half-moving the list and calling it done. */
+async function archiveAllInView() {
+  const inArchive = state.folder === 'archive';
+  const action = inArchive ? 'unarchive' : 'archive';
+  const scope = chatMenuScope();
+  const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
+  if (!current()) return;
+  const targets = state.dialogs.filter((d) => d.peer?.key && (d.dialog.folder === 1) === inArchive);
+  if (!targets.length) {
+    toast(t(inArchive ? 'Nothing to unarchive.' : 'Nothing to archive.'));
+    return;
+  }
+  const question = t(inArchive ? 'Unarchive all {n} chats?' : 'Archive all {n} chats?').replace('{n}', String(targets.length));
+  if (!confirm(question) || !current()) return;
+  const button = $('#archive-all');
+  const label = button?.getAttribute('aria-label');
+  button?.setAttribute('aria-busy', 'true');
+  let done = 0;
+  try {
+    for (const d of targets) {
+      // Re-checked before every call: an account switch mid-run would otherwise
+      // post the old account's peer keys at the new one.
+      if (!current()) return;
+      try {
+        const result = await api('/api/dialog/action', {
+          method: 'POST',
+          body: JSON.stringify({ peer: d.peer.key, action }),
+        });
+        if (result?.ok !== true) throw new Error('action not confirmed');
+      } catch (err) {
+        toast(t(inArchive ? 'Could not unarchive all chats.' : 'Could not archive all chats.'), true);
+        break;
+      }
+      done += 1;
+      // The list moves as it goes: a bulk action that shows nothing until the
+      // end reads as a hang on a long list.
+      const shown = state.dialogs.find((row) => row.peer.key === d.peer.key);
+      if (shown) shown.dialog.folder = action === 'archive' ? 1 : 0;
+      renderDialogs();
+      if (button) button.setAttribute('aria-label', t('Moving {done} of {total}').replace('{done}', String(done)).replace('{total}', String(targets.length)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } finally {
+    button?.removeAttribute('aria-busy');
+    if (button && label !== null) button.setAttribute('aria-label', label);
+  }
+  if (done === targets.length) {
+    const one = done === 1;
+    const said = inArchive
+      ? (one ? 'Unarchived 1 chat.' : 'Unarchived {n} chats.')
+      : (one ? 'Archived 1 chat.' : 'Archived {n} chats.');
+    toast(t(said).replace('{n}', String(done)));
+  }
+  await fetchDialogSnapshot(current);
+}
+
 function renderSkeletons(count = 9) {
   const list = $('#chatlist');
   list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
@@ -2494,6 +2563,17 @@ function renderDialogs({ selectionOnly = false } = {}) {
   if (back) {
     back.hidden = !inArchive;
     back.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  }
+  // One control, two meanings, and the meaning is said before it is pressed:
+  // the chat list archives, the Archive unarchives. It is hidden when there is
+  // nothing for it to move, so it never offers an action with no target.
+  const bulk = $('#archive-all');
+  if (bulk) {
+    const movable = state.dialogs.filter((d) => d.peer?.key && (d.dialog.folder === 1) === inArchive).length;
+    const label = inArchive ? 'Unarchive all' : 'Archive all chats';
+    bulk.hidden = movable === 0;
+    bulk.title = t(label);
+    bulk.setAttribute('aria-label', t(label));
   }
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
@@ -12538,6 +12618,7 @@ async function boot() {
         bindChatList();
         bindNotifications();
         $('#btn-mark-all-read').addEventListener('click', () => void markAllReadInTab());
+        $('#archive-all').addEventListener('click', () => void archiveAllInView());
         bindFolderMenu();
         bindChatRowMenu();
   bindMessageMenu();

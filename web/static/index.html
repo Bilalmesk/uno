@@ -159,6 +159,12 @@
             <button type="button" class="icon-btn" id="btn-mark-all-read" title="Mark all as read" aria-label="Mark all as read">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
             </button>
+            <!-- Tidying the whole list at once. The action follows the view you
+                 are standing in: the chat list archives, the Archive unarchives,
+                 and the label says which before you press it. -->
+            <button type="button" class="icon-btn" id="archive-all" title="Archive all chats" aria-label="Archive all chats" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v12H4z"/><path d="M3 4h18v4H3z"/><path d="M10 12h4"/></svg>
+            </button>
             <span class="sync" id="sync-dot" title="Connected"></span>
           </div>
         </div>

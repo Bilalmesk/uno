@@ -1,0 +1,205 @@
+// Archive all / Unarchive all. The action follows the view: the chat list
+// archives every chat it shows, the Archive unarchives every chat it holds, and
+// the label says which before it is pressed.
+//
+// The parts worth proving are the ones a bulk action gets wrong: that it moves
+// only the chats the view shows, that cancelling moves nothing, that a refusal
+// stops the run instead of half-moving the list and calling it done, and that
+// the control disappears when there is nothing left to move.
+//
+//   node test/ui/archive-all.js
+//
+// Self-contained: it serves web/static and its own five-chat fixture, so no
+// stub and no fixed port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const NOW = Math.floor(Date.UTC(2026, 11, 19, 10, 0) / 1000);
+const peer = (id, title) => ({ key: `user:${id}`, kind: 'user', id, access_hash: 0, title, username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 });
+
+// Three in the chat list, two in the archive. Which one the fixture refuses is
+// set by the harness before a run.
+const state = {
+  refused: '',
+  posts: [],
+  dialogs: [
+    { peer: peer(1, 'Hamza Amrani'), dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 11, read_outbox: 11, read_inbox: 11, folder: 0, order_ts: NOW } },
+    { peer: peer(2, 'Sara Bennani'), dialog: { peer_key: 'user:2', pinned: false, unread: 0, top_message: 21, read_outbox: 21, read_inbox: 21, folder: 0, order_ts: NOW - 60 } },
+    { peer: peer(3, 'Youssef Idrissi'), dialog: { peer_key: 'user:3', pinned: false, unread: 0, top_message: 31, read_outbox: 31, read_inbox: 31, folder: 0, order_ts: NOW - 120 } },
+    { peer: peer(4, 'Karim El Yaagoubi'), dialog: { peer_key: 'user:4', pinned: false, unread: 0, top_message: 41, read_outbox: 41, read_inbox: 41, folder: 1, order_ts: NOW - 180 } },
+    { peer: peer(5, 'Nadia Chraibi'), dialog: { peer_key: 'user:5', pinned: false, unread: 0, top_message: 51, read_outbox: 51, read_inbox: 51, folder: 1, order_ts: NOW - 240 } },
+  ],
+};
+const lastMessage = (d) => ({ peer_key: d.peer.key, msg_id: d.dialog.top_message, sender_key: d.peer.key, ts: d.dialog.order_ts, media_kind: '', media_json: '', text: 'message', out: false, reply_to: 0, edit_ts: 0, reactions: '' });
+
+function serve() {
+  const json = (res, obj) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  return http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'Bilalmesk', phone: '', photo_id: 0 } });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, { dialogs: state.dialogs.map((d) => ({ ...d, last: lastMessage(d) })) });
+    }
+    if (p === '/api/messages') {
+      const key = url.searchParams.get('peer') || 'user:1';
+      const d = state.dialogs.find((row) => row.peer.key === key);
+      return json(res, { messages: d ? [lastMessage(d)] : [], peers: {}, read_outbox: 0, read_inbox: 0 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    // Anything else the page asks for on the way up answers with an empty body,
+    // so a missing route here never turns into a toast the rows have to filter.
+    if (req.method === 'GET' && p.startsWith('/api/')) return json(res, {});
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      return;
+    }
+    if (req.method === 'POST') {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        if (p === '/api/dialog/action') {
+          const body = JSON.parse(raw || '{}');
+          state.posts.push(body);
+          if (body.peer === state.refused) return json(res, { error: 'refused' });
+          const d = state.dialogs.find((row) => row.peer.key === body.peer);
+          if (d) d.dialog.folder = body.action === 'archive' ? 1 : 0;
+          return json(res, { ok: true });
+        }
+        json(res, { ok: true });
+      });
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+(async () => {
+  const results = [];
+  const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+  const server = serve();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}/#peer=user:1`;
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--window-size=1200,900'],
+    defaultViewport: { width: 1200, height: 900 },
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    let answer = 'accept';
+    page.on('dialog', (d) => (answer === 'accept' ? d.accept() : d.dismiss()));
+    await page.goto(base, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.row[data-peer]');
+
+    const control = () => page.evaluate(() => {
+      const button = document.querySelector('#archive-all');
+      return {
+        hidden: button.hidden,
+        label: button.getAttribute('aria-label'),
+        title: button.getAttribute('title'),
+        rows: Array.from(document.querySelectorAll('.row[data-peer]')).map((row) => row.dataset.peer),
+      };
+    });
+    const toasts = () => page.evaluate(() => Array.from(document.querySelectorAll('.toast')).map((el) => el.textContent.trim()));
+    // Pressed in the page, not through the mouse, so a control that has gone
+    // away reports as a row instead of throwing "not clickable" and losing the
+    // rows that had already been decided.
+    const press = async (why) => {
+      const pressed = await page.evaluate(() => {
+        const button = document.querySelector('#archive-all');
+        if (!button || button.hidden) return false;
+        button.click();
+        return true;
+      });
+      check(`the control is there to be pressed ${why}`, pressed, '');
+      return pressed;
+    };
+
+    // The chat list: three chats to archive, and a label that says so.
+    let seen = await control();
+    check('the chat list offers the action and names it', seen.hidden === false && seen.label === 'Archive all chats',
+      JSON.stringify({ hidden: seen.hidden, label: seen.label }));
+    check('the list shows the three unarchived chats', seen.rows.length === 3, JSON.stringify(seen.rows));
+
+    // Cancelling moves nothing: a bulk action that ignores its own question is
+    // the one that loses a chat list to a stray Enter.
+    answer = 'dismiss';
+    await press('for the question that gets cancelled');
+    await sleep(400);
+    check('cancelling the question moves nothing', state.posts.length === 0, JSON.stringify(state.posts));
+
+    // Accepting archives exactly the chats the list shows, and says how many.
+    answer = 'accept';
+    await press('to archive the list');
+    await sleep(800);
+    const archived = state.posts.map((post) => `${post.action}:${post.peer}`);
+    check('accepting archives the three chats the list shows, and only those',
+      archived.length === 3 && archived.every((one) => one.startsWith('archive:user:')) &&
+      ['user:1', 'user:2', 'user:3'].every((key) => archived.includes(`archive:${key}`)),
+      JSON.stringify(archived));
+    seen = await control();
+    check('the list is empty once every chat is archived', seen.rows.length === 0, JSON.stringify(seen.rows));
+    check('the control disappears when there is nothing left to move', seen.hidden === true, JSON.stringify(seen));
+    const said = await toasts();
+    check('it says how many chats it moved', said.some((line) => line === 'Archived 3 chats.'), JSON.stringify(said));
+
+    // The Archive: the same control, the other meaning, and every chat in it.
+    state.posts.length = 0;
+    await page.evaluate(() => { state.folder = 'archive'; renderDialogs(); });
+    await sleep(300);
+    seen = await control();
+    check('the Archive offers the other meaning of the same control',
+      seen.hidden === false && seen.label === 'Unarchive all', JSON.stringify({ hidden: seen.hidden, label: seen.label }));
+    await press('to unarchive the archive');
+    await sleep(900);
+    const unarchived = state.posts.map((post) => `${post.action}:${post.peer}`);
+    check('accepting unarchives every chat in the Archive',
+      unarchived.length === 5 && unarchived.every((one) => one.startsWith('unarchive:user:')),
+      JSON.stringify(unarchived));
+
+    // A refusal stops the run and says so, rather than reporting a clean sweep.
+    state.posts.length = 0;
+    state.refused = 'user:2';
+    await page.evaluate(() => { state.folder = 'all'; renderDialogs(); });
+    await sleep(300);
+    await press('after a chat has been refused');
+    await sleep(900);
+    const attempted = state.posts.map((post) => post.peer);
+    check('a refusal stops the run at the chat that was refused',
+      attempted.length === 2 && attempted[1] === 'user:2', JSON.stringify(attempted));
+    const refusedSaid = await toasts();
+    check('a refusal is reported as a failure, not as success',
+      refusedSaid.some((line) => line === 'Could not archive all chats.'), JSON.stringify(refusedSaid));
+
+    check('no page errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  const failed = results.filter((r) => !r.ok);
+  for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
+  console.log(`\n${results.length - failed.length}/${results.length} passed`);
+  if (failed.length) process.exitCode = 1;
+})();

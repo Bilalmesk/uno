@@ -276,3 +276,35 @@ func TestMediaLocationUsesTelegramObjectAndAdvertisedSize(t *testing.T) {
 		t.Fatalf("unsupported attachment: %s %+v", kind, info)
 	}
 }
+
+// A media shape this build cannot draw still names what Telegram sent when the
+// constructor is one it knows: a story, a giveaway, an invoice or a game score
+// reads as that on the card and in the chat-list row, not a generic attachment.
+func TestUnsupportedMediaNamesKnownConstructors(t *testing.T) {
+	cases := []struct {
+		media tg.MessageMediaClass
+		want  string
+	}{
+		{&tg.MessageMediaStory{}, "story"},
+		{&tg.MessageMediaGiveaway{}, "giveaway"},
+		{&tg.MessageMediaGiveawayResults{}, "giveawayresults"},
+		{&tg.MessageMediaInvoice{}, "invoice"},
+		{&tg.MessageMediaGame{}, "game"},
+		{&tg.MessageMediaPaidMedia{}, "paidmedia"},
+		{&tg.MessageMediaToDo{}, "todo"},
+	}
+	for _, c := range cases {
+		kind, info := mediaFromTG(c.media)
+		if kind != "unsupported" || info.Kind != "unsupported" || info.Name != c.want {
+			t.Errorf("%T: kind=%q info=%+v, want unsupported name %q", c.media, kind, info, c.want)
+		}
+	}
+	// An unknown media shape keeps the generic name so the card falls back to
+	// its plain sentence.
+	if kind, info := mediaFromTG(&tg.MessageMediaUnsupported{}); kind != "unsupported" || info.Name != "unsupported" {
+		t.Fatalf("generic unsupported: %s %+v", kind, info)
+	}
+	if name := unsupportedMediaName(nil); name != "" {
+		t.Fatalf("nil media named %q", name)
+	}
+}

@@ -68,6 +68,10 @@ P = {
   # The demo conversations the site shows are about real work: the main chat is
   # Uno itself, and every other row is one of Bilal's own projects.
   "user:1": {**peer("user", 1, "Bilal Meskine", "bilalmesk"), "status": "online", "status_at": 0},
+  # Saved Messages is the account's own peer. It has to exist in the fixture:
+  # without it the chat that shows the account's own scheduled queue is only
+  # ever asserted, never opened.
+  "user:5012345678": {**peer("user", 5012345678, "Saved Messages", ""), "self": True},
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
@@ -87,6 +91,11 @@ DIALOGS = [
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
+SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key": "user:%d" % SELF["id"],
+                 "ts": now - 12000, "text": "note to self: the installer hash goes in the release",
+                 "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}
+
+
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
@@ -400,6 +409,21 @@ POLL_QUIZ_ANSWERED = {
   "results": {"total": 2, "answers": [{"option": _option(28), "voters": 1, "chosen": True},
                                       {"option": _option(29), "voters": 1, "correct": True}]},
 }
+POLL_HIDDEN_OPEN = {
+  "id": 9013,
+  "question": "Hidden until close?",
+  "hide_results_until_close": True,
+  "answers": [{"text": "Yes", "option": _option(30)}, {"text": "No", "option": _option(31)}],
+  "results": {"total": 0, "answers": [{"option": _option(30), "voters": 0}, {"option": _option(31), "voters": 0}]},
+}
+POLL_HIDDEN_CLOSED = {
+  "id": 9014,
+  "question": "What was hidden?",
+  "hide_results_until_close": True,
+  "closed": True,
+  "answers": [{"text": "Alpha", "option": _option(32)}, {"text": "Beta", "option": _option(33)}],
+  "results": {"total": 7, "answers": [{"option": _option(32), "voters": 5}, {"option": _option(33), "voters": 2}]},
+}
 POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL_CLOSED), _poll(813, POLL_THIRDS),
                  _poll(814, POLL_QUIZ), _poll(815, POLL_MULTI), _poll(816, POLL_PARTIAL), _poll(817, POLL_LINK),
                  _poll(818, POLL_NOREVOTE_EMPTY), _poll(819, POLL_NOREVOTE_PARTIAL), _poll(820, POLL_RESTRICTED),
@@ -407,7 +431,8 @@ POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL
                  # Telegram named a poll and never sent its body. The card must say what it
                  # was rather than draw an empty one built out of nothing.
                  {**msg(823, now - 100 + 23, "", sender="user:1"), "media_kind": "poll",
-                  "media_json": json.dumps({"kind": "poll"})}]
+                  "media_json": json.dumps({"kind": "poll"})},
+                 _poll(824, POLL_HIDDEN_OPEN), _poll(825, POLL_HIDDEN_CLOSED)]
 VOTES = []
 
 DICE_MESSAGES = [
@@ -664,6 +689,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            # Saved Messages is its own chat with its own peer key. A request
+            # for it gets a message that belongs to it, the way the core would
+            # answer, rather than the other chat's history under a new key.
+            asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            if asked == 'user:%d' % SELF["id"]:
+                msgs = [dict(SAVED_MESSAGE)]
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':
@@ -795,9 +826,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            payload = json.dumps({"user_key": "user:1", "action": "typing"})
-            self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
-            self.wfile.flush()
+            # A typing event is what a live client sends when the other side is
+            # typing. It is not part of the dice fixture, and in that mode it
+            # used to overwrite the chat-list preview the dice harness reads, so
+            # the row could pass or fail on timing alone. The dice mode leaves it
+            # out; every other mode still gets it, and typing-header.js is the
+            # harness that measures the typing row itself.
+            if MODE != 'app-dice':
+                payload = json.dumps({"user_key": "user:1", "action": "typing"})
+                self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
+                self.wfile.flush()
             # Anything the harness queued through /test/state is delivered here,
             # so a page can be taken out of the ready state and back as another
             # account without a reload.

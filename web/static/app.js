@@ -249,6 +249,16 @@ const AR = {
   'The call moved to a group call': 'انتقلت المكالمة إلى مكالمة جماعية',
   'The chat title changed.': 'تغيّر عنوان المحادثة.',
   'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
+  'The auto-delete timer changed.': 'تغيّر مؤقت الحذف التلقائي.',
+  'Someone took a screenshot.': 'أخذ أحدهم لقطة شاشة.',
+  'A game score was posted.': 'نُشرت نتيجة لعبة.',
+  'The chat was created.': 'أُنشئت المحادثة.',
+  'Someone joined Telegram.': 'انضم أحدهم إلى تيليجرام.',
+  'The chat history was cleared.': 'مُسح سجل المحادثة.',
+  'A payment was sent.': 'أُرسل دفع.',
+  'Someone came near.': 'اقترب أحدهم.',
+  'The bot was allowed to send direct messages.': 'سُمح للروبوت بإرسال رسائل مباشرة.',
+  'The topic changed.': 'تغيّر الموضوع.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
   'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
@@ -288,6 +298,8 @@ const AR = {
   '{count} selected': 'المحدد: {count}', 'Delete': 'حذف',
   'Delete {count} message(s) for you?': 'هل تريد حذف هذه الرسائل عندك؟ العدد: {count}',
   'Delete {count} message(s) for everyone?': 'هل تريد حذف هذه الرسائل عند الجميع؟ العدد: {count}',
+  'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
+  'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Message is too long': 'الرسالة طويلة جدًا',
@@ -309,6 +321,8 @@ const AR = {
   'You': 'أنت', 'you': 'أنت', 'them': 'طرف آخر',
   'Replying to {who}': 'ردّ على {who}',
   'No messages yet': 'لا رسائل بعد', 'Attachment': 'مرفق',
+  'Story': 'قصة', 'Giveaway': 'سحب', 'Giveaway results': 'نتائج السحب', 'Invoice': 'فاتورة', 'Game': 'لعبة',
+  'Paid media': 'وسائط مدفوعة', 'To-do list': 'قائمة مهام', 'Widget': 'أداة', 'Video stream': 'بث فيديو',
   'Draft': 'مسودة', 'Not sent': 'لم تُرسل', 'You were mentioned': 'تم ذكرك',
   'Marked as unread': 'معلَّم كغير مقروء',
   'online': 'متصل', 'offline': 'غير متصل',
@@ -504,6 +518,7 @@ const AR = {
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
@@ -552,6 +567,14 @@ Object.assign(AR, {
 
 // Context menus for the chat header, photo viewer, and series episodes.
 Object.assign(AR, {
+  'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
+  'Read only · Local time': 'للقراءة فقط · التوقيت المحلي',
+  'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
+  'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
+  'Repeats': 'متكررة',
+  'Some scheduled messages could not be shown.': 'تعذّر عرض بعض الرسائل المجدولة.',
+  'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
+  'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
   'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
   'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
   'Close sticker': 'إغلاق الملصق',
@@ -2356,7 +2379,8 @@ function previewOf(d, context = {}) {
     if (named) return prefix + named;
   }
   if (m.media_kind) {
-    const label = t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
+    const named = m.media_kind === 'unsupported' ? unsupportedMediaLabel(m.media_kind, mediaInfoOf(m)) : '';
+    const label = named || t(PREVIEW_MEDIA[m.media_kind] || 'Attachment');
     return prefix + (m.text ? `${label} · ${m.text}` : label);
   }
   return prefix + m.text;
@@ -3566,7 +3590,96 @@ function menuItemMarkup(attr, action, label, icon) {
 
 /* ---------- chat header context menu ---------- */
 
+// Only a fresh, explicitly requested snapshot. Never decorate scheduled
+// previews with regular message actions: their IDs are a different namespace.
+let scheduledView = null;
+function closeScheduled() {
+  const view = scheduledView;
+  if (!view) return;
+  scheduledView = null;
+  view.request?.abort();
+  const box = $('#scheduled');
+  if (box.open) box.close();
+  $('#scheduled-status').textContent = '';
+  $('#scheduled-peer').textContent = '';
+  $('#scheduled-items').replaceChildren();
+  $('#scheduled-items').hidden = true;
+}
+
+function scheduledCurrent(view) {
+  return view && view === scheduledView && $('#scheduled').open && chatHeaderMenuCurrent(view.target) &&
+    chatHeaderMenuModel().actions.includes('scheduled');
+}
+
+function openScheduled(target) {
+  if (!chatHeaderMenuCurrent(target) || scheduledView) return;
+  scheduledView = { target };
+  $('#scheduled-peer').textContent = target.title;
+  $('#scheduled').showModal();
+  void refreshScheduled(scheduledView);
+}
+
+async function refreshScheduled(view) {
+  if (!scheduledCurrent(view) || view.request) return;
+  const status = $('#scheduled-status');
+  const list = $('#scheduled-items');
+  const button = $('#scheduled-refresh');
+  list.replaceChildren();
+  list.hidden = true;
+  button.setAttribute('aria-disabled', 'true');
+  status.textContent = t('Loading scheduled messages…');
+  const request = view.request = new AbortController();
+  try {
+    const data = await withTimeout(api('/api/scheduled?peer=' + encodeURIComponent(view.target.peer),
+      { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
+    if (!scheduledCurrent(view)) return;
+    if (data?.peer !== view.target.peer || typeof data.partial !== 'boolean' ||
+        !Array.isArray(data.items) || data.items.length > 200) throw new Error();
+    // No timeZone is passed on purpose: the queue is shown in the zone the
+    // person is in, which is what docs/PARITY.md promises.
+    const dates = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const rows = data.items.map(item => {
+      if (!Number.isInteger(item?.date) || item.date <= 0 || item.date > 0x7fffffff ||
+          typeof item.preview !== 'string' || [...item.preview].length > 180 ||
+          typeof item.processing !== 'boolean' || typeof item.repeats !== 'boolean') throw new Error();
+      const row = document.createElement('li');
+      const when = document.createElement('strong');
+      const text = document.createElement('p');
+      const date = item.date === 0x7ffffffe ? t('When online') : dates.format(item.date * 1000);
+      when.textContent = item.processing ? t('Processing video') : date;
+      if (item.repeats) when.textContent += ' · ' + t('Repeats');
+      text.dir = 'auto';
+      text.textContent = item.preview || t('Preview unavailable');
+      row.append(when, text);
+      return row;
+    });
+    list.replaceChildren(...rows);
+    list.hidden = !rows.length;
+    status.textContent = data.partial ? t('Some scheduled messages could not be shown.') :
+      rows.length ? '' : t('No scheduled messages in this chat.');
+  } catch {
+    if (scheduledCurrent(view)) status.textContent = t('Could not load scheduled messages. Try refreshing.');
+  } finally {
+    request.abort();
+    if (view === scheduledView) {
+      view.request = null;
+      button.removeAttribute('aria-disabled');
+      if (!scheduledCurrent(view)) closeScheduled();
+    }
+  }
+}
+
+function bindScheduled() {
+  const box = $('#scheduled');
+  box.addEventListener('close', () => { if (!box.open) closeScheduled(); });
+  $('#scheduled-close').addEventListener('click', closeScheduled);
+  $('#scheduled-refresh').addEventListener('click', event => {
+    if (event.isTrusted) void refreshScheduled(scheduledView);
+  });
+}
+
 const chatHeaderMenuItems = {
+  scheduled: ['Scheduled messages', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   archive: [chatMenuLabels.archive, chatMenuIcons.archive],
   unarchive: [chatMenuLabels.unarchive, chatMenuIcons.unarchive],
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
@@ -3586,7 +3699,9 @@ function chatHeaderMenuModel() {
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
   const actions = [];
   if (title && title !== t('Unnamed') && !isDeletedPeer(peer)) actions.push('copy_name');
-  actions.push('profile', 'search', 'vault');
+  actions.push('profile', 'search');
+  if (!isDeletedPeer(peer) && (saved || state.dialogs.some(d => d.peer.key === state.active))) actions.push('scheduled');
+  actions.push('vault');
   const entry = state.dialogs.find(d => d.peer.key === state.active);
   if (entry && !saved) {
     const action = entry.dialog.folder === 1 ? 'unarchive' : 'archive';
@@ -3671,6 +3786,7 @@ function bindChatHeaderMenu() {
     }
     if (action === 'profile') { void openPeerProfile(); return; }
     if (action === 'search') { if (state.active) openSearch(state.active); return; }
+    if (action === 'scheduled') { openScheduled(target); return; }
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
@@ -3907,6 +4023,7 @@ function peerSubtitle(peer) {
 function renderChatHead(peer) {
   const saved = !isDeletedPeer(peer) && peer.key === savedMessagesKey();
   const title = saved ? t('Saved Messages') : peerTitle(peer, t('Unnamed'));
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   if (chatHeaderMenuTarget && (chatHeaderMenuTarget.peer !== peer.key || chatHeaderMenuTarget.title !== title)) {
     closeChatHeaderMenu(false);
   }
@@ -4636,8 +4753,10 @@ async function runMediaProbe() {
 }
 
 function tickFor(m) {
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  return `${tick}${timeOf(m.ts)}`;
+  const read = m.msg_id <= state.readOutbox;
+  const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
+  const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
+  return `${tick}${edited}${timeOf(m.ts)}`;
 }
 
 // A stable shape for a voice note, derived from its id and length so it does not
@@ -4791,8 +4910,7 @@ async function saveVideo(button) {
 }
 
 function bubbleTime(m) {
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  return `<span class="meta">${tickFor(m)}</span>`;
 }
 
 // A media Telegram did send and Uno cannot draw is a different fact from one
@@ -4830,9 +4948,26 @@ function dicePresentation(m) {
   return { game, value, rolling, result: value ? String(value) : t(rolling ? 'Rolling…' : 'Result unavailable') };
 }
 
-function unsupportedMediaHTML(kind) {
-  const names = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
-  const name = names[kind] ? `${t(names[kind])}: ` : '';
+// The core names a known unsupported constructor (story, giveaway, invoice,
+// game…) in media_json's name, so a card and a chat-list row can say what
+// arrived instead of a generic "unsupported attachment".
+const UNSUPPORTED_MEDIA_NAMES = { story: 'Story', giveaway: 'Giveaway', giveawayresults: 'Giveaway results',
+  invoice: 'Invoice', game: 'Game', paidmedia: 'Paid media', todo: 'To-do list', widget: 'Widget',
+  videostream: 'Video stream' };
+
+function unsupportedMediaLabel(kind, info) {
+  const short = { gif: 'GIF', geo: 'Location', contact: 'Contact', poll: 'Poll' };
+  if (kind && short[kind]) return t(short[kind]);
+  if (kind && UNSUPPORTED_MEDIA_NAMES[kind]) return t(UNSUPPORTED_MEDIA_NAMES[kind]);
+  if (info && typeof info.name === 'string' && Object.hasOwn(UNSUPPORTED_MEDIA_NAMES, info.name)) {
+    return t(UNSUPPORTED_MEDIA_NAMES[info.name]);
+  }
+  return '';
+}
+
+function unsupportedMediaHTML(kind, info = null) {
+  const label = unsupportedMediaLabel(kind, info);
+  const name = label ? `${label}: ` : '';
   return `<div class="missing-media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg><span class="missing-label">${esc(name)}${esc(t('Uno cannot show this kind of message yet.'))}</span></div>`;
 }
 
@@ -4860,6 +4995,16 @@ const SERVICE_LABELS = {
   videocall: 'A video chat happened here.',
   titlechanged: 'The chat title changed.',
   photochanged: 'The chat photo changed.',
+  ttlchanged: 'The auto-delete timer changed.',
+  screenshot: 'Someone took a screenshot.',
+  gamescore: 'A game score was posted.',
+  created: 'The chat was created.',
+  signedup: 'Someone joined Telegram.',
+  historycleared: 'The chat history was cleared.',
+  payment: 'A payment was sent.',
+  proximity: 'Someone came near.',
+  botallowed: 'The bot was allowed to send direct messages.',
+  topic: 'The topic changed.',
 };
 
 // One glyph per kind of service message, drawn with the same stroke as the
@@ -5102,7 +5247,7 @@ function bubbleContent(m) {
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
-    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind);
+    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind, mediaInfoOf(m));
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
@@ -5127,7 +5272,7 @@ function bubbleContent(m) {
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
-    if (m.prev_text && m.prev_text !== m.text) {
+    if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
   } else if (!m.media_kind) {
@@ -5160,7 +5305,6 @@ const ENTITY_TAGS = {
   code: ['<code class="inline">', '</code>'],
   pre: ['<pre class="block">', '</pre>'],
   quote: ['<span class="qblock">', '</span>'],
-  spoiler: ['<span class="spoiler">', '</span>'],
   mention: ['<span class="mention">', '</span>'],
   hashtag: ['<span class="mention">', '</span>'],
   cashtag: ['<span class="mention">', '</span>'],
@@ -5203,7 +5347,7 @@ function messageLinkTag(href, className = '') {
     : `<a href="${esc(href)}"${cls} target="_blank" rel="noreferrer">`;
 }
 
-function tagFor(e) {
+function tagFor(e, m) {
   if (e.t === 'custom') {
     // The span holds the plain emoji the entity wraps until the document is
     // drawn, so a failed or slow load leaves a real character, never a hole.
@@ -5214,6 +5358,17 @@ function tagFor(e) {
   if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
     const iso = new Date(e.date * 1000).toISOString();
     return [`<time datetime="${esc(iso)}">`, '</time>'];
+  }
+  if (e.t === 'spoiler') {
+    // Keep independent reveal decisions across redraws of this message.
+    const revealed = m?.spoilers?.includes(e.o) === true;
+    const label = esc(t('Press to reveal'));
+    return [
+      `<span class="spoiler${revealed ? ' revealed' : ''}" role="button" tabindex="0"` +
+      ` aria-pressed="${revealed}" data-spoiler="${esc(e.o)}"` +
+      (revealed ? '>' : ` aria-label="${label}" title="${label}">`),
+      '</span>',
+    ];
   }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
@@ -5327,18 +5482,23 @@ function pollCardHTML(m, peer) {
   const rows = pollRows(poll);
   const percents = pollPercents(rows);
   const closed = pollClosed(poll);
+  // Telegram's "hide results until the poll closes": until it closes the
+  // counts are withheld, so a zero is not "nobody voted" — it is "not shown
+  // yet". The card says so instead of drawing empty bars and "0 votes".
+  const resultsHidden = poll.hide_results_until_close === true && !closed;
   const sending = state.pollVotes.has(pollKeyOf(peer, m.msg_id));
   const total = Number(poll.results && poll.results.total) || rows.reduce((n, r) => n + r.voters, 0);
   const [chosen, choiceKnown] = pollChoice(poll);
   const votable = pollVotable(poll) && !sending;
   const meta = [];
-  meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
+  if (resultsHidden) meta.push(t('Results hidden until closed'));
+  else meta.push(total === 1 ? t('1 vote') : `${total} ${t('votes')}`);
   meta.push(poll.public_voters === true ? t('Public') : t('Anonymous'));
   if (closed) meta.push(t('Closed'));
   if (poll.quiz === true) meta.push(t('Quiz'));
   if (poll.multiple_choice === true) meta.push(t('Multiple answers'));
   if (!closed && (poll.quiz === true || poll.multiple_choice === true || pollRestricted(poll))) meta.push(t('Display only'));
-  if (poll.results && poll.results.min === true) meta.push(t('Partial results'));
+  if (!resultsHidden && poll.results && poll.results.min === true) meta.push(t('Partial results'));
   const question = { text: String(poll.question || ''), entities: String(poll.question_entities || '') };
   const answers = rows.map((row, i) => {
     const marks = [];
@@ -5363,10 +5523,10 @@ function pollCardHTML(m, peer) {
     const label = { text: row.text, entities: row.entities };
     return `<li class="poll-answer${picked ? ' chosen' : ''}${votable ? '' : ' locked'}" data-poll-option="${esc(row.option)}"`
       + `${votable ? '' : ' aria-disabled="true"'}>`
-      + `<span class="poll-bar" style="width:${percents[i]}%"></span>`
+      + `<span class="poll-bar" style="width:${resultsHidden ? 0 : percents[i]}%"></span>`
       + `<span class="poll-label">${renderText(label)}</span>`
-      + `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
-      + `<span class="poll-voters" dir="ltr">${row.voters}</span>`
+      + (resultsHidden ? '' : `<span class="poll-pct" dir="ltr">${percents[i]}%</span>`
+        + `<span class="poll-voters" dir="ltr">${row.voters}</span>`)
       + `${marks.join('')}${control}</li>`;
   }).join('');
   return `<div class="poll-card${closed ? ' closed' : ''}" data-poll-id="${esc(String(poll.id || ''))}">`
@@ -5451,7 +5611,7 @@ function renderText(m) {
       at(e.o + e.l).close.push('</a>');
       continue;
     }
-    const tag = tagFor(e);
+    const tag = tagFor(e, m);
     if (!tag) continue;
     at(e.o).open.push(tag[0]);
     at(e.o + e.l).close.push(tag[1]);
@@ -5462,12 +5622,38 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
+    // Adjacent entities must close before the next spoiler or link starts.
     out += mk.close.reverse().join('');
     out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
   return out;
+}
+
+function bindSpoilers() {
+  const history = $('#messages');
+  function reveal(event) {
+    const mark = event.target.closest?.('.spoiler:not(.revealed)');
+    if (!mark || !event.isTrusted || state.selectMode) return;
+    // The first press only reveals, even if the spoiler covers a link.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    mark.classList.add('revealed');
+    mark.setAttribute('aria-pressed', 'true');
+    mark.removeAttribute('title');
+    mark.removeAttribute('aria-label');
+    const id = Number(mark.closest('.msg')?.dataset.id);
+    const msg = state.messages.find((m) => m.msg_id === id);
+    const offset = Number(mark.dataset.spoiler);
+    if (msg && Number.isSafeInteger(offset)) {
+      msg.spoilers = Array.from(new Set([...(msg.spoilers || []), offset]));
+    }
+  }
+  history.addEventListener('click', reveal);
+  history.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') reveal(event);
+  });
 }
 
 // Custom emoji are documents, not characters: the entity only carries an id.
@@ -5904,7 +6090,7 @@ async function saveEdit() {
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target || !state.active) return;
-  const question = forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?';
+  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question)) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer: state.active, ids: [msgID], revoke: forEveryone }) });
@@ -6623,6 +6809,7 @@ function chatHistoryFailure() {
 function resetConversation() {
   cancelDraftSave();
   closeChatHeaderMenu(false);
+  closeScheduled();
   closeViewer(false);
   closeChannelJoin();
   if (state.selectMode) stopSelect();
@@ -6650,6 +6837,15 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+// The cache preserves an explicit hidden edit across copies of the same
+// revision. Live events may still carry a raw duplicate with less metadata.
+function mergeEditVisibility(previous, incoming) {
+  if (!previous || !incoming.edit_ts || previous.edit_ts !== incoming.edit_ts) return incoming;
+  if (previous.edit_hide === true && incoming.edit_hide !== true) return { ...incoming, edit_hide: true };
+  if (previous.edit_hide === false && incoming.edit_hide == null) return { ...incoming, edit_hide: false };
+  return incoming;
+}
+
 function hiddenTimedService(message) {
   return message?.media_kind === 'service' &&
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
@@ -6665,7 +6861,7 @@ function applyHistory(key, data, changes) {
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
           !staleCallUpdate(known, change.message)) {
-        byID.set(id, change.message);
+        byID.set(id, mergeEditVisibility(known, change.message));
       }
     } else {
       for (const id of change.ids) {
@@ -6751,6 +6947,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // to stop being current, and every item in it would silently do nothing.
   // Close it with the chat it belongs to, as the viewer and the profile are.
   closeChatHeaderMenu(false);
+  closeScheduled();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -7094,6 +7291,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
+    msg = mergeEditVisibility(previous, msg);
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {
@@ -9019,6 +9217,7 @@ function handleEvent(name, payload) {
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
         cancelUnknownChatRefresh();
+        closeScheduled();
         closeViewer(false);
         // The header menu's target names the account as well as the chat, so a
         // ready status for another account leaves it open with dead items.
@@ -9422,6 +9621,7 @@ function applyDialogs(data, changes = []) {
     if (speaker?.key === key && isDeletedPeer(speaker)) showDeletedPeer(key, false);
     return { ...d, last, peer: rememberPeer(d.peer), speaker: speaker?.key === key ? speaker : null };
   });
+  if (scheduledView && !scheduledCurrent(scheduledView)) closeScheduled();
   let activityChanged = false;
   for (const change of changes) activityChanged = applyDialogMessage(change) || activityChanged;
   if (activityChanged) sortDialogActivity();
@@ -11150,6 +11350,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');
   if (playBox) {
@@ -11622,7 +11823,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if ($('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -11755,6 +11956,7 @@ function setAccountSwitchBusy(busy) {
   if (busy) {
     cancelUnknownChatRefresh();
     closeViewer(false);
+    closeScheduled();
   }
   accountView.changing = busy;
   if (busy) {
@@ -11920,6 +12122,7 @@ async function boot() {
         bindChatRowMenu();
   bindMessageMenu();
         bindChatHeaderMenu();
+        bindScheduled();
         bindLinks();
         bindAccounts();
         bound = true;

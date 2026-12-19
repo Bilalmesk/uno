@@ -96,12 +96,13 @@ const puppeteer = require('puppeteer-core');
     assert.equal(small.bubbleSize, 13, 'size 13 shrinks the bubble text');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-message-size')), '13');
 
+    const codeBefore = base.codeFont;
     await setFont('mono');
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('#messages .msg .bubble')).fontFamily !== '');
     const mono = await css();
     assert.equal(mono.font, 'mono');
     assert.match(mono.bubbleFont, /mono/i, 'the bubble uses a monospace face: ' + mono.bubbleFont);
-    assert.equal(mono.codeFont, mono.codeFont && mono.codeFont, 'code measured');
+    assert.notEqual(mono.bubbleFont, base.bubbleFont, 'the bubble face changed from the system face');
+    assert.equal(mono.codeFont, codeBefore, 'code keeps the same monospace face it had before');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-message-font')), 'mono');
 
     // Reload: both survive.

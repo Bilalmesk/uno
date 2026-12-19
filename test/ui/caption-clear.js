@@ -124,7 +124,14 @@ async function clearComposer(page) {
         (await page.$eval('#composer', (el) => el.value)) === 'listen to this');
 
       await clearComposer(page);
-      await sleep(600);
+      // Wait for the state rather than for a duration: a slow runner must not be
+      // able to change the answer. The timeout is caught so a failure still
+      // comes out as rows below instead of as a thrown exception.
+      await page.waitForFunction(() => {
+        const row = document.querySelector('.msg[data-id="601"]');
+        const body = row?.querySelector('.body');
+        return !!row && (!body || body.textContent.trim() === '');
+      }, { timeout: 5000 }).catch(() => {});
       check('the clear sends an empty text for that message',
         edits.length === 1 && edits[0].text === '' && edits[0].id === 601 && edits[0].peer === 'user:1',
         JSON.stringify(edits));

@@ -251,6 +251,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
           </button>
           <input type="file" id="audio-file" accept="audio/*" hidden />
+          <button type="button" class="icon-btn" id="btn-silent" title="Send without sound" aria-label="Send without sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
+          </button>
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
             <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
@@ -307,6 +310,18 @@
     <p class="chat-row-menu-title" role="presentation"><bdi id="folder-menu-title"></bdi></p>
     <div id="folder-menu-actions" role="presentation"></div>
   </div>
+
+  <dialog id="scheduled" class="modal" aria-labelledby="scheduled-title" aria-describedby="scheduled-peer">
+    <header>
+      <div><h2 id="scheduled-title">Scheduled messages</h2><bdi id="scheduled-peer"></bdi></div>
+      <button type="button" id="scheduled-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="scheduled-status" role="status" aria-atomic="true"></p>
+    <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
+    <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+  </dialog>
 
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>

@@ -129,6 +129,7 @@ run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
@@ -175,6 +176,7 @@ stop_fixture
 
 start_fixture 8945 app-calls || exit 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
+run node test/ui/service-labels.js http://127.0.0.1:8945/#peer=user:1
 stop_fixture
 
 start_fixture 8920 app-media || exit 1
@@ -195,6 +197,7 @@ run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/media-deadline.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/large-attachment.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
@@ -248,9 +251,11 @@ run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1
@@ -349,6 +354,9 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# Self-contained: spoilers and the "edited" marker, checked across a real
+# re-render caused by a live arrival.
+run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
 # Self-contained: new messages from the chats you are not reading, checked

@@ -31,8 +31,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
 
   const limit = await page.$eval('label[for="premium-look"] em', (e) => e.textContent.replace(/\s+/g, ' '));
   check('it says nothing is sent to Telegram', /nothing is sent to Telegram/i.test(limit), limit.slice(0, 120));
-  check('it says a larger upload still fails on the server', /larger upload still fails on the server/i.test(limit), limit.slice(0, 160));
-  check('it says premium media and stickers still come back limited', /premium media and stickers still come back/i.test(limit), limit.slice(0, 200));
+  check('it says the cosmetic switch does not change upload limits or speed', /does not change your Telegram subscription, upload limits, download speed/i.test(limit), limit.slice(0, 160));
+  check('the cosmetic switch does not change access to Premium media and stickers', /or access to Premium media and stickers/i.test(limit), limit.slice(0, 200));
   check('it names the terms section that forbids presenting a client as premium', /1\.4/.test(limit) && /api\/terms/i.test(limit), limit.slice(-160));
 
   posts.length = 0;

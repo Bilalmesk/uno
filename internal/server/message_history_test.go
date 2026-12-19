@@ -20,6 +20,7 @@ import (
 type messageHistoryFixture struct {
 	history func(context.Context, string, int, int) ([]store.Message, error)
 	around  func(context.Context, string, int) ([]store.Message, error)
+	after   func(context.Context, string, int, int) ([]store.Message, error)
 }
 
 func (f messageHistoryFixture) Status() tg.Status { return tg.Status{State: tg.StateReady} }
@@ -36,6 +37,13 @@ func (f messageHistoryFixture) HistoryAround(ctx context.Context, peer string, i
 		return nil, errors.New("unexpected exact history request")
 	}
 	return f.around(ctx, peer, id)
+}
+
+func (f messageHistoryFixture) HistoryAfter(ctx context.Context, peer string, after, limit int) ([]store.Message, error) {
+	if f.after == nil {
+		return nil, errors.New("unexpected after history request")
+	}
+	return f.after(ctx, peer, after, limit)
 }
 
 func fixtureMessageHistoryHandler(t *testing.T, initial []store.Message, source messageHistoryFixture) (*store.Store, http.Handler) {
@@ -194,5 +202,34 @@ func TestVerifiedLatestChannelRefusalDoesNotExposeCachedRows(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("wanted one live read and no cached preview: %d", reads)
+	}
+}
+
+// Walking down from a jump: ?after=<id> serves the next newest page, refreshes
+// it from Telegram when ready, and never mixes it with the before= path.
+func TestMessagesAfterServesNewerPageFromTelegram(t *testing.T) {
+	const peer = "user:9"
+	var gotAfter, gotLimit int
+	_, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: peer, MsgID: 20, Text: "cached newer"},
+	}, messageHistoryFixture{after: func(_ context.Context, key string, after, limit int) ([]store.Message, error) {
+		if key != peer {
+			return nil, errors.New("wrong after scope")
+		}
+		gotAfter, gotLimit = after, limit
+		return []store.Message{{PeerKey: peer, MsgID: 20, Text: "cached newer"}}, nil
+	}})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+peer+"&after=15", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "cached newer") {
+		t.Fatalf("after page: status %d body %s", w.Code, w.Body.String())
+	}
+	if gotAfter != 15 || gotLimit != 50 {
+		t.Fatalf("after request: after=%d limit=%d", gotAfter, gotLimit)
+	}
+	bad := httptest.NewRecorder()
+	handler.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+peer+"&after=0", nil))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("after=0 must be refused: %d", bad.Code)
 	}
 }

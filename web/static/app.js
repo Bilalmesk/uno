@@ -11907,7 +11907,6 @@ function bindApp() {
     // Returning to the list keeps the current conversation and its draft.
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
   });
-  $('#search').addEventListener('focus', () => openSearch());
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   $('#search-latest').addEventListener('click', () => {
     if (!state.active || $('#search-latest').hidden) return;

@@ -12,6 +12,20 @@ const puppeteer = require('puppeteer-core');
     const page = await browser.newPage();
     await page.goto(process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1', { waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
+    // Use real Tab traversal: focusing a history control directly cannot
+    // prove it is reachable or that the closed palette is skipped.
+    assert.equal(await page.$eval('#overlay', el => el.hidden && getComputedStyle(el).display === 'none'), true);
+    let reachedHistory = false;
+    for (let step = 0; step < 60; step++) {
+      await page.keyboard.press('Tab');
+      const target = await page.evaluate(() => ({
+        inHistory: Boolean(document.activeElement?.closest('#messages')),
+        inPalette: Boolean(document.activeElement?.closest('#overlay')),
+      }));
+      assert.equal(target.inPalette, false, 'Tab entered the closed search palette');
+      reachedHistory ||= target.inHistory;
+    }
+    assert.ok(reachedHistory, 'Tab did not reach message history');
     const rows = await page.$$eval('#chatlist [data-peer]', (els) => els.map((el) => el.dataset.peer));
     assert.ok(rows.length > 2);
     assert.equal((await page.$$('#chatlist [data-peer][tabindex="0"]')).length, 1);

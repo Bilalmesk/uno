@@ -3322,7 +3322,8 @@ function bindChatRowMenu() {
 
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
-  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me' };
+  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
+  pin: 'Pin', unpin: 'Unpin' };
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -3353,6 +3354,11 @@ function messageMenuActions(row, message) {
     actions.push('edit');
   }
   if (messageLinkFor(message)) actions.push('copy_link');
+  // Pin and unpin are one action with two labels: the chat holds at most one
+  // pinned message, so the entry says which way it will go for this message.
+  if (message.msg_id > 0 && message.msg_id <= 2147483647) {
+    actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
+  }
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -3364,6 +3370,69 @@ function messageMenuActions(row, message) {
   if (message.out === true) actions.push('delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
+}
+
+// activePinnedMessage is the message id the current chat pins, or 0. The core
+// keeps it from Telegram's own pin update, so the interface never invents one.
+function activePinnedMessage() {
+  const dialog = state.dialogs.find(row => row.peer.key === state.active)?.dialog;
+  const id = Number(dialog?.pinned_message);
+  return Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? id : 0;
+}
+
+// pinnedPreview is the one line the banner shows: the text if there is any,
+// otherwise what kind of thing is pinned, so a photo or a voice note is still
+// recognisable without opening it.
+function pinnedPreview(message) {
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (text) return text.length > 120 ? text.slice(0, 119) + '…' : text;
+  const kind = message?.media_kind || '';
+  if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
+  if (kind) return t('Pinned attachment');
+  return t('Pinned message');
+}
+
+function renderPinnedBar() {
+  const bar = $('#pinned-bar');
+  if (!bar) return;
+  const id = activePinnedMessage();
+  if (!state.active || !id) { bar.hidden = true; bar.dataset.id = ''; return; }
+  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
+  bar.dataset.id = String(id);
+  $('#pinned-preview').textContent = pinnedPreview(message);
+  bar.hidden = false;
+}
+
+async function pinMessage(msgID, pin) {
+  if (!state.active || !Number.isSafeInteger(msgID) || msgID <= 0) return;
+  const key = state.active;
+  try {
+    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin: Boolean(pin)})});
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  // Telegram's own pin update carries the result; this only avoids a blank
+  // banner for the moment between the request and the update.
+  const dialog = state.dialogs.find(row => row.peer.key === key)?.dialog;
+  if (dialog && pin) dialog.pinned_message = msgID;
+  if (state.active === key) renderPinnedBar();
+}
+
+async function unpinMessage(msgID) {
+  if (!state.active || !Number.isSafeInteger(msgID) || msgID <= 0) return;
+  const key = state.active;
+  try {
+    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin: false})});
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  // Telegram's own update confirms it; hiding now keeps the banner from
+  // lingering over a request the core already accepted.
+  const dialog = state.dialogs.find(row => row.peer.key === key)?.dialog;
+  if (dialog && dialog.pinned_message === msgID) dialog.pinned_message = 0;
+  if (state.active === key) renderPinnedBar();
 }
 
 function messageMenuMessage(row) {
@@ -3487,6 +3556,8 @@ function bindMessageMenu() {
       startEdit(message.msg_id, message);
     }
     if (action === 'reply') startReply(message.msg_id);
+    if (action === 'pin') void pinMessage(message.msg_id, true);
+    if (action === 'unpin') void unpinMessage(message.msg_id);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
@@ -6607,6 +6678,9 @@ function renderMessages(forceFrom) {
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
   }
+  // The banner shows what the chat pins, so it is redrawn with the window it
+  // refers to rather than kept as its own piece of state.
+  renderPinnedBar();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.
@@ -9523,6 +9597,10 @@ function handleEvent(name, payload) {
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
         if (Object.hasOwn(payload, name)) d[name] = payload[name];
       }
+      if (Object.hasOwn(payload, 'pinned_message')) {
+        d.pinned_message = payload.pinned_message;
+        if (state.active === payload.peer_key) renderPinnedBar();
+      }
       // The core has confirmed the read cursor, which is the only thing that
       // makes the toast stale. A navigation that never loaded changes nothing.
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
@@ -11752,6 +11830,14 @@ function bindApp() {
     sendAttachment();
   });
   $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
+  $('#pinned-jump').addEventListener('click', () => {
+    const id = Number($('#pinned-bar').dataset.id);
+    if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
+  });
+  $('#pinned-unpin').addEventListener('click', () => {
+    const id = Number($('#pinned-bar').dataset.id);
+    if (Number.isSafeInteger(id) && id > 0) void unpinMessage(id);
+  });
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }

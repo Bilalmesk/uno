@@ -99,6 +99,10 @@ SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key":
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
+# The message the app-pinned fixture pins: it sits in the cached window, so the
+# banner has something to preview and the jump has somewhere to land.
+PINNED_MESSAGE_ID = 404
+
 MESSAGES = [
   msg(401, now-7200, "did the login flow finally work with the two-step password?"),
   # A custom emoji reaction is a document, not an emoji, and its id is wider
@@ -638,7 +642,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
-             'app-unread': STATE_READY,
+             'app-unread': STATE_READY, 'app-pinned': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -666,6 +670,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                     key = entry["peer"]["key"]
                     dialogs.append(dict(entry, dialog=dict(entry["dialog"], top_message=msg_id),
                                         last=dict(result, peer_key=key, sender_key=key)))
+                return self._json({"dialogs": dialogs})
+            if MODE == 'app-pinned':
+                # One chat pins a message that is already in the cached window,
+                # so the banner has a preview to show without a fetch.
+                dialogs = [dict(DIALOGS[0])]
+                dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], pinned_message=PINNED_MESSAGE_ID)
                 return self._json({"dialogs": dialogs})
             if MODE == 'app-unread':
                 # user:2 with a read floor at 600 and the top at 640: opening
@@ -917,6 +927,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/read' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("full_reads", []).append(body)
+            return self._json({"ok": True})
+        if route == '/api/pin':
+            # The real core sends messages.updatePinnedMessage and lets
+            # Telegram's own update carry the result back. Here the request is
+            # recorded and the dialog is moved directly, so the harness can
+            # check both what the interface asked for and what it then shows.
+            body = json.loads(raw or b'{}')
+            STATS.setdefault("pins", []).append(body)
+            if body.get("peer") == "user:1":
+                STATS["pinned_message"] = body.get("id") if body.get("pin") else 0
             return self._json({"ok": True})
         if route == '/api/edit':
             body = json.loads(raw or b'{}')

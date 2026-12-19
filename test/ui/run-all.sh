@@ -344,6 +344,11 @@ start_fixture 8666 site || exit 1
 run node test/ui/site.js http://127.0.0.1:8666
 stop_fixture
 run node test/ui/avatar.js
+# A chat pins one message: the banner under the header has to name it, jump to
+# it, and unpin it, and the menu has to offer the pin state the banner shows.
+start_fixture 8948 app-pinned || exit 1
+run node test/ui/pinned-banner.js http://127.0.0.1:8948/#peer=user:1
+stop_fixture
 start_fixture 8913 || exit 1
 run node test/ui/document-card.js http://127.0.0.1:8913/
 run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1

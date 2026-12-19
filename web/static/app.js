@@ -550,6 +550,7 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
+  'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
@@ -609,6 +610,19 @@ Object.assign(AR, {
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
+});
+
+// The strings the page asks for but the table above never answered: an Arabic
+// reader was shown these in English, in a menu title, a hover fact or a toast.
+// test/ui/arabic-strings.js holds the list closed - a new t() with no entry here
+// fails it, which is how these were found rather than by noticing one at a time.
+Object.assign(AR, {
+  'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
+  'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
+  'No unread': 'لا شيء غير مقروء', 'Not muted': 'غير مكتومة', '{count} unread': 'غير مقروء: {count}',
+  'Could not vote': 'تعذّر التصويت.',
+  'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
+  'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
 });
 
 function pickLang() {
@@ -3337,7 +3351,8 @@ function bindChatRowMenu() {
 
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
-  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me' };
+  copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
+  pin: 'Pin', unpin: 'Unpin' };
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -3368,6 +3383,10 @@ function messageMenuActions(row, message) {
     actions.push('edit');
   }
   if (messageLinkFor(message)) actions.push('copy_link');
+  // Offer Unpin for the pin currently displayed in this chat.
+  if (message.msg_id > 0 && message.msg_id <= 2147483647) {
+    actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
+  }
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -3379,6 +3398,64 @@ function messageMenuActions(row, message) {
   if (message.out === true) actions.push('delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
+}
+
+// activePinnedMessage is the message id the current chat pins, or 0. The core
+// keeps it from Telegram's own pin update, so the interface never invents one.
+function activePinnedMessage() {
+  const dialog = state.dialogs.find(row => row.peer.key === state.active)?.dialog;
+  const id = Number(dialog?.pinned_message);
+  return Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? id : 0;
+}
+
+// pinnedPreview is the one line the banner shows: the text if there is any,
+// otherwise what kind of thing is pinned, so a photo or a voice note is still
+// recognisable without opening it.
+function pinnedPreview(message) {
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (text) return text.length > 120 ? text.slice(0, 119) + '…' : text;
+  const kind = message?.media_kind || '';
+  if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
+  if (kind) return t('Pinned attachment');
+  return t('Pinned message');
+}
+
+function renderPinnedBar() {
+  const bar = $('#pinned-bar');
+  if (!bar) return;
+  const id = activePinnedMessage();
+  bar.dataset.peer = state.active || '';
+  bar.dataset.load = String(state.chatLoad);
+  if (!state.active || !id) {
+    bar.hidden = true;
+    bar.dataset.id = '';
+    $('#pinned-preview').textContent = '';
+    return;
+  }
+  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
+  bar.dataset.id = String(id);
+  $('#pinned-preview').textContent = pinnedPreview(message);
+  bar.hidden = false;
+}
+
+function currentBannerPin() {
+  const bar = $('#pinned-bar');
+  const id = activePinnedMessage();
+  return !bar.hidden && !accountView.changing && bar.dataset.peer === state.active &&
+    bar.dataset.load === String(state.chatLoad) && Number(bar.dataset.id) === id ? id : 0;
+}
+
+async function pinMessage(msgID, pin) {
+  if (!state.active || accountView.changing || !chatMenuScope() || state.status?.state !== 'ready' ||
+      !Number.isSafeInteger(msgID) || msgID <= 0 || msgID > 2147483647) return;
+  const key = state.active, load = state.chatLoad, scope = chatMenuScope();
+  try {
+    await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin})});
+  } catch (err) {
+    if (state.active === key && state.chatLoad === load && chatMenuScope() === scope && !accountView.changing) {
+      toast(err.message, true);
+    }
+  }
 }
 
 function messageMenuMessage(row) {
@@ -3425,13 +3502,13 @@ function closeMessageMenu(restore = false) {
   }
 }
 
-function showMessageMenu(row, point, trigger = null) {
+function showMessageMenu(row, point, trigger = null, keyboard = false) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+  messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
   const actions = messageMenuActions(row, message);
@@ -3439,6 +3516,15 @@ function showMessageMenu(row, point, trigger = null) {
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
+  positionMessageMenu(menu, row, point, trigger);
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function positionMessageMenu(menu, row, point, trigger) {
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
@@ -3447,11 +3533,6 @@ function showMessageMenu(row, point, trigger = null) {
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
-  const target = messageMenuTarget;
-  requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
-  });
-  return true;
 }
 
 function bindMessageMenu() {
@@ -3481,7 +3562,7 @@ function bindMessageMenu() {
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
-      if (showMessageMenu(row, null, trigger)) event.preventDefault();
+      if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
     } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       const index = rows.indexOf(row);
@@ -3502,6 +3583,8 @@ function bindMessageMenu() {
       startEdit(message.msg_id, message);
     }
     if (action === 'reply') startReply(message.msg_id);
+    if (action === 'pin') void pinMessage(message.msg_id, true);
+    if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
@@ -3539,7 +3622,23 @@ function bindMessageMenu() {
   document.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target)) closeMessageMenu();
   });
-  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  history.addEventListener('scroll', () => {
+    const target = messageMenuTarget;
+    if (!target) return;
+    // Tab can queue a scroll before Enter opens the menu. Follow the same
+    // visible keyboard trigger, but never carry actions to a replacement row.
+    const { trigger, row } = target;
+    if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
+        messageMenuMessage(row) === target.message) {
+      const box = history.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) {
+        positionMessageMenu(menu, row, null, trigger);
+        return;
+      }
+    }
+    closeMessageMenu(true);
+  }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
@@ -4861,7 +4960,38 @@ function tickFor(m) {
   const read = m.msg_id <= state.readOutbox;
   const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
   const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
-  return `${tick}${edited}${timeOf(m.ts)}`;
+  return `${tick}${edited}${bubbleCounters(m)}${timeOf(m.ts)}`;
+}
+
+// Telegram Desktop compacts large counters: 1200 reads 1.2K, 12000 reads 12K.
+function compactCount(n) {
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1000) return String(Math.floor(n));
+  if (n < 999500) {
+    const k = n / 1000;
+    return (k >= 100 ? String(Math.round(k)) : String(Math.round(k * 10) / 10)) + 'K';
+  }
+  const m = n / 1e6;
+  return (m >= 100 ? String(Math.round(m)) : String(Math.round(m * 10) / 10)) + 'M';
+}
+
+function counterText(n, one, many) {
+  return `${compactCount(n)} ${t(n === 1 ? one : many)}`;
+}
+
+// A channel post shows the view counter and the number of comments Telegram
+// reported for it. Only broadcast channels carry views: a supergroup is stored
+// as the channel kind with group=true and has neither counter. A post with no
+// reported counter draws nothing rather than a zero.
+function bubbleCounters(m) {
+  const peer = peerOf(m.peer_key);
+  if (!peer || peer.kind !== 'channel' || peer.group) return '';
+  const views = Number.isFinite(m.views) && m.views > 0 ? Math.floor(m.views) : 0;
+  const replies = Number.isFinite(m.replies) && m.replies > 0 ? Math.floor(m.replies) : 0;
+  let html = '';
+  if (views) html += `<span class="msg-views">${esc(counterText(views, 'view', 'views'))}</span>`;
+  if (replies) html += `<span class="msg-comments">${esc(counterText(replies, 'comment', 'comments'))}</span>`;
+  return html;
 }
 
 // A stable shape for a voice note, derived from its id and length so it does not
@@ -5959,7 +6089,7 @@ function quoteHTML(m) {
   if (!target) {
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
-  const who = target.out ? 'You' : peerTitle(peerOf(target.sender_key));
+  const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
 }
 
@@ -6622,6 +6752,9 @@ function renderMessages(forceFrom) {
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
   }
+  // The banner shows what the chat pins, so it is redrawn with the window it
+  // refers to rather than kept as its own piece of state.
+  renderPinnedBar();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.
@@ -6948,6 +7081,7 @@ function resetConversation() {
   state.pendingOlderHistory = null;
   state.active = null;
   state.messages = [];
+  renderPinnedBar();
   state.loadingOlder = false;
   state.readOutbox = 0;
   state.readInbox = 0;
@@ -6969,6 +7103,18 @@ function mergeEditVisibility(previous, incoming) {
   return incoming;
 }
 
+// A channel post's view and comment counters only ride on some copies of it
+// (history and live updates carry them, a bare edit may not), and they only
+// grow. A copy without them, or with a lower count, keeps what is known so an
+// edit cannot blank the counters or move them backwards.
+function mergeCounters(previous, incoming) {
+  if (!previous) return incoming;
+  const views = Math.max(Number(previous.views) || 0, Number(incoming.views) || 0);
+  const replies = Math.max(Number(previous.replies) || 0, Number(incoming.replies) || 0);
+  if (views === (Number(incoming.views) || 0) && replies === (Number(incoming.replies) || 0)) return incoming;
+  return { ...incoming, views, replies };
+}
+
 function hiddenTimedService(message) {
   return message?.media_kind === 'service' &&
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
@@ -6984,7 +7130,7 @@ function applyHistory(key, data, changes) {
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
           !staleCallUpdate(known, change.message)) {
-        byID.set(id, mergeEditVisibility(known, change.message));
+        byID.set(id, mergeCounters(known, mergeEditVisibility(known, change.message)));
       }
     } else {
       for (const id of change.ids) {
@@ -7091,6 +7237,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
   state.messages = [];
+  renderPinnedBar();
   state.memFrom = state.memTo = 0;
   state.msgCtx = null;
   state.pinBottom = true;
@@ -7414,7 +7561,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
-    msg = mergeEditVisibility(previous, msg);
+    msg = mergeCounters(previous, mergeEditVisibility(previous, msg));
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {
@@ -9717,6 +9864,10 @@ function handleEvent(name, payload) {
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
         if (Object.hasOwn(payload, name)) d[name] = payload[name];
       }
+      if (Object.hasOwn(payload, 'pinned_message')) {
+        d.pinned_message = payload.pinned_message;
+        if (state.active === payload.peer_key) renderPinnedBar();
+      }
       // The core has confirmed the read cursor, which is the only thing that
       // makes the toast stale. A navigation that never loaded changes nothing.
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
@@ -9758,6 +9909,26 @@ function handleEvent(name, payload) {
         // invisible until something else refreshed the list. Ask for it now.
         requestUnknownChatRefresh();
       }
+      break;
+    }
+    case 'message_views': {
+      // A channel post's view counter moved. Only the counter is repainted in
+      // place: replacing the whole bubble would interrupt a video or audio
+      // player the reader has open in that message.
+      const key = payload?.peer_key, id = Number(payload?.msg_id), views = Number(payload?.views);
+      if (!key || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(views) || views <= 0) break;
+      const last = state.dialogs.find((d) => d.peer.key === key)?.last;
+      if (last && last.msg_id === id) last.views = Math.max(Number(last.views) || 0, views);
+      if (key !== state.active || accountView.changing) break;
+      const at = state.messages.findIndex((m) => m.msg_id === id && m.peer_key === key);
+      if (at < 0) break;
+      const previous = state.messages[at];
+      if (views <= (Number(previous.views) || 0)) break;
+      const next = { ...previous, views };
+      state.messages[at] = next;
+      state.pendingHistory?.push({ message: next, edited: true });
+      const row = $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(id))}"]`);
+      for (const meta of row ? row.querySelectorAll('.meta') : []) meta.innerHTML = tickFor(next);
       break;
     }
     case 'message_gone': {
@@ -9921,7 +10092,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -10128,7 +10299,7 @@ async function enterApp() {
   // Signed in: the empty pane says what to do next, not that you are signed out.
   $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
-    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || 'You';
+    const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
     const key = 'user:' + state.status.self.id;
     if (avatarAccount !== key) {
@@ -11946,6 +12117,14 @@ function bindApp() {
     sendAttachment();
   });
   $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
+  $('#pinned-jump').addEventListener('click', () => {
+    const id = currentBannerPin();
+    if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
+  });
+  $('#pinned-unpin').addEventListener('click', () => {
+    const id = currentBannerPin();
+    if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
+  });
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -12041,7 +12220,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');

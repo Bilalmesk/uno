@@ -1337,6 +1337,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble ins.diff-add, .msg.out .bubble del.diff-del { color: inherit; }
 .msg.out .bubble ins.diff-add { text-decoration: underline; }
 .bubble .meta .edited { margin-inline-end: 5px; font-size: 10.5px; font-style: italic; }
+/* Channel post counters sit beside the time, quieter than it. */
+.bubble .meta .msg-views, .bubble .meta .msg-comments { margin-inline-end: 6px; font-size: 10.5px; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }
@@ -1712,6 +1714,17 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }
 
 
+/* The pinned message sits directly under the chat header, where Telegram
+   Desktop puts it, and is one line high so it costs the history almost nothing. */
+.pinned-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); }
+.pinned-bar[hidden] { display: none; }
+.pinned-jump { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  background: none; border: 0; padding: 2px 0; color: var(--text-2); text-align: left; cursor: pointer; }
+.pinned-jump svg { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.pinned-label { flex: 0 0 auto; font-weight: 600; color: var(--accent, var(--text-1)); }
+.pinned-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pinned-unpin svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .search-context-bar { display: flex; justify-content: space-between; padding: 6px 16px; color: var(--text-2); background: var(--panel); }
 .chat-pane.search-context .composer,
 .chat-pane.search-context .jump,

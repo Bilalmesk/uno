@@ -113,7 +113,9 @@ const docs = [
       await page.keyboard.press('Enter');
       await page.waitForFunction(()=>document.activeElement.dataset.messageMenuAction==='reply');
       assert.deepEqual(await page.$$eval('#message-menu [role="menuitem"]',
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','select','delete_me']);
+        // The menu carries the chat's pin state for every message, so a chat
+        // with nothing pinned offers Pin between react and select.
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','pin','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

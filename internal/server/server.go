@@ -103,6 +103,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/account/sessions", s.handleSessions)
 	s.mux.HandleFunc("POST /api/account/sessions/end", s.handleSessions)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
+	s.mux.HandleFunc("POST /api/pin", s.handlePin)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
@@ -818,6 +819,30 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		revoke = *req.Revoke
 	}
 	if err := s.mgr.DeleteMessages(ctx, req.Peer, req.IDs, revoke); err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer string `json:"peer"`
+		ID   int    `json:"id"`
+		// Pin false unpins. The field is explicit rather than inferred from the
+		// message, because unpinning is the same call with the same id.
+		Pin *bool `json:"pin"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || !validDialogActionPeer(req.Peer) ||
+		req.ID <= 0 || req.ID > 1<<31-1 || req.Pin == nil || dec.Decode(new(any)) != io.EOF {
+		fail(w, http.StatusBadRequest, errors.New("That pin request was not valid."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.mgr.PinMessage(ctx, req.Peer, req.ID, *req.Pin); err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}

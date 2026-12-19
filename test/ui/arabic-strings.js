@@ -1,0 +1,77 @@
+// An Arabic reader should not meet an English sentence in the middle of the
+// page. `t()` answers a missing key by returning the English it was given, so a
+// string with no entry in the Arabic table is not an error anywhere: it simply
+// arrives in the wrong language, in a menu title, a hover fact or a toast, where
+// nobody looks for it.
+//
+// This reads the page's own source, not a browser: every t('...') key must have
+// an entry in the table, wherever in app.js that table is extended. There are
+// three blocks today - the literal and two Object.assign calls - and the check
+// follows all of them, because reading only the first one is how a missing
+// string stays missing.
+//
+//   node test/ui/arabic-strings.js
+//
+// Self-contained: no fixture, no port, no browser.
+const fs = require('fs');
+const path = require('path');
+
+const SRC = path.resolve(__dirname, '..', '..', 'web', 'static', 'app.js');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+
+// A multiplier, not a word: Arabic readers see "1x" and "2x" exactly as English
+// ones do, and translating it would be the wrong fix rather than a missing one.
+const UNTRANSLATED_ON_PURPOSE = new Set(['1x']);
+
+const source = fs.readFileSync(SRC, 'utf8');
+
+// Every block that adds to the table: the literal and each Object.assign.
+const blocks = [];
+const literalAt = source.indexOf('const AR = {');
+if (literalAt >= 0) {
+  const end = source.indexOf('\n};', literalAt);
+  blocks.push(source.slice(literalAt, end));
+}
+for (let at = source.indexOf('Object.assign(AR, {'); at >= 0; at = source.indexOf('Object.assign(AR, {', at + 1)) {
+  const end = source.indexOf('\n});', at);
+  blocks.push(source.slice(at, end));
+}
+
+const KEY = /'((?:[^'\\]|\\.)*)'\s*:/g;
+const keys = new Set();
+for (const block of blocks) {
+  for (const m of block.matchAll(KEY)) keys.add(m[1].replace(/\\'/g, "'"));
+}
+
+const CALL = /\bt\('((?:[^'\\]|\\.)*)'\)/g;
+const asked = new Set();
+for (const m of source.matchAll(CALL)) asked.add(m[1].replace(/\\'/g, "'"));
+
+check('the Arabic table was found and has entries', blocks.length >= 1 && keys.size > 100, `${blocks.length} block(s), ${keys.size} keys`);
+check("the page's translated strings were found", asked.size > 100, `${asked.size} keys`);
+
+const missing = [...asked].filter((k) => !keys.has(k) && !UNTRANSLATED_ON_PURPOSE.has(k)).sort();
+check('every string the page translates has an Arabic entry', missing.length === 0,
+  missing.length ? `${missing.length} missing: ${missing.join(' | ')}` : `${asked.size} checked`);
+
+// A key mapped to nothing is the same failure one step later: the reader gets an
+// empty label where the English would at least have said something.
+const empty = [];
+for (const block of blocks) {
+  for (const m of block.matchAll(/'((?:[^'\\]|\\.)*)'\s*:\s*'((?:[^'\\]|\\.)*)'/g)) {
+    if (m[2].trim() === '') empty.push(m[1]);
+  }
+}
+check('no Arabic entry is empty', empty.length === 0, empty.join(' | '));
+
+// The quote header is the one place the page writes the word itself instead of
+// asking the table for it, and an Arabic reader met "You" there in English.
+const bareYou = /[?:]\s*'You'\s*:|\|\|\s*'You'/.test(source);
+check('the quote header and the self name ask the table for "You"', !bareYou,
+  bareYou ? "a bare 'You' literal is still in the page" : '');
+
+const failed = results.filter((r) => !r.ok);
+for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+if (failed.length) process.exitCode = 1;

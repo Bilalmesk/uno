@@ -117,3 +117,26 @@ func TestBareForwardClearsLinkedPeer(t *testing.T) {
 		}
 	}
 }
+
+// A partial non-forward copy at the same revision must not clear a header it
+// does not speak about: only a copy that says it is forwarded is evidence the
+// header is gone.
+func TestPartialCopyKeepsLinkedPeer(t *testing.T) {
+	st := openTest(t)
+	peer := Peer{Kind: "user", Key: "user:8", ID: 8, Title: "Linked source"}
+	if err := st.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	msg := Message{PeerKey: "chat:10", MsgID: 44, EditTS: 20, Text: "Body", ForwardKey: peer.Key}
+	if err := st.UpsertMessage(msg); err != nil {
+		t.Fatal(err)
+	}
+	partial := Message{PeerKey: msg.PeerKey, MsgID: msg.MsgID, EditTS: msg.EditTS, Text: "Body"}
+	if err := st.UpsertMessage(partial); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(msg.PeerKey, msg.MsgID)
+	if err != nil || !got.Forwarded || got.ForwardKey != peer.Key || got.ForwardName != peer.Title {
+		t.Fatalf("a non-forward partial copy cleared the header: %+v, %v", got, err)
+	}
+}

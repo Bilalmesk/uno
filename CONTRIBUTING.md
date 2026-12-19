@@ -16,15 +16,14 @@ If you are refreshing a branch you did not open - merging current `main` in so b
 
 A refresh moves the head, and a head that has been reviewed or cleared is cleared only at that commit. A silent refresh throws that away and makes the review be done again.
 
-## What the Windows close probe does when you touch the close path
+## Troubleshooting the Windows close probe
 
-`.github/workflows/build.yml` is one of the files the close probe treats as the close path, along with `web/static/app.js`, `app.css`, `index.html`, `shell/` and `test/windows/close-prompt/`. A change to any of them does not fail the probe: it makes the probe **run**, where an unrelated change lets it be skipped. That is the intended behaviour and it is cheap - most interface changes tonight were close-path and the probe ran its steps and passed.
+Check the failed step before retrying. The probe checks the candidate commit and the workflow separately.
 
-The trap is next to it, in `gate.py`. The probe refuses to run unless its checkout is the event's exact candidate commit, and for a pull request that the candidate's parents are exactly `[base, head]`. A refresh or a push that moves the head at the wrong moment leaves a run whose checkout no longer matches its event, and the gate refuses before a single case runs. Re-running that run does not help, because the event still names the old candidate.
+1. [gate.py](test/windows/close-prompt/gate.py) verifies the checkout against the event SHA. For a pull request, the proposed merge must have the event's base and head as its parents, in that order. If the checkout is stale, check those SHAs and run CI on the current candidate. The gate also selects the native exercise when a close-related file changes. These include `.github/workflows/build.yml`, the main interface files, `web/static/window-close.*`, `shell/` and `test/windows/close-prompt/`.
+2. [audit.py](test/windows/close-prompt/audit.py) compares the workflow with its baseline. It removes the marked probe jobs and normalizes `0.1.x` version literals before comparing the remaining bytes. The assertion `existing workflow/jobs changed` means that comparison failed. A retry with the same inputs will fail again.
 
-So when the gate refuses, the answer is a new run from a correct head - re-dispatch, or push a commit that makes the head current - not a retry of the run that failed. This cost two refusals at two different heads on [#321](https://github.com/Bilalmesk/uno/issues/321), recorded in [#326](https://github.com/Bilalmesk/uno/issues/326).
-
-A `build.yml` change also deserves a deliberate decision rather than a quick edit, because the workflow is what runs every other proof.
+[PR #321](https://github.com/Bilalmesk/uno/pull/321) hit the workflow assertion when it removed an install step. If your change requires editing an existing job, coordinate the review approach in [#326](https://github.com/Bilalmesk/uno/issues/326) before proceeding.
 
 ## The rest
 

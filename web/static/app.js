@@ -7599,9 +7599,15 @@ async function sendMessage() {
   const text = box.value.trim();
   const peer = state.active;
   const current = textSendView(peer);
+  // Editing is not sending. An empty composer during an edit means the caption
+  // is being cleared, and saveEdit decides whether this message can be emptied;
+  // checking the text here first would leave that clear with no way to ask.
+  if (state.editing) {
+    if (current && !state.selectMode) await saveEdit();
+    return;
+  }
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
-  if (state.editing) { await saveEdit(); return; }
   const replyTo = state.replyTo || 0;
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }

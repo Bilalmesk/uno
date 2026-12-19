@@ -3410,13 +3410,13 @@ function closeMessageMenu(restore = false) {
   }
 }
 
-function showMessageMenu(row, point, trigger = null) {
+function showMessageMenu(row, point, trigger = null, keyboard = false) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
-  messageMenuTarget = { row, trigger, message, text: message.text, editTS: message.edit_ts,
+  messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
   const actions = messageMenuActions(row, message);
@@ -3424,6 +3424,15 @@ function showMessageMenu(row, point, trigger = null) {
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
+  positionMessageMenu(menu, row, point, trigger);
+  const target = messageMenuTarget;
+  requestAnimationFrame(() => {
+    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+function positionMessageMenu(menu, row, point, trigger) {
   const bounds = (trigger || $('.bubble', row)).getBoundingClientRect();
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
@@ -3432,11 +3441,6 @@ function showMessageMenu(row, point, trigger = null) {
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
-  const target = messageMenuTarget;
-  requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
-  });
-  return true;
 }
 
 function bindMessageMenu() {
@@ -3466,7 +3470,7 @@ function bindMessageMenu() {
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
-      if (showMessageMenu(row, null, trigger)) event.preventDefault();
+      if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
     } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       const index = rows.indexOf(row);
@@ -3524,7 +3528,23 @@ function bindMessageMenu() {
   document.addEventListener('pointerdown', event => {
     if (!menu.contains(event.target)) closeMessageMenu();
   });
-  history.addEventListener('scroll', () => closeMessageMenu(true), { passive: true });
+  history.addEventListener('scroll', () => {
+    const target = messageMenuTarget;
+    if (!target) return;
+    // Tab can queue a scroll before Enter opens the menu. Follow the same
+    // visible keyboard trigger, but never carry actions to a replacement row.
+    const { trigger, row } = target;
+    if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
+        messageMenuMessage(row) === target.message) {
+      const box = history.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) {
+        positionMessageMenu(menu, row, null, trigger);
+        return;
+      }
+    }
+    closeMessageMenu(true);
+  }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
   new MutationObserver(() => {
     if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
@@ -11847,7 +11867,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');

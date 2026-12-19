@@ -118,8 +118,37 @@ function serve() {
     assert.ok(profileRows.some((r) => r.label === 'معرّف المحادثة' && r.value === '17' && r.dir === 'ltr'), 'Arabic Peer ID row: ' + JSON.stringify(profileRows));
     await closeProfile();
 
-    // Off again: row gone, setting saved.
+    // Streamer mode + Show peer ID together: the ID row is a .peer-profile-rows
+    // dd, so the existing streamer rule blurs it along with the other live
+    // profile values instead of leaving the id as the one readable fact.
     await page.evaluate(() => { LANG = 'en'; applyLocale(); });
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    if (!(await page.$eval('#streamer-mode', (el) => el.checked))) await page.click('#streamer-mode');
+    await page.click('#settings-close');
+    await page.waitForFunction(() => !document.querySelector('#settings').open);
+    await openProfile('user:17');
+    const blurred = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#peer-profile-rows > div')];
+      const idRow = rows.find((r) => r.querySelector('dt')?.textContent === 'Peer ID');
+      const dd = idRow?.querySelector('dd');
+      const other = rows.find((r) => r.querySelector('dt')?.textContent === 'Username')?.querySelector('dd');
+      return { streamer: document.documentElement.hasAttribute('data-streamer'),
+        id: dd ? getComputedStyle(dd).filter : null, other: other ? getComputedStyle(other).filter : null,
+        idText: dd?.textContent || '' };
+    });
+    assert.equal(blurred.streamer, true, 'streamer mode is on');
+    assert.match(blurred.id || '', /\d+(\.\d+)?px/, 'the Peer ID value is blurred with streamer mode on: ' + JSON.stringify(blurred));
+    assert.match(blurred.other || '', /\d+(\.\d+)?px/, 'the other profile values are blurred too');
+    assert.equal(blurred.idText, '17', 'the id text is still in the DOM (paint only)');
+    await closeProfile();
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    await page.click('#streamer-mode');
+    await page.click('#settings-close');
+    await page.waitForFunction(() => !document.querySelector('#settings').open);
+
+    // Off again: row gone, setting saved.
     await toggle(false);
     await openProfile('user:17');
     profileRows = await rows();
@@ -128,7 +157,7 @@ function serve() {
     await closeProfile();
 
     assert.deepEqual(errors, [], 'no page errors');
-    console.log('Peer ID in profile: off by default, local toggle shows the exact numeric peer ID (64-bit safe, LTR), Arabic label, survives reload, never an access hash.');
+    console.log('Peer ID in profile: off by default, local toggle shows the exact numeric peer ID (64-bit safe, LTR), Arabic label, survives reload, blurred by streamer mode, never an access hash.');
   } finally {
     await browser.close();
     server.close();

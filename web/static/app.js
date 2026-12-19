@@ -603,6 +603,7 @@ Object.assign(AR, {
 // fails it, which is how these were found rather than by noticing one at a time.
 Object.assign(AR, {
   'Archive all chats': 'أرشفة كل المحادثات', 'Unarchive all': 'إخراج الكل من الأرشيف',
+  'Archive 1 chat?': 'هل تريد أرشفة محادثة واحدة؟', 'Unarchive 1 chat?': 'هل تريد إخراج محادثة واحدة من الأرشيف؟',
   'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
   'Unarchive all {n} chats?': 'هل تريد إخراج كل المحادثات من الأرشيف ({n})؟',
   'Archived 1 chat.': 'أُرشفت محادثة واحدة.', 'Archived {n} chats.': 'أُرشفت {n} محادثة.',
@@ -2474,6 +2475,11 @@ async function markAllReadInTab() {
   await fetchDialogSnapshot(current);
 }
 
+// Custom folders can include archived pins even outside Archive.
+function canMoveChat(row, inArchive) {
+  return row.peer?.key && (row.dialog.folder === 1) === inArchive;
+}
+
 /* Archives or unarchives every chat the view you are standing in shows. The
    archive is a place, so the action follows it: the chat list archives, the
    Archive unarchives. The core has no batch route, so each chat goes through
@@ -2490,15 +2496,17 @@ async function archiveAllInView() {
   const scope = chatMenuScope();
   const current = () => !accountView.changing && state.status?.state === 'ready' && chatMenuScope() === scope;
   if (!current()) return;
-  const targets = state.dialogs.filter((d) => d.peer?.key && (d.dialog.folder === 1) === inArchive);
+  const { rows } = folderRows(activeTelegramFolder(), Date.now() / 1000, state.folder);
+  const targets = rows.filter((row) => canMoveChat(row, inArchive));
   if (!targets.length) {
     toast(t(inArchive ? 'Nothing to unarchive.' : 'Nothing to archive.'));
     return;
   }
-  const question = t(inArchive ? 'Unarchive all {n} chats?' : 'Archive all {n} chats?').replace('{n}', String(targets.length));
+  const question = targets.length === 1
+    ? t(inArchive ? 'Unarchive 1 chat?' : 'Archive 1 chat?')
+    : t(inArchive ? 'Unarchive all {n} chats?' : 'Archive all {n} chats?').replace('{n}', String(targets.length));
   if (!confirm(question) || !current()) return;
   const button = $('#archive-all');
-  const label = button?.getAttribute('aria-label');
   archiveAllRunning = true;
   button?.setAttribute('aria-busy', 'true');
   button?.setAttribute('aria-disabled', 'true');
@@ -2513,8 +2521,10 @@ async function archiveAllInView() {
           method: 'POST',
           body: JSON.stringify({ peer: d.peer.key, action }),
         });
+        if (!current()) return;
         if (result?.ok !== true) throw new Error('action not confirmed');
       } catch (err) {
+        if (!current()) return;
         // The count that did move belongs in the sentence: the list shows what
         // is left, and only this can say how much of the run landed.
         toast(done
@@ -2535,8 +2545,9 @@ async function archiveAllInView() {
     archiveAllRunning = false;
     button?.removeAttribute('aria-busy');
     button?.removeAttribute('aria-disabled');
-    if (button && label !== null) button.setAttribute('aria-label', label);
+    if (button) button.setAttribute('aria-label', button.title);
   }
+  if (!current()) return;
   if (done === targets.length) {
     const one = done === 1;
     const said = inArchive
@@ -2579,20 +2590,19 @@ function renderDialogs({ selectionOnly = false } = {}) {
     back.hidden = !inArchive;
     back.querySelector('svg')?.setAttribute('aria-hidden', 'true');
   }
+  const folder = activeTelegramFolder();
+  const now = Date.now() / 1000;
+  const { rows, pins } = folderRows(folder, now, state.folder);
   // One control, two meanings, and the meaning is said before it is pressed:
   // the chat list archives, the Archive unarchives. It is hidden when there is
   // nothing for it to move, so it never offers an action with no target.
   const bulk = $('#archive-all');
   if (bulk) {
-    const movable = state.dialogs.filter((d) => d.peer?.key && (d.dialog.folder === 1) === inArchive).length;
     const label = inArchive ? 'Unarchive all' : 'Archive all chats';
-    bulk.hidden = movable === 0;
+    bulk.hidden = !rows.some((row) => canMoveChat(row, inArchive));
     bulk.title = t(label);
     bulk.setAttribute('aria-label', t(label));
   }
-  const folder = activeTelegramFolder();
-  const now = Date.now() / 1000;
-  const { rows, pins } = folderRows(folder, now, state.folder);
   if (!rows.length) {
     closeChatRowMenu();
     const label = folder ? 'No chats match this folder.'

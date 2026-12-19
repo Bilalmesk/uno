@@ -109,7 +109,11 @@ function serve() {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     let answer = 'accept';
-    page.on('dialog', (d) => (answer === 'accept' ? d.accept() : d.dismiss()));
+    let question;
+    page.on('dialog', (d) => {
+      question = d.message();
+      return answer === 'accept' ? d.accept() : d.dismiss();
+    });
     await page.goto(base, { waitUntil: 'networkidle2' });
     await page.waitForSelector('.row[data-peer]');
 
@@ -212,6 +216,49 @@ function serve() {
     check('a second press while the run is out starts nothing',
       pressedTwice && state.posts.length === before,
       JSON.stringify({ expected: before, posted: state.posts.map((post) => post.peer) }));
+
+    // A Telegram folder can pin an already archived chat alongside an
+    // ordinary one. Neither that pin nor chats outside the tab should move.
+    state.posts.length = 0;
+    for (const row of state.dialogs) row.dialog.folder = row.peer.id > 3 ? 1 : 0;
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('.row[data-peer]');
+    await page.evaluate(() => { state.folder = 'unread'; renderDialogs(); });
+    check('an empty Unread tab offers no bulk action', (await control()).hidden);
+    await page.evaluate(async () => {
+      state.chatFolders.filters = [{ id: 7, title: 'Work', pinned: ['user:4'], include: ['user:2'] }];
+      state.folder = 'telegram:7';
+      renderDialogs();
+      await archiveAllInView();
+    });
+    check('only the visible unarchived chat is confirmed and moved',
+      question === 'Archive 1 chat?' && state.posts.length === 1 &&
+      state.posts[0].peer === 'user:2' && state.posts[0].action === 'archive',
+      JSON.stringify({ question, posts: state.posts }));
+    check('archived pins alone do not enable archiving', (await control()).hidden);
+
+    // A response can arrive after the user switches accounts. The new
+    // account may have a dialog with the very same peer key.
+    const afterSwitch = await page.evaluate(async () => {
+      state.folder = 'all';
+      renderDialogs();
+      const original = window.fetch;
+      let calls = 0;
+      window.fetch = async (url, options) => {
+        if (!String(url).includes('/api/dialog/action')) return original(url, options);
+        calls++;
+        accountView.snapshot = { ...accountView.snapshot, scope: 'other' };
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+      };
+      try {
+        await archiveAllInView();
+        return { calls, folder: state.dialogs.find(d => d.peer.key === 'user:1').dialog.folder };
+      } finally {
+        window.fetch = original;
+      }
+    });
+    check('a late response leaves the next account alone', afterSwitch.calls === 1 && afterSwitch.folder === 0,
+      JSON.stringify(afterSwitch));
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

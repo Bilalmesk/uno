@@ -1,6 +1,6 @@
 import base64
 import json
-import os, re, sys, time as _t, http.server, socketserver
+import os, re, sys, threading as _threading, time as _t, http.server, socketserver
 from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -106,6 +106,21 @@ def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
 # wants the authoritative path has to deliver it the same way rather than let
 # the interface guess.
 PENDING_EVENTS = []
+# One queue per open event stream. An event is published to every stream that
+# is open at that moment, the way the core publishes to every client of the
+# account. A single shared queue looked equivalent and was not: when the page
+# reconnects, the old stream's thread is still reading, so whichever thread pops
+# an event first wins, and the one that lost is a stream nobody is listening to.
+# That is how an unpin publish went missing and a banner harness timed out on
+# one runner and passed on another.
+SUBSCRIBERS = []
+SUBSCRIBERS_LOCK = _threading.Lock()
+
+
+def publish(name, payload):
+    with SUBSCRIBERS_LOCK:
+        for queue in SUBSCRIBERS:
+            queue.append((name, payload))
 
 PINNED_MESSAGE_ID = 305
 
@@ -867,16 +882,32 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Anything the harness queued through /test/state is delivered here,
             # so a page can be taken out of the ready state and back as another
             # account without a reload.
-            for _ in range(150):
-                while PENDING_STATES:
-                    one = PENDING_STATES.pop(0)
-                    self.wfile.write(("event: state\ndata: " + json.dumps(one) + "\n\n").encode())
-                    self.wfile.flush()
-                while PENDING_EVENTS:
-                    name, payload = PENDING_EVENTS.pop(0)
-                    self.wfile.write(("event: " + name + "\ndata: " + json.dumps(payload) + "\n\n").encode())
-                    self.wfile.flush()
-                _t.sleep(0.2)
+            # The stream stays open for as long as the page is up, the way the
+            # core's own stream does. It used to stop after thirty seconds, and
+            # every event queued after that was never delivered: a harness that
+            # waited for one of them was timing the clock, not the app, and
+            # failed on a slow runner and passed on a fast one.
+            idle = 0
+            queue = []
+            with SUBSCRIBERS_LOCK:
+                SUBSCRIBERS.append(queue)
+            try:
+                while True:
+                    while queue:
+                        name, payload = queue.pop(0)
+                        self.wfile.write(("event: " + name + "\ndata: " + json.dumps(payload) + "\n\n").encode())
+                        self.wfile.flush()
+                    _t.sleep(0.05)
+                    idle += 1
+                    if idle % 200 == 0:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            finally:
+                with SUBSCRIBERS_LOCK:
+                    if queue in SUBSCRIBERS:
+                        SUBSCRIBERS.remove(queue)
             return
         if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
@@ -960,7 +991,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Telegram decides: the core answers the request, then publishes the
             # pin update, and only that changes what the page shows.
             pinned = body.get("id") if body.get("pin") else 0
-            PENDING_EVENTS.append(("dialog_meta", {"peer_key": body.get("peer"), "pinned_message": pinned}))
+            publish("dialog_meta", {"peer_key": body.get("peer"), "pinned_message": pinned})
             return self._json({"ok": True})
         if route == '/api/edit':
             body = json.loads(raw or b'{}')
@@ -987,6 +1018,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             if body.get("self_id"):
                 state = dict(state, self=dict(SELF, id=body["self_id"]))
             PENDING_STATES.append(state)
+            publish("state", state)
             return self._json({"queued": len(PENDING_STATES)})
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the

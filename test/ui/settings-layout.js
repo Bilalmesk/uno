@@ -59,12 +59,14 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
       await expectTab('account');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-account');
+      // The strip ends on Keyboard shortcuts now, so End lands there and the
+      // wrap-around comes back to it.
       await page.keyboard.press('End');
-      await expectTab('updates');
+      await expectTab('shortcuts');
       await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
       await expectTab('appearance');
       await page.keyboard.press(lang === 'ar' ? 'ArrowRight' : 'ArrowUp');
-      await expectTab('updates');
+      await expectTab('shortcuts');
       await page.keyboard.press('Home');
       await expectTab('appearance');
       await page.keyboard.press('Tab');

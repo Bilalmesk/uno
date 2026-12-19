@@ -144,3 +144,29 @@ func TestPollMinResultsKeepThePollDrawable(t *testing.T) {
 		t.Fatalf("poll = %+v", info.Poll)
 	}
 }
+
+// A poll told to hide its results until it closes must carry that flag to the
+// page: without it a withheld result was drawn as zero votes.
+func TestPollHiddenResultsFlagTravels(t *testing.T) {
+	media := &tg.MessageMediaPoll{
+		Poll: tg.Poll{
+			ID:                    8,
+			HideResultsUntilClose: true,
+			Question:              tg.TextWithEntities{Text: "Hidden?"},
+			Answers: []tg.PollAnswerClass{
+				&tg.PollAnswer{Text: tg.TextWithEntities{Text: "Yes"}, Option: []byte{0x01}},
+			},
+		},
+		Results: tg.PollResults{},
+	}
+	_, info := mediaFromTG(media)
+	if info.Poll == nil || !info.Poll.HideResultsUntilClose {
+		t.Fatalf("hide_results_until_close was dropped: %+v", info.Poll)
+	}
+	// A normal poll keeps the flag off.
+	open := &tg.MessageMediaPoll{Poll: tg.Poll{ID: 9, Question: tg.TextWithEntities{Text: "Open?"}}}
+	_, openInfo := mediaFromTG(open)
+	if openInfo.Poll == nil || openInfo.Poll.HideResultsUntilClose {
+		t.Fatalf("an ordinary poll claimed hidden results: %+v", openInfo.Poll)
+	}
+}

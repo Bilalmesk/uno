@@ -177,6 +177,77 @@ const cardAt = (page, index) => page.evaluate((i) => {
     check('a partial result that marks the account answer still draws the vote',
       partialChosen && partialChosen.answers.filter((a) => a.chosen).length === 1,
       partialChosen && JSON.stringify(partialChosen.answers.map((a) => a.chosen)));
+    // A quiz the account has answered: the right answer and the wrong one are
+    // both marked, and they are told apart. Nothing else in this file asserts
+    // the quiz marks, so the code path that draws them had no row at all.
+    const answeredQuiz = await cardAt(page, 12);
+    const wrong = answeredQuiz && answeredQuiz.answers.find((a) => a.label === 'Tuesday');
+    const right = answeredQuiz && answeredQuiz.answers.find((a) => a.label === 'Green');
+    check('an answered quiz marks the answer this account picked',
+      wrong && wrong.chosen && wrong.marks.includes('Your answer'), JSON.stringify(wrong));
+    check('an answered quiz marks the answer it picked as wrong',
+      wrong && wrong.marks.includes('Wrong answer'), JSON.stringify(wrong && wrong.marks));
+    check('an answered quiz marks the right answer as right',
+      right && right.marks.includes('Correct answer'), JSON.stringify(right && right.marks));
+    check('the right answer is not marked as the account answer',
+      right && !right.chosen && !right.marks.includes('Your answer'), JSON.stringify(right));
+
+    // Telegram's "hide results until the poll closes": an open poll with the
+    // flag says the results are hidden instead of reading as zero votes, and
+    // draws no percentages or voter counts; once closed, the counts appear.
+    const hiddenOpen = await cardAt(page, 13);
+    check('a poll with hidden results says they are hidden, not zero votes',
+      hiddenOpen && /Results hidden until closed/i.test(hiddenOpen.meta) && !/\b0 votes\b/.test(hiddenOpen.meta),
+      hiddenOpen && hiddenOpen.meta);
+    check('a poll with hidden results draws no percentages or voter counts',
+      hiddenOpen && hiddenOpen.answers.every((a) => a.pct === '' && a.voters === ''),
+      hiddenOpen && JSON.stringify(hiddenOpen.answers.map((a) => [a.pct, a.voters])));
+    check('a poll with hidden results still offers a vote',
+      hiddenOpen && hiddenOpen.answers.every((a) => a.control !== ''),
+      hiddenOpen && JSON.stringify(hiddenOpen.answers.map((a) => a.control)));
+    const hiddenClosed = await cardAt(page, 14);
+    check('a closed poll reveals its hidden results',
+      hiddenClosed && /7/.test(hiddenClosed.meta) && hiddenClosed.answers.map((a) => a.voters).join(',') === '5,2',
+      hiddenClosed && `${hiddenClosed.meta} :: ${JSON.stringify(hiddenClosed.answers.map((a) => a.voters))}`);
+
+    // A poll Telegram named and never sent the body for: the sentence has to say
+    // what it was, and no card may be built out of nothing. Nothing asserted
+    // this after the poll fallback was removed.
+    const emptyPoll = await page.evaluate(() => {
+      const el = document.querySelector('.msg[data-id="823"]');
+      if (!el) return null;
+      return {
+        label: el.querySelector('.missing-label')?.textContent || '',
+        cards: el.querySelectorAll('.poll-card').length,
+        options: el.querySelectorAll('.poll-option, .poll-answer').length,
+      };
+    });
+    check('a poll whose body never arrived says what it was',
+      emptyPoll && /Poll/.test(emptyPoll.label) && /cannot show/.test(emptyPoll.label), JSON.stringify(emptyPoll));
+    check('a poll whose body never arrived draws no card and no answers',
+      emptyPoll && emptyPoll.cards === 0 && emptyPoll.options === 0, JSON.stringify(emptyPoll));
+
+    // Arabic. The poll card is drawn from the same strings the rest of the
+    // interface uses, and nothing here asserted that: the two Arabic poll rows
+    // went with the renderer that was deleted, so the card could have been left
+    // half-translated with every suite green.
+    await page.evaluate(() => { localStorage.setItem('uno-lang', 'ar'); });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.bubble .poll-card');
+    await sleep(500);
+    const arOpen = await cardAt(page, 0);
+    const arAnswered = await cardAt(page, 12);
+    const arRight = arAnswered && arAnswered.answers.find((a) => a.marks.includes('الإجابة الصحيحة'));
+    const arWrong = arAnswered && arAnswered.answers.find((a) => a.marks.includes('إجابة خاطئة'));
+    const arEmpty = await page.evaluate(() => document.querySelector('.msg[data-id="823"] .missing-label')?.textContent || '');
+    check('the poll card is in Arabic', arOpen && /صوت|أصوات/.test(arOpen.meta) && /مجهول|علني/.test(arOpen.meta), arOpen && arOpen.meta);
+    check('the answer marker is Arabic',
+      arAnswered && arAnswered.answers.some((a) => a.marks.includes('إجابتك')), arAnswered && JSON.stringify(arAnswered.answers.map((a) => a.marks)));
+    check('the right and wrong marks are Arabic', !!arRight && !!arWrong,
+      JSON.stringify(arAnswered && arAnswered.answers.map((a) => a.marks)));
+    check('a poll with no body says so in Arabic', /استطلاع/.test(arEmpty), arEmpty);
+    await page.evaluate(() => { localStorage.removeItem('uno-lang'); });
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

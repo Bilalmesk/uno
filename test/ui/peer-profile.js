@@ -149,7 +149,13 @@ const puppeteer = require('puppeteer-core');
         contact:true,mutual:true,verified:true,avatar:true,phone:'+12025550101',live:true});
       await expectName('Contact <em>name</em>');
       assert.equal(await giftCount(), 0, 'an unopened gifts disclosure never fetches a list');
+      // The relationship actions are real keyboard stops between the close
+      // button and the gifts disclosure; contact is absent for a contact.
       await page.focus('#peer-profile-close');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'peer-profile-block', 'Tab reaches Block');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'peer-profile-report', 'Tab reaches Report');
       await page.keyboard.press('Tab');
       assert.equal(await page.$eval(gifts + ' summary', el => el === document.activeElement), true);
       await showGifts('user:1');

@@ -601,6 +601,22 @@ Object.assign(AR, {
   'Loading profile gifts…': 'جارٍ تحميل هدايا الملف الشخصي…',
   'No gifts are shown on this profile.': 'لا تظهر هدايا في هذا الملف الشخصي.',
   'Profile gifts could not be loaded. Reopen this profile to try again.': 'تعذّر تحميل هدايا الملف الشخصي. أعد فتح الملف للمحاولة مجددًا.',
+  /* Profile relationship actions: block, report, add to contacts. */
+  'Block': 'حظر', 'Unblock': 'إلغاء الحظر', 'Add to contacts': 'إضافة إلى جهات الاتصال', 'Report': 'إبلاغ',
+  'You have blocked this person.': 'لقد حظرت هذا الشخص.',
+  'Block this person? They will not be able to message you or see your profile.': 'هل تريد حظر هذا الشخص؟ لن يتمكّن من مراسلتك أو رؤية ملفك الشخصي.',
+  'Unblock this person?': 'هل تريد إلغاء حظر هذا الشخص؟',
+  'Blocked': 'محظور', 'Unblocked': 'أُلغي الحظر', 'Contact added.': 'أُضيف إلى جهات الاتصال.',
+  'Report sent.': 'أُرسل الإبلاغ.', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
+  'Save contact': 'حفظ جهة الاتصال', 'Cancel': 'إلغاء', 'Reason': 'السبب',
+  'Spam': 'إزعاج', 'Fake account': 'حساب مزيف', 'Violence': 'عنف', 'Child abuse': 'إساءة إلى الأطفال',
+  'Pornography': 'مواد إباحية', 'Copyright': 'حقوق النشر', 'Illegal drugs': 'مخدرات غير مشروعة',
+  'Personal details': 'بيانات شخصية', 'Other': 'أخرى', 'Comment (optional)': 'تعليق (اختياري)',
+  'Send report': 'إرسال الإبلاغ',
+  'Could not change the block. Reopen the profile to check.': 'تعذّر تغيير الحظر. أعد فتح الملف للتحقق.',
+  'Could not add the contact. Reopen the profile to check.': 'تعذّرت إضافة جهة الاتصال. أعد فتح الملف للتحقق.',
+  'Could not send the report. Try again.': 'تعذّر إرسال الإبلاغ. حاول مجددًا.',
+  'Enter a name for the contact.': 'أدخل اسمًا لجهة الاتصال.',
   'Telegram gift': 'هدية تيليجرام', 'Collectible gift': 'هدية قابلة للاقتناء',
 });
 
@@ -4735,6 +4751,7 @@ function paintPeerProfile(profile, view, status = '') {
   }
   rows.hidden = !rows.childElementCount;
   $('#peer-profile-status').textContent = status ? t(status) : '';
+  paintPeerProfileActions(profile, view, kind, deleted);
   const gifts = $('#peer-profile-gifts');
   const eligible = profile.live === true && (
     (kind === 'user' && view.peer.startsWith('user:')) ||
@@ -4742,6 +4759,76 @@ function paintPeerProfile(profile, view, status = '') {
     (kind === 'channel' && view.peer.startsWith('channel:')));
   if (eligible) gifts.hidden = false;
   else resetProfileGiftPreview(gifts);
+}
+
+// Relationship actions in the profile dialog. Only a live profile of another
+// user can be blocked, reported or added to contacts, and only a live channel
+// or group can be reported. Nothing here is optimistic: the buttons stay
+// disabled while the call runs, and the dialog repaints from Telegram's own
+// answer or says the change could not be confirmed.
+function paintPeerProfileActions(profile, view, kind, deleted) {
+  const box = $('#peer-profile-actions');
+  const blocked = $('#peer-profile-blocked');
+  const block = $('#peer-profile-block');
+  const contact = $('#peer-profile-contact');
+  const report = $('#peer-profile-report');
+  const live = profile.live === true && !deleted;
+  const isUser = kind === 'user' && view.peer.startsWith('user:') && view.peer !== 'user:' + view.account;
+  const canReport = live && (isUser || kind === 'channel' || kind === 'supergroup' || kind === 'group');
+  const blockedNow = profile.blocked === true;
+  box.hidden = !live || (!isUser && !canReport);
+  blocked.hidden = !(isUser && blockedNow);
+  block.hidden = !isUser;
+  block.textContent = t(blockedNow ? 'Unblock' : 'Block');
+  contact.hidden = !isUser || profile.contact === true;
+  report.hidden = !canReport;
+  for (const button of [block, contact, report]) button.disabled = false;
+  // A half-filled form from another profile must not leak into this one.
+  if (!isUser) $('#peer-profile-contact-form').hidden = true;
+  if (!canReport) $('#peer-profile-report-form').hidden = true;
+}
+
+// Run one profile action against the dialog that opened it. The current()
+// check binds the completion to the same peer, chat load, account and scope so
+// a delayed answer cannot repaint a dialog that moved on. Block and contact
+// answer with Telegram's confirmed profile; a report answers with {ok:true}
+// and has no profile state to show, so it only says it was sent.
+async function runPeerProfileAction(button, kind, body, doneText) {
+  const view = peerProfileView;
+  const dialog = $('#peer-profile');
+  if (!view || !dialog.open || !peerProfileCurrent(view) || button.disabled) return;
+  const paths = { block: '/api/peer-profile/block', contact: '/api/peer-profile/contact', report: '/api/peer-profile/report' };
+  const failText = {
+    block: 'Could not change the block. Reopen the profile to check.',
+    contact: 'Could not add the contact. Reopen the profile to check.',
+    report: 'Could not send the report. Try again.',
+  }[kind];
+  button.disabled = true;
+  const status = $('#peer-profile-status');
+  try {
+    const profile = await withTimeout(api(paths[kind], { method: 'POST', body: JSON.stringify({ peer: view.peer, ...body }) }), 12000, failText);
+    if (!peerProfileCurrent(view) || !dialog.open) return;
+    if (kind === 'report') {
+      if (profile?.ok !== true) throw new Error(failText);
+      status.textContent = t(doneText);
+      return;
+    }
+    if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) throw new Error(failText);
+    paintPeerProfile(profile, view, '');
+    status.textContent = t(doneText);
+  } catch (err) {
+    if (peerProfileCurrent(view) && dialog.open) status.textContent = t(err?.message || failText);
+  } finally {
+    if (button.isConnected) button.disabled = false;
+  }
+}
+
+function stopProfileForms() {
+  $('#peer-profile-contact-form').hidden = true;
+  $('#peer-profile-report-form').hidden = true;
+  $('#peer-contact-first').value = '';
+  $('#peer-contact-last').value = '';
+  $('#peer-report-comment').value = '';
 }
 
 function closePeerProfile() {
@@ -4753,6 +4840,9 @@ function closePeerProfile() {
   $('#peer-profile-kind').replaceChildren();
   $('#peer-profile-rows').replaceChildren();
   $('#peer-profile-status').replaceChildren();
+  $('#peer-profile-blocked').hidden = true;
+  $('#peer-profile-actions').hidden = true;
+  stopProfileForms();
   resetProfileGiftPreview($('#peer-profile-gifts'));
 }
 
@@ -4788,6 +4878,42 @@ function bindPeerProfile() {
   $('#btn-peer-profile').addEventListener('click', event => { if (event.isTrusted) void openPeerProfile(); });
   $('#peer-profile-close').addEventListener('click', closePeerProfile);
   dialog.addEventListener('cancel', event => { event.preventDefault(); closePeerProfile(); });
+  $('#peer-profile-block').addEventListener('click', () => {
+    const view = peerProfileView;
+    if (!view || !dialog.open || !peerProfileCurrent(view)) return;
+    // The button reads Unblock while the person is blocked and Block otherwise.
+    const blocked = $('#peer-profile-block').textContent === t('Unblock');
+    const question = blocked ? 'Unblock this person?' : 'Block this person? They will not be able to message you or see your profile.';
+    if (!confirm(t(question))) return;
+    void runPeerProfileAction($('#peer-profile-block'), 'block', { blocked: !blocked }, blocked ? 'Unblocked' : 'Blocked');
+  });
+  $('#peer-profile-contact').addEventListener('click', () => {
+    const form = $('#peer-profile-contact-form');
+    if (form.hidden) {
+      form.hidden = false;
+      $('#peer-contact-first').focus();
+    } else form.hidden = true;
+  });
+  $('#peer-contact-cancel').addEventListener('click', () => { stopProfileForms(); });
+  $('#peer-profile-contact-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const first = $('#peer-contact-first').value.trim();
+    const last = $('#peer-contact-last').value.trim();
+    if (!first && !last) { $('#peer-profile-status').textContent = t('Enter a name for the contact.'); $('#peer-contact-first').focus(); return; }
+    void runPeerProfileAction($('#peer-contact-save'), 'contact', { first, last }, 'Contact added.').then(stopProfileForms);
+  });
+  $('#peer-profile-report').addEventListener('click', () => {
+    const form = $('#peer-profile-report-form');
+    form.hidden = !form.hidden;
+    if (!form.hidden) $('#peer-report-reason').focus();
+  });
+  $('#peer-report-cancel').addEventListener('click', () => { stopProfileForms(); });
+  $('#peer-profile-report-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const reason = $('#peer-report-reason').value;
+    const comment = $('#peer-report-comment').value.trim();
+    void runPeerProfileAction($('#peer-report-send'), 'report', { reason, comment }, 'Report sent.').then(() => { $('#peer-report-comment').value = ''; $('#peer-profile-report-form').hidden = true; });
+  });
   const gifts = $('#peer-profile-gifts');
   bindProfileGiftPreview(gifts, () => {
     const view = peerProfileView;
@@ -4797,10 +4923,21 @@ function bindPeerProfile() {
   dialog.addEventListener('keydown', event => {
     event.stopPropagation(); // Don't apply chat-wide shortcuts inside a modal.
     if (event.key !== 'Tab') return;
-    event.preventDefault();
-    const close = $('#peer-profile-close');
-    const entry = gifts.hidden ? close : $('summary', gifts);
-    (document.activeElement === close ? entry : close).focus({preventScroll: true});
+    // A native focus wrap inside the dialog: the last focusable control goes
+    // forward to the first, Shift+Tab the other way. With forms open, the
+    // action buttons are the last controls, and fields between them stay
+    // reachable.
+    const focusables = [...dialog.querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')]
+      .filter((el) => !el.disabled && !el.hidden && el.getClientRects().length && !el.closest('[hidden]'));
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus({preventScroll: true});
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus({preventScroll: true});
+    }
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closePeerProfile(); });
 }
@@ -12504,6 +12641,7 @@ function bindApp() {
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
     // even when composition has already ended.
+    if (e.isComposing || e.keyCode === 229 || e.shiftKey) return;
     // The shortcode list is in front of the composer, so the keys that move
     // through it and the key that takes a row belong to it: Enter here picks an
     // emoji, and the message is not sent by the same press.
@@ -12513,18 +12651,19 @@ function bindApp() {
         moveShortcode(e.key === 'ArrowDown' ? 1 : -1);
         return;
       }
-      if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing && e.keyCode !== 229) {
+      if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         if (!e.repeat) acceptShortcode();
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         closeShortcode();
         return;
       }
     }
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
     e.preventDefault();
     if (!e.repeat) sendMessage();
   });
@@ -12957,6 +13096,7 @@ function bindApp() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

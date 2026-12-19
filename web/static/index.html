@@ -709,6 +709,42 @@
         </div>
       </div>
       <dl id="peer-profile-rows" class="peer-profile-rows" hidden></dl>
+      <p id="peer-profile-blocked" class="peer-profile-blocked" hidden>You have blocked this person.</p>
+      <div id="peer-profile-actions" class="peer-profile-actions" hidden>
+        <button type="button" class="ghost" id="peer-profile-block">Block</button>
+        <button type="button" class="ghost" id="peer-profile-contact">Add to contacts</button>
+        <button type="button" class="ghost danger" id="peer-profile-report">Report</button>
+      </div>
+      <form id="peer-profile-contact-form" class="peer-profile-form" hidden>
+        <label for="peer-contact-first">First name</label>
+        <input type="text" id="peer-contact-first" maxlength="64" autocomplete="off" />
+        <label for="peer-contact-last">Last name</label>
+        <input type="text" id="peer-contact-last" maxlength="64" autocomplete="off" />
+        <div class="peer-profile-form-actions">
+          <button type="submit" class="primary" id="peer-contact-save">Save contact</button>
+          <button type="button" class="ghost" id="peer-contact-cancel">Cancel</button>
+        </div>
+      </form>
+      <form id="peer-profile-report-form" class="peer-profile-form" hidden>
+        <label for="peer-report-reason">Reason</label>
+        <select id="peer-report-reason">
+          <option value="spam">Spam</option>
+          <option value="fake">Fake account</option>
+          <option value="violence">Violence</option>
+          <option value="childabuse">Child abuse</option>
+          <option value="pornography">Pornography</option>
+          <option value="copyright">Copyright</option>
+          <option value="drugs">Illegal drugs</option>
+          <option value="personal">Personal details</option>
+          <option value="other">Other</option>
+        </select>
+        <label for="peer-report-comment">Comment (optional)</label>
+        <textarea id="peer-report-comment" rows="2" maxlength="1000"></textarea>
+        <div class="peer-profile-form-actions">
+          <button type="submit" class="primary" id="peer-report-send">Send report</button>
+          <button type="button" class="ghost" id="peer-report-cancel">Cancel</button>
+        </div>
+      </form>
       <p id="peer-profile-status" class="peer-profile-status" role="status"></p>
       <details id="peer-profile-gifts" class="profile-gifts" hidden>
         <summary>Profile gifts</summary>

@@ -511,22 +511,23 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
-/* Wide enough for "99+" at every count, so the name never moves when the
-   number gains a digit: the count changes, the name should not. */
+/* The count is not drawn: AyuGram's folder-counter removal takes the number out
+   of the tab. The element keeps its text and its hidden flag, so a screen reader
+   still hears the count in the chip's name and the harnesses that read the count
+   still read it; it is out of flow and unpainted, so the tab sizes to its label
+   like every other tab. */
 .folder-badge {
-  flex: none;
-  min-inline-size: 2.4em;
-  padding: 2px 4px;
-  border-radius: 99px;
-  color: var(--text);
-  background: var(--fill-2);
-  font-size: 11px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  text-align: center;
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-inline-size: 0;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.folders .chip.active .folder-badge { background: var(--fill-3); }
 
 /* One set of folder buttons, whichever side of the chat list hosts it. */
 .app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
@@ -552,7 +553,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-rail .folder-icon-default { display: inline-grid; }
 /* Reserve the capped count plus padding even in wider system fonts. A new
    unread chat must not shorten the folder name in the narrow side rail. */
-.folder-rail .folder-badge { min-inline-size: 3em; }
 /* In the rail a name gets one line and an ellipsis, the same as the top
    strip. Two clamped lines broke a long Latin name mid-word, which reads as a
    typo rather than a truncated name, and it cost the count its space. */
@@ -572,8 +572,14 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .chatlist::-webkit-scrollbar { width: 8px; }
 .chatlist::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 
-.row { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; min-height: 72px; padding: 12px; border-radius: 12px; cursor: pointer; transition: background .14s; position: relative; }
+.row { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; min-height: 72px; padding: 12px; border-radius: 12px; cursor: pointer; transition: background .14s; position: relative; touch-action: pan-y; }
 .row:hover { background: var(--panel); }
+/* A row that is being swiped follows the finger, and the reveal behind it says
+   what letting go will do. */
+.row.swiping { transition: none; background: var(--panel); }
+#chatlist { position: relative; }
+#chatlist::before { content: ""; }
+.row.swiping::after { content: ""; position: absolute; inset: 0; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); z-index: -1; }
 .row[data-peer]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row.active { background: var(--panel-2); }
 .row.active::before { content: ""; position: absolute; inset-inline-start: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 99px; background: var(--accent); }
@@ -753,14 +759,19 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
-.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: var(--fill-1); display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
-.quote:hover { background: var(--fill-2); }
+.quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--quote-colour, var(--accent)); border-radius: 6px; background: transparent; display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
+/* The quote keeps a hover tint as its only pointer affordance, and no fill at
+   rest: a reply in Telegram is a bar, a name and the text, nothing behind it. */
+.quote:hover { background: var(--fill-1); }
 .quote:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.quote-name { font-size: 11.5px; font-weight: 600; color: var(--accent); }
+.quote-name { font-size: 11.5px; font-weight: 600; color: var(--quote-colour, var(--accent)); }
 .quote-text { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.out .quote-text { color: var(--bubble-out-meta, rgba(255,255,255,.72)); }
-.msg.out .quote-name { color: var(--bubble-out-text, #fff); }
+/* The bar and the name are one colour, taken from the bubble they sit in: with
+   the fill gone the bar is what marks where the quote starts, so it has to read
+   on my own bubble as well as on someone else's. */
+.msg.out .quote { --quote-colour: var(--bubble-out-text, #fff); }
 .bubble .meta { float: inline-end; margin-block: 6px -2px; margin-inline: 10px 0; font-size: 10.5px; color: var(--bubble-in-time, var(--text-2)); }
 .msg.out .bubble .meta { color: var(--bubble-out-time, var(--bubble-out-text)); background: var(--bubble-out-time-bg, transparent); border-radius: 3px; }
 .bubble.media { padding: 5px; }
@@ -942,15 +953,15 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) svg {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
@@ -962,6 +973,11 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
 .send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
+/* The counter only appears near the ceiling: a quiet number beside Send that
+   turns red at Telegram's 4096-unit limit, where Send stops and the server
+   would have refused the message only after the whole text was uploaded. */
+.composer-count { flex: none; align-self: flex-end; padding: 0 2px 12px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.composer-count.over { color: var(--danger); font-weight: 600; }
 .send:active { transform: scale(.95); }
 :is(#btn-settings, .composer button):focus-visible {
   outline: 2px solid var(--control-focus, var(--accent));
@@ -991,16 +1007,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
      windows. Keep the 46px targets and give the editor the first row. */
   .composer {
     display: grid;
-    grid-template-columns: var(--composer-tool-size) var(--composer-tool-size) var(--composer-tool-size) 1fr;
+    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
     grid-template-areas:
-      "input input input send"
-      "emoji attach audio .";
+      "input input input input send"
+      "emoji attach audio silent .";
     align-items: center;
     row-gap: 6px;
   }
   .composer > #btn-emoji { grid-area: emoji; }
   .composer > #btn-attach { grid-area: attach; }
   .composer > #btn-audio { grid-area: audio; }
+  .composer > #btn-silent { grid-area: silent; }
   .composer > #btn-send { grid-area: send; }
   .composer > textarea { grid-area: input; }
 }
@@ -1037,7 +1054,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   color: var(--text); font-weight: 700;
 }
 .palette-chip:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
-.palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--muted); }
+/* The sender and date rows sit under the attachment chips and carry a count, so
+   the numbers line up instead of pushing the names around. */
+.palette-narrow { padding-top: 6px; }
+/* The count carries information, so it is drawn in the chip's own text colour
+   rather than dimmed below it: at 65% the number measured 3.7:1 on the dark
+   palette and worse on the light one. */
+.palette-chip-count { margin-inline-start: 2px; font-weight: 500; font-variant-numeric: tabular-nums; color: inherit; }
+/* Scope copy says what the list is not showing, so it has to be readable: the
+   old --muted measured 3.3:1 dark and 2.3:1 light. --text-2 clears 4.5:1 in
+   both. */
+.palette-count { margin: 8px 14px 0; font-size: 11.5px; color: var(--text-2); }
 .palette-count:empty { display: none; }
 .hit { display: block; width: 100%; text-align: start; padding: 11px 13px; border-radius: 11px; transition: background .14s; }
 .hit:hover { background: var(--panel-2); }
@@ -1045,8 +1072,14 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
    the focused one and needs no second highlight state. */
 .hit:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
 .hit-title { font-size: 13px; font-weight: 600; }
-.hit-text { margin-top: 3px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hit-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
+/* A match from someone other than the chat it sits in names them, because the
+   palette can narrow by sender and a row that only said the chat would hide
+   which one of them wrote it. */
+.hit-meta { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--text-2); }
+.hit-text { margin-top: 3px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The empty state carries the reason a list is empty, so it is read, not
+   skimmed: --muted measured 3.3:1 on the dark palette and 2.3:1 on the light. */
+.hit-empty { padding: 26px; text-align: center; color: var(--text-2); font-size: 13px; }
 
 .modal { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
@@ -1499,6 +1532,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .forward-origin {
+  margin-block-end: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid currentColor;
+  color: var(--accent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bubble .forward-origin bdi { font-weight: 650; }
+.msg.out .forward-origin { color: var(--bubble-out-text, #fff); }
 .titlebar { position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 9999; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; background: var(--bg-2, #12151c); border-bottom: 1px solid var(--line-soft); -webkit-app-region: drag; user-select: none; }
 .tb-brand { display: flex; align-items: center; gap: 8px; }
 .tb-mark { width: 15px; height: 15px; border-radius: 4px; background: url(mark-32.png) center / cover no-repeat; }
@@ -1550,24 +1594,59 @@ body { padding-top: 34px; }
 
 /* Full-size image viewer: keep controls and readable captions out of the artwork. */
 .viewer {
-  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none; max-block-size: none;
+  position: fixed; inset: 34px 0 0; inline-size: 100%; max-inline-size: none;
+  /* An explicit height: with only insets set, the dialog grew past the window and
+     carried the stage's zoom badge and the caption off screen. */
+  block-size: calc(100vh - 34px); max-block-size: calc(100vh - 34px);
   margin: 0; border: 0; color: #fff; background: rgba(0, 0, 0, .94);
   padding: 62px clamp(12px, 4vw, 40px) 16px;
+  /* The stage takes the room that is left and the caption keeps its own: a photo
+     zoomed inside a stage taller than the window would put the zoom badge and the
+     caption off screen. */
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+  overflow: hidden;
 }
 .viewer[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
 .viewer::backdrop { background: transparent; }
-.viewer-stage { min-inline-size: 0; min-block-size: 0; display: grid; place-items: center; }
-.viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 6px; }
+.viewer-stage { position: relative; min-inline-size: 0; min-block-size: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.viewer img { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; border-radius: 6px;
+  transform-origin: center center; transition: transform .12s ease-out; touch-action: none; }
+.viewer img.zoomed { cursor: grab; transition: none; }
+.viewer img.dragging { cursor: grabbing; }
+.viewer-zoom {
+  position: absolute; inset-block-end: 10px; inset-inline-end: 12px;
+  padding: 3px 8px; border-radius: 99px; font-size: 12px;
+  background: rgba(0, 0, 0, .55); color: #eee; pointer-events: none; z-index: 2;
+}
 .viewer #viewer-close {
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
   border: 0; color: #fff; line-height: 1; cursor: pointer; display: grid; place-items: center;
+  z-index: 3;
 }
 /* The viewer delegates clicks by target ID. Keep the whole X on its button. */
 .viewer #viewer-close svg { pointer-events: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .viewer #viewer-close:hover { background: rgba(255, 255, 255, .22); }
 .viewer #viewer-name { margin: 0; max-block-size: 23vh; overflow: auto; overflow-wrap: anywhere; color: #ddd; text-align: center; font-size: 13px; }
 .viewer #viewer-name:empty { display: none; }
+.viewer .viewer-nav {
+  position: absolute; inset-block-start: 50%; translate: 0 -50%; z-index: 2;
+  display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(42, 50, 64, .72); color: #fff; cursor: pointer;
+}
+.viewer .viewer-nav[hidden] { display: none; }
+.viewer .viewer-nav:hover:not(:disabled) { background: rgba(42, 50, 64, .9); }
+.viewer .viewer-nav:active:not(:disabled) { transform: scale(.94); }
+.viewer .viewer-nav:disabled { opacity: .28; cursor: default; }
+.viewer .viewer-nav svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.viewer .viewer-prev { inset-inline-start: clamp(8px, 2vw, 22px); }
+.viewer .viewer-next { inset-inline-end: clamp(8px, 2vw, 22px); }
+html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
+.viewer #viewer-count { margin: -6px 0 0; color: #aeb6c4; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.viewer #viewer-count:empty { display: none; }
 .viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
 .viewer-feedback p { margin: 0; color: #e9edf5; }
 .viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
@@ -1842,7 +1921,8 @@ body { padding-top: 34px; }
   outline-offset: 2px;
 }
 .settings-dialog .settings-body {
-  display: block;
+  display: flex;
+  flex-direction: column;
   padding: 14px;
   max-block-size: none;
   min-inline-size: 0;
@@ -1850,6 +1930,13 @@ body { padding-top: 34px; }
   scroll-padding: 16px;
   background: var(--bg-2);
   scrollbar-gutter: stable;
+  /* A short window has to show that there is more below: a painted scrollbar
+     rather than an overlay one that only appears while the wheel is moving. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  /* The shadow at the edge says the page continues, which is what a headless
+     screenshot cannot show with a scrollbar that the platform may not paint. */
+  box-shadow: inset 0 -16px 16px -16px rgba(0, 0, 0, .55);
 }
 .settings-card {
   min-inline-size: 0;
@@ -1860,6 +1947,42 @@ body { padding-top: 34px; }
   background: var(--panel);
 }
 .settings-card:last-child { margin-block-end: 0; }
+.shortcut-list { display: grid; gap: 0; margin: 6px 0 0; }
+#settings-panel-shortcuts { display: flex; flex-direction: column; min-block-size: 0; }
+/* The fade says there are more rows below the fold. It lives on the wrapper
+   rather than on the list, because a mask on the scrolling element also masks
+   the scrollbar it paints - which is how the previous version ended up with a
+   bar that existed in CSS and nowhere on screen. */
+.shortcut-scroll { position: relative; min-block-size: 0; display: flex; }
+/* Nothing is dimmed while everything fits: the cue only exists when there is
+   something below the fold, and then it is a sentence rather than a gradient. */
+.shortcut-scroll.has-more::after {
+  content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 14px;
+  background: linear-gradient(to bottom, transparent, var(--panel));
+  pointer-events: none;
+}
+.shortcut-more {
+  position: absolute; inset-inline: 0; bottom: 0; margin: 0; padding: 4px 0 2px;
+  text-align: center; font-size: 12px; color: var(--settings-copy);
+  background: var(--panel); pointer-events: none;
+}
+#settings-panel-shortcuts .shortcut-list { overflow-y: auto; min-block-size: 0; flex: 1; }
+#settings-panel-shortcuts .shortcut-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar { width: 10px; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-track { background: transparent; }
+#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+#settings-panel-shortcuts .shortcut-list:hover::-webkit-scrollbar-thumb { background: var(--settings-copy); background-clip: padding-box; }
+.shortcut-row { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
+.shortcut-row:first-child { border-top: 0; }
+.shortcut-row dt { color: var(--text); font-size: 13px; text-align: start; }
+.shortcut-row dd { margin: 0; color: var(--settings-copy); font-size: 13px; text-align: start; }
+.shortcut-row kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.settings-note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .settings-card-title { margin: 0 0 5px; font-size: 16px; line-height: 1.35; }
 .settings-card .setting-row { padding-inline: 0; min-inline-size: 0; }
 .settings-card .setting-row:first-of-type { border-block-start: 0; }
@@ -1925,6 +2048,19 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 /* A playing gif or video sticker sits where the picture would. */
 .inline-anim { display: block; line-height: 0; max-inline-size: min(320px, 70vw); }
 .inline-anim video { display: block; max-inline-size: 100%; height: auto; border-radius: 10px; }
+/* A gif plays by itself; these are the two things a person wants to do about
+   that. They sit under the picture, not over it, so nothing is covered at any
+   size, and they are real buttons so the keyboard reaches them. */
+.inline-anim-controls { display: flex; gap: 6px; padding-block-start: 6px; line-height: normal; }
+.inline-anim-controls[hidden] { display: none; }
+.inline-anim-controls button {
+  min-block-size: 26px; padding: 3px 10px; border: 1px solid var(--line);
+  border-radius: 99px; background: transparent; color: var(--text-2);
+  font-size: 12px; font-weight: 550; line-height: 1.2;
+}
+.inline-anim-controls button:hover { background: var(--panel-2); color: var(--text); }
+.inline-anim-controls button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--control-focus, var(--accent)); color: var(--text); }
+.inline-anim-controls button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }
 .inline-preview-status { font-size: 12px; }
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
@@ -1970,7 +2106,7 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble.video-message .body { display: block; padding: 8px 10px 0; }
 .bubble.video-message .meta { display: block; float: none; width: fit-content; margin: 2px 10px 4px auto; }
 html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px auto; }
-.video-surface { border-radius: inherit; --video-frame: 16 / 9; }
+.video-surface { border-radius: inherit; --video-frame: 16 / 9; position: relative; }
 .video-surface.is-portrait { --video-frame: 4 / 5; }
 .bubble .play.video { display: block; padding: 0; inline-size: 100%; min-inline-size: 0; border-radius: inherit; }
 .bubble .play.video:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
@@ -2011,6 +2147,62 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px;
 }
 .video-message video.player { inline-size: 100%; aspect-ratio: var(--video-frame); max-block-size: min(50vh, 320px); object-fit: contain; background: #121a24; }
+/* The transport of a round video message: a strip over the bottom edge of the
+   picture, a marker that grows while dragged, and the clock shown only while
+   dragging so the picture stays clean at rest. */
+.round-frame { position: relative; display: block; }
+/* Top centre of the picture, where Telegram puts it on a round video. */
+.round-mute {
+  position: absolute; inset-block-start: 8px; inset-inline-start: 50%; margin-inline-start: -13px;
+  display: grid; place-items: center; inline-size: 26px; block-size: 26px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; cursor: pointer;
+}
+.round-mute svg { inline-size: 16px; block-size: 16px; }
+.round-mute:hover { background: rgba(0, 0, 0, .78); }
+.round-mute:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.round-mute[aria-pressed="true"] { background: rgba(0, 0, 0, .8); }
+.round-seek {
+  position: absolute; inset-inline: 10px; inset-block-end: 9px; block-size: 16px;
+  display: flex; align-items: center; cursor: pointer; touch-action: none; border-radius: 8px;
+}
+.round-seek::before {
+  content: ''; position: absolute; inset-inline: 0; inset-block-start: 50%; block-size: 3px;
+  margin-block-start: -1.5px; border-radius: 2px; background: rgba(255, 255, 255, .34);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
+}
+.round-seek-fill {
+  position: absolute; inset-inline-start: 0; inset-block-start: 50%; block-size: 3px;
+  margin-block-start: -1.5px; inline-size: 0; border-radius: 2px; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .28);
+}
+.round-seek-thumb {
+  position: absolute; inset-inline-start: 0; inset-block-start: 50%; inline-size: 9px; block-size: 9px;
+  margin-block-start: -4.5px; margin-inline-start: -4.5px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); transition: inline-size .12s ease, block-size .12s ease;
+}
+.round-seek.is-dragging .round-seek-thumb { inline-size: 13px; block-size: 13px; margin-block-start: -6.5px; margin-inline-start: -6.5px; }
+.round-seek-time {
+  position: absolute; inset-block-end: 16px; inset-inline-start: 0; padding: 2px 6px; border-radius: 6px;
+  background: #0b0f14; color: #fff; font-size: 11px; line-height: 1.4;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .18);
+  font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; opacity: 0;
+  transition: opacity .12s ease;
+}
+.round-seek.is-dragging .round-seek-time { opacity: 1; }
+.round-seek:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.video-surface.is-round .video-playback-toggle:not(:focus-visible) {
+  position: absolute; inline-size: 1px; block-size: 1px; min-inline-size: 0; min-block-size: 0;
+  margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.video-surface.is-round .video-playback-toggle:focus-visible {
+  min-block-size: 26px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px;
+  background: var(--panel-2); color: var(--text); font-size: 12px; font-weight: 550;
+  outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .round-seek-thumb, .round-seek-time { transition: none; }
+}
 .play-sub { direction: ltr; unicode-bidi: isolate; text-align: start; }
 .play-title { unicode-bidi: isolate; }
 
@@ -2034,6 +2226,18 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    column instead of pushing the shape onto a second row. */
 .bubble .play.voice { flex-wrap: nowrap; align-items: center; }
 .bubble .play.voice .wave { min-inline-size: 0; }
+/* Scrubbing under a loaded voice note or audio track. The native player above
+   it keeps its own controls; this is a second surface for the same element, so
+   it paints where the audio is and writes currentTime, nothing else. */
+.audio-scrub { position: relative; margin: 8px 12px 2px; padding: 5px 0; border-radius: 8px; cursor: pointer; touch-action: none; }
+.audio-scrub .wave { display: flex; align-items: center; justify-content: space-between; gap: 2px; block-size: 24px; }
+.audio-scrub .wave i { flex: none; inline-size: 2px; border-radius: 1px; background: var(--text-2); opacity: .55; }
+.audio-scrub-fill { position: absolute; inset-block: 5px; inset-inline-start: 0; inline-size: 0; border-inline-end: 2px solid var(--accent); background: var(--accent-soft); pointer-events: none; border-start-start-radius: 4px; border-end-start-radius: 4px; }
+.audio-scrub:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+/* No direction override: `inset-inline-start` anchors the fill at the edge the
+   text starts from, so `border-inline-end` is already the progress edge in
+   either direction. Moving it to inline-start put the accent on the fixed end
+   in a right-to-left window, which reads as the wrong position. */
 .bubble .play .play-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bubble .play .play-sub { text-align: start; }
 
@@ -2147,3 +2351,6 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .chat-hover-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-preview { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
+
+/* A composer mode that changes what the send does, so it stays visibly on. */
+#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

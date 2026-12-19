@@ -59,6 +59,7 @@ function contrast(a, b) {
         const pairs = [
           ['attachment button', style('#btn-attach').color, toolBackground('#btn-attach'), 3],
           ['audio button', style('#btn-audio').color, toolBackground('#btn-audio'), 3],
+          ['silent button', style('#btn-silent').color, toolBackground('#btn-silent'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ['settings button', style('#btn-settings').color, style('.rail').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
@@ -82,11 +83,11 @@ function contrast(a, b) {
         }
         const inline = {};
         const box = q('.composer').getBoundingClientRect();
-        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach', '#btn-audio']) {
+        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach', '#btn-audio', '#btn-silent']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
           if (id === '#composer') inline['editor has room'] = rect.width >= 100;
-          if (['#btn-emoji', '#btn-attach', '#btn-audio'].includes(id)) {
+          if (['#btn-emoji', '#btn-attach', '#btn-audio', '#btn-silent'].includes(id)) {
             const button = q(id);
             const minimum = innerWidth > 460 ? 48 : 46;
             inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
@@ -116,7 +117,13 @@ function contrast(a, b) {
       for (const [label, seen] of Object.entries(observations.inline)) {
         if (!seen) failures.push(`${theme} ${width}px ${label} is outside the composer or viewport`);
       }
+      // Backwards from the editor the composer's own controls come in reverse
+      // order: the silent mode sits beside the audio button, not after it.
       await page.focus('#composer');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
@@ -128,9 +135,29 @@ function contrast(a, b) {
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
+      // One more hop leaves the composer: the walk is the mirror of what is on
+      // screen, and the whole control set has to be in it, not just the two
+      // buttons nearest the editor.
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() =>
+        Boolean(document.activeElement.closest('.composer'))), false,
+      'shift-tab past the first composer control leaves the composer');
+      // Forwards, the same set in the other direction: the editor leads to the
+      // send button, which is where a person typing expects it.
+      await page.focus('#composer');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-send');
 
       // The existing attachment harness exercises the native chooser and
-      // review. Count its opening here without accessing any local files.
+      // review. Count its opening here without accessing any local files, from
+      // the attach button, which the walk above has already left behind.
+      await page.focus('#btn-attach');
       await page.$eval('#file', el => { el.click = () => { window.composerChooserOpens = (window.composerChooserOpens || 0) + 1; }; });
       await page.$eval('#audio-file', el => { el.click = () => { window.composerAudioOpens = (window.composerAudioOpens || 0) + 1; }; });
       await page.keyboard.press('Enter');

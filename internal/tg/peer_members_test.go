@@ -39,10 +39,12 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 					t.Fatalf("wrong channel in request: %+v", req.Channel)
 				}
 				requested = ch.ChannelID
-				*out.(*tg.ChannelsChannelParticipants) = tg.ChannelsChannelParticipants{
-					Count: 4,
+				box := out.(*tg.ChannelsChannelParticipantsBox)
+				box.ChannelParticipants = &tg.ChannelsChannelParticipants{
+					Count: 5,
 					Participants: []tg.ChannelParticipantClass{
 						&tg.ChannelParticipant{UserID: 11},
+						&tg.ChannelParticipant{UserID: 13},
 						&tg.ChannelParticipantAdmin{UserID: 7},
 						&tg.ChannelParticipantCreator{UserID: 5},
 						&tg.ChannelParticipantSelf{UserID: 9},
@@ -67,7 +69,7 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 	if err != nil || calls != 1 || requested != 300 {
 		t.Fatalf("wrong call: calls=%d channel=%d err=%v", calls, requested, err)
 	}
-	if out.Total != 4 || !out.Live || out.Peer != channel.Key {
+	if out.Total != 5 || !out.Live || out.Peer != channel.Key {
 		t.Fatalf("wrong header: %+v", out)
 	}
 	if len(out.Members) != 4 {
@@ -80,7 +82,7 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 	if strings.Join(names, ",") != "The Owner,An Admin,Plain Member,Me" {
 		t.Fatalf("wrong order or wrong names: %v", names)
 	}
-	if !out.Members[0].Owner || out.Members[0].Admin {
+	if !out.Members[0].Owner || !out.Members[0].Admin {
 		t.Fatalf("the creator is not marked as the owner: %+v", out.Members[0])
 	}
 	if !out.Members[1].Admin || out.Members[1].Owner {
@@ -93,13 +95,36 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 		t.Fatalf("wrong usernames: %+v", out.Members)
 	}
 	raw, _ := json.Marshal(out)
-	for _, secret := range []string{"4242", "access_hash", "channel:300\""} {
-		if secret == "channel:300\"" {
-			continue
-		}
+	for _, secret := range []string{"4242", "access_hash"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("unexpected information in the roster: %q", raw)
 		}
+	}
+}
+
+func TestChannelPeerMembersRequiresAFullPageResponse(t *testing.T) {
+	m := dialogPageManager(t)
+	channel := store.Peer{Key: "channel:300", Kind: store.KindChannel, ID: 300, AccessHash: 4242}
+	if err := m.st.UpsertPeer(channel); err != nil {
+		t.Fatal(err)
+	}
+	m.state, m.self = StateReady, &Self{ID: 9}
+	var result tg.ChannelsChannelParticipantsClass = &tg.ChannelsChannelParticipantsNotModified{}
+	m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, _ bin.Encoder, out bin.Decoder) error {
+				out.(*tg.ChannelsChannelParticipantsBox).ChannelParticipants = result
+				return nil
+			}
+		}),
+	}})
+	if _, err := m.ChatPeerMembers(t.Context(), channel.Key); !errors.Is(err, ErrPeerMembersUnavailable) {
+		t.Fatalf("not modified without a cached roster: %v", err)
+	}
+	result = &tg.ChannelsChannelParticipants{}
+	page, err := m.ChatPeerMembers(t.Context(), channel.Key)
+	if err != nil || page.Members == nil || len(page.Members) != 0 || !page.Live {
+		t.Fatalf("empty roster must serialize as an array: %+v, %v", page, err)
 	}
 }
 
@@ -179,7 +204,7 @@ func TestPeerMembersRefusesAUserWithoutACall(t *testing.T) {
 	if _, err := m.ChatPeerMembers(t.Context(), "channel:999"); !errors.Is(err, ErrPeerMembersUnavailable) || calls != 0 {
 		t.Fatalf("an uncached peer was fetched: calls=%d err=%v", calls, err)
 	}
-	m.state = StateSignedOut
+	m.state = StateNeedPhone
 	if _, err := m.ChatPeerMembers(t.Context(), user.Key); !errors.Is(err, ErrPeerMembersUnavailable) {
 		t.Fatalf("a signed-out account answered a roster: %v", err)
 	}

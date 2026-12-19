@@ -1328,6 +1328,39 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* unread divider */
 .divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
 
+/* The shortcode list answers ":smi" above the composer. It is a list, not a
+   grid: every row is a name with the emoji it stands for, so the arrow keys and
+   the eye are looking at the same thing. */
+.shortcode-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: min(260px, calc(100% - 2 * var(--composer-pad)));
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  z-index: 21;
+}
+/* A grid wins over the hidden attribute's own display rule, so say it here. */
+.shortcode-pop[hidden] { display: none; }
+.shortcode-pop button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: start;
+}
+.shortcode-pop button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.shortcode-pop .shortcode-emoji { font-size: 18px; line-height: 1; }
+.shortcode-pop .shortcode-name { font-variant-numeric: tabular-nums; }
+
 /* emoji picker */
 .emoji-pop {
   position: absolute;

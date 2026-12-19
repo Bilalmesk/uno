@@ -367,6 +367,10 @@ run node test/ui/theme-state-contrast.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+# Self-contained: emoji shortcodes in the composer, including the three colons
+# that are not shortcodes (an address, a time, the middle of a word) and Enter
+# taking the offered row instead of sending.
+run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
 # Self-contained and sourceless: the Arabic table is read out of app.js itself, so
 # a string the page asks for with no entry - answered in English, silently - fails
@@ -375,13 +379,13 @@ run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js
-# Self-contained: clearing the tab you are reading, and proving an archived
-# chat is out of reach until you stand in Archive.
-run node test/ui/mark-all-read.js
 # Self-contained: a group's member list - the order the core sent, the owner and
 # admin badges, the account marked, a page shorter than the chat saying so, and a
 # refusal that is said rather than drawn as an empty group.
 run node test/ui/member-list.js
+# Self-contained: clearing the tab you are reading, and proving an archived
+# chat is out of reach until you stand in Archive.
+run node test/ui/mark-all-read.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js

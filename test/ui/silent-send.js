@@ -3,9 +3,16 @@
 // silent message. Without the flag the message is an ordinary one, which is
 // what the second half of each language asserts.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const puppeteer = require('puppeteer-core');
 
 (async () => {
+  // A real file for the attachment half, so the send goes through the same
+  // review and upload path a person uses.
+  const file = path.join(os.tmpdir(), 'silent-send.txt');
+  fs.writeFileSync(file, 'a file sent without a sound');
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
     headless: 'new',
@@ -22,10 +29,13 @@ const puppeteer = require('puppeteer-core');
         localStorage.setItem('uno-lang', language);
         const original = window.fetch;
         window.sent = [];
+        window.uploads = [];
         window.fetch = (path, options) => {
           const url = new URL(path, location.href);
-          if (url.pathname !== '/api/send') return original(path, options);
-          window.sent.push(JSON.parse(options?.body || '{}'));
+          if (url.pathname === '/api/send') window.sent.push(JSON.parse(options?.body || '{}'));
+          else if (url.pathname === '/api/upload' && options?.body instanceof FormData) {
+            window.uploads.push({ silent: options.body.get('silent'), caption: options.body.get('caption') });
+          } else return original(path, options);
           return original(path, options);
         };
       }, lang);
@@ -82,9 +92,31 @@ const puppeteer = require('puppeteer-core');
       await say('ordinary two');
       assert.equal((await lastSend()).silent, false, 'turning the mode off stops the flag');
 
+      // The media path is the same promise: with the mode on, the attachment
+      // that goes out is silent, and with it off it is not.
+      const uploads = () => page.evaluate(() => window.uploads.slice());
+      const attach = async () => {
+        const before = (await uploads()).length;
+        const chooser = page.waitForFileChooser();
+        await page.click('#btn-attach');
+        await (await chooser).accept([file]);
+        await page.waitForSelector('#attachment-review[open]');
+        await page.click('#attachment-send');
+        await page.waitForFunction((n) => window.uploads.length > n, {}, before);
+        return (await uploads()).pop();
+      };
+      await page.click('#btn-silent');
+      assert.equal(await pressed(), 'true', 'the mode is on for the attachment half');
+      const quietFile = await attach();
+      assert.equal(quietFile.silent, '1', 'an attachment sent with the mode on carries the flag');
+      await page.click('#btn-silent');
+      assert.equal(await pressed(), 'false', 'the mode is off again for the ordinary attachment');
+      const loudFile = await attach();
+      assert.equal(loudFile.silent, '0', 'an attachment sent with the mode off carries no flag');
+
       assert.deepEqual(errors, [], `no page errors in ${lang}`);
     }
-    console.log('Silent send: the composer mode, its label, a sticky send, a retried silent message and turning it off passed in English and Arabic/RTL.');
+    console.log('Silent send: the composer mode, its label, a sticky send, a retried silent message, turning it off, and an attachment send with the mode on and off passed in English and Arabic/RTL.');
   } finally {
     await browser.close();
   }

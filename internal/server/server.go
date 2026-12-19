@@ -1030,6 +1030,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	silent := r.FormValue("silent") == "1"
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -1061,9 +1062,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	mime := mimeOf(header)
 	var msg store.Message
 	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration)
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption)
+		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
@@ -1086,6 +1087,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		DataB64  string `json:"data_b64"`
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
+		Silent   bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -1134,9 +1136,9 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	var msg store.Message
 	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration)
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {

@@ -953,15 +953,15 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) svg {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
@@ -1007,16 +1007,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
      windows. Keep the 46px targets and give the editor the first row. */
   .composer {
     display: grid;
-    grid-template-columns: var(--composer-tool-size) var(--composer-tool-size) var(--composer-tool-size) 1fr;
+    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
     grid-template-areas:
-      "input input input send"
-      "emoji attach audio .";
+      "input input input input send"
+      "emoji attach audio silent .";
     align-items: center;
     row-gap: 6px;
   }
   .composer > #btn-emoji { grid-area: emoji; }
   .composer > #btn-attach { grid-area: attach; }
   .composer > #btn-audio { grid-area: audio; }
+  .composer > #btn-silent { grid-area: silent; }
   .composer > #btn-send { grid-area: send; }
   .composer > textarea { grid-area: input; }
 }

@@ -718,6 +718,7 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
         mime: file && file.type,
         data_b64: file ? await fileToBase64(file) : '',
       };
+      body.silent = options.body.get('silent') === '1';
       if (options.body.get('audio') === '1') {
         body.audio = true;
         body.duration = Number(options.body.get('duration')) || 0;
@@ -7620,7 +7621,9 @@ function reviewAttachment(file, target, { duration = 0 } = {}) {
   }
   const originalDraft = $('#composer').value;
   const seconds = Number.isFinite(duration) && duration > 0 ? Math.min(86400, Math.round(duration)) : 0;
-  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds };
+  // The mode is read when the file is picked, so the review and the send
+  // agree with what the composer showed at the time.
+  pendingAttachment = { target, file, originalDraft, sending: false, duration: seconds, silent: state.silent === true };
   $('#attachment-caption').value = originalDraft;
   renderAttachmentFile(file);
   $('#attachment-destination').textContent = peerTitle(peerOf(target.peer), target.peer);
@@ -7655,6 +7658,7 @@ async function sendAttachment() {
   form.append('peer', draft.target.peer);
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
+  form.append('silent', draft.silent === true ? '1' : '0');
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));

@@ -953,15 +953,15 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio) svg {
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
+.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
@@ -1007,16 +1007,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
      windows. Keep the 46px targets and give the editor the first row. */
   .composer {
     display: grid;
-    grid-template-columns: var(--composer-tool-size) var(--composer-tool-size) var(--composer-tool-size) 1fr;
+    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
     grid-template-areas:
-      "input input input send"
-      "emoji attach audio .";
+      "input input input input send"
+      "emoji attach audio silent .";
     align-items: center;
     row-gap: 6px;
   }
   .composer > #btn-emoji { grid-area: emoji; }
   .composer > #btn-attach { grid-area: attach; }
   .composer > #btn-audio { grid-area: audio; }
+  .composer > #btn-silent { grid-area: silent; }
   .composer > #btn-send { grid-area: send; }
   .composer > textarea { grid-area: input; }
 }
@@ -1287,6 +1288,16 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .bubble .mention { color: var(--accent); }
 .bubble .spoiler { background: var(--text-2); color: transparent; border-radius: 4px; cursor: pointer; }
 .bubble .spoiler.revealed { background: none; color: inherit; }
+/* Telegram's edit diff: inserted text reads as an addition, deleted text as a
+   removal, and a replacement combines both (the old spelling struck out
+   beside the new one). Colours are the theme's own ok/danger text tokens so
+   contrast holds in every palette; the tinted background keeps the span
+   readable on the outgoing bubble as well. */
+.bubble ins.diff-add { text-decoration: none; color: var(--ok); background: rgba(0, 199, 62, .14); border-radius: 3px; padding: 0 2px; }
+.bubble del.diff-del { text-decoration: line-through; color: var(--danger); background: rgba(255, 107, 107, .14); border-radius: 3px; padding: 0 2px; }
+.bubble .diff-replace { background: rgba(255, 159, 67, .16); border-radius: 3px; padding: 0 2px; text-decoration: underline dotted; }
+.msg.out .bubble ins.diff-add, .msg.out .bubble del.diff-del { color: inherit; }
+.msg.out .bubble ins.diff-add { text-decoration: underline; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }
@@ -2341,6 +2352,29 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .download-folder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #download-folder-name { overflow-wrap: anywhere; }
 
+/* Scheduled history keeps the chat and refresh action in reach while scrolling. */
+#scheduled { color: var(--text); padding: 0; max-block-size: 85vh; }
+#scheduled[open] { display: flex; flex-direction: column; }
+#scheduled::backdrop { background: rgb(5 7 11 / 62%); }
+#scheduled header, #scheduled footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
+#scheduled header { border-block-end: 1px solid var(--line); }
+#scheduled header div { min-inline-size: 0; }
+#scheduled h2 { font-size: 18px; margin: 0 0 3px; }
+#scheduled-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scheduled-peer, #scheduled footer, #scheduled-status { color: var(--text-2); font-size: 13px; }
+#scheduled footer { border-block-start: 1px solid var(--line); padding-block: 10px; }
+#scheduled-refresh { font-weight: 600; background: var(--panel-2); border-radius: 12px; padding: 10px 14px; }
+#scheduled-refresh:hover { background: var(--accent-soft); }
+#scheduled-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
+#scheduled-status { text-align: center; padding: 24px 16px; margin: 0; }
+#scheduled-status:empty { display: none; }
+#scheduled-items { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
+#scheduled-items li { padding-block: 14px; }
+#scheduled-items li + li { border-block-start: 1px solid var(--line-soft); }
+#scheduled-items strong { color: var(--text-2); font-size: 12px; }
+#scheduled-items p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+#scheduled :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 /* A hover card for a chat row: the facts the list already holds. Positioned by
    script so it never leaves the window, and pointer-events none so resting on
    the card cannot keep it open or steal the row's own hover. */
@@ -2350,3 +2384,6 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .chat-hover-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-preview { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
+
+/* A composer mode that changes what the send does, so it stays visibly on. */
+#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

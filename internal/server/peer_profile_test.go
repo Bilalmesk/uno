@@ -64,6 +64,11 @@ func TestPeerProfileIPCUsesOnlyCurrentAccountScope(t *testing.T) {
 				return tg.ProfileGiftPreview{Peer: key, Gifts: []tg.ProfileGiftTile{{Kind: "gift", Title: name + " gift"}}}, nil
 			})
 		})
+		mux.HandleFunc("GET /api/scheduled", func(w http.ResponseWriter, req *http.Request) {
+			serveScheduled(w, req, func(_ context.Context, key string) (tg.ScheduledHistory, error) {
+				return tg.ScheduledHistory{Peer: key, Items: []tg.ScheduledItem{{Date: 1900000000, Preview: name + " queue"}}}, nil
+			})
+		})
 		return accountset.Instance{Handler: mux, Hub: tg.NewHub(), Start: func(context.Context) {},
 			Invalidate: func() {}, Retire: func() {}, Close: func() {}}, nil
 	}, hub)
@@ -109,7 +114,19 @@ func TestPeerProfileIPCUsesOnlyCurrentAccountScope(t *testing.T) {
 		}
 		return decoded
 	}
+	scheduledPath := "/api/scheduled?peer=user%3A17"
+	checkQueue := func(scope, expected string) {
+		t.Helper()
+		out := request("GET", scheduledPath, scope, nil, http.StatusOK)
+		raw, _ := json.Marshal(out.Body)
+		var queue tg.ScheduledHistory
+		if err := json.Unmarshal(raw, &queue); err != nil || len(queue.Items) != 1 || queue.Items[0].Preview != expected {
+			t.Fatalf("wrong account queue: %s", raw)
+		}
+	}
 	primary := snapshot()
+	request("GET", scheduledPath, "", nil, http.StatusConflict)
+	checkQueue(primary.Scope, "First profile queue")
 	path := "/api/peer-profile?peer=user%3A17"
 	get := func(scope, name, phone string) {
 		t.Helper()
@@ -137,6 +154,8 @@ func TestPeerProfileIPCUsesOnlyCurrentAccountScope(t *testing.T) {
 	getGifts(primary.Scope, "First profile gift")
 	request("POST", "/api/accounts/select", primary.Scope, map[string]bool{"add": true}, http.StatusOK)
 	other := snapshot()
+	request("GET", scheduledPath, primary.Scope, nil, http.StatusConflict)
+	checkQueue(other.Scope, "Second profile queue")
 	out := request("GET", path, primary.Scope, nil, http.StatusConflict)
 	body, _ := json.Marshal(out.Body)
 	if strings.Contains(string(body), "1202555") {

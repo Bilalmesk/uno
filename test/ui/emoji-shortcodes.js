@@ -104,8 +104,11 @@ function serve(onSend) {
       page.on('pageerror', (e) => errors.push(String(e)));
       await page.evaluateOnNewDocument((l) => localStorage.setItem('uno-lang', l), lang);
       await page.goto(base, { waitUntil: 'networkidle2' });
-      await page.waitForSelector('#composer');
-      await page.waitForFunction(() => window.state && window.state.status && window.state.status.state === 'ready').catch(() => {});
+      await page.waitForFunction((peer) => {
+        const box = document.querySelector('#composer');
+        return state.status?.state === 'ready' && state.active === peer &&
+          box?.getClientRects().length > 0 && !box.disabled && !box.readOnly;
+      }, {}, PEER.key);
       const type = async (text) => {
         await page.click('#composer');
         await page.evaluate(() => { const box = document.querySelector('#composer'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); });

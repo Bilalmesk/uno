@@ -953,18 +953,28 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 || strings.TrimSpace(req.Text) == "" {
+	// Empty text is not refused here: on a message that carries media it means
+	// "remove the caption", which is a real edit, and only the manager can tell
+	// whether this message has media to keep. A blank edit of a message with no
+	// media comes back as ErrMessageEmpty below, with its own sentence.
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.Peer) || req.ID <= 0 || req.ID > 1<<31-1 {
 		fail(w, http.StatusBadRequest, errors.New("Select a valid message and enter your changes."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if err := tg.ValidMessageText(req.Text); err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
+	if strings.TrimSpace(req.Text) != "" {
+		if err := tg.ValidMessageText(req.Text); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, errors.New("A message with no media has nothing left once its text is removed."))
+			return
+		}
 		messageActionFailure(w, err)
 		return
 	}

@@ -526,6 +526,7 @@ const AR = {
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -6149,9 +6150,15 @@ async function saveEdit() {
   const account = signedInAccount(), scope = chatMenuScope();
   const revision = editRevision;
   const operation = JSON.stringify([account, scope, peer, id]);
+  // An empty composer means "remove the caption" when the message being edited
+  // carries media: the caption is that message's text, and removing it is a real
+  // edit. On a message with no media an empty edit would leave nothing behind,
+  // so it is refused here as well as in the core.
+  const target = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
+  const clearing = text === '' && !!target && !!target.media_kind;
   const current = () => revision === editRevision && state.active === peer && state.chatLoad === load && !accountView.changing &&
     account === signedInAccount() && scope === chatMenuScope() && state.editing === id && box.value.trim() === text;
-  if (!text || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
+  if ((!text && !clearing) || !id || !peer || !account || !current() || pendingEdits.has(operation)) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
@@ -6169,7 +6176,10 @@ async function saveEdit() {
     replaceRow(edited, previous);
     toast(t('Edited'));
   } catch (err) {
-    if (current()) toast(err.message, true);
+    // A clear that Telegram refuses says so in its own words rather than reading
+    // as a generic failure: the caption is still there either way, and that is
+    // the thing the reader needs to know.
+    if (current()) toast(clearing ? `${t('This caption could not be cleared')} · ${err.message}` : err.message, true);
   } finally {
     pendingEdits.delete(operation);
   }

@@ -71,6 +71,28 @@ const puppeteer = require('puppeteer-core');
     assert.match(view[1].when, /Last active/, 'the row carries when it was last active');
     assert.equal(ends.length, 0, 'opening Settings must not end anything');
 
+    // Two devices can share a model name. Pick the older, second row.
+    sessions.push({ ...sessions[1], hash: '333', ip: '10.0.0.3', date_active: 1893400000 });
+    await page.click('#sessions-refresh');
+    const secondEnd = '#sessions-list .session-row:nth-child(3) .session-end';
+    await page.waitForSelector(secondEnd, { visible: true });
+    await page.click(secondEnd);
+    const confirmation = await page.$eval('.session-end-confirm', el => ({
+      label: el.getAttribute('aria-label'),
+      visible: el.parentElement.textContent,
+    }));
+    await page.click('.session-end-cancel');
+    assert.equal(ends.length, 0, 'cancelling the duplicate did not send an end');
+    assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), secondEnd), true,
+      'Cancel returns focus to the selected duplicate, not the first model-name match');
+    assert.match(confirmation.label, /Pixel 9.*10\.0\.0\.3/, 'accessible confirmation distinguishes the duplicate');
+    assert.match(confirmation.visible, /Pixel 9.*10\.0\.0\.3/, 'visible confirmation distinguishes the duplicate');
+    await page.click(secondEnd);
+    await page.click('.session-end-confirm');
+    await page.waitForFunction(() => document.querySelectorAll('#sessions-list .session-row').length === 2);
+    assert.deepEqual(ends.splice(0), [{ account_id: '5012345678', hash: '333', generation: 'connection:1' }],
+      'only deliberate confirmation sends one request for the exact selected duplicate');
+
     const askEnd = async () => {
       await page.click('#sessions-list .session-end');
       await page.waitForSelector('.session-end-confirm', {visible: true});

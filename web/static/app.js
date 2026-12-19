@@ -8679,17 +8679,26 @@ function sessionWhen(ts) {
   return rowTime(ts, {});
 }
 
-function renderAccountSessions() {
+function renderAccountSessions(focusSession) {
   const list = $('#sessions-list');
   list.innerHTML = '';
   // This device leads the list, the rest newest-active first: Telegram's own
   // order is not promised and one of these is the session the reader is using.
   const rows = [...sessionsView.list].sort((a, b) =>
     Number(!!b.current) - Number(!!a.current) || (b.date_active || 0) - (a.date_active || 0));
-  for (const s of rows) {
+  const modelFor = s => (s.device_model || s.app_name || s.platform || t('Device')).trim();
+  const models = rows.map(modelFor);
+  const modelCounts = new Map();
+  for (const model of models) modelCounts.set(model, (modelCounts.get(model) || 0) + 1);
+  let focusButton = null;
+  for (const [index, s] of rows.entries()) {
     const item = document.createElement('li');
     item.className = 'session-row' + (s.current ? ' current' : '');
-    const model = (s.device_model || s.app_name || s.platform || t('Device')).trim();
+    const model = models[index];
+    // List position only disambiguates presentation; the selected session object
+    // remains the identity used for focus and the confirmed action.
+    const duplicate = modelCounts.get(model) > 1;
+    const displayName = duplicate ? model + ' #' + (index + 1) : model;
     const platform = s.platform && s.platform !== model ? s.platform : '';
     const meta = [
       s.app_name && s.app_name !== model ? s.app_name : '',
@@ -8701,7 +8710,7 @@ function renderAccountSessions() {
     const created = sessionWhen(s.date_created);
     const when = [active ? t('Last active') + ' ' + active : '', created ? t('Signed in') + ' ' + created : ''].filter(Boolean).join(' · ');
     item.innerHTML = '<div class="session-info">' +
-      '<span class="session-name" dir="auto">' + esc(model) + (s.current ? ' <span class="session-this">' + esc(t('This device')) + '</span>' : '') + '</span>' +
+      '<span class="session-name" dir="auto">' + esc(displayName) + (s.current ? ' <span class="session-this">' + esc(t('This device')) + '</span>' : '') + '</span>' +
       (platform ? '<span class="session-platform"></span>' : '') +
       (meta ? '<span class="session-meta" dir="ltr">' + esc(meta) + '</span>' : '') +
       (when ? '<span class="session-when"></span>' : '') +
@@ -8713,7 +8722,9 @@ function renderAccountSessions() {
       button.type = 'button';
       button.className = 'ghost danger session-end';
       button.textContent = t('End session');
-      button.setAttribute('aria-label', t('End session') + ' · ' + model);
+      const deviceLabel = duplicate ? [displayName, platform, meta, when].filter(Boolean).join(' · ') : displayName;
+      button.setAttribute('aria-label', t('End session') + ' · ' + deviceLabel);
+      if (s === focusSession) focusButton = button;
       const confirmation = sessionsView.confirmation;
       button.disabled = sessionsView.busy || !!confirmation;
       button.addEventListener('click', () => {
@@ -8725,7 +8736,10 @@ function renderAccountSessions() {
       item.appendChild(button);
       if (confirmation?.session === s) {
         const actions = document.createElement('div');
-        const label = t('Confirm sign-out for this device') + ' · ' + model;
+        const label = t('Confirm sign-out for this device') + ' · ' + deviceLabel;
+        const prompt = document.createElement('p');
+        prompt.dir = 'auto';
+        prompt.textContent = label;
         actions.setAttribute('role', 'group');
         actions.setAttribute('aria-label', label);
         const confirmButton = document.createElement('button');
@@ -8741,16 +8755,15 @@ function renderAccountSessions() {
         cancelButton.addEventListener('click', () => {
           if (sessionsView.confirmation !== confirmation) return;
           sessionsView.confirmation = null;
-          renderAccountSessions();
-          [...list.querySelectorAll('.session-end')]
-            .find(el => el.getAttribute('aria-label') === t('End session') + ' · ' + model)?.focus();
+          renderAccountSessions(confirmation.session);
         });
-        actions.append(confirmButton, cancelButton);
+        actions.append(prompt, confirmButton, cancelButton);
         item.appendChild(actions);
       }
     }
     list.appendChild(item);
   }
+  focusButton?.focus();
 }
 
 async function endAccountSession(confirmation) {

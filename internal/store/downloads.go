@@ -42,6 +42,8 @@ type Download struct {
 	RetryAt   int64  `json:"retry_at"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
+
+	VaultGeneration int64 `json:"-"` // exclusive running claim; manual retries may reset Attempts
 }
 
 // EnqueueDownload puts one file in the queue, or updates the queued copy of it.
@@ -95,18 +97,18 @@ func (s *Store) ClaimNextDownload(now int64) (Download, bool, error) {
 
 	var d Download
 	err = tx.QueryRow(`
-SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
+SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at, vault_generation
 FROM downloads
 WHERE state = 'queued' OR (state = 'failed' AND retry_at > 0 AND retry_at <= ?)
 ORDER BY priority DESC, id ASC
-LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
+LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt, &d.VaultGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Download{}, false, nil
 	}
 	if err != nil {
 		return Download{}, false, err
 	}
-	if _, err := tx.Exec(`UPDATE downloads SET state = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?`, DownloadRunning, now, d.ID); err != nil {
+	if _, err := tx.Exec(`UPDATE downloads SET state = ?, attempts = attempts + 1, vault_generation = vault_generation + 1, updated_at = ? WHERE id = ?`, DownloadRunning, now, d.ID); err != nil {
 		return Download{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -114,6 +116,7 @@ LIMIT 1`, now).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.Msg
 	}
 	d.State = DownloadRunning
 	d.Attempts++
+	d.VaultGeneration++
 	d.UpdatedAt = now
 	return d, true, nil
 }

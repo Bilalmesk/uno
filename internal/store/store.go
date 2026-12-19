@@ -217,6 +217,8 @@ CREATE TABLE IF NOT EXISTS downloads (
   part_size  INTEGER NOT NULL DEFAULT 0,
   parts_total INTEGER NOT NULL DEFAULT 0,
   parts_done BLOB,
+  vault_checkpoint BLOB,
+  vault_generation INTEGER NOT NULL DEFAULT 0,
   attempts   INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   retry_at   INTEGER NOT NULL DEFAULT 0,
@@ -293,6 +295,8 @@ func Open(path string) (*Store, error) {
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
+		{"downloads", "vault_checkpoint", "BLOB"},
+		{"downloads", "vault_generation", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureColumn(db, column.table, column.name, column.decl); err != nil {
 			db.Close()

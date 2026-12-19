@@ -74,7 +74,30 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
             $previous = $registration
             Start-Sleep -Seconds 1
         }
-        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count)"
+        # Say what was actually seen, and say it in the log's own words when the
+        # bundle reported losing its registration. Without this a lost
+        # registration and a slow one both surface as "found 0", which is the
+        # one fact that cannot be acted on.
+        $seen = if ($entry.Count -eq 0) {
+            'no Uno entry carrying a bundle cache path'
+        } else {
+            ($entry | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)" }) -join ' | '
+        }
+        $reason = ''
+        $upgradeLog = Join-Path $logs 'upgrade.log'
+        if (Test-Path -LiteralPath $upgradeLog) {
+            $decisive = @(Select-String -LiteralPath $upgradeLog -ErrorAction SilentlyContinue -Pattern @(
+                'Failed to open registration key',
+                'Failed to end session in per-user process',
+                'Failed to configure per-user related bundle',
+                'Failed to create embedded process'
+            ))
+            if ($decisive.Count -gt 0) {
+                $reason = ' The upgrade log reports the bundle losing its own registration: ' +
+                    (($decisive | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+            }
+        }
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen.$reason"
     } finally {
         $waited.Stop()
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
@@ -217,5 +240,17 @@ try {
     }
     if (Test-Path -LiteralPath $shellLog) {
         Copy-Item -LiteralPath $shellLog -Destination (Join-Path $logs 'uno-shell.log') -ErrorAction Continue
+    }
+    # Burn writes the related bundle's own uninstall log to TEMP rather than to
+    # the path passed here, so when the old bundle removes the new bundle's
+    # registration the only evidence lived in a file nothing collected. Keep
+    # those logs with the rest of the proof.
+    $tempLogs = @(Get-ChildItem -Path $env:TEMP -Filter 'Uno_*.log' -File -ErrorAction SilentlyContinue)
+    if ($tempLogs.Count -gt 0) {
+        $related = Join-Path $logs 'related'
+        New-Item -ItemType Directory -Force -Path $related | Out-Null
+        foreach ($tempLog in $tempLogs) {
+            Copy-Item -LiteralPath $tempLog.FullName -Destination $related -ErrorAction Continue
+        }
     }
 }

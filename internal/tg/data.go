@@ -1535,6 +1535,23 @@ func messageFromUpdates(res tg.UpdatesClass) *tg.Message {
 	return nil
 }
 
+// sendMediaRequest builds the request that carries an attachment. It is
+// separate for the same reason sendTextRequest is: the flags that decide how
+// the message lands - including whether it arrives without a sound - can be
+// checked without an upload, a client or a Telegram connection.
+func sendMediaRequest(peer tg.InputPeerClass, media tg.InputMediaClass, caption string, randomID int64, silent bool) *tg.MessagesSendMediaRequest {
+	req := &tg.MessagesSendMediaRequest{
+		Peer:     peer,
+		Media:    media,
+		Message:  caption,
+		RandomID: randomID,
+	}
+	if silent {
+		req.SetSilent(true)
+	}
+	return req
+}
+
 // ErrUploadOffline means the upload did not start because no client existed.
 var ErrUploadOffline = errors.New("Telegram is not connected")
 
@@ -1615,15 +1632,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
 	randomID := rand.Int63()
-	req := &tg.MessagesSendMediaRequest{
-		Peer:     ip,
-		Media:    media,
-		Message:  caption,
-		RandomID: randomID,
-	}
-	if silent {
-		req.SetSilent(true)
-	}
+	req := sendMediaRequest(ip, media, caption, randomID, silent)
 	res, err := client.API().MessagesSendMedia(ctx, req)
 	if err != nil {
 		return store.Message{}, err

@@ -479,7 +479,9 @@ const AR = {
   'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
   'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
   'From': 'من', 'User': 'مستخدم', 'Channel': 'قناة', 'Chat': 'محادثة',
-  'Chat actions': 'إجراءات المحادثة', 'Open chat': 'فتح المحادثة',
+  'Chat actions': 'إجراءات المحادثة',
+  'Jump to the beginning': 'الانتقال إلى البداية',
+  'Stopped at the oldest message loaded so far. Reload the chat to fetch older history.': 'توقّف عند أقدم رسالة محمّلة حتى الآن. أعد تحميل المحادثة لجلب السجل الأقدم.', 'Open chat': 'فتح المحادثة',
   'Mark as read': 'تحديد كمقروءة', 'Mark as unread': 'تحديد كغير مقروءة',
   'Archive chat': 'أرشفة المحادثة', 'Unarchive chat': 'إخراج المحادثة من الأرشيف',
   'Pin chat': 'تثبيت المحادثة', 'Unpin chat': 'إلغاء تثبيت المحادثة',
@@ -4001,6 +4003,7 @@ const chatHeaderMenuItems = {
   archive: [chatMenuLabels.archive, chatMenuIcons.archive],
   unarchive: [chatMenuLabels.unarchive, chatMenuIcons.unarchive],
   copy_name: ['Copy chat name', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'],
+  jump_start: ['Jump to the beginning', '<path d="M6 5v14"/><path d="M18 6l-8 6 8 6z"/>'],
   profile: ['View chat profile', '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'],
   search: ['Search in this chat', '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'],
   members: ['Members', '<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 19a5 5 0 0 1 6-4.6"/>'],
@@ -4136,6 +4139,10 @@ function chatHeaderMenuModel() {
     if (chatMenuActions(entry).includes(action)) actions.push(action);
   }
   actions.push('reload');
+  // Walking a chat all the way back to its first message only makes sense for
+  // a full view of real history: not a search hit or linked post window, and
+  // only when there may be more above what is loaded.
+  if (!state.searchTarget && (state.hasMore || state.memFrom > 0) && !unreadJumpView) actions.push('jump_start');
   return { title, actions };
 }
 
@@ -4219,6 +4226,7 @@ function bindChatHeaderMenu() {
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
+    if (action === 'jump_start') void jumpToBeginning(target);
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));
   document.addEventListener('pointerdown', event => {
@@ -8064,6 +8072,62 @@ async function loadOlder() {
       if (m2) m2.hidden = true;
       paintOlderHistoryControl();
     }
+  }
+}
+
+// jumpToBeginning walks the chat back to its first message through the same
+// older-history loader the scroll uses, then puts the reader on the oldest
+// bubble. It is bounded so a huge channel cannot pin the page: after
+// JUMP_BEGINNING_PAGES pages it stops at the oldest message loaded so far and
+// says so. Any chat switch, reload or account change ends it at once.
+const JUMP_BEGINNING_PAGES = 60;
+let jumpBeginning = null;
+
+async function jumpToBeginning(target) {
+  const key = state.active, load = state.chatLoad, scope = chatMenuScope();
+  if (!key || !scope || state.searchTarget || accountView.changing || state.selectMode) return;
+  if (!chatHeaderMenuCurrent(target) && state.active !== key) return;
+  if (jumpBeginning) return;
+  const view = { key, load, scope };
+  const current = () => state.active === view.key && state.chatLoad === view.load && chatMenuScope() === view.scope && !accountView.changing;
+  jumpBeginning = view;
+  const countBefore = state.messages.length;
+  const oldestBefore = state.messages.find((m) => m.msg_id > 0)?.msg_id ?? 0;
+  let pages = 0, capped = false;
+  try {
+    while (pages < JUMP_BEGINNING_PAGES) {
+      if (!current() || state.searchTarget || state.loadingOlder) break;
+      if (!state.hasMore && state.memFrom === 0) break;
+      const memBefore = state.memFrom, cursorBefore = state.historyBefore;
+      await loadOlder();
+      if (!current()) return;
+      pages++;
+      // A page that changed nothing above (error toast, empty replay) would
+      // loop forever; stop on it instead of spinning.
+      const progressed = state.memFrom !== memBefore || state.historyBefore !== cursorBefore ||
+        (state.messages[0]?.msg_id ?? 0) !== oldestBefore || state.messages.length !== countBefore;
+      if (!progressed && state.loadingOlder) break;
+      if (!state.hasMore && state.memFrom === 0) break;
+      // Give the frame back between pages so the reader can still interact.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (current() && (state.hasMore || state.memFrom > 0)) capped = true;
+    if (!current()) return;
+    const node = state.messages.find((m) => m.msg_id > 0);
+    const row = node ? $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(node.msg_id))}"]`) : null;
+    if (row) {
+      row.scrollIntoView({ block: 'start' });
+      const firstButton = row.querySelector('.select-check, button');
+      if (document.activeElement === document.body || !$('#messages').contains(document.activeElement)) {
+        // Keep keyboard focus with the reader's jump, not back at the menu.
+        $('#messages').focus({ preventScroll: true });
+      }
+    } else {
+      $('#messages').scrollTop = 0;
+    }
+    if (capped) toast(t('Stopped at the oldest message loaded so far. Reload the chat to fetch older history.'), true);
+  } finally {
+    if (jumpBeginning === view) jumpBeginning = null;
   }
 }
 

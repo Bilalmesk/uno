@@ -358,6 +358,9 @@ stop_fixture
 # that fixture serves a long history in pages.
 start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
+# Jump to the beginning: the header menu action walks the paged history back to
+# the first message and lands on it, and disappears once nothing older remains.
+run node test/ui/jump-beginning.js http://127.0.0.1:8920/#peer=user:1
 run node test/ui/plain-quote.js
 run node test/ui/caption-clear.js
 stop_fixture

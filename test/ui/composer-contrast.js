@@ -207,7 +207,11 @@ function contrast(a, b) {
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-audio');
+      // The control before the emoji button is the silent toggle, not the audio
+      // button: #310 added btn-silent between btn-audio and the emoji button, so
+      // a Shift+Tab out of the picker lands there first. This row was written
+      // against the order before that button existed.
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#composer');
       await page.$eval('#composer', el => el.setSelectionRange(2, 9));

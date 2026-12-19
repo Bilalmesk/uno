@@ -1,0 +1,92 @@
+package tg
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/gotd/td/tg"
+)
+
+type pinRPC interface {
+	MessagesUpdatePinnedMessage(context.Context, *tg.MessagesUpdatePinnedMessageRequest) (tg.UpdatesClass, error)
+}
+
+// PinMessage binds the mutation and its result to the same signed-in session.
+func (m *Manager) PinMessage(ctx context.Context, peerKey string, msgID int, pin bool) error {
+	client, current := m.linkReadSession(ctx)
+	if !current() {
+		return ErrMessageActionOffline
+	}
+	return m.pinMessage(ctx, client.API(), current, peerKey, msgID, pin)
+}
+
+func (m *Manager) pinMessage(ctx context.Context, api pinRPC, current func() bool, key string, id int, pin bool) error {
+	if id <= 0 || id > 1<<31-1 || !current() {
+		return ErrMessageActionStale
+	}
+	peer, err := m.messagePeer(key)
+	if err != nil {
+		return err
+	}
+	if _, self := peer.(*tg.InputPeerSelf); !self && folderPeerKey(peer, 0) != key {
+		return ErrMessageActionStale
+	}
+	if !current() {
+		return ErrMessageActionStale
+	}
+	result, err := api.MessagesUpdatePinnedMessage(ctx, &tg.MessagesUpdatePinnedMessageRequest{
+		Peer: peer, ID: id, Unpin: !pin,
+	})
+	if err != nil {
+		return humanError(err)
+	}
+	// The initiating client may only receive the update in the RPC reply.
+	// Feed it through the same sequencing and gap checks as pushed updates.
+	if result == nil || !current() || m.handleRawUpdates(ctx, result) != nil {
+		return ErrMessageActionUnconfirmed
+	}
+	return nil
+}
+
+func (m *Manager) bindPinnedMessages() {
+	m.dispatcher.OnPinnedMessages(func(_ context.Context, _ tg.Entities, update *tg.UpdatePinnedMessages) error {
+		key, ok := PeerKey(update.Peer)
+		if !ok {
+			return nil
+		}
+		return m.applyPinUpdate(key, update.Pinned, update.Messages)
+	})
+	m.dispatcher.OnPinnedChannelMessages(func(_ context.Context, _ tg.Entities, update *tg.UpdatePinnedChannelMessages) error {
+		if update.ChannelID <= 0 {
+			return nil
+		}
+		return m.applyPinUpdate(fmt.Sprintf("channel:%d", update.ChannelID), update.Pinned, update.Messages)
+	})
+}
+
+func (m *Manager) applyPinUpdate(key string, pinned bool, ids []int) error {
+	id := 0
+	if pinned {
+		for _, candidate := range ids {
+			if candidate > id && candidate <= 1<<31-1 {
+				id = candidate
+			}
+		}
+		if id == 0 {
+			return nil
+		}
+		if err := m.st.SetDialogPinnedMessage(key, id); err != nil {
+			return err
+		}
+	} else {
+		cleared, err := m.st.ClearDialogPinIfListed(key, ids)
+		if err != nil || !cleared {
+			return err
+		}
+	}
+	m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
+		"peer_key":       key,
+		"pinned_message": id,
+	}})
+	return nil
+}

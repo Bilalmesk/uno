@@ -1,0 +1,164 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'],
+  });
+  try {
+    for (const [lang, width, height] of [['en', 1100, 720], ['ar', 360, 540]]) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(6000);
+      await page.setViewport({ width, height });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      // The queue is promised in local time. Pin the zone, or a UTC runner
+      // cannot tell a local formatter from a hard-coded UTC one.
+      await page.emulateTimezone('Asia/Tokyo');
+      await page.evaluateOnNewDocument(language => {
+        localStorage.setItem('uno-lang', language);
+        const original = window.fetch;
+        window.calls = [];
+        window.pending = [];
+        window.fetch = (path, options) => {
+          const url = new URL(path, location.href);
+          if (url.pathname !== '/api/scheduled') return original(path, options);
+          window.calls.push([url.search, options?.method || 'GET', options?.cache]);
+          // Deliberately deliver late responses even after cancellation, as
+          // a native reply already in flight can outlive the web request.
+          return new Promise(resolve => window.pending.push((data, status) =>
+            resolve(new Response(JSON.stringify(data), { status }))));
+        };
+      }, lang);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg');
+      // The menu targets the chat and its load. A history load landing under
+      // the open menu closes it, so wait for the load to settle before
+      // opening rather than racing it for the harness's own setup.
+      const settled = async () => {
+        let last = -1;
+        for (let i = 0; i < 20; i++) {
+          const now = await page.evaluate(() => state.chatLoad);
+          if (now === last) return;
+          last = now;
+          await sleep(50);
+        }
+      };
+      const open = async () => {
+        await settled();
+        await page.focus('#btn-peer-profile');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('F10');
+        await page.keyboard.up('Shift');
+        const action = '[data-chat-header-action="scheduled"]';
+        await page.waitForSelector(action, { visible: true });
+        await page.focus(action);
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#scheduled[open]');
+      };
+      const count = () => page.evaluate(() => window.calls.length);
+      const finish = async (data, status = 200) => {
+        await page.evaluate((data, status) => window.pending.shift()(data, status), data, status);
+        await page.waitForFunction(() => !document.querySelector('#scheduled-refresh').hasAttribute('aria-disabled'));
+      };
+      const read = sel => page.$eval(sel, el => el.textContent);
+      const item = { date: 1900000000, preview: '<b>literal</b>', processing: false, repeats: true };
+      const reply = { peer: 'user:1', items: [], partial: false };
+      assert.equal(await count(), 0);
+      await open();
+      assert.equal(await read('#scheduled-title'), lang === 'ar' ? 'الرسائل المجدولة' : 'Scheduled messages');
+      await page.click('#scheduled-refresh');
+      assert.equal(await count(), 1);
+      await finish({ ...reply, items: [item, { ...item, preview: '', date: 0x7ffffffe },
+        { ...item, preview: '', processing: true }] });
+      assert.equal(await read('#scheduled-items p'), item.preview);
+      assert.equal(await page.$('#scheduled-items b'), null);
+      assert.ok((await read('#scheduled-items')).includes(lang === 'ar' ? 'عند الاتصال بالإنترنت' : 'When online'));
+      assert.ok((await read('#scheduled-items')).includes(lang === 'ar' ? 'جارٍ تجهيز الفيديو' : 'Processing video'));
+      assert.ok(await page.$eval('#scheduled', box => box.scrollWidth <= box.clientWidth));
+      await page.click('#scheduled-refresh');
+      assert.equal(await read('#scheduled-items'), '');
+      await finish({ ...reply, peer: 'user:2', items: [item] });
+      assert.equal(await read('#scheduled-items'), '');
+      const unavailable = await read('#scheduled-status');
+      assert.ok(unavailable);
+      await page.click('#scheduled-refresh');
+      await finish({ error: 'private' }, 502);
+      assert.equal(await read('#scheduled-status'), unavailable);
+      await page.click('#scheduled-refresh');
+      await finish(reply);
+      assert.equal(await read('#scheduled-status'), lang === 'ar' ? 'لا توجد رسائل مجدولة في هذه المحادثة.' : 'No scheduled messages in this chat.');
+      await page.click('#scheduled-refresh');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#scheduled:not([open])');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-peer-profile');
+      await open();
+      await page.evaluate(data => window.pending.shift()(data, 200), { ...reply, items: [item] });
+      assert.equal(await read('#scheduled-items'), '');
+      await finish({ ...reply, partial: true });
+      assert.equal(await read('#scheduled-status'), lang === 'ar' ? 'تعذّر عرض بعض الرسائل المجدولة.' : 'Some scheduled messages could not be shown.');
+      await page.click('#scheduled-refresh');
+      await page.evaluate(() => void openPeer('user:2'));
+      await page.waitForSelector('#scheduled:not([open])');
+      await page.evaluate(data => window.pending.shift()(data, 200), { ...reply, items: [item] });
+      assert.equal(await read('#scheduled-items'), '');
+      await page.evaluate(() => openPeer('user:1'));
+      await open();
+      await page.evaluate(() => setAccountSwitchBusy(true));
+      await page.waitForSelector('#scheduled:not([open])');
+      await page.evaluate(data => window.pending.shift()(data, 200), { ...reply, items: [item] });
+      assert.equal(await read('#scheduled-items'), '');
+      assert.equal(await read('#scheduled-peer'), '');
+      for (const call of await page.evaluate(() => window.calls)) assert.deepEqual(call, ['?peer=user%3A1', 'GET', 'no-store']);
+
+      // The previous rows left the app mid account switch, which hides every
+      // header action; put it back before opening the menu again.
+      await page.evaluate(() => setAccountSwitchBusy(false));
+      // The time is the local zone's, not UTC's. 1900000000 is 17 Mar 2030
+      // 17:46 in UTC and 18 Mar 02:46 in Tokyo, so a UTC formatter cannot
+      // produce this string.
+      await open();
+      await page.click('#scheduled-refresh');
+      await finish({ ...reply, items: [item] });
+      const when = await read('#scheduled-items li:first-child strong');
+      assert.match(when, /18/, `the queue shows the local day: ${when}`);
+      assert.match(when, /(?:0?2:46)/, `the queue shows the local time: ${when}`);
+      assert.ok(!/\b17\b/.test(when), `the queue does not show the UTC day: ${when}`);
+
+      // An open dialog owns the keyboard: Ctrl+K must not open search over it,
+      // and Escape must close it rather than fall through to the page.
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      assert.ok(await page.evaluate(() => document.querySelector('#overlay').hidden),
+        'Ctrl+K over an open scheduled dialog does not open search');
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'search',
+        'focus stays in the dialog, not in a search box behind it');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#scheduled:not([open])');
+      assert.ok(await page.evaluate(() => document.querySelector('#overlay').hidden),
+        'Escape closed the dialog without opening search');
+
+      // Saved Messages: the entry is offered for the account's own chat, and
+      // the request asks for the account's own peer, not the chat that was
+      // open before it.
+      await page.evaluate(() => openPeer('user:5012345678'));
+      await page.waitForSelector('.msg');
+      await open();
+      await page.click('#scheduled-refresh');
+      await finish({ ...reply, peer: 'user:5012345678', items: [item] });
+      const saved = await page.evaluate(() => window.calls[window.calls.length - 1]);
+      assert.deepEqual(saved, ['?peer=user%3A5012345678', 'GET', 'no-store'],
+        'Saved Messages asks for the account\'s own peer key');
+      assert.equal(await read('#scheduled-peer'), lang === 'ar' ? 'الرسائل المحفوظة' : 'Saved Messages');
+      await page.evaluate(() => document.querySelector('#scheduled').close());
+
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+    console.log('Scheduled history: English and Arabic, keyboard, stale replies, account changes, partial and empty queues passed.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

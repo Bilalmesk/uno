@@ -368,6 +368,10 @@ run node test/ui/theme-state-contrast.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+# Self-contained: emoji shortcodes in the composer, including the three colons
+# that are not shortcodes (an address, a time, the middle of a word) and Enter
+# taking the offered row instead of sending.
+run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
 # Self-contained and sourceless: the Arabic table is read out of app.js itself, so
 # a string the page asks for with no entry - answered in English, silently - fails

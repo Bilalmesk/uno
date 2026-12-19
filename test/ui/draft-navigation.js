@@ -89,6 +89,18 @@ const puppeteer = require('puppeteer-core');
     assert.ok(serverDrafts.length >= 1, 'the typing posted a server draft: ' + JSON.stringify(serverDrafts));
     assert.ok(serverDrafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11'),
       'every server draft so far belongs to the primary profile on user:11: ' + JSON.stringify(serverDrafts));
+    // The scope guard, exercised on its own. A flush whose item was typed under
+    // another profile must post nothing: without the guard the text would reach
+    // Telegram under whoever is signed in now, which is a leak the profile-switch
+    // rows below can only observe indirectly.
+    const guardedBefore = serverDrafts.length;
+    await page.evaluate(() => {
+      void flushServerDraft({ peer: 'user:11', account: signedInAccount(), scope: 'b'.repeat(32), text: 'Wrong profile draft' });
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    const guarded = await page.evaluate(() => window.draftTest.drafts || []);
+    assert.equal(guarded.length, guardedBefore, 'a draft typed under another profile posted nothing: ' + JSON.stringify(guarded));
+    assert.ok(!guarded.some(d => /Wrong profile draft/.test(d.text || '')), 'the wrong-profile text never reached the server: ' + JSON.stringify(guarded));
     assert.equal(await composer(),'Existing second draft');
     assert.equal(await stored('uno-draft:user:22'),'Existing second draft');
     await open('user:11',61);

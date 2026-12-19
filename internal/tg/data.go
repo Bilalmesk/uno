@@ -1098,7 +1098,41 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	}
 	// Keep a generic card for media formats this build does not support.
 	// Do not flatten their captions into indistinguishable text messages.
-	return "unsupported", MediaInfo{Kind: "unsupported", Name: "Unsupported attachment"}
+	// Name the kind Telegram sent when this build knows the constructor, so the
+	// card says "A story: Uno cannot show this kind of message yet." rather
+	// than a generic attachment label.
+	return "unsupported", MediaInfo{Kind: "unsupported", Name: unsupportedMediaName(media)}
+}
+
+// unsupportedMediaName names a media constructor this build classifies as
+// unsupported, in words a person recognises. Empty when the constructor is
+// not one of the known shapes, and the card then falls back to its generic
+// "Uno cannot show this kind of message yet." sentence.
+func unsupportedMediaName(media tg.MessageMediaClass) string {
+	switch m := media.(type) {
+	case *tg.MessageMediaStory:
+		return "story"
+	case *tg.MessageMediaGiveaway:
+		return "giveaway"
+	case *tg.MessageMediaGiveawayResults:
+		return "giveawayresults"
+	case *tg.MessageMediaInvoice:
+		return "invoice"
+	case *tg.MessageMediaGame:
+		return "game"
+	case *tg.MessageMediaPaidMedia:
+		return "paidmedia"
+	case *tg.MessageMediaToDo:
+		return "todo"
+	case *tg.MessageMediaUnsupported:
+		_ = m
+		return "unsupported"
+	case *tg.MessageMediaWidget:
+		return "widget"
+	case *tg.MessageMediaVideoStream:
+		return "videostream"
+	}
+	return ""
 }
 
 func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {

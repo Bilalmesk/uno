@@ -18,6 +18,13 @@ type captionFake struct {
 	refuse bool
 }
 
+// The whole interface, not only the method under test: messageActionRPC is two
+// methods, and a fake that implements one of them does not compile as the other.
+func (f *captionFake) MessagesForwardMessages(_ context.Context, r *tg.MessagesForwardMessagesRequest) (tg.UpdatesClass, error) {
+	f.t.Fatalf("a caption clear must never forward anything: %+v", r)
+	return nil, errors.New("unexpected forward")
+}
+
 func (f *captionFake) MessagesEditMessage(_ context.Context, r *tg.MessagesEditMessageRequest) (tg.UpdatesClass, error) {
 	f.calls++
 	text, set := r.GetMessage()

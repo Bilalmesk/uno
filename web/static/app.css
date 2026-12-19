@@ -764,6 +764,13 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped { margin-top: 0; }
 .msg .avatar { width: 30px; height: 30px; font-size: 11.5px; align-self: flex-end; }
 .msg.out .avatar { display: none; }
+/* Streamer mode: blur the identity-bearing text and avatars on this device.
+   Only painted output is blurred; the text stays in the DOM for copy and
+   accessibility, and nothing is sent to Telegram. */
+[data-streamer] :is(.row-name, .row-preview.typing, .chat-hover-title, .chat-head-text h3, .sender, .forward-origin bdi, .quote-name, .hit-title, .chat-row-menu-title bdi, .peer-profile-identity-text h4) { filter: blur(5px); }
+[data-streamer] :is(.row-time, .chat-hover-time, .msg .meta, .peer-profile-rows dd, #chat-sub) { filter: blur(4px); }
+[data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
+[data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }
 
 .bubble { padding: 8px 11px; border-radius: 16px; max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
 /* Even at the default wide setting, leave a gutter and

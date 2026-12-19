@@ -8139,7 +8139,10 @@ async function jumpToBeginning(target) {
       // Give the frame back between pages so the reader can still interact.
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    if (current() && !stalled && (state.hasMore || state.memFrom > 0)) capped = true;
+    // The cap toast is only for a walk that used its whole page budget with
+    // history genuinely remaining: not for a stalled (failed) page, and not for
+    // a break the loop took for another reason (loadingOlder, a chat switch).
+    if (current() && !stalled && pages >= JUMP_BEGINNING_PAGES && (state.hasMore || state.memFrom > 0)) capped = true;
     if (!current()) return;
     const node = state.messages.find((m) => m.msg_id > 0);
     const row = node ? $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(node.msg_id))}"]`) : null;

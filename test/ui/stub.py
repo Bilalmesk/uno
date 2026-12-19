@@ -787,9 +787,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            payload = json.dumps({"user_key": "user:1", "action": "typing"})
-            self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
-            self.wfile.flush()
+            # A typing event is what a live client sends when the other side is
+            # typing. It is not part of the dice fixture, and in that mode it
+            # used to overwrite the chat-list preview the dice harness reads, so
+            # the row could pass or fail on timing alone. The dice mode leaves it
+            # out; every other mode still gets it, and typing-header.js is the
+            # harness that measures the typing row itself.
+            if MODE != 'app-dice':
+                payload = json.dumps({"user_key": "user:1", "action": "typing"})
+                self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
+                self.wfile.flush()
             # Anything the harness queued through /test/state is delivered here,
             # so a page can be taken out of the ready state and back as another
             # account without a reload.

@@ -247,6 +247,16 @@ const AR = {
   'The call moved to a group call': 'انتقلت المكالمة إلى مكالمة جماعية',
   'The chat title changed.': 'تغيّر عنوان المحادثة.',
   'The chat photo changed.': 'تغيّرت صورة المحادثة.', 'This message could not be shown.': 'تعذّر عرض هذه الرسالة.',
+  'The auto-delete timer changed.': 'تغيّر مؤقت الحذف التلقائي.',
+  'Someone took a screenshot.': 'أخذ أحدهم لقطة شاشة.',
+  'A game score was posted.': 'نُشرت نتيجة لعبة.',
+  'The chat was created.': 'أُنشئت المحادثة.',
+  'Someone joined Telegram.': 'انضم أحدهم إلى تيليجرام.',
+  'The chat history was cleared.': 'مُسح سجل المحادثة.',
+  'A payment was sent.': 'أُرسل دفع.',
+  'Someone came near.': 'اقترب أحدهم.',
+  'The bot was allowed to send direct messages.': 'سُمح للروبوت بإرسال رسائل مباشرة.',
+  'The topic changed.': 'تغيّر الموضوع.',
   'File': 'ملف', 'Audio': 'صوت', 'Video': 'فيديو', 'Play': 'تشغيل',
   'Download video': 'تنزيل الفيديو', 'Waiting for video save…': 'بانتظار حفظ الفيديو…',
   'Video saved.': 'تم حفظ الفيديو.',
@@ -506,6 +516,7 @@ const AR = {
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
@@ -4740,8 +4751,10 @@ async function runMediaProbe() {
 }
 
 function tickFor(m) {
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  return `${tick}${timeOf(m.ts)}`;
+  const read = m.msg_id <= state.readOutbox;
+  const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
+  const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
+  return `${tick}${edited}${timeOf(m.ts)}`;
 }
 
 // A stable shape for a voice note, derived from its id and length so it does not
@@ -4895,8 +4908,7 @@ async function saveVideo(button) {
 }
 
 function bubbleTime(m) {
-  const tick = m.out ? `<span class="tick${m.msg_id <= state.readOutbox ? ' read' : ''}" title="${m.msg_id <= state.readOutbox ? 'Read' : 'Sent'}">${m.msg_id <= state.readOutbox ? '✓✓' : '✓'}</span>` : '';
-  return `<span class="meta">${tick}${timeOf(m.ts)}</span>`;
+  return `<span class="meta">${tickFor(m)}</span>`;
 }
 
 // A media Telegram did send and Uno cannot draw is a different fact from one
@@ -4981,6 +4993,16 @@ const SERVICE_LABELS = {
   videocall: 'A video chat happened here.',
   titlechanged: 'The chat title changed.',
   photochanged: 'The chat photo changed.',
+  ttlchanged: 'The auto-delete timer changed.',
+  screenshot: 'Someone took a screenshot.',
+  gamescore: 'A game score was posted.',
+  created: 'The chat was created.',
+  signedup: 'Someone joined Telegram.',
+  historycleared: 'The chat history was cleared.',
+  payment: 'A payment was sent.',
+  proximity: 'Someone came near.',
+  botallowed: 'The bot was allowed to send direct messages.',
+  topic: 'The topic changed.',
 };
 
 // One glyph per kind of service message, drawn with the same stroke as the
@@ -5248,7 +5270,7 @@ function bubbleContent(m) {
   }
   if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
-    if (m.prev_text && m.prev_text !== m.text) {
+    if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
     }
   } else if (!m.media_kind) {
@@ -5281,7 +5303,6 @@ const ENTITY_TAGS = {
   code: ['<code class="inline">', '</code>'],
   pre: ['<pre class="block">', '</pre>'],
   quote: ['<span class="qblock">', '</span>'],
-  spoiler: ['<span class="spoiler">', '</span>'],
   mention: ['<span class="mention">', '</span>'],
   hashtag: ['<span class="mention">', '</span>'],
   cashtag: ['<span class="mention">', '</span>'],
@@ -5324,7 +5345,7 @@ function messageLinkTag(href, className = '') {
     : `<a href="${esc(href)}"${cls} target="_blank" rel="noreferrer">`;
 }
 
-function tagFor(e) {
+function tagFor(e, m) {
   if (e.t === 'custom') {
     // The span holds the plain emoji the entity wraps until the document is
     // drawn, so a failed or slow load leaves a real character, never a hole.
@@ -5335,6 +5356,17 @@ function tagFor(e) {
   if (e.t === 'date' && Number.isFinite(e.date) && e.date > 0) {
     const iso = new Date(e.date * 1000).toISOString();
     return [`<time datetime="${esc(iso)}">`, '</time>'];
+  }
+  if (e.t === 'spoiler') {
+    // Keep independent reveal decisions across redraws of this message.
+    const revealed = m?.spoilers?.includes(e.o) === true;
+    const label = esc(t('Press to reveal'));
+    return [
+      `<span class="spoiler${revealed ? ' revealed' : ''}" role="button" tabindex="0"` +
+      ` aria-pressed="${revealed}" data-spoiler="${esc(e.o)}"` +
+      (revealed ? '>' : ` aria-label="${label}" title="${label}">`),
+      '</span>',
+    ];
   }
   if (e.t === 'texturl') {
     const href = safeHref(e.u);
@@ -5577,7 +5609,7 @@ function renderText(m) {
       at(e.o + e.l).close.push('</a>');
       continue;
     }
-    const tag = tagFor(e);
+    const tag = tagFor(e, m);
     if (!tag) continue;
     at(e.o).open.push(tag[0]);
     at(e.o + e.l).close.push(tag[1]);
@@ -5588,12 +5620,38 @@ function renderText(m) {
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
     const mk = marks.get(p);
+    // Adjacent entities must close before the next spoiler or link starts.
     out += mk.close.reverse().join('');
     out += mk.open.join('');
     cursor = p;
   }
   if (cursor < text.length) out += esc(text.slice(cursor));
   return out;
+}
+
+function bindSpoilers() {
+  const history = $('#messages');
+  function reveal(event) {
+    const mark = event.target.closest?.('.spoiler:not(.revealed)');
+    if (!mark || !event.isTrusted || state.selectMode) return;
+    // The first press only reveals, even if the spoiler covers a link.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    mark.classList.add('revealed');
+    mark.setAttribute('aria-pressed', 'true');
+    mark.removeAttribute('title');
+    mark.removeAttribute('aria-label');
+    const id = Number(mark.closest('.msg')?.dataset.id);
+    const msg = state.messages.find((m) => m.msg_id === id);
+    const offset = Number(mark.dataset.spoiler);
+    if (msg && Number.isSafeInteger(offset)) {
+      msg.spoilers = Array.from(new Set([...(msg.spoilers || []), offset]));
+    }
+  }
+  history.addEventListener('click', reveal);
+  history.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') reveal(event);
+  });
 }
 
 // Custom emoji are documents, not characters: the entity only carries an id.
@@ -6777,6 +6835,15 @@ function updateReadOutbox(key, boundary) {
   if (state.active === key) state.readOutbox = read;
 }
 
+// The cache preserves an explicit hidden edit across copies of the same
+// revision. Live events may still carry a raw duplicate with less metadata.
+function mergeEditVisibility(previous, incoming) {
+  if (!previous || !incoming.edit_ts || previous.edit_ts !== incoming.edit_ts) return incoming;
+  if (previous.edit_hide === true && incoming.edit_hide !== true) return { ...incoming, edit_hide: true };
+  if (previous.edit_hide === false && incoming.edit_hide == null) return { ...incoming, edit_hide: false };
+  return incoming;
+}
+
 function hiddenTimedService(message) {
   return message?.media_kind === 'service' &&
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
@@ -6792,7 +6859,7 @@ function applyHistory(key, data, changes) {
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
           !staleCallUpdate(known, change.message)) {
-        byID.set(id, change.message);
+        byID.set(id, mergeEditVisibility(known, change.message));
       }
     } else {
       for (const id of change.ids) {
@@ -7140,6 +7207,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
+    msg = mergeEditVisibility(previous, msg);
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {
@@ -11189,6 +11257,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');
   if (playBox) {

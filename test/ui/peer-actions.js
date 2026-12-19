@@ -266,6 +266,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.equal(await page.$eval(blocked, (el) => el.hidden), true, 'the late block answer never painted a closed dialog');
       await close();
 
+      // The same form controls serve every chat. Delay A until B has
+      // submitted its own draft, then check that only B can finish it.
+      for (const [toggle, field, submit, form] of [
+        [contact, '#peer-contact-first', '#peer-contact-save', '#peer-profile-contact-form'],
+        [report, '#peer-report-comment', '#peer-report-send', '#peer-profile-report-form'],
+      ]) {
+        for (const peer of ['user:1', 'user:3']) {
+          await openChat(peer);
+          await openProfile(peer);
+          await replyProfile({ peer, kind: 'user', name: peer, live: true, contact: false });
+          await page.waitForSelector(toggle, { visible: true });
+          await page.click(toggle);
+          await page.type(field, peer);
+          assert.equal(await page.$eval(submit, el => el.disabled), false, 'new profile has its own submit button');
+          await page.click(submit);
+          await page.waitForFunction(() => window.actionAnswers.length === 1);
+          if (peer === 'user:1') {
+            await page.evaluate(() => { window.lateAnswer = window.actionAnswers.shift(); });
+            await close();
+          }
+        }
+        const result = peer => toggle === report ? { ok: true } : { peer, kind: 'user', live: true, contact: true };
+        await page.evaluate(data => window.lateAnswer(data), result('user:1'));
+        assert.equal(await page.$eval(form, el => el.hidden), false);
+        assert.equal(await page.$eval(field, el => el.value), 'user:3');
+        assert.equal(await page.$eval(submit, el => el.disabled), true, 'B is still pending');
+        await lastAnswer(result('user:3'));
+        await page.waitForSelector(form, { hidden: true });
+        await close();
+      }
+
       assert.deepEqual(pageErrors, [], 'no page errors');
       await context.close();
     }

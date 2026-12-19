@@ -4782,7 +4782,6 @@ function paintPeerProfileActions(profile, view, kind, deleted) {
   block.textContent = t(blockedNow ? 'Unblock' : 'Block');
   contact.hidden = !isUser || profile.contact === true;
   report.hidden = !canReport;
-  for (const button of [block, contact, report]) button.disabled = false;
   // A half-filled form from another profile must not leak into this one.
   if (!isUser) $('#peer-profile-contact-form').hidden = true;
   if (!canReport) $('#peer-profile-report-form').hidden = true;
@@ -4810,25 +4809,25 @@ async function runPeerProfileAction(button, kind, body, doneText) {
     if (!peerProfileCurrent(view) || !dialog.open) return;
     if (kind === 'report') {
       if (profile?.ok !== true) throw new Error(failText);
+      stopProfileForm('report');
       status.textContent = t(doneText);
       return;
     }
     if (profile?.peer !== view.peer || !Object.hasOwn(peerProfileTypes, profile.kind)) throw new Error(failText);
     paintPeerProfile(profile, view, '');
+    if (kind === 'contact') stopProfileForm('contact');
     status.textContent = t(doneText);
   } catch (err) {
     if (peerProfileCurrent(view) && dialog.open) status.textContent = t(err?.message || failText);
   } finally {
-    if (button.isConnected) button.disabled = false;
+    if (peerProfileCurrent(view) && dialog.open) button.disabled = false;
   }
 }
 
-function stopProfileForms() {
-  $('#peer-profile-contact-form').hidden = true;
-  $('#peer-profile-report-form').hidden = true;
-  $('#peer-contact-first').value = '';
-  $('#peer-contact-last').value = '';
-  $('#peer-report-comment').value = '';
+function stopProfileForm(kind) {
+  const form = $('#peer-profile-' + kind + '-form');
+  form.hidden = true;
+  form.reset();
 }
 
 function closePeerProfile() {
@@ -4842,7 +4841,8 @@ function closePeerProfile() {
   $('#peer-profile-status').replaceChildren();
   $('#peer-profile-blocked').hidden = true;
   $('#peer-profile-actions').hidden = true;
-  stopProfileForms();
+  stopProfileForm('contact');
+  stopProfileForm('report');
   resetProfileGiftPreview($('#peer-profile-gifts'));
 }
 
@@ -4856,6 +4856,10 @@ async function openPeerProfile() {
   const view = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope() };
   const cached = cachedPeerProfile(peer);
   peerProfileView = view;
+  // Requests from a closed profile still own their old view, never these controls.
+  for (const id of ['peer-profile-block', 'peer-contact-save', 'peer-report-send']) {
+    $('#' + id).disabled = false;
+  }
   const savedNotice = 'Showing saved details. Live profile information is unavailable.';
   paintPeerProfile(cached, view, cached.kind === 'deleted' ? '' : 'Loading profile details…');
   dialog.showModal();
@@ -4894,25 +4898,25 @@ function bindPeerProfile() {
       $('#peer-contact-first').focus();
     } else form.hidden = true;
   });
-  $('#peer-contact-cancel').addEventListener('click', () => { stopProfileForms(); });
+  $('#peer-contact-cancel').addEventListener('click', () => stopProfileForm('contact'));
   $('#peer-profile-contact-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const first = $('#peer-contact-first').value.trim();
     const last = $('#peer-contact-last').value.trim();
     if (!first && !last) { $('#peer-profile-status').textContent = t('Enter a name for the contact.'); $('#peer-contact-first').focus(); return; }
-    void runPeerProfileAction($('#peer-contact-save'), 'contact', { first, last }, 'Contact added.').then(stopProfileForms);
+    void runPeerProfileAction($('#peer-contact-save'), 'contact', { first, last }, 'Contact added.');
   });
   $('#peer-profile-report').addEventListener('click', () => {
     const form = $('#peer-profile-report-form');
     form.hidden = !form.hidden;
     if (!form.hidden) $('#peer-report-reason').focus();
   });
-  $('#peer-report-cancel').addEventListener('click', () => { stopProfileForms(); });
+  $('#peer-report-cancel').addEventListener('click', () => stopProfileForm('report'));
   $('#peer-profile-report-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const reason = $('#peer-report-reason').value;
     const comment = $('#peer-report-comment').value.trim();
-    void runPeerProfileAction($('#peer-report-send'), 'report', { reason, comment }, 'Report sent.').then(() => { $('#peer-report-comment').value = ''; $('#peer-profile-report-form').hidden = true; });
+    void runPeerProfileAction($('#peer-report-send'), 'report', { reason, comment }, 'Report sent.');
   });
   const gifts = $('#peer-profile-gifts');
   bindProfileGiftPreview(gifts, () => {

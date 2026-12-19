@@ -200,7 +200,10 @@ function serve() {
     // needs: 3.47 and 2.67 in dark, 2.31 and 2.58 in light, measured while
     // reviewing the background fill. A quote you cannot read is not quieter,
     // it is gone.
-    for (const theme of ['telegram-light', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern']) {
+    // daylight shares telegram-light's block today, so its numbers match by
+    // construction. It is measured anyway: the day it grows a bubble colour of
+    // its own, nothing else in this file would notice.
+    for (const theme of ['telegram-light', 'daylight', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern']) {
       const context = await browser.createBrowserContext();
       const page = await context.newPage();
       page.setDefaultTimeout(20000);

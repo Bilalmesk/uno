@@ -135,9 +135,29 @@ function contrast(a, b) {
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
+      // One more hop leaves the composer: the walk is the mirror of what is on
+      // screen, and the whole control set has to be in it, not just the two
+      // buttons nearest the editor.
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() =>
+        Boolean(document.activeElement.closest('.composer'))), false,
+      'shift-tab past the first composer control leaves the composer');
+      // Forwards, the same set in the other direction: the editor leads to the
+      // send button, which is where a person typing expects it.
+      await page.focus('#composer');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-send');
 
       // The existing attachment harness exercises the native chooser and
-      // review. Count its opening here without accessing any local files.
+      // review. Count its opening here without accessing any local files, from
+      // the attach button, which the walk above has already left behind.
+      await page.focus('#btn-attach');
       await page.$eval('#file', el => { el.click = () => { window.composerChooserOpens = (window.composerChooserOpens || 0) + 1; }; });
       await page.$eval('#audio-file', el => { el.click = () => { window.composerAudioOpens = (window.composerAudioOpens || 0) + 1; }; });
       await page.keyboard.press('Enter');

@@ -20,10 +20,21 @@ const puppeteer = require('puppeteer-core');
     const page = await browser.newPage();
     const pins = [];
     const messagePages = [];
+    // Requests still out, so a menu is never opened while the window is moving.
+    let inFlight = 0;
     page.on('request', (req) => {
       const url = new URL(req.url());
       if (url.pathname === '/api/pin') pins.push(JSON.parse(req.postData()));
       if (url.pathname === '/api/messages' && url.searchParams.get('before')) messagePages.push(url.searchParams.get('before'));
+    });
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/messages') inFlight += 1;
+    });
+    page.on('requestfinished', (req) => {
+      if (new URL(req.url()).pathname === '/api/messages') inFlight -= 1;
+    });
+    page.on('requestfailed', (req) => {
+      if (new URL(req.url()).pathname === '/api/messages') inFlight -= 1;
     });
     await page.goto(process.argv[2] || 'http://127.0.0.1:8948/#peer=user:1', { waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
@@ -57,27 +68,85 @@ const puppeteer = require('puppeteer-core');
 
     // The menu offers Unpin on the pinned message and Pin on another one, so the
     // label follows the state the banner shows.
+    // The list re-renders while the jump's paging finishes, and a re-render
+    // replaces the row nodes and drops whatever had focus. A menu opened in the
+    // middle of that belongs to whichever row was focused before, which reads
+    // as a menu that ignored the request. So the harness waits for the window
+    // to stop moving - no /api/messages request in flight for a moment - and
+    // opens the menu by keyboard on the row it has just focused.
+    const settle = async () => {
+      let quiet = 0;
+      for (let i = 0; i < 100 && quiet < 3; i++) {
+        quiet = inFlight === 0 ? quiet + 1 : 0;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
     const menuActions = async (msgID) => {
-      await page.evaluate((id) => {
+      await settle();
+      const held = await page.evaluate((id) => {
         const row = document.querySelector(`#messages .msg[data-id="${id}"]`);
+        if (!row) return false;
         row.tabIndex = -1;
         row.focus({ preventScroll: true });
+        return document.activeElement === row;
       }, msgID);
+      assert.ok(held, `the row ${msgID} is not in the window, so its menu cannot be opened`);
       await page.keyboard.down('Shift');
       await page.keyboard.press('F10');
       await page.keyboard.up('Shift');
-      await page.waitForFunction(() => document.querySelector('#message-menu')?.hidden === false, { timeout: 5000 });
-      const actions = await page.$$eval('#message-menu [role="menuitem"]', (els) => els.map((el) => el.dataset.messageMenuAction));
+      const opened = await page.waitForFunction(() => document.querySelector('#message-menu')?.hidden === false, { timeout: 5000 })
+        .then(() => true).catch(() => false);
+      // What the page thought it was acting on, not only what the menu drew: a
+      // menu built before the pin state landed and a menu built for another row
+      // fail the same assertion and need different fixes.
+      const seen = await page.evaluate(() => ({
+        opened: document.querySelector('#message-menu')?.hidden === false,
+        pinned: Number(state.dialogs.find((row) => row.peer.key === state.active)?.dialog?.pinned_message) || 0,
+        actions: Array.from(document.querySelectorAll('#message-menu [role="menuitem"]')).map((el) => el.dataset.messageMenuAction),
+      }));
       await page.keyboard.press('Escape');
-      return actions;
+      return { ...seen, opened };
     };
-    assert.ok((await menuActions(305)).includes('unpin'), 'the pinned message does not offer Unpin');
-    assert.ok((await menuActions(420)).includes('pin'), 'an unpinned message does not offer Pin');
+    const pinnedMenu = await menuActions(305);
+    assert.ok(pinnedMenu.actions.includes('unpin'),
+      `the pinned message does not offer Unpin: ${JSON.stringify(pinnedMenu)}`);
+    // Which messages are on screen after the jump depends on how far the paging
+    // had to walk, so the unpinned row is taken from the window itself rather
+    // than named in advance: a hard-coded id is either loaded or not, and when
+    // it is not, focus() lands nowhere and the menu opens for the row that was
+    // focused before it.
+    const otherID = await page.evaluate((pinned) => {
+      const rows = Array.from(document.querySelectorAll('#messages .msg[data-id]'));
+      const other = rows.reverse().find((row) => row.dataset.id !== pinned);
+      return other ? other.dataset.id : '';
+    }, '305');
+    assert.ok(otherID, 'the window after the jump has no message other than the pinned one');
+    const otherMenu = await menuActions(otherID);
+    assert.ok(otherMenu.actions.includes('pin'),
+      `an unpinned message does not offer Pin: ${JSON.stringify({ ...otherMenu, row: otherID })}`);
 
     // Unpinning from the banner asks the core, and the banner goes away when the
     // core publishes the update - not when the request is accepted.
     await page.click('#pinned-unpin');
-    await page.waitForFunction(() => document.querySelector('#pinned-bar').hidden === true, { timeout: 10000 });
+    // The banner goes away when the core publishes the unpin, never on the
+    // request alone. Wait for that state and, when it does not come, say which
+    // of the two halves is missing: the request that was never sent, or the
+    // publish that never reached the page. A bare timeout hides both.
+    const gone = await page.waitForFunction(() => document.querySelector('#pinned-bar').hidden === true, { timeout: 15000 })
+      .then(() => true).catch(() => false);
+    if (!gone) {
+      const after = await page.evaluate(() => ({
+        barHidden: document.querySelector('#pinned-bar').hidden,
+        barID: document.querySelector('#pinned-bar').dataset.id,
+        pinned: Number(state.dialogs.find((row) => row.peer.key === state.active)?.dialog?.pinned_message) || 0,
+        peer: state.active,
+        ready: state.status?.state || '',
+      }));
+      const sent = JSON.stringify(pins.at(-1) || null);
+      assert.fail(after.pinned === 0
+        ? `the core published the unpin and the banner still shows it: request ${sent}, page ${JSON.stringify(after)}`
+        : `the unpin request ${sent} never came back as a publish: page ${JSON.stringify(after)}`);
+    }
     assert.deepEqual(pins.at(-1), { peer: 'user:1', id: 305, pin: false });
 
     // Switch chats while both cache and live history are still pending.

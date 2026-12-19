@@ -16,7 +16,9 @@ type accountLogout interface {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	s.CancelStagedUploads()
 	signOutAccount(w, r, s.mgr, func() {
+		s.CancelStagedUploads()
 		if s.stream != nil {
 			s.stream.Invalidate()
 		}

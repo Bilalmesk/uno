@@ -319,6 +319,76 @@ function serve() {
       check('cap walk: no page errors', errors.length === 0, JSON.stringify(errors));
       await close();
     }
+
+    // 6. dot33's follow-up: a failure on the LAST allowed attempt (the page
+    //    budget is used up by that same page) is still a failure, not the cap.
+    //    59 pages advance; the 60th attempt fails with the real load error.
+    {
+      const { page, errors, close } = await fresh();
+      await page.goto(`${base}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#messages .msg');
+      await sleep(400);
+      await page.evaluate(() => {
+        state.messages = [state.messages[0]];
+        state.historyBefore = 400;
+        state.hasMore = true;
+        state.memFrom = 0;
+        window.__olderCalls = 0;
+        loadOlder = async function lastAttemptFails() {
+          window.__olderCalls++;
+          if (window.__olderCalls >= 60) {
+            // Same failure shape the real loader shows: an error toast and no
+            // page advanced (cursor, count and oldest stay exactly as they were).
+            toast('Telegram did not answer.', true);
+            return;
+          }
+          const id = (state.historyBefore ?? 400) - 1;
+          state.messages.unshift({ peer_key: 'user:1', msg_id: id, sender_key: 'user:1', ts: 1000 + id, text: `history ${id}`,
+            media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '' });
+          state.historyBefore = id;
+          state.hasMore = true;
+        };
+      });
+      await openHeaderMenu(page);
+      await page.click('#chat-header-menu [data-chat-header-action="jump_start"]');
+      await page.waitForFunction(() => window.__olderCalls >= 60 && [...document.querySelectorAll('.toast')].some((t) => /Telegram did not answer\./.test(t.textContent)), { timeout: 30000 });
+      await sleep(400);
+      const olderCalls = await page.evaluate(() => window.__olderCalls);
+      const shown = await toasts(page);
+      // The walk itself uses its 60 attempts; a scroll-triggered page may add
+      // one more after landing, so the bound is the cap plus that one, never
+      // the old storm.
+      check('a failure on the 60th (last allowed) attempt uses 60 attempts and stops (not 61 by the walk, not 2)',
+        olderCalls >= 60 && olderCalls <= 62, `${olderCalls} older pages`);
+      check('the last-attempt failure shows the load error and never the cap sentence',
+        shown.some((t) => /Telegram did not answer\./.test(t)) && !shown.some((t) => /Stopped at the oldest/.test(t)), JSON.stringify(shown));
+      check('last-attempt failure: no page errors', errors.length === 0, JSON.stringify(errors));
+      await close();
+    }
+
+    // 7. An early break that is not the page budget — a scroll load already in
+    //    progress (`loadingOlder`) when the jump starts — must not claim the
+    //    chat is too large: the cap toast is only for a spent budget.
+    {
+      const { page, errors, close } = await fresh();
+      await page.goto(`${base}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#messages .msg');
+      await sleep(400);
+      const before = state.calls;
+      // A concurrent older-history load is in flight when the reader clicks.
+      await page.evaluate(() => { state.loadingOlder = true; });
+      await openHeaderMenu(page);
+      await page.click('#chat-header-menu [data-chat-header-action="jump_start"]');
+      await sleep(800);
+      const shown = await toasts(page);
+      const requests = state.calls - before;
+      await page.evaluate(() => { state.loadingOlder = false; });
+      check('an early break for a load in progress does not show the cap sentence',
+        !shown.some((t) => /Stopped at the oldest/.test(t)), JSON.stringify(shown));
+      check('and it asks for no pages while that load is in progress', requests === 0, `${requests} requests`);
+      check('early-break row: no page errors', errors.length === 0, JSON.stringify(errors));
+      await close();
+    }
   } catch (err) {
     check('the run reached its end', false, String(err && err.stack ? err.stack : err));
   } finally {

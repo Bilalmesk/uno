@@ -1412,8 +1412,9 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	return nil, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
-// SendText sends a message and returns the cached copy.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int) (store.Message, error) {
+// SendText sends a message and returns the cached copy. A silent message
+// arrives at the other side without a notification sound or a push alert.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool) (store.Message, error) {
 	if err := ValidMessageText(text); err != nil {
 		return store.Message{}, err
 	}
@@ -1432,6 +1433,9 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	}
 	if replyTo > 0 {
 		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})
+	}
+	if silent {
+		req.SetSilent(true)
 	}
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {

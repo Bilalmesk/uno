@@ -686,6 +686,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Peer    string `json:"peer"`
 		Text    string `json:"text"`
 		ReplyTo int    `json:"reply_to"`
+		Silent  bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -701,7 +702,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent)
 	if err != nil {
 		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
 			fail(w, http.StatusBadRequest, err)

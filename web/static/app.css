@@ -2350,3 +2350,6 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .chat-hover-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-preview { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
+
+/* A composer mode that changes what the send does, so it stays visibly on. */
+#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }

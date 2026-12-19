@@ -30,7 +30,7 @@ const ROSTER = {
     { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
   ],
 };
-const state = { mode: 'ok' };
+const state = { mode: 'ok', held: null };
 
 function serve() {
   const json = (res, obj, code = 200) => {
@@ -60,8 +60,10 @@ function serve() {
       const peer = url.searchParams.get('peer');
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
-      if (state.mode === 'paged') return json(res, { ...ROSTER, total: 40 });
-      return json(res, ROSTER);
+      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : ROSTER;
+      // 'slow' holds the answer so a case can change the chat while it is out.
+      if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
+      return json(res, payload);
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -83,6 +85,11 @@ function serve() {
 (async () => {
   const results = [];
   const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+  const release = () => {
+    const send = state.held;
+    state.held = null;
+    if (send) send();
+  };
   const server = serve();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -206,6 +213,29 @@ function serve() {
       const afterSwitch = await page.evaluate(() => ({ open: document.querySelector('#members').open, rows: document.querySelectorAll('#members-list .member-row').length }));
       check(`switching chats closes the roster it belonged to (${lang})`,
         afterSwitch.open === false && afterSwitch.rows === 0, JSON.stringify(afterSwitch));
+
+      // A roster answer that lands after the chat changed must draw nothing: the
+      // guard that drops a late answer is the only thing standing between a
+      // closed panel and another group's members under this chat's title.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(500);
+      state.mode = 'slow';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await sleep(200);
+      const pending = await page.evaluate(() => document.querySelector('#members').open);
+      await page.evaluate(() => openPeer('user:1'));
+      await sleep(300);
+      release();
+      await sleep(500);
+      const late = await page.evaluate(() => ({
+        open: document.querySelector('#members').open,
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      check(`a roster answer that lands after the chat changed draws nothing (${lang})`,
+        pending === true && late.open === false && late.rows === 0 && late.status === '', JSON.stringify({ pending, ...late }));
+      state.mode = 'ok';
 
       // A person has no roster, so the menu must not offer one.
       await page.evaluate(() => openPeer('user:1'));

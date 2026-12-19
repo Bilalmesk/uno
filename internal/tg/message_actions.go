@@ -162,8 +162,29 @@ func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*
 
 // EditMessage accepts only the edit for this exact peer and message. It never
 // fabricates a timestamp, a replacement message or a copy of stale entities.
+//
+// Empty text is allowed for one case only: a message that carries media. A
+// caption is that message's text, so an empty edit there means "no caption",
+// which is a thing a reader can legitimately ask for. On a message with no
+// media the same request would leave nothing at all, and it stays refused
+// before any network call. Whether Telegram accepts the empty edit is not
+// something this code decides: the answer, including a refusal, passes through.
 func (m *Manager) EditMessage(ctx context.Context, key string, id int, text string) (store.Message, error) {
-	if err := ValidMessageText(text); err != nil {
+	if strings.TrimSpace(text) == "" {
+		// Without a store there is no way to know whether this message has
+		// media, and a guess here would either refuse a real caption clear or
+		// send an edit that leaves an empty message behind.
+		if m.st == nil {
+			return store.Message{}, ErrMessageEmpty
+		}
+		original, err := m.st.GetMessage(key, id)
+		if err != nil || original.Deleted || original.MediaKind == "" {
+			return store.Message{}, ErrMessageEmpty
+		}
+		// Spaces are not a caption: the reader cleared it, so send the empty
+		// form rather than a message of spaces that only looks empty.
+		text = ""
+	} else if err := ValidMessageText(text); err != nil {
 		return store.Message{}, err
 	}
 	client, current := m.linkReadSession(ctx)
@@ -221,6 +242,13 @@ func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current
 			continue
 		}
 		sm := m.messageForCache(key, msg)
+		if sm.MediaKind == "" && original.MediaKind != "" {
+			// This edit never carried media, so it cannot have removed any: the
+			// media is what the caption belonged to. Telegram may send the edit
+			// without repeating it, and a cleared caption must not take the photo
+			// with it.
+			sm.MediaKind, sm.MediaJSON = original.MediaKind, original.MediaJSON
+		}
 		applied, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error) error {
 			prev, err := m.st.GetMessage(key, id)
 			if err != nil || prev.Deleted || prev.EditTS > sm.EditTS || !current() {

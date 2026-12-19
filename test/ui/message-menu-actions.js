@@ -59,6 +59,30 @@ const puppeteer = require('puppeteer-core');
 
     const base = { peer_key: 'user:1', msg_id: 9001, sender_key: 'user:1', ts: 1700000000, out: false, text: 'plain text', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
 
+    // Opening and activating are one unit. The menu closes the moment its row
+    // stops being connected, so a wait followed by a click leaves a window where
+    // a re-render removes the item between the two - which is what reddened
+    // three heads in one morning (#329): the wait succeeded and the click did
+    // not. Re-opening on the same render that produced the row, and clicking
+    // straight after, removes that window instead of racing it. The count is
+    // printed at the end so a re-open is visible rather than silent.
+    let menuReopens = 0;
+    const activateMenuAction = async (peer, message, action) => {
+      let lastError;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) menuReopens++;
+        const open = await menuActions(peer, message, true);
+        assert.ok(open.opened, `the menu opened on the render that produced the ${action} row`);
+        try {
+          await page.click(`#message-menu [data-message-menu-action="${action}"]`);
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError;
+    };
+
     // 1. Another person's plain text message (private chat): no clipboard
     //    action (the cache does not keep Telegram's protection flags), no
     //    message link for a private user, deletion is "for me".
@@ -104,10 +128,7 @@ const puppeteer = require('puppeteer-core');
     assert.ok(!actions.includes('copy'));
 
     // 6. Activating Copy link writes the URL.
-    const copyOpen = await menuActions(channel, { ...base, peer_key: 'channel:700', msg_id: 77, sender_key: 'channel:700', text: 'channel post' }, true);
-    assert.ok(copyOpen.opened, 'the menu opened on the same render that produced the row');
-    await page.waitForSelector('#message-menu [data-message-menu-action="copy_link"]', { visible: true });
-    await page.click('#message-menu [data-message-menu-action="copy_link"]');
+    await activateMenuAction(channel, { ...base, peer_key: 'channel:700', msg_id: 77, sender_key: 'channel:700', text: 'channel post' }, 'copy_link');
     await new Promise((r) => setTimeout(r, 150));
     const copied = await page.evaluate(() => window.__copied);
     assert.deepEqual(copied, ['https://t.me/unonews/77'], `copy link wrote the URL: ${JSON.stringify(copied)}`);
@@ -115,10 +136,7 @@ const puppeteer = require('puppeteer-core');
     // 7. Delete from the menu asks the same confirmation and posts /api/delete.
     let dialogText = '';
     page.once('dialog', async (d) => { dialogText = d.message(); await d.dismiss(); });
-    const deleteOpen = await menuActions(null, { ...base, text: 'delete me' }, true);
-    assert.ok(deleteOpen.opened, 'the menu opened on the same render that produced the delete row');
-    await page.waitForSelector('#message-menu [data-message-menu-action="delete_me"]', { visible: true });
-    await page.click('#message-menu [data-message-menu-action="delete_me"]');
+    await activateMenuAction(null, { ...base, text: 'delete me' }, 'delete_me');
     await new Promise((r) => setTimeout(r, 200));
     assert.match(dialogText, /Delete this message for you only\?/, `the delete confirms first: ${dialogText}`);
     assert.ok(!posts.includes('/api/delete'), 'dismissing the confirmation does not delete');
@@ -171,6 +189,7 @@ const puppeteer = require('puppeteer-core');
       'a delayed delete answer never filters a view it did not start in');
 
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
+    if (menuReopens) console.log('the menu had to be re-opened ' + menuReopens + ' time(s) between opening and activating');
     console.log('Message menu: copy link and delete entries passed.');
   } finally {
     await browser.close();

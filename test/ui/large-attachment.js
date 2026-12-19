@@ -155,6 +155,8 @@ const scope = '73'.repeat(16);
     await choose();
     await page.click('#attachment-send');
     await page.waitForFunction(() => Boolean(flow.paused));
+    assert.equal(await page.$eval('#attachment-stage', e => e.textContent),
+      'Preparing the file on this device uses disk space. Close to cancel without sending.');
     await page.evaluate(() => { flow.cancelledDraft = pendingAttachment; });
     assert.equal(await page.$eval('#attachment-cancel', e => e.disabled), false);
     await page.keyboard.press('Escape');

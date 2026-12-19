@@ -127,6 +127,16 @@ To check a download, compare its SHA-256 hash with the entry for that filename i
 
 The toolchains (Go 1.26.12, Rust 1.100.1) and the two advisory tools are pinned, the shell builds with `--locked` from the committed `shell/Cargo.lock`, and the Windows build waits for the advisory check, so an installer is not built from a tree with a known advisory the core reaches.
 
+### Triage a Windows close check
+
+Start with the exact PR head and the linked Actions attempt. The Windows close job can end in three different ways:
+
+- **Preflight rejected the checkout.** If the log says the candidate is not the proposed merge of the event's base and head, compare the event's base/head SHAs with the checkout's first/second parents. The native tests did not run. Use a fresh run for the current PR head rather than treating the old result as a close regression.
+- **No changed close path.** The preflight accepted the candidate, but the workflow did not run the native probe.
+- **The native probe ran.** Use its case results, not just the job badge. Record a failing case by name, or quote the pass summary, with the run link and candidate SHA.
+
+A handoff should include the PR head, the base or merge-candidate SHA, the job link, and whether the native probe ran. See the [preflight source](test/windows/close-prompt/gate.py) and [build workflow](.github/workflows/build.yml).
+
 ### Known limits of the upload endpoint
 
 The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the packaged app has no listening socket at all: it uses the pipe and `/api/upload-b64`.

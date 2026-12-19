@@ -74,12 +74,70 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
             $previous = $registration
             Start-Sleep -Seconds 1
         }
-        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count)"
+        # Say what was actually seen, and say it in the log's own words when the
+        # bundle reported losing its registration. Without this a lost
+        # registration and a slow one both surface as "found 0", which is the
+        # one fact that cannot be acted on.
+        $seen = if ($entry.Count -eq 0) {
+            'no Uno entry carrying a bundle cache path'
+        } else {
+            ($entry | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)" }) -join ' | '
+        }
+        $reason = ''
+        $upgradeLog = Join-Path $logs 'upgrade.log'
+        if (Test-Path -LiteralPath $upgradeLog) {
+            $decisive = @(Select-String -LiteralPath $upgradeLog -ErrorAction SilentlyContinue -Pattern @(
+                'Failed to open registration key',
+                'Failed to end session in per-user process',
+                'Failed to configure per-user related bundle',
+                'Failed to create embedded process'
+            ))
+            if ($decisive.Count -gt 0) {
+                $reason = ' The upgrade log reports the bundle losing its own registration: ' +
+                    (($decisive | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+            }
+        }
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen.$reason"
     } finally {
         $waited.Stop()
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
     }
 }
+function Start-RegistrationWatch([string]$Directory) {
+    # A lost ARP entry leaves almost no trace: the bundle finishes, logs one
+    # error line and exits 0. Sample the Uno entries and the process list while
+    # the upgrade runs, so a recurrence says when the entry went and what was
+    # running at that moment instead of only that it is missing afterwards.
+    $watchLog = Join-Path $Directory 'registration-watch.log'
+    $stopPath = Join-Path $Directory 'registration-watch.stop'
+    Remove-Item -LiteralPath $stopPath -Force -ErrorAction SilentlyContinue
+    $sampler = {
+        param($LogPath, $StopPath)
+        while (-not (Test-Path -LiteralPath $StopPath)) {
+            $stamp = (Get-Date).ToString('HH:mm:ss.fff')
+            $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+                Where-Object { $_.DisplayName -eq 'Uno' } |
+                ForEach-Object { "{0}|syscomp={1}|{2}" -f $_.DisplayVersion, $_.SystemComponent, $_.PSPath })
+            $processes = @(Get-Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProcessName -match '^(uno|uno-shell|msiexec|Uno-Setup.*)$' } |
+                ForEach-Object { "{0}:{1}" -f $_.ProcessName, $_.Id })
+            "{0} entries=[{1}] processes=[{2}]" -f $stamp, ($entries -join '; '), ($processes -join ', ') |
+                Add-Content -LiteralPath $LogPath
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    return Start-Job -ScriptBlock $sampler -ArgumentList $watchLog, $stopPath
+}
+function Stop-RegistrationWatch($Job, [string]$Directory) {
+    if (-not $Job) { return }
+    $stopPath = Join-Path $Directory 'registration-watch.stop'
+    try { New-Item -ItemType File -Path $stopPath -Force | Out-Null } catch { }
+    try { Stop-Job -Job $Job -ErrorAction SilentlyContinue } catch { }
+    try { Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue } catch { }
+    Remove-Item -LiteralPath $stopPath -Force -ErrorAction SilentlyContinue
+}
+
 function Read-ShellTrace([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return '' }
     # The running shell holds its log open, and a plain ReadAllText asks for a
@@ -110,6 +168,7 @@ $match = [regex]::Match((Split-Path -Leaf $Candidate), '^Uno-Setup-(\d+\.\d+\.\d
 if (-not $match.Success) { throw 'Unexpected candidate Setup EXE name' }
 $candidateVersion = [version]$match.Groups[1].Value
 $logs = (New-Item -ItemType Directory -Force -Path 'upgrade-logs').FullName
+$registrationWatch = $null
 $oldEntries = @()
 if ($Mode -eq 'legacy') {
     if ($Predecessor) { throw 'The legacy fixture must use the pinned public release' }
@@ -175,6 +234,7 @@ try {
     if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }
     Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
+    $registrationWatch = Start-RegistrationWatch $logs
     Invoke-Bundle $Candidate (Join-Path $logs 'upgrade.log')
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
@@ -217,5 +277,18 @@ try {
     }
     if (Test-Path -LiteralPath $shellLog) {
         Copy-Item -LiteralPath $shellLog -Destination (Join-Path $logs 'uno-shell.log') -ErrorAction Continue
+    }
+    # Burn writes the related bundle's own uninstall log to TEMP rather than to
+    # the path passed here, so when the old bundle removes the new bundle's
+    # registration the only evidence lived in a file nothing collected. Keep
+    # those logs with the rest of the proof.
+    Stop-RegistrationWatch $registrationWatch $logs
+    $tempLogs = @(Get-ChildItem -Path $env:TEMP -Filter 'Uno_*.log' -File -ErrorAction SilentlyContinue)
+    if ($tempLogs.Count -gt 0) {
+        $related = Join-Path $logs 'related'
+        New-Item -ItemType Directory -Force -Path $related | Out-Null
+        foreach ($tempLog in $tempLogs) {
+            Copy-Item -LiteralPath $tempLog.FullName -Destination $related -ErrorAction Continue
+        }
     }
 }

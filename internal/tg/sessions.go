@@ -38,9 +38,10 @@ type AccountSession struct {
 
 // AccountSessions is the sessions list and Telegram's own session TTL.
 type AccountSessions struct {
-	AccountID string           `json:"account_id"`
-	TTLDays   int              `json:"ttl_days"`
-	Sessions  []AccountSession `json:"sessions"`
+	AccountID  string           `json:"account_id"`
+	Generation string           `json:"generation"`
+	TTLDays    int              `json:"ttl_days"`
+	Sessions   []AccountSession `json:"sessions"`
 }
 
 type accountSessionsAPI interface {
@@ -48,25 +49,37 @@ type accountSessionsAPI interface {
 	AccountResetAuthorization(context.Context, int64) (bool, error)
 }
 
-func (m *Manager) accountSessionsClient() (accountSessionsAPI, string, error) {
+func (m *Manager) accountSessionsClient(ctx context.Context) (accountSessionsAPI, string, string, func() bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state != StateReady || m.client == nil || m.self == nil || m.self.ID <= 0 {
-		return nil, "", ErrSessionsNotConnected
+	client, self, run, connection := m.client, m.self, m.runContext, m.sessionsConnection
+	token := connection.token()
+	if m.state != StateReady || client == nil || self == nil || self.ID <= 0 || run == nil ||
+		run.Err() != nil || token == "" || !m.profileVerified.Load() {
+		return nil, "", "", nil, ErrSessionsNotConnected
 	}
-	return m.client.API(), strconv.FormatInt(m.self.ID, 10), nil
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && run.Err() == nil && m.runContext == run && m.client == client &&
+			m.self == self && m.state == StateReady && m.profileVerified.Load() &&
+			m.sessionsConnection == connection && connection.token() == token
+	}
+	return client.API(), strconv.FormatInt(self.ID, 10), token, current, nil
 }
 
-// GetAccountSessions lists the sessions Telegram says belong to this account.
-// The current session is always marked: Telegram's own authorizations list
-// says which one this connection is, and a list where nothing is current would
-// offer to end the session the reader is using.
+// GetAccountSessions lists the verified devices for the exact live connection.
 func (m *Manager) GetAccountSessions(ctx context.Context) (AccountSessions, error) {
-	api, account, err := m.accountSessionsClient()
+	api, account, token, current, err := m.accountSessionsClient(ctx)
 	if err != nil {
 		return AccountSessions{}, err
 	}
-	return listAccountSessions(ctx, api, account)
+	list, err := listAccountSessions(ctx, api, account)
+	if !current() {
+		return AccountSessions{}, ErrSessionsAccountChanged
+	}
+	list.Generation = token
+	return list, err
 }
 
 func listAccountSessions(ctx context.Context, api accountSessionsAPI, account string) (AccountSessions, error) {
@@ -127,25 +140,31 @@ func accountSessionsFrom(account string, res *tg.AccountAuthorizations) AccountS
 // EndAccountSession terminates one of the account's sessions by the hash from
 // GetAccountSessions. Ending the session the reader is using is refused here:
 // that path is Sign out, which also cleans up what this profile cached.
-func (m *Manager) EndAccountSession(ctx context.Context, expectedAccount, hash string) (bool, error) {
-	api, account, err := m.accountSessionsClient()
+func (m *Manager) EndAccountSession(ctx context.Context, expectedAccount, hash, generation string) (bool, error) {
+	api, account, token, current, err := m.accountSessionsClient(ctx)
 	if err != nil {
 		return false, err
 	}
-	if account != expectedAccount {
+	if account != expectedAccount || generation != token || !current() {
 		return false, ErrSessionsAccountChanged
 	}
-	return endAccountSession(ctx, api, hash)
+	return endAccountSession(ctx, api, hash, current)
 }
 
 // endAccountSession re-reads the list before resetting so the current session
 // is refused and a stale hash is named as gone before Telegram is asked.
-func endAccountSession(ctx context.Context, api accountSessionsAPI, hash string) (bool, error) {
+func endAccountSession(ctx context.Context, api accountSessionsAPI, hash string, stillCurrent func() bool) (bool, error) {
 	value, err := strconv.ParseInt(hash, 10, 64)
 	if err != nil || value == 0 {
 		return false, ErrSessionsUnknown
 	}
+	if !stillCurrent() {
+		return false, ErrSessionsAccountChanged
+	}
 	current, err := api.AccountGetAuthorizations(ctx)
+	if !stillCurrent() {
+		return false, ErrSessionsAccountChanged
+	}
 	if err != nil {
 		return false, humanError(err)
 	}
@@ -166,7 +185,13 @@ func endAccountSession(ctx context.Context, api accountSessionsAPI, hash string)
 	if !found {
 		return false, ErrSessionsUnknown
 	}
+	if !stillCurrent() {
+		return false, ErrSessionsAccountChanged
+	}
 	ok, err := api.AccountResetAuthorization(ctx, value)
+	if !stillCurrent() {
+		return false, ErrSessionsAccountChanged
+	}
 	if err != nil {
 		return false, humanError(err)
 	}

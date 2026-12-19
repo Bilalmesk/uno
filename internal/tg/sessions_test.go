@@ -12,12 +12,16 @@ type fakeAccountSessions struct {
 	list        tg.AccountAuthorizations
 	listErr     error
 	missingList bool
+	onList      func()
 	resetErr    error
 	reset       []int64
 	resetBy     map[int64]bool
 }
 
 func (f *fakeAccountSessions) AccountGetAuthorizations(context.Context) (*tg.AccountAuthorizations, error) {
+	if f.onList != nil {
+		f.onList()
+	}
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -72,29 +76,29 @@ func TestAccountSessionsNotSignedInRefusesBothReadAndEnd(t *testing.T) {
 	if _, err := m.GetAccountSessions(context.Background()); !errors.Is(err, ErrSessionsNotConnected) {
 		t.Fatalf("read without a session: %v", err)
 	}
-	if _, err := m.EndAccountSession(context.Background(), "42", "222"); !errors.Is(err, ErrSessionsNotConnected) {
+	if _, err := m.EndAccountSession(context.Background(), "42", "222", "old-generation"); !errors.Is(err, ErrSessionsNotConnected) {
 		t.Fatalf("end without a session: %v", err)
 	}
 }
 
 func TestEndAccountSessionRefusesTheCurrentSessionUnknownHashAndGarbage(t *testing.T) {
 	f := sessionsFixture()
-	if _, err := endAccountSession(context.Background(), f, "111"); !errors.Is(err, ErrSessionsCurrent) {
+	if _, err := endAccountSession(context.Background(), f, "111", alwaysCurrentSession); !errors.Is(err, ErrSessionsCurrent) {
 		t.Fatalf("ending the current session must be refused: %v", err)
 	}
 	if len(f.reset) != 0 {
 		t.Fatalf("the current session was reset: %v", f.reset)
 	}
-	if _, err := endAccountSession(context.Background(), f, "999"); !errors.Is(err, ErrSessionsUnknown) {
+	if _, err := endAccountSession(context.Background(), f, "999", alwaysCurrentSession); !errors.Is(err, ErrSessionsUnknown) {
 		t.Fatalf("an unknown hash must be refused: %v", err)
 	}
-	if _, err := endAccountSession(context.Background(), f, "not-a-number"); !errors.Is(err, ErrSessionsUnknown) {
+	if _, err := endAccountSession(context.Background(), f, "not-a-number", alwaysCurrentSession); !errors.Is(err, ErrSessionsUnknown) {
 		t.Fatalf("a garbage hash must be refused: %v", err)
 	}
 	if len(f.reset) != 0 {
 		t.Fatalf("something was reset when it should have been refused: %v", f.reset)
 	}
-	ok, err := endAccountSession(context.Background(), f, "222")
+	ok, err := endAccountSession(context.Background(), f, "222", alwaysCurrentSession)
 	if err != nil || !ok {
 		t.Fatalf("ending another session failed: ok=%v err=%v", ok, err)
 	}
@@ -106,13 +110,13 @@ func TestEndAccountSessionRefusesTheCurrentSessionUnknownHashAndGarbage(t *testi
 func TestEndAccountSessionReportsTelegramFailureAndFalse(t *testing.T) {
 	f := sessionsFixture()
 	f.resetErr = errors.New("Telegram said no")
-	if _, err := endAccountSession(context.Background(), f, "222"); !errors.Is(err, f.resetErr) {
+	if _, err := endAccountSession(context.Background(), f, "222", alwaysCurrentSession); !errors.Is(err, f.resetErr) {
 		t.Fatalf("reset error was swallowed: %v", err)
 	}
 	// Telegram answering false means the session was already gone.
 	f.resetErr = nil
 	f.resetBy = map[int64]bool{222: false}
-	if ok, err := endAccountSession(context.Background(), f, "222"); err != nil || ok {
+	if ok, err := endAccountSession(context.Background(), f, "222", alwaysCurrentSession); err != nil || ok {
 		t.Fatalf("a false answer must pass through: ok=%v err=%v", ok, err)
 	}
 }
@@ -147,7 +151,7 @@ func TestAccountSessionsIncompleteListDoesNotAuthorizeChanges(t *testing.T) {
 			if _, err := listAccountSessions(t.Context(), f, "42"); !errors.Is(err, ErrSessionsUnavailable) {
 				t.Error("incomplete list was offered as a verified list")
 			}
-			if _, err := endAccountSession(t.Context(), f, "222"); !errors.Is(err, ErrSessionsUnavailable) {
+			if _, err := endAccountSession(t.Context(), f, "222", alwaysCurrentSession); !errors.Is(err, ErrSessionsUnavailable) {
 				t.Error("incomplete list was accepted for session termination")
 			}
 			if len(f.reset) != 0 {
@@ -164,8 +168,20 @@ func TestAccountSessionsAcceptsZeroHandleForCurrentDevice(t *testing.T) {
 	if err != nil || len(list.Sessions) != 2 || !list.Sessions[0].Current {
 		t.Fatalf("valid current device unavailable: %v", err)
 	}
-	ok, err := endAccountSession(t.Context(), f, "222")
+	ok, err := endAccountSession(t.Context(), f, "222", alwaysCurrentSession)
 	if !ok || err != nil || len(f.reset) != 1 || f.reset[0] != 222 {
 		t.Fatalf("verified other device not terminated: ok=%v err=%v calls=%v", ok, err, f.reset)
+	}
+}
+
+func alwaysCurrentSession() bool { return true }
+
+func TestEndAccountSessionReconnectWhileAuthorizationListIsPending(t *testing.T) {
+	f := sessionsFixture()
+	active := true
+	f.onList = func() { active = false }
+	_, err := endAccountSession(t.Context(), f, "222", func() bool { return active })
+	if !errors.Is(err, ErrSessionsAccountChanged) || len(f.reset) != 0 {
+		t.Fatalf("stale generation was allowed: err=%v reset=%v", err, f.reset)
 	}
 }

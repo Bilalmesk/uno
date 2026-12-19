@@ -410,6 +410,7 @@ const AR = {
   'This device': 'هذا الجهاز',
   'Device': 'جهاز', 'Last active': 'آخر نشاط', 'Signed in': 'سُجّل الدخول',
   'End session': 'إنهاء الجلسة',
+  'Confirm sign-out for this device': 'تأكيد تسجيل خروج هذا الجهاز',
   'Ending the session on Telegram…': 'جارٍ إنهاء الجلسة على تيليجرام…',
   'Session ended.': 'أُنهيت الجلسة.',
   'Could not confirm whether the session ended.': 'تعذّر التأكد من إنهاء الجلسة.',
@@ -8624,11 +8625,13 @@ function bindMyProfile() {
 /* ---------- settings ---------- */
 
 const readTimeSettings = { request: 0, account: '', saved: null };
-const sessionsView = { request: 0, account: '', list: [], busy: false };
+const sessionsView = { request: 0, account: '', generation: '', confirmation: null, list: [], busy: false };
 
 function invalidateAccountSessions() {
   sessionsView.request++;
   sessionsView.account = '';
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
   sessionsView.list = [];
   sessionsView.busy = false;
   const list = $('#sessions-list');
@@ -8645,6 +8648,9 @@ async function loadAccountSessions(outcome = '') {
   const list = $('#sessions-list');
   const status = $('#sessions-status');
   sessionsView.account = account;
+  sessionsView.generation = '';
+  sessionsView.confirmation = null;
+  sessionsView.busy = false;
   sessionsView.list = [];
   list.innerHTML = '';
   $('#sessions-refresh').disabled = !account;
@@ -8654,7 +8660,9 @@ async function loadAccountSessions(outcome = '') {
   try {
     const data = await api('/api/account/sessions');
     if (!isCurrent()) return;
-    if (data.account_id !== account || !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
+    if (data.account_id !== account || typeof data.generation !== 'string' || !data.generation ||
+        !Array.isArray(data.sessions)) throw new Error(t('Settings changed. Reopen this panel.'));
+    sessionsView.generation = data.generation;
     sessionsView.list = data.sessions;
     status.textContent = outcome || (data.sessions.length ? '' : t('No active sessions were reported.'));
     renderAccountSessions();
@@ -8706,26 +8714,61 @@ function renderAccountSessions() {
       button.className = 'ghost danger session-end';
       button.textContent = t('End session');
       button.setAttribute('aria-label', t('End session') + ' · ' + model);
-      button.disabled = sessionsView.busy;
-      button.addEventListener('click', () => endAccountSession(s));
+      const confirmation = sessionsView.confirmation;
+      button.disabled = sessionsView.busy || !!confirmation;
+      button.addEventListener('click', () => {
+        if (sessionsView.busy || sessionsView.confirmation || !sessionsView.generation) return;
+        sessionsView.confirmation = { session: s, request: sessionsView.request, generation: sessionsView.generation };
+        renderAccountSessions();
+        list.querySelector('.session-end-cancel')?.focus();
+      });
       item.appendChild(button);
+      if (confirmation?.session === s) {
+        const actions = document.createElement('div');
+        const label = t('Confirm sign-out for this device') + ' · ' + model;
+        actions.setAttribute('role', 'group');
+        actions.setAttribute('aria-label', label);
+        const confirmButton = document.createElement('button');
+        confirmButton.type = 'button';
+        confirmButton.className = 'ghost danger session-end-confirm';
+        confirmButton.textContent = t('End session');
+        confirmButton.setAttribute('aria-label', label);
+        confirmButton.addEventListener('click', () => void endAccountSession(confirmation));
+        const cancelButton = document.createElement('button');
+        cancelButton.type = 'button';
+        cancelButton.className = 'ghost session-end-cancel';
+        cancelButton.textContent = t('Cancel');
+        cancelButton.addEventListener('click', () => {
+          if (sessionsView.confirmation !== confirmation) return;
+          sessionsView.confirmation = null;
+          renderAccountSessions();
+          [...list.querySelectorAll('.session-end')]
+            .find(el => el.getAttribute('aria-label') === t('End session') + ' · ' + model)?.focus();
+        });
+        actions.append(confirmButton, cancelButton);
+        item.appendChild(actions);
+      }
     }
     list.appendChild(item);
   }
 }
 
-async function endAccountSession(session) {
-  const { account, request } = sessionsView;
-  if (!account || sessionsView.busy || signedInAccount() !== account) return;
+async function endAccountSession(confirmation) {
+  const { account, request, generation } = sessionsView;
+  const session = confirmation.session;
+  if (sessionsView.confirmation !== confirmation || confirmation.request !== request ||
+      confirmation.generation !== generation || !generation || !account || sessionsView.busy ||
+      signedInAccount() !== account || !sessionsView.list.includes(session) || session.current) return;
+  sessionsView.confirmation = null;
   sessionsView.busy = true;
   renderAccountSessions();
   $('#sessions-status').textContent = t('Ending the session on Telegram…');
-  const isCurrent = () => request === sessionsView.request && signedInAccount() === account;
+  const isCurrent = () => request === sessionsView.request && generation === sessionsView.generation && signedInAccount() === account;
   const uncertain = t('Could not confirm whether the session ended.');
   let outcome = uncertain;
   try {
     const data = await api('/api/account/sessions/end', {
-      method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash) }),
+      method: 'POST', body: JSON.stringify({ account_id: account, hash: String(session.hash), generation }),
     });
     if (data?.ok === true) outcome = t('Session ended.');
   } catch (err) {
@@ -9301,11 +9344,19 @@ async function savePremium() {
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
   switch (name) {
+    case 'sessions_connection': {
+      invalidateAccountSessions();
+      if ($('#settings').open && $('#settings-tab-account').getAttribute('aria-selected') === 'true') {
+        void loadAccountSessions();
+      }
+      break;
+    }
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        invalidateAccountSessions();
         cancelUnknownChatRefresh();
         closeScheduled();
         closeViewer(false);
@@ -9578,7 +9629,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

@@ -17,7 +17,7 @@ import (
 // endpoints need: list the account's sessions and end one of them.
 type accountSessionsService interface {
 	GetAccountSessions(context.Context) (tg.AccountSessions, error)
-	EndAccountSession(context.Context, string, string) (bool, error)
+	EndAccountSession(context.Context, string, string, string) (bool, error)
 }
 
 // handleSessions serves GET /api/account/sessions (the list) and
@@ -28,6 +28,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func serveSessions(w http.ResponseWriter, r *http.Request, service accountSessionsService) {
+	w.Header().Set("Cache-Control", "no-store")
 	ending := r.Method == http.MethodPost || strings.HasSuffix(r.URL.Path, "/end")
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
@@ -47,7 +48,7 @@ func serveSessions(w http.ResponseWriter, r *http.Request, service accountSessio
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Give the account and the session to end.", "code": "invalid_session"})
 		return
 	}
-	ok, err := service.EndAccountSession(ctx, request.AccountID, request.Hash)
+	ok, err := service.EndAccountSession(ctx, request.AccountID, request.Hash, request.Generation)
 	if err != nil {
 		failSessions(w, err)
 		return
@@ -71,11 +72,12 @@ func failSessions(w http.ResponseWriter, err error) {
 }
 
 type sessionsEndRequest struct {
-	AccountID string `json:"account_id"`
-	Hash      string `json:"hash"`
+	AccountID  string `json:"account_id"`
+	Hash       string `json:"hash"`
+	Generation string `json:"generation"`
 }
 
-// decodeSessionsEnd parses exactly {"account_id":"<positive decimal>","hash":"<decimal>"}.
+// decodeSessionsEnd accepts the exact account, device and connection token.
 func decodeSessionsEnd(w http.ResponseWriter, r *http.Request, request *sessionsEndRequest) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	decoder := json.NewDecoder(r.Body)
@@ -92,5 +94,5 @@ func decodeSessionsEnd(w http.ResponseWriter, r *http.Request, request *sessions
 		return false
 	}
 	hash, err := strconv.ParseInt(request.Hash, 10, 64)
-	return err == nil && hash != 0
+	return err == nil && hash != 0 && request.Generation != "" && len(request.Generation) <= 80
 }

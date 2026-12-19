@@ -160,6 +160,39 @@ function serve(onSend) {
         moved.open && moved.chosen !== 'heart' && taken.value === moved.emoji[moved.names.indexOf(moved.chosen)],
         JSON.stringify({ chosen: moved.chosen, value: taken.value }));
 
+      // Let the browser and IME keep their keys while a choice is visible.
+      await type(':heart');
+      const initial = await readList(page);
+      const prior = sends;
+      const handled = await page.evaluate(() => {
+        const box = document.querySelector('#composer');
+        const caught = [];
+        for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape']) {
+          for (const mode of [{ isComposing: true }, { keyCode: 229 }]) {
+            const event = new KeyboardEvent('keydown', { key, ...mode, bubbles: true, cancelable: true });
+            if (!box.dispatchEvent(event)) caught.push([key, mode]);
+          }
+        }
+        return caught;
+      });
+      const afterIME = await readList(page);
+      check(`IME navigation and confirmation stay with the input method (${lang})`,
+        initial.open && afterIME.open && initial.chosen === afterIME.chosen &&
+        afterIME.value === ':heart' && !handled.length && sends === prior, JSON.stringify(handled));
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Enter');
+      await page.keyboard.up('Shift');
+      check(`Shift+Enter adds a newline with the list open (${lang})`,
+        (await readList(page)).value === ':heart\n' && sends === prior);
+      await type(':smi');
+      const tabOpen = (await readList(page)).open;
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      check(`Shift+Tab leaves the composer without accepting (${lang})`,
+        tabOpen && await page.$eval('#composer', box => box !== document.activeElement && box.value === ':smi') &&
+        sends === prior);
+
       // A click on a row inserts too, and the caret stays in the composer.
       await type('nice :tad');
       const clicked = await page.evaluate(() => {

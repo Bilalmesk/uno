@@ -278,6 +278,7 @@ const AR = {
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
   'Review attachment': 'مراجعة المرفق', 'Send to': 'إرسال إلى', 'Caption': 'التعليق',
   'Preparing file…': 'جارٍ تجهيز الملف…', 'Uploading file…': 'جارٍ رفع الملف…',
+  'Preparing the file on this device uses disk space. Close to cancel without sending.': 'يستخدم تجهيز الملف على هذا الجهاز مساحة تخزين. أغلق النافذة للإلغاء دون إرسال الملف.',
   'Send audio': 'إرسال الصوت', 'Review audio': 'مراجعة الصوت',
   'Preparing audio…': 'جارٍ تجهيز الصوت…', 'Sending audio…': 'جارٍ إرسال الصوت…',
   'Uploading audio…': 'جارٍ رفع الصوت…',
@@ -8088,6 +8089,9 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
     draft.stageCancel = null;
     const chunk = created.chunk_bytes;
     if (!Number.isSafeInteger(chunk) || chunk !== MAX_UPLOAD_CHUNK) throw new Error('invalid attachment chunk size');
+    beforeUpload();
+    const preparing = t('Preparing the file on this device uses disk space. Close to cancel without sending.');
+    showAttachmentTransfer(preparing, 0);
     for (let offset = 0; offset < draft.file.size; ) {
       beforeUpload();
       const end = Math.min(draft.file.size, offset + chunk);
@@ -8097,7 +8101,7 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
       beforeUpload();
       if (response?.received !== end) throw new Error('invalid staged attachment offset');
       offset = end;
-      showAttachmentTransfer(t('Preparing file…'), Math.min(99, Math.floor(offset * 100 / draft.file.size)));
+      showAttachmentTransfer(preparing, Math.min(99, Math.floor(offset * 100 / draft.file.size)));
     }
     beforeUpload();
     draft.preparingLarge = false;

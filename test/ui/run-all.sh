@@ -281,10 +281,10 @@ stop_fixture
 
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
-run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/download-preferences.js http://127.0.0.1:8909/
@@ -370,6 +370,10 @@ run node test/ui/theme-state-contrast.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+# Self-contained: emoji shortcodes in the composer, including the three colons
+# that are not shortcodes (an address, a time, the middle of a word) and Enter
+# taking the offered row instead of sending.
+run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
 # Self-contained and sourceless: the Arabic table is read out of app.js itself, so
 # a string the page asks for with no entry - answered in English, silently - fails

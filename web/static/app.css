@@ -764,17 +764,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped { margin-top: 0; }
 .msg .avatar { width: 30px; height: 30px; font-size: 11.5px; align-self: flex-end; }
 .msg.out .avatar { display: none; }
+/* Streamer mode: blur the identity-bearing text and avatars on this device.
+   Only painted output is blurred; the text stays in the DOM for copy and
+   accessibility, and nothing is sent to Telegram. */
+[data-streamer] :is(.row-name, .row-preview.typing, .chat-hover-title, .chat-head-text h3, .sender, .forward-origin bdi, .quote-name, .hit-title, .chat-row-menu-title bdi, .peer-profile-identity-text h4) { filter: blur(5px); }
+[data-streamer] :is(.row-time, .chat-hover-time, .msg .meta, .peer-profile-rows dd, #chat-sub) { filter: blur(4px); }
+[data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
+[data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }
 
 .bubble { padding: 8px 11px; border-radius: 16px; max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
 /* Even at the default wide setting, leave a gutter and
    wrap text inside either a narrow window or a right-to-left conversation. */
-/* Streamer mode: blur the identity-bearing text and avatars on this device.
-   Only painted output is blurred; the text stays in the DOM for copy and
-   accessibility, and nothing is sent to Telegram. */
-[data-streamer] :is(.row-name, .chat-head-text h3, .sender, .forward-origin bdi, .quote-name, .hit-title, .chat-row-menu-title bdi, .peer-profile-identity-text h4) { filter: blur(5px); }
-[data-streamer] :is(.row-time, .msg .meta, .peer-profile-rows dd, #chat-sub) { filter: blur(4px); }
-[data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
-[data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }
 [data-wide-messages] .msg { max-inline-size: min(820px, 90%); }
 [data-wide-messages] .msg .bubble { max-inline-size: 720px; min-inline-size: 0; }
 [data-wide-messages] .msg .avatar { flex-shrink: 0; }
@@ -1334,6 +1334,39 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 /* unread divider */
 .divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
+
+/* The shortcode list answers ":smi" above the composer. It is a list, not a
+   grid: every row is a name with the emoji it stands for, so the arrow keys and
+   the eye are looking at the same thing. */
+.shortcode-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: min(260px, calc(100% - 2 * var(--composer-pad)));
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  z-index: 21;
+}
+/* A grid wins over the hidden attribute's own display rule, so say it here. */
+.shortcode-pop[hidden] { display: none; }
+.shortcode-pop button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: start;
+}
+.shortcode-pop button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.shortcode-pop .shortcode-emoji { font-size: 18px; line-height: 1; }
+.shortcode-pop .shortcode-name { font-variant-numeric: tabular-nums; }
 
 /* emoji picker */
 .emoji-pop {

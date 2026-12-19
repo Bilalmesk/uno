@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -341,4 +342,107 @@ func TestJoinRequestPaginationRejectsCountDriftAndRespectsPageBudget(t *testing.
 		}
 		check(t, pages, 20)
 	})
+}
+
+func TestJoinDecisionVerifiesTheReviewedRequestOnce(t *testing.T) {
+	for _, scenario := range []string{"approve", "decline", "withdrawn", "new request", "changed details", "revoked", "new login", "wrong user", "other channel", "other account", "missing hash", "relisted", "expired", "ambiguous user"} {
+		t.Run(scenario, func(t *testing.T) {
+			m := dialogPageManager(t)
+			dispatcher := tg.NewUpdateDispatcher()
+			m.dispatcher = &dispatcher
+			const key = "channel:42"
+			if err := m.st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 42, AccessHash: 7}); err != nil {
+				t.Fatal(err)
+			}
+			m.state, m.self = StateReady, &Self{ID: 2}
+			m.profileVerified.Store(true)
+			var admin, lists, sent int
+			approve := scenario != "decline"
+			m.client = telegram.NewClient(1, "unused-local-fixture", telegram.Options{
+				Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+					return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+						switch req := in.(type) {
+						case *tg.ChannelsGetParticipantRequest:
+							admin++
+							right := scenario != "revoked" || admin < 4
+							*out.(*tg.ChannelsChannelParticipant) = tg.ChannelsChannelParticipant{
+								Participant: &tg.ChannelParticipantAdmin{UserID: 2, AdminRights: tg.ChatAdminRights{InviteUsers: right}},
+							}
+						case *tg.MessagesGetChatInviteImportersRequest:
+							lists++
+							applicant := &tg.User{ID: 9, AccessHash: 12345, FirstName: "Synthetic applicant"}
+							info := tg.ChatInviteImporter{UserID: 9, Date: 101, Requested: true}
+							users := []tg.UserClass{applicant}
+							if lists > 1 {
+								switch scenario {
+								case "withdrawn":
+									*out.(*tg.MessagesChatInviteImporters) = tg.MessagesChatInviteImporters{}
+									return nil
+								case "new request":
+									info.Date++
+								case "changed details":
+									info.About = "changed"
+								case "missing hash":
+									applicant.AccessHash = 0
+								case "ambiguous user":
+									users = append(users, applicant)
+								}
+							}
+							*out.(*tg.MessagesChatInviteImporters) = tg.MessagesChatInviteImporters{
+								Count: 1, Importers: []tg.ChatInviteImporter{info}, Users: users,
+							}
+						case *tg.MessagesHideChatJoinRequestRequest:
+							sent++
+							who, ok := req.UserID.(*tg.InputUser)
+							if !ok || who.UserID != 9 || who.AccessHash != 12345 || req.Approved != approve ||
+								folderPeerKey(req.Peer, 0) != key || lists != 2 || admin != 4 {
+								t.Fatalf("unexpected decision %+v after %d lists and %d authority checks", req, lists, admin)
+							}
+							out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+						default:
+							t.Fatalf("unexpected RPC %T", in)
+						}
+						return nil
+					}
+				})},
+			})
+			rows, current, err := m.JoinRequests(t.Context(), "2", key)
+			if err != nil || len(rows) != 1 || rows[0].Revision == "" || !current() {
+				t.Fatalf("review failed: %v", err)
+			}
+			account, peer, user := "2", key, "user:9"
+			switch scenario {
+			case "wrong user":
+				user = "user:10"
+			case "other channel":
+				peer = "channel:43"
+			case "other account":
+				account = "3"
+			case "new login":
+				if err := m.setSelf(&tg.User{ID: 2, Photo: &tg.UserProfilePhotoEmpty{}}); err != nil {
+					t.Fatal(err)
+				}
+			case "expired":
+				m.joinReview.expires = time.Time{}
+			case "relisted":
+				if _, _, err := m.JoinRequests(t.Context(), "2", key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			decide := func() error {
+				return m.DecideJoinRequest(t.Context(), account, peer, user, rows[0].Revision, approve)
+			}
+			err = decide()
+			if scenario == "approve" || scenario == "decline" {
+				if err != nil || sent != 1 {
+					t.Fatalf("decision: %v (%d calls)", err, sent)
+				}
+				if decide() == nil || sent != 1 {
+					t.Fatal("replayed a consumed selection")
+				}
+			} else if err == nil || sent != 0 {
+				t.Fatalf("invalid review reached mutation: %v (%d calls)", err, sent)
+			}
+		})
+	}
 }

@@ -73,3 +73,36 @@ func TestForwardOriginFromTelegramThroughCache(t *testing.T) {
 		check(m.messageForCache(dest, msg), "", "")
 	}
 }
+
+func TestForwardWithoutVisibleSource(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := New(dir, config.Config{}, st, nil)
+	const dest = "chat:9"
+	msg := &tg.Message{ID: 42, Date: 1700000000, Message: "Private source"}
+	for _, f := range []tg.MessageFwdHeader{{Imported: true}, {PsaType: "notice"}} {
+		msg.SetFwdFrom(f)
+		if m.messageForCache(dest, msg).Forwarded {
+			t.Fatal("import or PSA marked as forwarded")
+		}
+	}
+	msg.SetFwdFrom(tg.MessageFwdHeader{Date: 1699000000, SavedFromName: "Intermediate"})
+	got := m.cacheMessage(dest, msg)
+	if !got.Forwarded || got.ForwardName != "" || got.ForwardKey != "" {
+		t.Fatalf("unexpected live forward: %+v", got)
+	}
+	for _, read := range []func() ([]store.Message, error){
+		func() ([]store.Message, error) { return st.Messages(dest, 0, 50) },
+		func() ([]store.Message, error) { return st.MessagesAround(dest, msg.ID, 20) },
+		func() ([]store.Message, error) { return st.MessagesAfter(dest, msg.ID-1, 50) },
+	} {
+		rows, err := read()
+		if err != nil || len(rows) != 1 || !rows[0].Forwarded || rows[0].ForwardName != "" || rows[0].ForwardKey != "" {
+			t.Fatalf("cached forward: %+v, %v", rows, err)
+		}
+	}
+}

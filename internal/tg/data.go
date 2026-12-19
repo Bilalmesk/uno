@@ -665,6 +665,7 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	// chat and a signed post names its author, so neither is the origin; an
 	// imported or PSA post has no source a person can point at.
 	if f, ok := msg.GetFwdFrom(); ok && !f.Imported && f.PsaType == "" {
+		sm.Forwarded = true
 		if name := strings.TrimSpace(f.FromName); name != "" {
 			sm.ForwardName = name
 		} else {

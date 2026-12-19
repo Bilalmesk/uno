@@ -431,6 +431,11 @@ const AR = {
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Message font': 'خط الرسائل',
+  'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل حروف فقاعات الرسائل على هذا الجهاز فقط. تبقى الشيفرة بخطها الثابت.',
+  'System': 'النظام', 'Monospace': 'خط ثابت',
+  'Message text size': 'حجم نص الرسائل',
+  'Size of message text on this device only.': 'حجم نص الرسائل على هذا الجهاز فقط.',
   'Chat folder position': 'موضع مجلدات المحادثات',
   'Folder actions': 'إجراءات المجلد', 'Open folder': 'فتح المجلد',
   'Folder layout settings…': 'إعدادات موضع المجلدات…',
@@ -12226,6 +12231,38 @@ function bindApp() {
     try {
       localStorage.setItem(profileKey('uno-wide-messages'), wideMessages.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
+  });
+  // Message typography is a local reading choice: a typeface and a size for
+  // message bubbles only, remembered per profile. Code keeps its own face.
+  const messageFont = $('#message-font');
+  const messageSize = $('#message-size');
+  const messageSizeValue = $('#message-size-value');
+  const applyMessageTypography = (font, size) => {
+    const root = document.documentElement;
+    if (font === 'mono') root.setAttribute('data-message-font', 'mono');
+    else root.removeAttribute('data-message-font');
+    const px = Math.min(18, Math.max(13, Number(size) || 15));
+    if (px === 15) root.style.removeProperty('--message-size');
+    else root.style.setProperty('--message-size', px + 'px');
+    if (messageSizeValue) messageSizeValue.textContent = String(px);
+  };
+  let messageFontSaved = 'system', messageSizeSaved = '15';
+  try {
+    const f = localStorage.getItem(profileKey('uno-message-font'));
+    if (f === 'mono') messageFontSaved = f;
+    const s = Number(localStorage.getItem(profileKey('uno-message-size')));
+    if (Number.isFinite(s) && s >= 13 && s <= 18) messageSizeSaved = String(s);
+  } catch (e) { /* defaults */ }
+  messageFont.value = messageFontSaved;
+  messageSize.value = messageSizeSaved;
+  applyMessageTypography(messageFontSaved, messageSizeSaved);
+  messageFont.addEventListener('change', () => {
+    applyMessageTypography(messageFont.value, messageSize.value);
+    try { localStorage.setItem(profileKey('uno-message-font'), messageFont.value); } catch (e) { /* keep for this window */ }
+  });
+  messageSize.addEventListener('input', () => {
+    applyMessageTypography(messageFont.value, messageSize.value);
+    try { localStorage.setItem(profileKey('uno-message-size'), messageSize.value); } catch (e) { /* keep for this window */ }
   });
   const folderPosition = $('#folder-position');
   try {

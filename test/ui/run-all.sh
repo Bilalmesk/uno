@@ -317,6 +317,9 @@ run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
+# Message typography: a local bubble typeface and text size (13-18 px), code
+# keeps its monospace face, the composer and chat list are untouched.
+run node test/ui/message-font.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/download-preferences.js http://127.0.0.1:8909/

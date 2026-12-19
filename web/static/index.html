@@ -432,6 +432,23 @@
         </div>
           <div class="setting-row">
             <div>
+              <label for="message-font"><strong>Message font</strong></label>
+              <p id="message-font-note">Typeface for message bubbles on this device only. Code keeps its monospace face.</p>
+            </div>
+            <select id="message-font" aria-describedby="message-font-note">
+              <option value="system">System</option>
+              <option value="mono">Monospace</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="message-size"><strong>Message text size</strong></label>
+              <p id="message-size-note">Size of message text on this device only. <output id="message-size-value" for="message-size">15</output> px</p>
+            </div>
+            <input type="range" id="message-size" min="13" max="18" step="1" value="15" aria-describedby="message-size-note" />
+          </div>
+          <div class="setting-row">
+            <div>
               <label for="folder-position"><strong>Chat folder position</strong></label>
               <p id="folder-position-note">Show folders above the chat list or in the side rail on this device.</p>
             </div>

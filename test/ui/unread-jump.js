@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { fixFixtureDates, atMidnight } = require('./unread-boundary');
 
 // Opening an unread chat lands the reader on the first unread message; the
 // chat stays unread until the unseen messages are actually scrolled into
@@ -112,6 +113,37 @@ const puppeteer = require('puppeteer-core');
     // Back to latest is offered while inside the jump, and leaves cleanly.
     assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
     console.log('PASS unread-jump: land on 601, badge stands, partial reads drain it, bottom clears the chat');
+
+    // The fixture pins its clock, so the unread divider always sits directly
+    // above the first unseen message. A person sees the other case every
+    // midnight: the day boundary falls between the last read message and the
+    // first unread one, and the render is unread divider, then day divider,
+    // then the message. Assert that order rather than leaving it to the hour.
+    const midnight = await browser.newPage();
+    await midnight.evaluateOnNewDocument(fixFixtureDates, atMidnight, 601);
+    await midnight.goto(process.argv[2] || 'http://127.0.0.1:8945/#peer=user:1', { waitUntil: 'networkidle2' });
+    await midnight.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
+    await midnight.click('#chatlist .row[data-peer="user:2"]');
+    await midnight.waitForSelector('#messages .msg', { visible: true });
+    await new Promise((r) => setTimeout(r, 700));
+    const across = await midnight.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const unread = box.querySelector('.divider.unread');
+      const next = unread && unread.nextElementSibling;
+      const after = next && next.nextElementSibling;
+      return {
+        unread: Boolean(unread),
+        label: unread ? unread.textContent.trim() : '',
+        dayAfter: Boolean(next && next.matches('.divider:not(.unread)')),
+        idAfterDay: after && after.matches('.msg[data-id]') ? Number(after.dataset.id) : null,
+        idDirect: next && next.matches('.msg[data-id]') ? Number(next.dataset.id) : null,
+      };
+    });
+    assert.ok(across.unread, 'a day boundary still draws the unread divider');
+    assert.ok(across.label.length > 0, 'the unread divider keeps its label across a day boundary');
+    assert.equal(across.dayAfter, true, 'the day divider follows the unread divider, not the other way round');
+    assert.equal(across.idAfterDay, 601, 'the unread divider leads the first unseen message across a day boundary');
+    await midnight.close();
   } finally {
     await browser.close();
   }

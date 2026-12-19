@@ -70,6 +70,7 @@ client, not a live account.
 | Scheduled messages | missing | `messages.sendMessage` with `schedule_date` |
 | Scheduled messages | part | Right-click a chat header (or press Shift+F10 there) → **Scheduled messages**. Refresh to see the latest queue in local time, including reminders in Saved Messages. This [read-only snapshot](https://core.telegram.org/method/messages.getScheduledHistory) shows up to 200 entries; no scheduling, editing or sending. See `test/ui/scheduled.js`. |
 | Silent messages | missing | Flag exists on the request |
+| Silent messages | done | The composer carries a send-without-sound mode: it shows when it is on, stays on until it is turned off, and every send while it is on asks the core for a silent message, retries included. A message sent with the mode off carries no flag. Telegram's notification behaviour for the other side is not captured here, so this is the request, not the delivered quiet. See `test/ui/silent-send.js` |
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
 | Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |

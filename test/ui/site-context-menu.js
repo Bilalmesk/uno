@@ -181,6 +181,21 @@ async function testLanguage(context, root, lang, width, height) {
   await page.click('#composer');
   await hidden(HEADER_MENU);
 
+  // A chat load that lands under the open header menu takes the menu with it:
+  // every item is gated on the chat and its load, so leaving it open would
+  // show items that silently do nothing when activated.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.evaluate(() => openPeer('user:1'));
+  await hidden(HEADER_MENU);
+
+  // A ready status for a different account takes the menu with it: the target
+  // names the account, so every item would silently do nothing.
+  await page.click('#btn-peer-profile', { button: 'right' });
+  await visible(HEADER_MENU);
+  await page.evaluate(() => handleEvent('state', { ...state.status, self: { ...state.status.self, id: 88771 } }));
+  await hidden(HEADER_MENU);
+
   // A right-click on an editable field keeps the browser's own menu.
   await page.evaluate(() => {
     window.addEventListener('contextmenu', event => {

@@ -129,6 +129,8 @@ run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -140,6 +142,7 @@ run node test/ui/search-generation.js http://127.0.0.1:8901/
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
@@ -173,6 +176,7 @@ stop_fixture
 
 start_fixture 8945 app-calls || exit 1
 run node test/ui/call-details.js http://127.0.0.1:8945/#peer=user:1
+run node test/ui/service-labels.js http://127.0.0.1:8945/#peer=user:1
 stop_fixture
 
 start_fixture 8920 app-media || exit 1
@@ -197,6 +201,7 @@ run node test/ui/large-attachment.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1
 stop_fixture
 
 SEND_MODE=settle start_fixture 8903 app || exit 1
@@ -234,7 +239,10 @@ stop_fixture
 
 start_fixture 8907 || exit 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
+run node test/ui/audio-scrub.js
+run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
@@ -243,9 +251,11 @@ run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1
@@ -303,6 +313,7 @@ stop_fixture
 # that fixture serves a long history in pages.
 start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
+run node test/ui/plain-quote.js
 stop_fixture
 
 # Custom emoji are documents keyed by id, with their own message list and their
@@ -335,12 +346,17 @@ run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1
 run node test/ui/video-playback-recovery.js http://127.0.0.1:8913/#peer=user:1
 stop_fixture
 
+# Read-only polls, contacts and pins, including cached rows without a payload.
+run node test/ui/media-cards.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# Self-contained: spoilers and the "edited" marker, checked across a real
+# re-render caused by a live arrival.
+run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
 # Self-contained: new messages from the chats you are not reading, checked
@@ -352,6 +368,38 @@ run node test/ui/mark-all-read.js
 # Self-contained: a chat row says when it was last used, not just what time
 # it was, in English and in Arabic.
 run node test/ui/chat-row-times.js
+# Self-contained: resting on a chat row shows what the list already knows, and
+# asks the core for nothing.
+run node test/ui/chat-hover-preview.js
+# Self-contained: it serves web/static itself. What the chat list answers to the
+# keyboard — the first letters of a name move the list, a repeated letter walks
+# the matches, and accents do not get in the way.
+run node test/ui/chat-typeahead.js
+# Self-contained: it serves web/static itself. Swiping a chat row: a long drag
+# left archives, a short one snaps back, a vertical one scrolls, a mouse never
+# starts one.
+run node test/ui/chat-row-swipe.js
+# Self-contained: it serves web/static itself. A long chat list answers Page Up
+# and Page Down with a screenful, and the arrows still move one row.
+run node test/ui/chat-list-paging.js
+# Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
+# page, and two of the keys it lists are pressed to prove they do what it says.
+run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. A photo in the viewer zooms with a
+# double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
+run node test/ui/viewer-zoom.js
+# Self-contained: it serves web/static itself. A photo opens with its chat's other
+# pictures beside it: previous and next, a counter, the arrow keys, the ends
+# stopping rather than wrapping, and a one-time or no-forwards row left out.
+run node test/ui/gallery-nav.js
+# Self-contained: it serves web/static itself. A forwarded post says where it
+# came from on its own line, a name-only source shows that name, and a
+# message that was not forwarded shows no header.
+run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A message that mixes Arabic and
+# Latin starts each line on the side its own text reads from, measured on the
+# glyphs, and an entity that ends where the next begins leaves no empty span.
+run node test/ui/mixed-direction.js
 # Self-contained: it serves web/static itself. What a chat row says — who spoke,
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.

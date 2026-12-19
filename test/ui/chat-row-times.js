@@ -19,8 +19,16 @@ const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detai
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const DAY = 86400;
-// Built relative to now so the fixture stays true whenever it runs.
-const NOW = Math.floor(Date.now() / 1000);
+// Built relative to now so the fixture stays true whenever it runs, but
+// anchored to midday: the page's clock is shifted to match, so a chat two
+// minutes old is "today" at any hour. Anchored to the real clock, a run in the
+// first two minutes after midnight made that row yesterday and the assertion
+// failed for reasons that had nothing to do with the labels.
+const REAL_MS = Date.now();
+const ANCHOR = new Date(REAL_MS);
+ANCHOR.setHours(12, 0, 0, 0);
+const CLOCK_SHIFT_MS = ANCHOR.getTime() - REAL_MS;
+const NOW = Math.floor((REAL_MS + CLOCK_SHIFT_MS) / 1000);
 const ROWS = [
   { key: 'user:11', title: 'Today Chat', age: 120 },
   { key: 'user:12', title: 'Yesterday Chat', age: DAY + 120 },
@@ -76,6 +84,17 @@ async function open(browser, port, lang) {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404/.test(m.text())) errors.push(m.text()); });
   if (lang) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-lang', value), lang);
+  // Same anchored clock the fixture was built from, so the page's "today" and
+  // the fixture's ages agree whatever hour the suite runs.
+  await page.evaluateOnNewDocument((shift) => {
+    const Real = Date;
+    const now = () => Real.now() + shift;
+    class Anchored extends Real {
+      constructor(...args) { if (args.length === 0) super(now()); else super(...args); }
+      static now() { return now(); }
+    }
+    window.Date = Anchored;
+  }, CLOCK_SHIFT_MS);
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForSelector('#chatlist .row[data-peer="user:15"]', { timeout: 8000 });
   await sleep(500);

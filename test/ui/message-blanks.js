@@ -58,8 +58,22 @@ const puppeteer = require('puppeteer-core');
     assert.match(byId.get(464).text, /bold and future/, 'the text around an unknown entity still renders');
     assert.equal(await page.$eval('#messages .msg[data-id="464"] .body b', el => el.textContent), 'bold',
       'the known entity beside an unknown one still lands on its own letters');
+    // A media shape Telegram named that this build cannot draw still says what
+    // it was (the fixture carries its kind as the media name).
+    assert.match(byId.get(462).text, /Giveaway/, `an unsupported media kind names itself: ${byId.get(462).text}`);
+    const storyCard = await page.evaluate(() => {
+      window.__unoEvent('message', { peer_key: 'user:1', message: {
+        peer_key: 'user:1', msg_id: 9901, sender_key: 'user:1', ts: Math.floor(Date.now() / 1000),
+        text: '', media_kind: 'unsupported', media_json: JSON.stringify({ kind: 'unsupported', name: 'story' }),
+        out: false, reply_to: 0, edit_ts: 0,
+      } });
+      const row = document.querySelector('#messages .msg[data-id="9901"]');
+      return row ? row.querySelector('.missing-label')?.textContent || '' : 'missing';
+    });
+    assert.match(storyCard, /Story:/, `a story names itself on the card: ${storyCard}`);
+    assert.match(storyCard, /cannot show this kind of message/, 'the card still says Uno cannot draw it');
     assert.deepEqual(errors, [], 'no page errors');
-    console.log('Message blanks: every class draws something, a bare preview names its domain.');
+    console.log('Message blanks: every class draws something, a bare preview names its domain, and unsupported media names itself.');
   } finally {
     await browser.close();
   }

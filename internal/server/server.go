@@ -88,6 +88,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
@@ -553,6 +554,7 @@ type messageHistorySource interface {
 	Status() tg.Status
 	History(context.Context, string, int, int) ([]store.Message, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
@@ -624,6 +626,23 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			}
 			return
 		}
+	} else if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+		id, parseErr := strconv.Atoi(rawAfter)
+		if parseErr != nil || id <= 0 {
+			fail(w, http.StatusBadRequest, errors.New("after must be a positive message id"))
+			return
+		}
+		msgs, err = s.st.MessagesAfter(peer, id, limit)
+		if err == nil && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
+				msgs = fetched
+			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				fail(w, http.StatusBadGateway, ferr)
+				return
+			}
+		}
 	} else {
 		msgs, err = s.st.Messages(peer, before, limit)
 	}
@@ -632,7 +651,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
-	if rawAround == "" && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
+	rawAfterPresent := r.URL.Query().Get("after") != ""
+	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if fetched, ferr := history.History(ctx, peer, before, limit); ferr == nil {
@@ -691,6 +711,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Peer    string `json:"peer"`
 		Text    string `json:"text"`
 		ReplyTo int    `json:"reply_to"`
+		Silent  bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -700,10 +721,18 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("message is empty"))
 		return
 	}
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo)
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent)
 	if err != nil {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
@@ -735,10 +764,10 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// handleReadPartial records a read boundary below the chat's newest message.
-// Opening an unread chat lands the reader on the first unread message; until
-// they scroll to the bottom the chat stays unread with a badge that counts
-// down, so this route moves the floor without clearing the chat.
+// handleReadPartial records provisional viewport progress below the chat's
+// newest message and asks Telegram for the authoritative partial read: opening
+// an unread chat lands the reader on the first unread message, the chat stays
+// unread, and only Telegram's own read update may clear or recount the badge.
 func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
@@ -754,7 +783,11 @@ func (s *Server) handleReadPartial(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.PartialMarkRead(ctx, req.Peer, req.MaxID); err != nil {
-		fail(w, http.StatusInternalServerError, err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrReadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -926,6 +959,10 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if err := tg.ValidMessageText(req.Text); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
 	if err != nil {
 		messageActionFailure(w, err)
@@ -1029,6 +1066,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	silent := r.FormValue("silent") == "1"
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -1060,9 +1098,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	mime := mimeOf(header)
 	var msg store.Message
 	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration)
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption)
+		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
@@ -1085,6 +1123,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		DataB64  string `json:"data_b64"`
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
+		Silent   bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -1133,9 +1172,9 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	var msg store.Message
 	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration)
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent)
 	} else {
-		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption)
+		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
@@ -1347,9 +1386,13 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")
 	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
 	thumb := r.URL.Query().Get("thumb") == "1"
+	// rev is the picture the page is showing. When the message now holds a
+	// different one, the request fails rather than handing back the old bytes,
+	// and the page asks again for the current picture.
+	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
 		fail(w, http.StatusNotFound, err)

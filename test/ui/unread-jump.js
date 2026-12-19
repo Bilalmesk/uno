@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { fixFixtureDates, atMidnight } = require('./unread-boundary');
 
 // Opening an unread chat lands the reader on the first unread message; the
-// chat stays unread until the unseen messages are actually scrolled into
-// view, and the badge counts down instead of dropping in one step.
+// chat stays unread until Telegram's authoritative read update says otherwise,
+// the badge counts down on that update, and walking away from the landing in
+// either direction pages real history: upward through /api/messages?before=
+// and downward through ?after= (the server's around window is bounded to 41
+// rows). Back to latest leaves the jump for the newest messages instead of
+// re-anchoring on the unread boundary, and a cache 404 on the anchor falls
+// back to the bottom once.
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -11,26 +17,31 @@ const puppeteer = require('puppeteer-core');
     defaultViewport: { width: 1100, height: 760 },
     args: ['--no-sandbox', '--disable-gpu'],
   });
+  const TARGET = process.argv[2] || 'http://127.0.0.1:8945/#peer=user:2';
+  const stats = (page) => page.evaluate(async () => (await fetch('/api/_stats')).json());
+  const openJump = async (page) => {
+    await page.goto(TARGET, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
+    await page.click('#chatlist .row[data-peer="user:2"]');
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await new Promise((r) => setTimeout(r, 700));
+  };
   try {
+    // ---- Landing, bounded window, paging up, badge protocol ----
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
-    await page.goto(process.argv[2] || 'http://127.0.0.1:8945/#peer=user:1', { waitUntil: 'networkidle2' });
-
-    // The chat list shows the unread chat with its full badge.
+    await page.goto(TARGET, { waitUntil: 'networkidle2' });
     await page.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     const badge = await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent);
     assert.equal(badge, '6', 'the unread chat carries its badge');
 
-    // Opening it lands on the first unread message, not the bottom.
     await page.click('#chatlist .row[data-peer="user:2"]');
     await page.waitForSelector('#messages .msg', { visible: true });
     await new Promise((r) => setTimeout(r, 700));
     const landed = await page.evaluate(() => {
       const box = document.querySelector('#messages');
       const boxRect = box.getBoundingClientRect();
-      // The jump puts the first unseen message at the top of the viewport;
-      // older context stays reachable above it.
       let atTop = null;
       let topGap = Infinity;
       for (const row of box.querySelectorAll('.msg[data-id]')) {
@@ -39,15 +50,16 @@ const puppeteer = require('puppeteer-core');
       }
       const divider = box.querySelector('.divider.unread');
       const dividerFirst = divider && divider.nextElementSibling;
+      const ids = [...box.querySelectorAll('.msg[data-id]')].map((r) => Number(r.dataset.id));
       return {
         atTop,
         dividerBeforeUnread: divider ? Number(dividerFirst?.dataset.id) : null,
         lastOnScreen: [...box.querySelectorAll('.msg[data-id]')].some((row) =>
-          Number(row.dataset.id) === 640 &&
-          row.getBoundingClientRect().top < boxRect.bottom),
+          Number(row.dataset.id) === 640 && row.getBoundingClientRect().top < boxRect.bottom),
         contextLabel: document.querySelector('#search-context-label')?.textContent,
         contextVisible: !document.querySelector('#search-context')?.hidden,
         latestLabel: document.querySelector('#search-latest')?.textContent,
+        count: ids.length, oldest: Math.min(...ids), newest: Math.max(...ids),
       };
     });
     assert.equal(landed.atTop, 601, `the reader lands on the first unread message, got ${landed.atTop}`);
@@ -56,15 +68,38 @@ const puppeteer = require('puppeteer-core');
     assert.equal(landed.contextLabel, 'First unread message');
     assert.equal(landed.contextVisible, true, 'the context bar says where the reader is');
     assert.equal(landed.latestLabel, 'Back to latest');
+    // The production bounded around window: radius 20 around 601.
+    assert.equal(landed.count, 41, `the land is the bounded 41-row window, got ${landed.count}`);
+    assert.equal(landed.oldest, 581, 'the window reaches 20 rows above the boundary');
+    assert.equal(landed.newest, 621, 'the window reaches 20 rows below the boundary');
+    let s = await stats(page);
+    assert.ok(s.message_requests.some((r) => r.around === 601), 'the landing asked for the boundary with around=');
+    assert.equal(s.full_reads.length, 0, 'opening an unread chat does not mark it read');
+    assert.equal(await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent), '6',
+      'the badge stands while nothing new is in view');
 
-    // The chat is still unread: no whole-chat read has been posted, and the
-    // badge still stands.
-    let stats = await page.evaluate(async () => (await fetch('/api/_stats')).json());
-    assert.equal(stats.full_reads.length, 0, 'opening an unread chat does not mark it read');
-    const badgeAfterOpen = await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent);
-    assert.equal(badgeAfterOpen, '6', 'the badge stands while nothing new is in view');
+    // Walking up from the bounded window asks for older history: hasMore must
+    // not have waited for a 50-row page that around never returns.
+    await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      box.scrollTop = 0;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(async () => {
+      const st = await (await fetch('/api/_stats')).json();
+      return st.message_requests.some((r) => r.before === 581);
+    }, { timeout: 6000, polling: 200 });
+    await new Promise((r) => setTimeout(r, 400));
+    const afterUp = await page.evaluate(() => {
+      const ids = [...document.querySelectorAll('#messages .msg[data-id]')].map((r) => Number(r.dataset.id));
+      return { oldest: Math.min(...ids), count: ids.length };
+    });
+    assert.ok(afterUp.oldest < 581, `scrolling up loaded older history, oldest now ${afterUp.oldest}`);
+    assert.ok(afterUp.count > 41, `older rows were added, got ${afterUp.count}`);
 
-    // Scrolling the unseen messages into view moves the partial boundary.
+    // Scrolling the unseen messages into view moves the provisional floor, and
+    // the provisional answer never touches the badge: only Telegram's read
+    // update is authority for unread.
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
       const target = box.querySelector('.msg[data-id="620"]');
@@ -72,46 +107,192 @@ const puppeteer = require('puppeteer-core');
       box.dispatchEvent(new Event('scroll'));
     });
     await page.waitForFunction(async () => {
-      const stats = await (await fetch('/api/_stats')).json();
-      return stats.partial_reads.some((r) => r.max_id >= 619);
+      const st = await (await fetch('/api/_stats')).json();
+      return st.partial_reads.some((r) => r.max_id >= 604);
     }, { timeout: 6000, polling: 250 });
-    stats = await page.evaluate(async () => (await fetch('/api/_stats')).json());
-    assert.equal(stats.full_reads.length, 0, 'a partial walk still does not clear the chat');
-    const badgeMidway = await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent);
-    assert.equal(badgeMidway, '6', 'the badge waits for the core event, not the request');
+    s = await stats(page);
+    assert.equal(s.full_reads.length, 0, 'a partial walk still does not clear the chat');
+    assert.equal(await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent), '6',
+      'a partial read does not change the badge by itself');
 
-    // The stub answers a partial read with the recounted badge, and the page
-    // applies it through dialog_meta. Force one through and watch the count.
+    // A provisional event (viewport progress, local only) never moves the
+    // badge or the confirmed cursor.
     await page.evaluate(() => handleEvent('dialog_meta', {
-      peer_key: 'user:2', read_inbox: 620, unread: 20, unread_mark: true, partial_read: true,
+      peer_key: 'user:2', read_provisional: 620, provisional_read: true,
+    }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent), '6',
+      'a provisional event leaves the badge alone');
+
+    // Telegram's authoritative read update (updateReadHistoryInbox) carries the
+    // remaining count; the badge drains on that.
+    await page.evaluate(() => handleEvent('dialog_meta', {
+      peer_key: 'user:2', read_inbox: 620, unread: 20, unread_mark: true,
     }));
     await new Promise((r) => setTimeout(r, 300));
-    const badgeCountedDown = await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent);
-    assert.equal(badgeCountedDown, '20', 'the badge counts down as the core recounts');
+    assert.equal(await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent), '20',
+      'the badge applies the authoritative remaining count');
 
-    // Reaching the bottom is a whole-chat read and closes the context bar.
-    // Puppeteer's evaluate is a separate task from the page's scroll work; a
-    // short settle before asserting keeps the post from racing the poll.
-    await new Promise((r) => setTimeout(r, 500));
+    // Scrolling to the bottom of the loaded window loads the messages newer
+    // than the window's edge through ?after= instead of stalling at 621; once
+    // the newest message is on screen the chat is read and the bar closes.
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
       box.scrollTop = box.scrollHeight;
       box.dispatchEvent(new Event('scroll'));
     });
     await page.waitForFunction(async () => {
-      const stats = await (await fetch('/api/_stats')).json();
-      return stats.full_reads.length === 1;
+      const st = await (await fetch('/api/_stats')).json();
+      return st.message_requests.some((r) => r.after > 0);
+    }, { timeout: 6000, polling: 200 });
+    await new Promise((r) => setTimeout(r, 500));
+    const afterDown = await page.evaluate(() => {
+      const ids = [...document.querySelectorAll('#messages .msg[data-id]')].map((r) => Number(r.dataset.id));
+      return { newest: Math.max(...ids), ids };
+    });
+    assert.equal(afterDown.newest, 640, `scrolling down loaded the newest messages, newest ${afterDown.newest}`);
+    await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      box.scrollTop = box.scrollHeight;
+      box.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(async () => {
+      const st = await (await fetch('/api/_stats')).json();
+      return st.full_reads.length >= 1;
     }, { timeout: 8000, polling: 300 });
-    stats = await page.evaluate(async () => (await fetch('/api/_stats')).json());
-    assert.equal(stats.full_reads.length, 1, 'reaching the bottom marks the chat read');
     await page.waitForFunction(() => document.querySelector('#search-context')?.hidden === true,
       { timeout: 4000, polling: 200 });
-    const contextGone = await page.$eval('#search-context', (el) => el.hidden);
-    assert.equal(contextGone, true, 'the unread context bar closes at the bottom');
-
-    // Back to latest is offered while inside the jump, and leaves cleanly.
+    assert.equal(await page.$eval('#search-context', (el) => el.hidden), true, 'the unread context bar closes at the bottom');
     assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
-    console.log('PASS unread-jump: land on 601, badge stands, partial reads drain it, bottom clears the chat');
+    await page.close();
+
+    // ---- Back to latest leaves the jump for the newest messages ----
+    const back = await browser.newPage();
+    const backErrors = [];
+    back.on('pageerror', (err) => backErrors.push(err.message));
+    await openJump(back);
+    const beforeBack = await stats(back);
+    await back.click('#search-latest');
+    await back.waitForFunction(async (n) => {
+      const st = await (await fetch('/api/_stats')).json();
+      return st.message_requests.length > n &&
+        st.message_requests.slice(n).some((r) => !r.around && !r.before && !r.after && r.limit === 50);
+    }, { timeout: 6000, polling: 200 }, beforeBack.message_requests.length);
+    await back.waitForFunction(() => document.querySelector('#search-context')?.hidden === true,
+      { timeout: 4000, polling: 200 });
+    await new Promise((r) => setTimeout(r, 500));
+    const latestView = await back.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const boxRect = box.getBoundingClientRect();
+      const rows = [...box.querySelectorAll('.msg[data-id]')];
+      return {
+        newest: rows.length ? Math.max(...rows.map((r) => Number(r.dataset.id))) : 0,
+        newestOnScreen: !!rows.length && rows[rows.length - 1].getBoundingClientRect().bottom <= boxRect.bottom + 4,
+        contextHidden: document.querySelector('#search-context')?.hidden === true,
+      };
+    });
+    assert.equal(latestView.newest, 640, `Back to latest shows the newest messages, newest ${latestView.newest}`);
+    assert.equal(latestView.newestOnScreen, true, 'Back to latest lands at the bottom of the chat');
+    assert.equal(latestView.contextHidden, true, 'Back to latest closes the unread context bar');
+    const backStats = await stats(back);
+    assert.ok(backStats.full_reads.length >= 1, 'reaching the newest message posts the whole-chat read');
+    assert.equal(backErrors.length, 0, 'no page errors on Back to latest: ' + backErrors.join(' | '));
+    await back.close();
+
+    // ---- An arrival in the historical view is counted, not dropped ----
+    const arr = await browser.newPage();
+    const arrErrors = [];
+    arr.on('pageerror', (err) => arrErrors.push(err.message));
+    await openJump(arr);
+    await arr.evaluate(() => window.__unoEvent('message', {
+      peer_key: 'user:2',
+      message: {
+        peer_key: 'user:2', msg_id: 641, sender_key: 'user:2', ts: Math.floor(Date.now() / 1000),
+        text: 'arrived while up in history', media_kind: '', media_json: '',
+        out: false, reply_to: 0, edit_ts: 0,
+      },
+    }));
+    await new Promise((r) => setTimeout(r, 300));
+    const arrival = await arr.evaluate(() => ({
+      unread: state.dialogs.find((d) => d.peer.key === 'user:2')?.dialog?.unread,
+      has: state.messages.some((m) => m.msg_id === 641),
+      contextVisible: !document.querySelector('#search-context')?.hidden,
+    }));
+    assert.equal(arrival.unread, 7, 'an arrival in the historical view counts on the badge');
+    assert.equal(arrival.has, true, 'an arrival in the historical view is kept in the list');
+    assert.equal(arrival.contextVisible, true, 'the jump context stays while up in history');
+    assert.equal(arrErrors.length, 0, 'no page errors on arrival: ' + arrErrors.join(' | '));
+    await arr.close();
+
+    // ---- A cache 404 on the unread anchor falls back to the bottom once ----
+    const gone = await browser.newPage();
+    const goneErrors = [];
+    gone.on('pageerror', (err) => goneErrors.push(err.message));
+    let saw404 = false;
+    const askedAround = [];
+    await gone.setRequestInterception(true);
+    gone.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/messages' && url.searchParams.get('around')) {
+        askedAround.push(url.searchParams.get('around'));
+        if (!saw404) {
+          saw404 = true;
+          return request.respond({ status: 404, contentType: 'application/json',
+            body: JSON.stringify({ error: 'that message is no longer in the cache' }) });
+        }
+      }
+      return request.continue();
+    });
+    await gone.goto(TARGET, { waitUntil: 'networkidle2' });
+    await gone.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
+    await gone.click('#chatlist .row[data-peer="user:2"]');
+    await gone.waitForSelector('#messages .msg', { visible: true });
+    await new Promise((r) => setTimeout(r, 800));
+    const fallback = await gone.evaluate(() => ({
+      failed: !!document.querySelector('#messages .hit-empty-failed'),
+      rows: document.querySelectorAll('#messages .msg[data-id]').length,
+      contextHidden: document.querySelector('#search-context')?.hidden === true,
+    }));
+    assert.equal(saw404, true, 'the test served the 404 anchor');
+    assert.equal(fallback.failed, false, 'a cache 404 on the anchor does not show an error');
+    assert.ok(fallback.rows > 0, 'the chat opened from the bottom after the missing anchor');
+    assert.equal(fallback.contextHidden, true, 'the jump context is closed after the fallback');
+    assert.equal(askedAround.length, 1, `the missing anchor was requested once, not looped: ${JSON.stringify(askedAround)}`);
+    assert.equal(goneErrors.length, 0, 'no page errors after the fallback: ' + goneErrors.join(' | '));
+    await gone.close();
+
+    // The fixture pins its clock, so the unread divider always sits directly
+    // above the first unseen message. A person sees the other case every
+    // midnight: the day boundary falls between the last read message and the
+    // first unread one, and the render is unread divider, then day divider,
+    // then the message. Assert that order rather than leaving it to the hour.
+    const midnight = await browser.newPage();
+    await midnight.evaluateOnNewDocument(fixFixtureDates, atMidnight, 601);
+    await midnight.goto(TARGET, { waitUntil: 'networkidle2' });
+    await midnight.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
+    await midnight.click('#chatlist .row[data-peer="user:2"]');
+    await midnight.waitForSelector('#messages .msg', { visible: true });
+    await new Promise((r) => setTimeout(r, 700));
+    const across = await midnight.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const unread = box.querySelector('.divider.unread');
+      const next = unread && unread.nextElementSibling;
+      const after = next && next.nextElementSibling;
+      return {
+        unread: Boolean(unread),
+        label: unread ? unread.textContent.trim() : '',
+        dayAfter: Boolean(next && next.matches('.divider:not(.unread)')),
+        idAfterDay: after && after.matches('.msg[data-id]') ? Number(after.dataset.id) : null,
+        idDirect: next && next.matches('.msg[data-id]') ? Number(next.dataset.id) : null,
+      };
+    });
+    assert.ok(across.unread, 'a day boundary still draws the unread divider');
+    assert.ok(across.label.length > 0, 'the unread divider keeps its label across a day boundary');
+    assert.equal(across.dayAfter, true, 'the day divider follows the unread divider, not the other way round');
+    assert.equal(across.idAfterDay, 601, 'the unread divider leads the first unseen message across a day boundary');
+    await midnight.close();
+
+    console.log('PASS unread-jump: bounded landing on 601, up/down paging, provisional vs authoritative badge, Back to latest, arrival counts, missing-anchor fallback');
   } finally {
     await browser.close();
   }

@@ -122,7 +122,7 @@ func TestSendFileResolvesSavedMessages(t *testing.T) {
 			})
 			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
 			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-			msg, err := m.SendFile(t.Context(), tt.peer, stage.Name(), tt.selectedName, "image/png", "synthetic caption")
+			msg, err := m.SendFile(t.Context(), tt.peer, stage.Name(), tt.selectedName, "image/png", "synthetic caption", false)
 			if tt.wantError {
 				if err == nil || sent != 0 || len(parts) != 0 {
 					t.Fatalf("unknown peer must fail before any RPC; err=%v sent=%d parts=%d", err, sent, len(parts))
@@ -180,7 +180,7 @@ func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
 	})
 	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
 	m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-	msg, err := m.SendAudio(t.Context(), "user:30", path, "C:Nightcall.mp3", "audio/mpeg", "caption", 200)
+	msg, err := m.SendAudio(t.Context(), "user:30", path, "C:Nightcall.mp3", "audio/mpeg", "caption", 200, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestSendDocumentDistinguishesUnsubmittedUploadFromUnknownFinalSend(t *testi
 			// The middleware answers every RPC without a connection.
 			client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{middleware}})
 			m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-			msg, err := m.SendFile(ctx, "user:30", path, selectedName, mime, "caption")
+			msg, err := m.SendFile(ctx, "user:30", path, selectedName, mime, "caption", false)
 			total := int64(len(raw))
 			if len(updates) < 2 || updates[0] != (UploadProgress{Stage: "uploading", Total: total}) {
 				t.Fatalf("expected upload start, got %+v", updates)

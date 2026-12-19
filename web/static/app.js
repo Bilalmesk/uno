@@ -1325,6 +1325,7 @@ async function retryLogoutCleanup() {
 }
 
 function renderLogin(status) {
+  if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
   const app = $('#app');
   const ready = status.state === 'ready';
@@ -2123,7 +2124,7 @@ function startSelect(msgID) {
   selectionFocusID = msgID;
   state.selectMode = true;
   state.selection = new Set([msgID]);
-  $('#emoji-pop').hidden = true;
+  closeEmoji();
   $('#chat-pane').removeAttribute('data-file-drop');
   $('#react-picker')?.remove();
   renderSelection();
@@ -3934,19 +3935,58 @@ const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇
   '😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 ' +
   '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
   '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
-  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀 ').split(' ');
+  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
+
+let emojiCurrent = null;
+
+function closeEmoji(restore = false) {
+  emojiCurrent = null;
+  const pop = $('#emoji-pop');
+  if (pop.hidden) return;
+  pop.hidden = true;
+  const trigger = $('#btn-emoji');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restore) trigger.focus({ preventScroll: true });
+}
 
 function renderEmoji() {
   const pop = $('#emoji-pop');
   if (pop.dataset.ready) return;
-  pop.innerHTML = EMOJI.map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join('');
+  pop.innerHTML = EMOJI.map((e) => `<button type="button" tabindex="-1" data-emoji="${e}">${e}</button>`).join('');
   pop.dataset.ready = '1';
   pop.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-emoji]');
     if (!b) return;
+    if (!emojiCurrent?.()) return closeEmoji();
+    closeEmoji();
     insertAtCursor($('#composer'), b.dataset.emoji);
     saveDraft();
-    pop.hidden = true;
+  });
+  // Arrow keys follow the actual CSS grid, including after a resize. Native
+  // button activation inserts an emoji; Tab leaves the entire picker.
+  const buttons = [...pop.children];
+  pop.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const i = buttons.indexOf(event.target);
+    if (i < 0) return;
+    const style = getComputedStyle(pop);
+    const columns = style.gridTemplateColumns.split(' ').length;
+    const forward = style.direction === 'rtl' ? -1 : 1;
+    let next;
+    switch (event.key) {
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      case 'ArrowUp': next = i - columns; break;
+      case 'ArrowDown': next = i + columns; break;
+      case 'ArrowLeft': next = i - forward; break;
+      case 'ArrowRight': next = i + forward; break;
+      default: return;
+    }
+    event.preventDefault();
+    // Don't wrap a horizontal move onto another row.
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+        buttons[next]?.offsetTop !== event.target.offsetTop) return;
+    buttons[next]?.focus();
   });
 }
 
@@ -6769,6 +6809,7 @@ let unreadJumpView = null;
 
 function setSearchContext(id, linkedPost = null, unreadJump = null) {
   closeMessageMenu();
+  closeEmoji();
   state.searchTarget = id;
   linkedPostView = linkedPost;
   unreadJumpView = unreadJump;
@@ -11633,14 +11674,22 @@ function bindApp() {
   $('#btn-send').addEventListener('click', sendMessage);
   $('#btn-emoji').addEventListener('click', (e) => {
     e.stopPropagation();
+    const pop = $('#emoji-pop');
+    if (!pop.hidden) return closeEmoji();
+    // Use the same conversation, account and load boundary as the composer.
+    emojiCurrent = textSendView(state.active);
+    if (!emojiCurrent) return;
     renderEmoji();
-    const pop = $('#emoji-pop');
-    pop.hidden = !pop.hidden;
+    pop.hidden = false;
+    e.currentTarget.setAttribute('aria-expanded', 'true');
+    pop.firstElementChild.focus();
   });
-  document.addEventListener('click', (e) => {
+  function dismissOutsideEmoji(e) {
     const pop = $('#emoji-pop');
-    if (!pop.hidden && !pop.contains(e.target) && e.target.id !== 'btn-emoji') pop.hidden = true;
-  });
+    if (!pop.hidden && !pop.contains(e.target) && !$('#btn-emoji').contains(e.target)) closeEmoji();
+  }
+  document.addEventListener('focusin', dismissOutsideEmoji);
+  document.addEventListener('click', dismissOutsideEmoji);
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();
     if (attachmentPicker) $('#file').click();
@@ -12021,7 +12070,11 @@ function bindApp() {
         e.preventDefault();
         return;
       }
-      $('#emoji-pop').hidden = true;
+      if (!$('#emoji-pop').hidden) {
+        e.preventDefault();
+        closeEmoji(true);
+        return;
+      }
       if (state.editing) cancelEdit();
       closeOverlays();
     }

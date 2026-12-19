@@ -396,6 +396,11 @@ run node test/ui/gallery-nav.js
 # came from on its own line, a name-only source shows that name, and a
 # message that was not forwarded shows no header.
 run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A channel post shows its
+# compacted view and comment counters beside the time, a post with no reported
+# counter shows none, a supergroup shows neither, and a live view update
+# repaints only the counter while an edit without counters keeps them.
+run node test/ui/message-counters.js
 # Self-contained: it serves web/static itself. A message that mixes Arabic and
 # Latin starts each line on the side its own text reads from, measured on the
 # glyphs, and an entity that ends where the next begins leaves no empty span.

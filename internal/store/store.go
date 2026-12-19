@@ -97,6 +97,12 @@ type Message struct {
 	EditHide *bool `json:"edit_hide,omitempty"`
 	// Reactions is the JSON form of the reaction counts on this message.
 	Reactions string `json:"reactions,omitempty"`
+	// Views is a channel post's view counter as Telegram last reported it and
+	// Replies the comment count under the post (MessageReplies.Replies). Zero
+	// means Telegram has not reported one yet: a partial copy without the
+	// counter cannot erase what an earlier copy knew.
+	Views   int `json:"views,omitempty"`
+	Replies int `json:"replies,omitempty"`
 	// Deleted marks a message the other side deleted and this app kept. The
 	// text and media stay; the interface draws it as deleted.
 	Deleted   bool  `json:"deleted,omitempty"`
@@ -376,6 +382,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	for _, column := range []string{"views", "replies"} {
+		if err := ensureColumn(db, "messages", column, "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	return &Store{db: db}, nil
 }
 
@@ -573,8 +585,8 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		m.ForwardName = ""
 	}
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forward_key, forward_name)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forward_key, forward_name, views, replies)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -611,6 +623,11 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
                        THEN messages.forward_name ELSE excluded.forward_name END,
   edit_ts = MAX(messages.edit_ts, excluded.edit_ts),
   reactions = excluded.reactions,
+  -- View and comment counters only arrive on some copies (history and live
+  -- updates carry them, a bare edit or a bot-button reply may not), so a copy
+  -- without them keeps what an earlier one reported instead of blanking it.
+  views = CASE WHEN excluded.views > 0 THEN excluded.views ELSE messages.views END,
+  replies = CASE WHEN excluded.replies > 0 THEN excluded.replies ELSE messages.replies END,
   inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
                         WHEN excluded.edit_ts = messages.edit_ts AND excluded.inline_buttons = '' THEN messages.inline_buttons
                         ELSE excluded.inline_buttons END,
@@ -620,7 +637,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- auto-delete message eligible for Keep Deleted.
   auto_delete = MAX(messages.auto_delete, excluded.auto_delete)
 RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), m.ForwardKey, m.ForwardName).Scan(&text, &deleted, &autoDelete)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), m.ForwardKey, m.ForwardName, m.Views, m.Replies).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
 		return false, err
 	}
@@ -659,7 +676,8 @@ RETURNING text, deleted, auto_delete`,
 // name-only attribution is literal text, not a lookup key.
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons,
     forward_key, CASE WHEN forward_key = '' THEN forward_name
-                      ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END`
+                      ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
+    views, replies`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -734,7 +752,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var isOut int
 		var deleted int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -753,11 +771,28 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
-		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName)
+		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.ForwardKey, &m.ForwardName,
+		&m.Views, &m.Replies)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.StampPhotoRevision()
 	return m, err
+}
+
+// SetMessageViews records a channel post's live view counter from Telegram's
+// updateChannelMessageViews. Counters only grow, so a stale smaller value is
+// ignored. It reports whether the cached row actually changed.
+func (s *Store) SetMessageViews(peerKey string, msgID, views int) (bool, error) {
+	if views < 0 {
+		return false, nil
+	}
+	res, err := s.db.Exec(`UPDATE messages SET views = ? WHERE peer_key = ? AND msg_id = ? AND views < ?`,
+		views, peerKey, msgID, views)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SearchHit is a message matched by full-text search.

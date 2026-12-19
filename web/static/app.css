@@ -1318,6 +1318,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble ins.diff-add, .msg.out .bubble del.diff-del { color: inherit; }
 .msg.out .bubble ins.diff-add { text-decoration: underline; }
 .bubble .meta .edited { margin-inline-end: 5px; font-size: 10.5px; font-style: italic; }
+/* Channel post counters sit beside the time, quieter than it. */
+.bubble .meta .msg-views, .bubble .meta .msg-comments { margin-inline-end: 6px; font-size: 10.5px; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }

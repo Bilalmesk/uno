@@ -533,6 +533,7 @@ const AR = {
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
+  'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
@@ -4844,7 +4845,38 @@ function tickFor(m) {
   const read = m.msg_id <= state.readOutbox;
   const tick = m.out ? `<span class="tick${read ? ' read' : ''}" title="${esc(t(read ? 'Read' : 'Sent'))}">${read ? '✓✓' : '✓'}</span>` : '';
   const edited = m.edit_ts && m.edit_hide === false ? `<span class="edited" title="${esc(t('Edited'))}">${esc(t('edited'))}</span>` : '';
-  return `${tick}${edited}${timeOf(m.ts)}`;
+  return `${tick}${edited}${bubbleCounters(m)}${timeOf(m.ts)}`;
+}
+
+// Telegram Desktop compacts large counters: 1200 reads 1.2K, 12000 reads 12K.
+function compactCount(n) {
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1000) return String(Math.floor(n));
+  if (n < 999500) {
+    const k = n / 1000;
+    return (k >= 100 ? String(Math.round(k)) : String(Math.round(k * 10) / 10)) + 'K';
+  }
+  const m = n / 1e6;
+  return (m >= 100 ? String(Math.round(m)) : String(Math.round(m * 10) / 10)) + 'M';
+}
+
+function counterText(n, one, many) {
+  return `${compactCount(n)} ${t(n === 1 ? one : many)}`;
+}
+
+// A channel post shows the view counter and the number of comments Telegram
+// reported for it. Only broadcast channels carry views: a supergroup is stored
+// as the channel kind with group=true and has neither counter. A post with no
+// reported counter draws nothing rather than a zero.
+function bubbleCounters(m) {
+  const peer = peerOf(m.peer_key);
+  if (!peer || peer.kind !== 'channel' || peer.group) return '';
+  const views = Number.isFinite(m.views) && m.views > 0 ? Math.floor(m.views) : 0;
+  const replies = Number.isFinite(m.replies) && m.replies > 0 ? Math.floor(m.replies) : 0;
+  let html = '';
+  if (views) html += `<span class="msg-views">${esc(counterText(views, 'view', 'views'))}</span>`;
+  if (replies) html += `<span class="msg-comments">${esc(counterText(replies, 'comment', 'comments'))}</span>`;
+  return html;
 }
 
 // A stable shape for a voice note, derived from its id and length so it does not
@@ -6943,6 +6975,18 @@ function mergeEditVisibility(previous, incoming) {
   return incoming;
 }
 
+// A channel post's view and comment counters only ride on some copies of it
+// (history and live updates carry them, a bare edit may not), and they only
+// grow. A copy without them, or with a lower count, keeps what is known so an
+// edit cannot blank the counters or move them backwards.
+function mergeCounters(previous, incoming) {
+  if (!previous) return incoming;
+  const views = Math.max(Number(previous.views) || 0, Number(incoming.views) || 0);
+  const replies = Math.max(Number(previous.replies) || 0, Number(incoming.replies) || 0);
+  if (views === (Number(incoming.views) || 0) && replies === (Number(incoming.replies) || 0)) return incoming;
+  return { ...incoming, views, replies };
+}
+
 function hiddenTimedService(message) {
   return message?.media_kind === 'service' &&
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
@@ -6958,7 +7002,7 @@ function applyHistory(key, data, changes) {
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
           !staleCallUpdate(known, change.message)) {
-        byID.set(id, mergeEditVisibility(known, change.message));
+        byID.set(id, mergeCounters(known, mergeEditVisibility(known, change.message)));
       }
     } else {
       for (const id of change.ids) {
@@ -7388,7 +7432,7 @@ function appendMessage(msg, edited = false) {
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
-    msg = mergeEditVisibility(previous, msg);
+    msg = mergeCounters(previous, mergeEditVisibility(previous, msg));
     state.messages[known] = msg;
     replaceRow(msg, previous);
   } else {
@@ -9546,6 +9590,26 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'message_views': {
+      // A channel post's view counter moved. Only the counter is repainted in
+      // place: replacing the whole bubble would interrupt a video or audio
+      // player the reader has open in that message.
+      const key = payload?.peer_key, id = Number(payload?.msg_id), views = Number(payload?.views);
+      if (!key || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(views) || views <= 0) break;
+      const last = state.dialogs.find((d) => d.peer.key === key)?.last;
+      if (last && last.msg_id === id) last.views = Math.max(Number(last.views) || 0, views);
+      if (key !== state.active || accountView.changing) break;
+      const at = state.messages.findIndex((m) => m.msg_id === id && m.peer_key === key);
+      if (at < 0) break;
+      const previous = state.messages[at];
+      if (views <= (Number(previous.views) || 0)) break;
+      const next = { ...previous, views };
+      state.messages[at] = next;
+      state.pendingHistory?.push({ message: next, edited: true });
+      const row = $('#messages').querySelector(`.msg[data-id="${CSS.escape(String(id))}"]`);
+      for (const meta of row ? row.querySelectorAll('.meta') : []) meta.innerHTML = tickFor(next);
+      break;
+    }
     case 'message_gone': {
       // Telegram's own copy replaced the one we put on screen locally.
       if (payload && payload.peer_key === state.active) {
@@ -9707,7 +9771,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

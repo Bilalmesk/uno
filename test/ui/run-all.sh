@@ -344,6 +344,11 @@ start_fixture 8666 site || exit 1
 run node test/ui/site.js http://127.0.0.1:8666
 stop_fixture
 run node test/ui/avatar.js
+# A chat pins one message: the banner under the header has to name it, jump to
+# it, and unpin it, and the menu has to offer the pin state the banner shows.
+start_fixture 8948 app-pinned || exit 1
+run node test/ui/pinned-banner.js http://127.0.0.1:8948/#peer=user:1
+stop_fixture
 start_fixture 8913 || exit 1
 run node test/ui/document-card.js http://127.0.0.1:8913/
 run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1
@@ -363,6 +368,10 @@ run node test/ui/theme-state-contrast.js
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/search-filters.js
+# Self-contained and sourceless: the Arabic table is read out of app.js itself, so
+# a string the page asks for with no entry - answered in English, silently - fails
+# here rather than being noticed one word at a time.
+run node test/ui/arabic-strings.js
 # Self-contained: new messages from the chats you are not reading, checked
 # against mute, against the chat already on screen, and against opening a chat.
 run node test/ui/notifications.js
@@ -400,6 +409,11 @@ run node test/ui/gallery-nav.js
 # came from on its own line, a name-only source shows that name, and a
 # message that was not forwarded shows no header.
 run node test/ui/forwarded.js
+# Self-contained: it serves web/static itself. A channel post shows its
+# compacted view and comment counters beside the time, a post with no reported
+# counter shows none, a supergroup shows neither, and a live view update
+# repaints only the counter while an edit without counters keeps them.
+run node test/ui/message-counters.js
 # Self-contained: it serves web/static itself. A message that mixes Arabic and
 # Latin starts each line on the side its own text reads from, measured on the
 # glyphs, and an entity that ends where the next begins leaves no empty span.

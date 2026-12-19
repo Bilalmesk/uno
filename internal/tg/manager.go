@@ -386,9 +386,11 @@ func (m *Manager) Start() {
 	m.dispatcher.OnAnyDeleteMessages(m.onAnyDeleteMessages)
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)
+	m.dispatcher.OnChannelMessageViews(m.onChannelMessageViews)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 	m.dispatcher.OnUser(m.onUserInfo)
 	m.folderUpdateHandlers()
+	m.bindPinnedMessages()
 
 	m.profileVerified.Store(false)
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{

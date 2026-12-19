@@ -68,6 +68,10 @@ P = {
   # The demo conversations the site shows are about real work: the main chat is
   # Uno itself, and every other row is one of Bilal's own projects.
   "user:1": {**peer("user", 1, "Bilal Meskine", "bilalmesk"), "status": "online", "status_at": 0},
+  # Saved Messages is the account's own peer. It has to exist in the fixture:
+  # without it the chat that shows the account's own scheduled queue is only
+  # ever asserted, never opened.
+  "user:5012345678": {**peer("user", 5012345678, "Saved Messages", ""), "self": True},
   "chat:3": peer("chat", 3, "Bilal, Karim & Hamza"),
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
@@ -87,6 +91,11 @@ DIALOGS = [
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
+SAVED_MESSAGE = {"peer_key": "user:%d" % SELF["id"], "msg_id": 31, "sender_key": "user:%d" % SELF["id"],
+                 "ts": now - 12000, "text": "note to self: the installer hash goes in the release",
+                 "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}
+
+
 def msg(i, ts, text, out=False, sender="user:1", kind="", mj="", reply=0):
     return {"peer_key": "user:1", "msg_id": i, "sender_key": sender, "ts": ts, "text": text,
             "media_kind": kind, "media_json": mj, "out": out, "reply_to": reply, "edit_ts": 0}
@@ -654,6 +663,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            # Saved Messages is its own chat with its own peer key. A request
+            # for it gets a message that belongs to it, the way the core would
+            # answer, rather than the other chat's history under a new key.
+            asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            if asked == 'user:%d' % SELF["id"]:
+                msgs = [dict(SAVED_MESSAGE)]
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':

@@ -1286,8 +1286,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install the browser driver
-        run: npm install --no-audit --no-fund puppeteer-core
       # Every harness runs against the real web/static through a stub core:
       # the plain chat, ordering in both stub orders, the send states, hostile
       # links, and the contract test that serves the core's real order.

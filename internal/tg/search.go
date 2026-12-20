@@ -342,6 +342,12 @@ func publicPeerFromUser(raw tg.UserClass, inChats func(string) bool) (PublicPeer
 		Verified: user.Verified,
 		Bot:      user.Bot,
 		InChats:  inChats(peer.Key),
+		// A person carries the same marks as a channel, and a fake "support"
+		// account is the commonest impersonation in a directory: without these
+		// it draws as a plain row beside the real one.
+		Scam:       user.Scam,
+		Fake:       user.Fake,
+		Restricted: user.Restricted,
 	}, true
 }
 

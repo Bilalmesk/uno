@@ -101,7 +101,7 @@ client, not a live account.
 | Invite links | part | Preview an invite before joining. The card shows the member count and verified, scam or fake flags when supplied. Creating an invite is a separate feature. See `internal/tg/chat_invite_test.go` and `test/ui/link-navigation.js`. |
 | Topics / forums | missing | `forum` flag is stored |
 | Comments on posts | missing | `messages.getDiscussionMessage` |
-| Join / leave | part | **Request to join** leaves the composer locked while approval is pending. Reopen the channel to check for approval. Leaving a basic group also clears its history for your account; leaving a channel or supergroup does not issue that clear. See `internal/tg/channel_join_test.go` and `internal/tg/dialog_actions.go`. |
+| Join / leave | part | **Request to join** leaves the composer locked while approval is pending. Reopen the channel to check for approval. Leaving a basic group also clears its history for your account, and leaving a channel or supergroup now asks Telegram for the same clear; a refused clear is logged and does not undo a leave that already happened. See `internal/tg/channel_join_test.go` and `internal/tg/dialog_actions.go`. |
 
 ## 6. Calls and stories
 

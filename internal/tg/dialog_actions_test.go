@@ -509,7 +509,9 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if err := mc.actOnDialog(t.Context(), fc, fc.key, DialogDelete); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"get channels", "leave channel"}; !reflect.DeepEqual(fc.calls, want) {
+	// The leave is followed by the clear Telegram's own clients issue, so the
+	// account does not keep a left channel's history.
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fc.calls, want) {
 		t.Fatalf("channel delete calls = %v, want %v", fc.calls, want)
 	}
 	if rows, _ := mc.st.Dialogs(); len(rows) != 0 {
@@ -522,8 +524,28 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if err := mc.actOnDialog(t.Context(), fc2, fc.key, DialogDelete); err == nil {
 		t.Fatal("leave reported success after failure")
 	}
+	if want := []string{"get channels", "leave channel"}; !reflect.DeepEqual(fc2.calls, want) {
+		t.Fatalf("a failed leave still asked to clear the history: %v", fc2.calls)
+	}
 	if rows, _ := mc.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("failed leave still dropped the dialog: %+v", rows)
+	}
+
+	// A refused clear comes after the leave has already happened. It must not
+	// turn that leave into a reported failure, and it must not keep the dialog:
+	// the reader asked to leave, and they left.
+	if err := mc.st.UpsertDialog(store.Dialog{PeerKey: fc.key}); err != nil {
+		t.Fatal(err)
+	}
+	fc3 := &dialogActionFake{t: t, key: fc.key, state: fc.state, failClear: true}
+	if err := mc.actOnDialog(t.Context(), fc3, fc.key, DialogDelete); err != nil {
+		t.Fatalf("a refused history clear failed the leave: %v", err)
+	}
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fc3.calls, want) {
+		t.Fatalf("channel delete with a refused clear = %v, want %v", fc3.calls, want)
+	}
+	if rows, _ := mc.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("a refused clear kept the left channel: %+v", rows)
 	}
 
 	// Basic groups: remove this account with deleteChatUser, then deleteHistory.

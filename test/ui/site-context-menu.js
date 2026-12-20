@@ -115,6 +115,67 @@ async function testLanguage(context, root, lang, width, height) {
 
   // ---------- chat header ----------
   assert.equal(await page.$eval('#chat-title', el => el.textContent.trim()), 'Bilal Meskine');
+  const more = '#btn-chat-actions';
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-label')), L.chatActions);
+  const voiceMenu = '#messages .msg:has(.play.voice) .msg-more';
+  for (const w of [320, 390, 540, 901, width]) {
+    await page.setViewport({ width: w, height });
+    // Message actions appear on focus. Exercise that path and allow the
+    // opacity transition to finish before testing the button's hit area.
+    await page.focus(voiceMenu);
+    const focused = await page.$eval(voiceMenu, el => {
+      el.scrollIntoView({ block: 'center' });
+      return document.activeElement === el;
+    });
+    assert.ok(focused, lang + ' at ' + w + 'px must reveal the voice message menu on focus');
+    await page.waitForFunction(selector => {
+      const button = document.querySelector(selector);
+      return button === document.activeElement && getComputedStyle(button).opacity === '1';
+    }, { timeout: 2500 }, voiceMenu);
+    const clipped = await page.evaluate(menu => {
+      const errors = [];
+      const history = document.querySelector('#messages');
+      const bounds = history.getBoundingClientRect();
+      for (const selector of ['.play.voice', '.quote', '.msg-more']) {
+        const controls = history.querySelectorAll(selector);
+        if (!controls.length) errors.push('missing ' + selector);
+        for (const control of controls) {
+          const b = control.getBoundingClientRect();
+          const style = getComputedStyle(control);
+          if (!b.width || !b.height || style.visibility !== 'visible' || (selector !== '.msg-more' && style.opacity === '0')) {
+            errors.push('hidden ' + selector);
+          } else if (b.left < bounds.left || b.right > bounds.right) {
+            errors.push('clipped ' + selector);
+          }
+        }
+      }
+      const button = document.querySelector(menu);
+      const rect = button.getBoundingClientRect();
+      const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (center?.closest('button') !== button) errors.push('blocked message menu');
+      if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
+      for (const button of document.querySelectorAll('.chat-head button')) {
+        const b = button.getBoundingClientRect();
+        if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') !== button) errors.push(button.id);
+      }
+      return errors;
+    }, voiceMenu);
+    assert.deepEqual(clipped, [], lang + ' at ' + w + 'px');
+  }
+  await page.click(more);
+  await visible(HEADER_MENU);
+  assert.equal(await insideViewport(HEADER_MENU), true);
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'true');
+  assert.equal(await page.$eval(headerItem('profile'), el => el.textContent.trim()), L.profile);
+  await page.click(more);
+  await hidden(HEADER_MENU);
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'false');
+  await page.focus(more);
+  await page.keyboard.press('Enter');
+  await visible(HEADER_MENU);
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-chat-actions');
   await writeClipboard('clipboard before');
   await page.click('#btn-peer-profile', { button: 'right' });
   await visible(HEADER_MENU);

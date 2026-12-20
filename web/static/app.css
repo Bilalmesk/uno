@@ -750,6 +750,7 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* The header's buttons sit in a row. They had no rule and stacked in a column,
    which made the header three buttons tall. */
 .chat-head-actions { display: flex; align-items: center; gap: 4px; }
+#btn-chat-actions[aria-expanded="true"] { background: var(--fill-2); color: var(--text); }
 .chat-head-text h3 { margin: 0; font-size: 15px; line-height: 20px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head-text p { margin: 2px 0 0; font-size: 12.2px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); transition: background .15s, color .15s; }
@@ -2568,3 +2569,20 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 
 /* A composer mode that changes what the send does, so it stays visibly on. */
 #btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+
+@media (max-width: 540px) {
+  .chat-head { gap: 5px; padding-inline: 8px; }
+  .peer-profile-entry { gap: 7px; }
+  .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
+  .chat-head-actions { gap: 0; }
+  .chat-head-actions .icon-btn { width: 32px; }
+  .messages { padding-inline: 12px; }
+  /* Keep space beside the bubble for its avatar and message menu. */
+  .msg:has(> .bubble > :is(.audio-surface, .quote, .poll-card)) { max-inline-size: 100%; }
+  .msg > .bubble:has(> :is(.audio-surface, .quote, .poll-card)),
+  .bubble .play.voice, .bubble .poll-card { min-inline-size: 0; }
+  .msg > :is(.avatar, .msg-more) { flex-shrink: 0; }
+  .bubble .play.voice { inline-size: 230px; max-inline-size: 100%; gap: 6px; }
+  .bubble .play.voice .wave { min-inline-size: 24px; overflow: hidden; }
+  .bubble .play.voice .wave i { flex-shrink: 0; }
+}

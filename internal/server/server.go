@@ -1586,6 +1586,15 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := s.mgr.SearchPublic(ctx, q)
 	if err != nil {
+		// A flood wait is a status the page can act on: it counts down and
+		// stops firing queries, which is the only thing that lets the wait
+		// expire. Answering 502 for it made the countdown unreachable and let
+		// every keystroke lengthen the wait.
+		var wait *tg.WaitError
+		if errors.As(err, &wait) {
+			fail(w, http.StatusTooManyRequests, err)
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}

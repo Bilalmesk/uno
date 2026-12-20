@@ -81,6 +81,13 @@ type PublicSearch struct {
 	// username and are not already in the chat list, so there would be nothing
 	// to open. Reported rather than dropped silently.
 	Hidden int `json:"hidden"`
+	// Truncated says this answer is not the whole directory. contacts.search
+	// has no offset and no total, so the only honest signal is that the reply
+	// filled the page we asked for - and a page that fills is a page that was
+	// cut. Hidden matches set it too: the list is short of the truth by at
+	// least those. Without it the page prints "20 in the public directory" as
+	// if 20 were all there is.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // SearchPublic asks the directory for users, groups and channels matching the
@@ -209,6 +216,9 @@ func (m *Manager) searchPublic(ctx context.Context, rpc publicSearchRPC, query s
 			add(peer)
 		}
 	}
+	// What matters is how many the directory sent, not how many survived: a
+	// full page means there are more behind it, whatever we could draw.
+	out.Truncated = len(found.Chats)+len(found.Users) >= publicSearchLimit || out.Hidden > 0
 	return out, nil
 }
 

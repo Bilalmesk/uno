@@ -101,6 +101,33 @@ const puppeteer = require('puppeteer-core');
     assert.match(world.hidden, /2 more matched but has no public username/,
       `the matches that cannot be opened are counted: ${world.hidden}`);
 
+    // 2b. A page that filled is a page that was cut. The directory cannot say
+    // how many matches exist, so a count printed as if it were the total is a
+    // wrong answer that looks right - it has to say which part it is showing.
+    answer = {
+      status: 200,
+      body: {
+        query: 'big', truncated: true,
+        results: [
+          { kind: 'channel', id: 901, title: 'One', username: 'one' },
+          { kind: 'channel', id: 902, title: 'Two', username: 'two' },
+        ],
+      },
+    };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'big');
+    await page.waitForFunction(() => /first/.test($('#palette-count').textContent));
+    const cutCount = await page.$eval('#palette-count', (n) => n.textContent);
+    assert.match(cutCount, /Showing the first 2/, `a cut list says so: ${cutCount}`);
+    answer = { status: 200, body: { query: 'big', results: [
+      { kind: 'channel', id: 901, title: 'One', username: 'one' },
+    ] } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'one');
+    await page.waitForFunction(() => /1 in the public directory/.test($('#palette-count').textContent));
+    const wholeCount = await page.$eval('#palette-count', (n) => n.textContent);
+    assert.doesNotMatch(wholeCount, /first/, `a complete list is not hedged: ${wholeCount}`);
+
     // 3. An empty answer reads as "nothing matched that name", not as a broken
     // search.
     answer = { status: 200, body: { query: 'zzz', results: [] } };
@@ -216,7 +243,8 @@ const puppeteer = require('puppeteer-core');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +
-      'an empty answer says nothing matched, a rate limit shows its number, and a reassigned username is refused.');
+      'a cut list says it was cut, an empty answer says nothing matched, a rate limit shows its number, ' +
+      'and a reassigned username is refused.');
   } finally {
     await browser.close();
   }

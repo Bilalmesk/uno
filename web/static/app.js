@@ -616,6 +616,7 @@ Object.assign(AR, {
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
   'Nothing matched that name.': 'لا شيء يطابق هذا الاسم.',
   '{n} in the public directory': '{n} في الدليل العام',
+  'Showing the first {n} in the public directory': 'أول {n} في الدليل العام، ضيّق البحث لرؤية غيره.',
   '{n} more matched but has no public username, so it cannot be opened here.': '{n} أخرى تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'In your chats': 'في محادثاتك', 'Not joined': 'غير منضم', '{n} members': '{n} عضوًا',
   'That chat cannot be opened from here.': 'لا يمكن فتح تلك المحادثة من هنا.',
@@ -10431,6 +10432,10 @@ async function runWorldSearch() {
   view.results = rows.filter((row) => row && typeof row.kind === 'string' &&
     Number.isSafeInteger(row.id) && row.id > 0);
   view.hidden = Number(data.hidden) || 0;
+  // The directory cannot say how many matches exist, only that this page was
+  // full. A count printed as if it were the total is a wrong answer that looks
+  // right, so the page says which part of the list it is showing.
+  view.truncated = data.truncated === true;
   view.phase = 'ready';
   renderWorldResults();
 }
@@ -10481,7 +10486,9 @@ function renderWorldResults() {
     return;
   }
   const total = (view.exact ? 1 : 0) + view.results.length;
-  count.textContent = t('{n} in the public directory').replace('{n}', String(total));
+  count.textContent = view.truncated
+    ? t('Showing the first {n} in the public directory').replace('{n}', String(total))
+    : t('{n} in the public directory').replace('{n}', String(total));
   for (const [title, rows] of groups) {
     const section = document.createElement('div');
     section.className = 'palette-group';

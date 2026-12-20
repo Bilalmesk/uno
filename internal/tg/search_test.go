@@ -116,6 +116,49 @@ func TestPublicSearchKeepsHisChatsApartFromTheDirectory(t *testing.T) {
 	}
 }
 
+func TestPublicSearchSaysWhenTheListWasCut(t *testing.T) {
+	// contacts.search has no offset and no total, so a page that fills is the
+	// only evidence that more exist. A count printed as if it were the whole
+	// directory is a wrong answer that looks right, so the flag has to be set
+	// from what Telegram sent, not from what survived deduplication.
+	m, _ := publicSearchManager(t)
+	full := &publicSearchFixture{found: &tg.ContactsFound{}}
+	for i := 0; i < publicSearchLimit; i++ {
+		full.found.Chats = append(full.found.Chats, &tg.Channel{ID: int64(1000 + i), Title: "c", Username: "c" + string(rune('a'+i))})
+	}
+	cut, err := m.searchPublic(context.Background(), full, "news", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cut.Truncated {
+		t.Fatalf("a full page of %d results did not say it was cut: %+v", publicSearchLimit, cut)
+	}
+
+	part := &publicSearchFixture{found: &tg.ContactsFound{
+		Chats: []tg.ChatClass{&tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news"}},
+	}}
+	whole, err := m.searchPublic(context.Background(), part, "theirs", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Truncated {
+		t.Fatalf("a short answer claimed to be cut: %+v", whole)
+	}
+
+	// A match with no public username cannot be opened, but it is still a match
+	// the reader is not seeing, so the list is short of the truth by that much.
+	hidden := &publicSearchFixture{found: &tg.ContactsFound{
+		Chats: []tg.ChatClass{&tg.Channel{ID: 901, Title: "NoName"}},
+	}}
+	some, err := m.searchPublic(context.Background(), hidden, "noname", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !some.Truncated || some.Hidden != 1 {
+		t.Fatalf("a hidden match left the answer looking complete: %+v", some)
+	}
+}
+
 func TestPublicSearchAnswersAUsernameWithALookup(t *testing.T) {
 	m, _ := publicSearchManager(t)
 	channel := &tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news", Left: true}

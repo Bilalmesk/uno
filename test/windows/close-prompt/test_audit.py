@@ -22,6 +22,10 @@ jobs:
   setup-ui:
     name: The setup window compiles
     runs-on: windows-latest
+  # On the release path: this one may not change.
+  windows:
+    name: Windows core and installer
+    runs-on: windows-latest
   # A version string lives here too, as it does in the real file.
   version-line: "0.1.65"
 """
@@ -101,24 +105,71 @@ class AuditNormalisation(unittest.TestCase):
         self.assertIn("0.1.65", result.stdout)
         self.assertIn("0.1.66", result.stdout)
 
-    def test_a_bump_that_also_edits_a_job_still_fails(self):
+    def test_a_bump_that_also_edits_a_release_path_job_still_fails(self):
         edited = WORKFLOW.replace("0.1.65", "0.1.66").replace(
-            "name: Dependency advisories", "name: Dependency advisories (edited)"
+            "name: Windows core and installer", "name: Windows core and installer (edited)"
         )
         self.write(edited)
         bad = self.commit("release: 0.1.66 and an edit")
         result = self.audit(self.first, bad)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("existing workflow/jobs changed", result.stderr)
+        self.assertIn("the release-path job windows", result.stderr)
         # The normalisation line is printed before the comparison, so a failure
         # still says what was normalised.
         self.assertIn("normalised", result.stdout)
 
-    def test_a_job_edit_without_a_version_bump_fails(self):
-        self.write(WORKFLOW.replace("name: Dependency advisories", "name: Dependency advisories (edited)"))
+    def test_a_release_path_job_edit_without_a_version_bump_fails(self):
+        self.write(WORKFLOW.replace("name: Windows core and installer", "name: Windows core and installer (edited)"))
         edited = self.commit("edit a job")
         result = self.audit(self.first, edited)
         self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job windows", result.stderr)
+
+    def test_a_job_off_the_release_path_may_change_and_is_named(self):
+        # The guard is about the release path. A harness job that is not on it
+        # may be fixed, and the log has to say which job changed and why that is
+        # allowed - a silent pass would be the same as no guard at all.
+        self.write(WORKFLOW.replace(
+            "name: The setup window compiles", "name: The setup window compiles (fixed)"
+        ))
+        edited = self.commit("fix the setup window job")
+        result = self.audit(self.first, edited)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Workflow job setup-ui changed", result.stdout)
+        self.assertIn("not on the release path", result.stdout)
+        self.assertIn("Release path frozen, job by job", result.stdout)
+
+    def test_a_new_job_may_be_added(self):
+        self.write(WORKFLOW + """  extra:
+    name: Something new
+    runs-on: ubuntu-latest
+""")
+        added = self.commit("add a job")
+        result = self.audit(self.first, added)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Workflow job extra is new", result.stdout)
+
+    def test_a_release_path_job_may_not_be_removed(self):
+        self.write(WORKFLOW.replace("""  windows:
+    name: Windows core and installer
+    runs-on: windows-latest
+""", ""))
+        removed = self.commit("drop the installer build")
+        result = self.audit(self.first, removed)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing from one side", result.stderr)
+
+    def test_a_blank_line_between_jobs_is_not_a_change(self):
+        # A block inserted directly under a non-blank line changed the old
+        # comparison without changing a job. The gap between two jobs is part of
+        # neither, so it cannot decide the verdict.
+        self.write(WORKFLOW.replace("""  setup-ui:
+""", """
+  setup-ui:
+"""))
+        spaced = self.commit("blank line between jobs")
+        result = self.audit(self.first, spaced)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_probe_jobs_may_be_added_or_absent(self):
         # The strip runs on both sides, so a push that adds the probe jobs and

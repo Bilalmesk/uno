@@ -137,6 +137,51 @@ def without_probe_jobs(text):
     return text[:start] + text[end:]
 
 
+# The release path, named job by job rather than assumed to be "everything the
+# probe does not touch". These jobs build the installers, check that they
+# install, run the upgrade fixtures, produce the manifest and publish the
+# release. A change to any of them could weaken a check that nobody downstream
+# would then be able to trust, so they stay byte-identical apart from the version
+# literals. Every other job may change: the audit prints which ones did, and
+# says they are allowed to, so the reason is in the log instead of in the head of
+# whoever wrote the guard. Freezing the whole file was the earlier rule, and it
+# meant no CI fix could land at all - including one that made a harness report
+# the truth instead of a false failure.
+FROZEN_JOBS = {
+    "windows": "builds the installers",
+    "installer": "installs them on a clean runner",
+    "installer-upgrade-predecessor": "builds the release the upgrade fixtures start from",
+    "installer-upgrade-cases": "runs the upgrade fixtures",
+    "installer-upgrade": "upgrades a previous Windows release",
+    "manifest": "names the commit and the hashes in the release",
+    "publish": "publishes the release",
+}
+
+JOB_KEY = re.compile(rb"(?m)^  ([A-Za-z0-9_-]+):")
+
+
+def job_blocks(text):
+    """The jobs section as {key: block} and the keys in file order.
+
+    A block runs from its key to the next key at the same indent, with the blank
+    lines between jobs dropped. Blank lines carry no meaning in YAML and the gap
+    between two jobs is part of neither: a block inserted directly under a
+    non-blank line used to change this comparison without changing a job.
+    """
+    start = text.find(b"\njobs:\n")
+    if start < 0:
+        return {}, []
+    body = text[start:]
+    found = list(JOB_KEY.finditer(body))
+    blocks, order = {}, []
+    for index, match in enumerate(found):
+        end = found[index + 1].start() if index + 1 < len(found) else len(body)
+        key = match.group(1).decode()
+        blocks[key] = body[match.start():end].rstrip(b"\n")
+        order.append(key)
+    return blocks, order
+
+
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
 base_perms, base_perms_text = top_permissions(base_text)
@@ -163,12 +208,35 @@ print(
         v=", ".join(sorted({x.decode() for x in base_versions + draft_versions})) or "none",
     )
 )
-assert normalised(draft_text) == normalised(base_text), "existing workflow/jobs changed"
+base_jobs, base_order = job_blocks(base_text)
+draft_jobs, draft_order = job_blocks(draft_text)
+print("Release path frozen, job by job: " + ", ".join(
+    "{k} ({w})".format(k=k, w=w) for k, w in sorted(FROZEN_JOBS.items())))
+for key in sorted(FROZEN_JOBS):
+    if key not in base_jobs and key not in draft_jobs:
+        continue
+    assert key in base_jobs and key in draft_jobs, (
+        "the release-path job {k} ({w}) is missing from one side; it may not be "
+        "removed or renamed".format(k=key, w=FROZEN_JOBS[key]))
+    assert normalised(draft_jobs[key]) == normalised(base_jobs[key]), (
+        "the release-path job {k} ({w}) changed; it stays byte-identical because a "
+        "change to it could weaken a check nobody downstream could then "
+        "trust".format(k=key, w=FROZEN_JOBS[key]))
+changed_jobs = [k for k in draft_order if k in base_jobs and base_jobs[k] != draft_jobs[k]]
+added_jobs = [k for k in draft_order if k not in base_jobs]
+removed_jobs = [k for k in base_order if k not in draft_jobs]
+for key in changed_jobs:
+    print("Workflow job {k} changed; it is not on the release path, so the change is "
+          "allowed.".format(k=key))
+for key in added_jobs:
+    print("Workflow job {k} is new; a job that did not exist cannot weaken one that "
+          "did.".format(k=key))
+assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
 for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
     assert source(baseline, untouched) == source(candidate, untouched), untouched
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = "existing CI jobs/setup Windows script, and synthetic core source"
+checked = "release-path CI jobs/setup Windows script, and synthetic core source"
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

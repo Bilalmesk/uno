@@ -143,7 +143,10 @@ const toggle = `${row} .video-playback-toggle`;
         if (cause === 'row redraw') renderMessages();
         else setAccountSwitchBusy(true);
       }, retirement);
-      await page.waitForFunction(el => !el.isConnected && !el.hasAttribute('src'), {}, stale);
+      // Retirement must beat the 30-second media timeout; otherwise that timeout
+      // could hide a missing redraw or account-change guard.
+      await page.waitForFunction(el => !el.isConnected && !el.hasAttribute('src'),
+        { timeout: 2500 }, stale);
       holdClip = false;
       await pendingClip.continue().catch(() => {}); pendingClip = null;
       await stale.evaluate(el => { el.dispatchEvent(new Event('loadeddata')); el.dispatchEvent(new Event('canplay')); });

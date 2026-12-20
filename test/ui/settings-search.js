@@ -36,13 +36,37 @@ const puppeteer = require('puppeteer-core');
     let list = await shown();
     assert.deepEqual(list, ['Keyboard shortcuts'], `"shortcut" found ${JSON.stringify(list)}`);
     assert.equal(await selected(), 'Keyboard shortcuts', 'the found section is the one on screen');
-    assert.match(await count(), /^1 sections match$/, `the count says how many: ${await count()}`);
+    // The count, in the singular: "1 sections match" is the kind of wrong a
+    // test pins as right when it asserts the sentence and not the number.
+    assert.equal(await count(), '1 section matches', `the count for one: ${await count()}`);
 
     // 3. A word from inside a panel finds the section that owns it.
     await page.evaluate(() => { const s = $('#settings-search'); s.value = ''; });
     await page.type('#settings-search', 'vault');
     list = await shown();
     assert.deepEqual(list, ['Media Vault'], `"vault" found ${JSON.stringify(list)}`);
+
+    // 3b. The same count in both languages, driven through the function that
+    // writes it. Arabic is not two-form: 0, 1, 2, 3-10 and 11+ each have their
+    // own, and a two-form table would read as broken to an Arabic reader.
+    const forms = await page.evaluate(() => {
+      const out = {};
+      const lang = document.documentElement.lang;
+      try {
+        document.documentElement.lang = 'en';
+        out.en = [1, 4].map((n) => settingsMatchLabel(n));
+        document.documentElement.lang = 'ar';
+        out.ar = [0, 1, 2, 3, 11, 100].map((n) => settingsMatchLabel(n));
+      } finally {
+        document.documentElement.lang = lang;
+      }
+      return out;
+    });
+    assert.deepEqual(forms.en, ['1 section matches', '4 sections match'],
+      `English forms: ${JSON.stringify(forms.en)}`);
+    assert.deepEqual(forms.ar, ['لا أقسام مطابقة', 'قسم واحد مطابق', 'قسمان مطابقان',
+      '3 أقسام مطابقة', '11 قسمًا مطابقًا', '100 قسم مطابق'],
+    `Arabic forms: ${JSON.stringify(forms.ar)}`);
 
     // 4. Nothing matching is said in words, and the page does not pretend to
     // have a section selected.

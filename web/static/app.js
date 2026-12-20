@@ -598,7 +598,7 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
-  'Search settings': 'ابحث في الإعدادات', '{n} sections match': '{n} أقسام مطابقة',
+  'Search settings': 'ابحث في الإعدادات',
   'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   'Chat profile': 'ملف المحادثة',
   'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
@@ -10766,6 +10766,29 @@ function selectSettingsTab(id, focus = false) {
   else invalidateAccountSessions();
 }
 
+// The count line under the settings search. English has two forms and Arabic
+// has six, and "1 sections match" is the kind of wrong a test can pin as right
+// if it asserts the sentence instead of the number, so the forms live in one
+// place per language and the test drives this function for both.
+const SETTINGS_MATCH_FORMS = {
+  en: { one: '{n} section matches', other: '{n} sections match' },
+  ar: {
+    zero: 'لا أقسام مطابقة',
+    one: 'قسم واحد مطابق',
+    two: 'قسمان مطابقان',
+    few: '{n} أقسام مطابقة',
+    many: '{n} قسمًا مطابقًا',
+    other: '{n} قسم مطابق',
+  },
+};
+
+function settingsMatchLabel(count) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_MATCH_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', String(count));
+}
+
 // Whether a section exists at all is separate from whether the search is
 // showing it: the Downloads panel only exists in the desktop bridge, and a
 // filter that un-hid it would offer a page that cannot load anything.
@@ -10793,8 +10816,7 @@ function filterSettingsTabs(query) {
   }
   const count = $('#settings-search-count');
   if (count) {
-    count.textContent = !q ? '' : (shown ? t('{n} sections match').replace('{n}', String(shown))
-      : t('No settings match that.'));
+    count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
   }
   if (!shown) return 0;
   // The selected section cannot stay selected while it is filtered out, or the

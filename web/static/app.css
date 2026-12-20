@@ -2655,7 +2655,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    list stays the thing you scan rather than a second results page. */
 .settings-nav-search { padding: 0 0 8px; }
 .settings-nav-search input { width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; }
-.settings-search-count { margin: 4px 2px 0; color: var(--muted); font-size: .8em; min-height: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* It is the only feedback that the filter did something, so it reads as body
+   text rather than as a caption: same size as the labels beside it, and a
+   colour that is legible on the panel instead of the dimmest one in the sheet. */
+.settings-search-count { margin: 5px 2px 0; color: var(--text-2); font-size: .92em; min-height: 1.1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav-list { display: contents; }
 /* Narrow layouts turn the section list into a strip along the top. The search
    takes a row of its own there: sharing the strip with the tabs squeezed the

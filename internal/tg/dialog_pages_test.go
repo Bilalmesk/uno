@@ -184,3 +184,65 @@ func TestSyncDialogPagesWaitsOutAFloodWait(t *testing.T) {
 		t.Fatal("the pause was not written down")
 	}
 }
+
+type dialogFolderFixture struct{ calls int }
+
+func (f *dialogFolderFixture) MessagesGetDialogs(_ context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+	f.calls++
+	folder, set := req.GetFolderID()
+	if !set || req.Limit != 100 {
+		return nil, errors.New("missing explicit folder or limit")
+	}
+	var page *tg.MessagesDialogsSlice
+	switch {
+	case f.calls == 1 && folder == 0 && req.OffsetID == 0:
+		page = dialogPage(9, 9)
+	case f.calls == 2 && folder == 1 && req.OffsetID == 0:
+		page = dialogPage(4, 4)
+		page.Count = 2
+	case f.calls == 3 && folder == 1 && req.OffsetID == 4:
+		page = dialogPage(3, 3)
+	default:
+		return nil, fmt.Errorf("unexpected folder %d offset %d", folder, req.OffsetID)
+	}
+	if f.calls != 3 {
+		for _, d := range page.Dialogs {
+			d.(*tg.Dialog).SetFolderID(folder)
+		}
+	}
+	if page.Count != 0 {
+		return page, nil
+	}
+	return &tg.MessagesDialogs{Dialogs: page.Dialogs, Messages: page.Messages, Chats: page.Chats}, nil
+}
+
+func TestSyncIncludesExistingArchiveWithItsOwnCursor(t *testing.T) {
+	m := dialogPageManager(t)
+	f := &dialogFolderFixture{}
+	if err := m.syncDialogFolders(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.st.Dialogs()
+	if err != nil || f.calls != 3 || len(rows) != 3 || rows[0].Folder != 0 || rows[1].Folder != 1 || rows[2].Folder != 1 {
+		t.Fatalf("calls %d dialogs %+v err %v", f.calls, rows, err)
+	}
+}
+
+func TestEmptyArchiveDoesNotRefreshTheListTwice(t *testing.T) {
+	m := dialogPageManager(t)
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	list := dialogquery.QueryFunc(func(context.Context, dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		page := dialogPage(9, 9)
+		return &tg.MessagesDialogs{Dialogs: page.Dialogs, Messages: page.Messages, Chats: page.Chats}, nil
+	})
+	empty := dialogquery.QueryFunc(func(context.Context, dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		return &tg.MessagesDialogs{}, nil
+	})
+	if err := m.syncDialogPages(t.Context(), list, empty); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d list refreshes, want 1", len(events))
+	}
+}

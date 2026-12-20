@@ -35,6 +35,8 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await page.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     const badge = await page.$eval('#chatlist .row[data-peer="user:2"] .badge', (el) => el.textContent);
     assert.equal(badge, '6', 'the unread chat carries its badge');
+    assert.equal((await page.$$('#chatlist .row[data-peer="user:2"]')).length, 1,
+      'a peer on overlapping dialog pages appears only once');
 
     await page.click('#chatlist .row[data-peer="user:2"]');
     await page.waitForSelector('#messages .msg', { visible: true });

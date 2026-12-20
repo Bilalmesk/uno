@@ -277,6 +277,17 @@ const puppeteer = require('puppeteer-core');
       before: 2, refused: 2, newer: 3, switched: 2, pending: [501,1000000000004], afterPending:[502,3,502],
       ackOnly: 2, duringSwitch: 0, retired: 2, accepted: 0, repaired: [501,501,0],
     });
+    const empty = await page.evaluate(async () => {
+      const calls = [];
+      window.fetch = async (url) => {
+        calls.push(new URL(url, location.href).pathname);
+        return Response.json({ dialogs: [] });
+      };
+      handleEvent('dialogs', null);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return calls;
+    });
+    assert.deepEqual(empty, ['/api/dialogs'], 'an empty sync event does not start another sync');
     console.log('Chat history previews local messages, skips identical redraws, and ignores stale loads without marking previews read.');
   } finally {
     await browser.close();

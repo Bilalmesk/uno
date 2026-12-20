@@ -1,0 +1,276 @@
+package tg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram/calls"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+	"github.com/pion/rtcp"
+	"github.com/pion/webrtc/v4"
+
+	"uno/internal/store"
+)
+
+var (
+	ErrCallUnavailable = errors.New("call unavailable for this account or chat")
+	errCallPrivate     = errors.New("direct calling unavailable")
+)
+
+// One outgoing call per signed-in manager. The UI knows only its own random
+// request ID. Telegram call handles and signaling data stay in the core.
+type outgoingCall struct {
+	id, account string
+	user        tg.InputUser
+	video       bool
+	ctx         context.Context
+	stop        context.CancelFunc
+	hub         *Hub
+	media       *callMedia
+	rpc         tg.Invoker
+	client      *calls.Client
+	input       atomic.Pointer[tg.InputPhoneCall]
+	remoteEnded atomic.Bool
+	signals     chan *tg.UpdatePhoneCallSignalingData
+}
+
+func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
+	if p.Kind != store.KindUser || p.Self || p.Deleted || p.Bot || p.ID <= 0 || self <= 0 || p.ID == self ||
+		p.Key != key || key != fmt.Sprintf("user:%d", p.ID) {
+		return tg.InputUser{}, ErrCallUnavailable
+	}
+	return tg.InputUser{UserID: p.ID, AccessHash: p.AccessHash}, nil
+}
+
+func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
+	peer, err := m.st.GetPeer(key)
+	if err != nil {
+		return "", ErrCallUnavailable
+	}
+	m.mu.Lock()
+	if m.outgoing != nil || m.client == nil || m.runContext == nil || m.state != StateReady ||
+		m.self == nil || account != fmt.Sprint(m.self.ID) {
+		m.mu.Unlock()
+		return "", ErrCallUnavailable
+	}
+	user, err := callUser(peer, key, m.self.ID)
+	if err != nil {
+		m.mu.Unlock()
+		return "", err
+	}
+	lifetime, cancel := context.WithCancel(m.runContext)
+	c := &outgoingCall{id: id, account: account, ctx: lifetime, stop: cancel, hub: m.hub,
+		user: user, video: video, rpc: m.client.API().Invoker(), signals: make(chan *tg.UpdatePhoneCallSignalingData, 64)}
+	c.client = calls.NewClient(tg.NewClient(c), calls.Options{})
+	m.outgoing = c
+	m.mu.Unlock()
+
+	release := func() {
+		cancel()
+		m.mu.Lock()
+		if m.outgoing == c {
+			m.outgoing = nil
+		}
+		m.mu.Unlock()
+	}
+	media, answer, err := newCallMedia(ctx, cancel, offer, video)
+	if err != nil {
+		release()
+		return "", ErrCallUnavailable
+	}
+	c.media = media
+	go func() {
+		defer release()
+		defer media.pc.Close()
+		c.run()
+	}()
+	return answer, nil
+}
+
+func (m *Manager) EndOutgoingCall(id, account string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.outgoing; c != nil && c.id == id && c.account == account {
+		c.stop()
+	}
+}
+
+// gotd's Request defaults to a voice invitation. Set the actual mode and
+// enforce Telegram's P2P policy before gotd can start gathering candidates.
+// This transport cannot fall back to a Telegram reflector.
+func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
+	if request, ok := in.(*tg.PhoneRequestCallRequest); ok {
+		request.Video = c.video
+	}
+	// The media callbacks also use this path, some with a background context.
+	bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	if err := c.rpc.Invoke(bounded, in, out); err != nil {
+		return err
+	}
+	reply, ok := out.(*tg.PhonePhoneCall)
+	if !ok {
+		return nil
+	}
+	switch p := reply.PhoneCall.(type) {
+	case *tg.PhoneCallWaiting:
+		if p.ID == 0 || p.ParticipantID != c.user.UserID {
+			return ErrCallUnavailable
+		}
+		c.input.Store(&tg.InputPhoneCall{ID: p.ID, AccessHash: p.AccessHash})
+		c.report("ringing")
+	case *tg.PhoneCall:
+		input := c.input.Load()
+		if input == nil || p.ID != input.ID || p.ParticipantID != c.user.UserID {
+			return ErrCallUnavailable
+		}
+		if !p.P2PAllowed {
+			return errCallPrivate
+		}
+		c.report("connecting")
+	}
+	return c.ctx.Err()
+}
+
+func (c *outgoingCall) report(phase string) {
+	c.hub.Publish(Event{Type: "outgoing_call", Data: map[string]string{"id": c.id, "phase": phase}})
+}
+
+func (c *outgoingCall) run() {
+	phase := "ended"
+	var started time.Time
+	defer func() {
+		c.stop()
+		c.report(phase)
+		if input := c.input.Load(); input != nil && !c.remoteEnded.Load() {
+			duration := 0
+			if !started.IsZero() {
+				duration = int(time.Since(started).Seconds())
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = tg.NewClient(c.rpc).PhoneDiscardCall(ctx, &tg.PhoneDiscardCallRequest{
+				Peer: *input, Video: c.video, Duration: duration, Reason: &tg.PhoneCallDiscardReasonHangup{},
+			})
+		}
+	}()
+	// A missing device, a closed dialog or a failed local WebRTC handshake
+	// must never make somebody else's phone ring.
+	select {
+	case <-c.ctx.Done():
+		return
+	case <-time.After(12 * time.Second):
+		phase = "failed"
+		return
+	case <-c.media.ready:
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, 42*time.Second)
+	conn, err := c.client.Request(ctx, &c.user)
+	cancel()
+	if err != nil {
+		if errors.Is(err, errCallPrivate) || tgerr.Is(err, "USER_PRIVACY_RESTRICTED") {
+			phase = "private"
+		} else if c.ctx.Err() == nil {
+			phase = "failed"
+		}
+		return
+	}
+	defer conn.Close()
+	// Signal delivery begins only once the receiver callbacks are installed.
+	connected := make(chan struct{}, 1)
+	conn.OnTrack(c.media.receive)
+	conn.OnDisconnected(c.stop)
+	conn.OnConnected(func() {
+		select {
+		case connected <- struct{}{}:
+		default:
+		}
+	})
+	timeout := time.NewTimer(16 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-timeout.C:
+			phase = "failed"
+			return
+		case <-connected:
+			if !started.IsZero() {
+				continue
+			}
+			timeout.Stop()
+			started = time.Now()
+			c.media.outAudio.Store(conn.AudioTrack())
+			if c.video {
+				c.media.outVideo.Store(conn.VideoTrack())
+				// Ask for a fresh keyframe after dropping the pre-answer frames.
+				for _, receiver := range c.media.pc.GetReceivers() {
+					if track := receiver.Track(); track != nil && track.Kind() == webrtc.RTPCodecTypeVideo {
+						_ = c.media.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(track.SSRC())}})
+					}
+				}
+			}
+			c.report("connected")
+		case signal := <-c.signals:
+			if err := c.client.HandleSignalingData(c.ctx, signal); err != nil {
+				phase = "failed"
+				return
+			}
+		}
+	}
+}
+
+func (m *Manager) activeOutgoing() *outgoingCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.outgoing
+}
+
+func (m *Manager) onPhoneCall(ctx context.Context, _ tg.Entities, u *tg.UpdatePhoneCall) error {
+	c := m.activeOutgoing()
+	if c == nil || c.ctx.Err() != nil {
+		return nil
+	}
+	input := c.input.Load()
+	if input == nil {
+		return nil
+	}
+	switch p := u.PhoneCall.(type) {
+	case *tg.PhoneCallAccepted:
+		if p.ID == input.ID && p.ParticipantID == c.user.UserID {
+			return c.client.Handle(ctx, u)
+		}
+	case *tg.PhoneCallDiscarded:
+		if p.ID == input.ID {
+			c.remoteEnded.Store(true)
+			c.stop()
+		}
+	}
+	return nil
+}
+
+func (m *Manager) onCallSignal(_ context.Context, _ tg.Entities, u *tg.UpdatePhoneCallSignalingData) error {
+	c := m.activeOutgoing()
+	if c == nil || c.ctx.Err() != nil {
+		return nil
+	}
+	if input := c.input.Load(); input != nil && input.ID == u.PhoneCallID {
+		select {
+		case c.signals <- u:
+		default:
+			c.stop() // Keep the update dispatcher responsive on overflow.
+		}
+	}
+	return nil
+}

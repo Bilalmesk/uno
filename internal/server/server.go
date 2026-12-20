@@ -116,6 +116,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/forward", s.handleForward)
 	s.mux.HandleFunc("POST /api/typing", s.handleTyping)
 	s.mux.HandleFunc("POST /api/draft", s.handleDraft)
+	s.mux.HandleFunc("POST /api/call", s.handleOutgoingCall)
+	s.mux.HandleFunc("POST /api/call/end", s.handleEndOutgoingCall)
 	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)
 	s.mux.HandleFunc("POST /api/ghost", s.handleGhostSet)
@@ -375,6 +377,11 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	peers, previews, err := s.st.DialogPreviews(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 	out := make([]DialogView, 0, len(dialogs))
 	unresolved := 0
 	// A group row names the person who spoke last, and the chat list is painted
@@ -384,20 +391,24 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	senders := map[string]dialogSender{}
 	seenSender := map[string]bool{}
 	for _, d := range dialogs {
-		peer, err := s.st.GetPeer(d.PeerKey)
-		if err != nil {
+		peer, found := peers[d.PeerKey]
+		if !found {
 			// A dialog whose peer row is missing still belongs on screen: an
 			// empty list that hides its own cause is worse than a bare row.
 			unresolved++
 			peer = store.Peer{Key: d.PeerKey, Title: d.PeerKey, Kind: store.KindUser}
 		}
-		view := DialogView{Peer: peer, Dialog: d}
-		if last, err := s.st.Messages(d.PeerKey, 0, 1); err == nil && len(last) > 0 {
-			view.Last = &last[0]
+		view := DialogView{Peer: peer, Dialog: d, Last: previews[d.PeerKey]}
+		if last := view.Last; last != nil {
 			group := peer.Kind == store.KindChat || peer.Group
-			if key := last[0].SenderKey; group && !last[0].Out && key != "" && key != d.PeerKey && !seenSender[key] {
+			if key := last.SenderKey; group && !last.Out && key != "" && key != d.PeerKey && !seenSender[key] {
 				seenSender[key] = true
-				if sender, err := s.st.GetPeer(key); err == nil {
+				sender, found := peers[key]
+				if !found {
+					sender, err = s.st.GetPeer(key)
+					found = err == nil
+				}
+				if found {
 					senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
 				}
 			}
@@ -702,14 +713,10 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			peers[m.SenderKey] = p
 		}
 	}
-	readOutbox, readInbox := 0, 0
-	if dialogs, derr := s.st.Dialogs(); derr == nil {
-		for _, d := range dialogs {
-			if d.PeerKey == peer {
-				readOutbox, readInbox = d.ReadOutbox, d.ReadInbox
-				break
-			}
-		}
+	readInbox, readOutbox, err := s.st.HistoryReadMarkers(r.Context(), peer)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
 	}
 	body := map[string]any{
 		"messages": msgs, "peers": peers,

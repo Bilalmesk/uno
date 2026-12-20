@@ -500,8 +500,8 @@ const AR = {
   'Delete the chat with {name}? This removes its history from your account.': 'هل تريد حذف المحادثة مع {name}؟ ستُزال سجلّاتها من حسابك.',
   'Leave {name}?': 'هل تريد مغادرة {name}؟',
   "Leave {name}? This also clears the chat's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل المحادثة والوسائط المنزّلة من حسابك.',
-  "Leave {name}? This also clears the channel's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل القناة والوسائط المنزّلة من حسابك.',
-  "Leave {name}? This also clears the group's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيؤدي هذا أيضًا إلى مسح سجل المجموعة والوسائط المنزّلة من حسابك.',
+  "Leave {name}? Uno will try to clear the channel's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيحاول أونو مسح سجل القناة والوسائط المنزّلة من حسابك.',
+  "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيحاول أونو مسح سجل المجموعة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Deleted Account': 'حساب محذوف',
@@ -3431,9 +3431,13 @@ async function runChatMenuAction(action) {
     const title = peerTitle(dialog.peer, t('Unnamed'));
     // Every leave here also clears the history, so every leave says so. A
     // basic group is one action in two calls - messages.deleteChatUser for
-    // this account, then the history with just_clear. A channel or supergroup
-    // is the same shape: channels.leaveChannel, then channels.deleteHistory.
-    // The noun follows chatMenuLeaveLabel, so a supergroup is told about the
+    // this account, then the history with just_clear - and a refused clear
+    // fails the whole action, so that sentence states it plainly. A channel or
+    // supergroup is the same shape (channels.leaveChannel, then
+    // channels.deleteHistory) but the leave has already happened by the time
+    // the clear is asked for, so a refused clear cannot undo it; that sentence
+    // says Uno will try, rather than promising a clear that may not come. The
+    // noun follows chatMenuLeaveLabel, so a supergroup is told about the
     // group's history and a broadcast channel about the channel's. A private
     // chat is only deleted, and its own sentence says that.
     const key = action === 'clear_history' ? 'Clear the history of {name}?'
@@ -3441,8 +3445,8 @@ async function runChatMenuAction(action) {
         : dialog.peer.kind === 'chat'
           ? "Leave {name}? This also clears the chat's history and downloaded media from your account."
           : dialog.peer.kind === 'channel' && !dialog.peer.group
-            ? "Leave {name}? This also clears the channel's history and downloaded media from your account."
-            : "Leave {name}? This also clears the group's history and downloaded media from your account.";
+            ? "Leave {name}? Uno will try to clear the channel's history and downloaded media from your account."
+            : "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.";
     const question = t(key).split('{name}').join(title);
     const confirmKey = target.scope + '|' + target.peer;
     if (pendingChatMenuConfirm.has(confirmKey)) return;

@@ -552,6 +552,19 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 		t.Fatalf("a refused clear kept the left channel: %+v", rows)
 	}
 
+	// The person clicks Leave, not Delete: the channel calls must be tied to
+	// that visible action and not only to the delete one that shares them.
+	ml, fl := actionFixture(t, true)
+	if err := ml.actOnDialog(t.Context(), fl, fl.key, DialogLeave); err != nil {
+		t.Fatalf("leaving a channel failed: %v", err)
+	}
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fl.calls, want) {
+		t.Fatalf("channel leave calls = %v, want %v", fl.calls, want)
+	}
+	if rows, _ := ml.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("a left channel survived: %+v", rows)
+	}
+
 	// Basic groups: remove this account with deleteChatUser, then deleteHistory.
 	dir := t.TempDir()
 	mg := dialogPageManager(t)

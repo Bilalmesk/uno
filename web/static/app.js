@@ -470,6 +470,8 @@ const AR = {
   'Sign out': 'تسجيل الخروج', 'Series': 'المسلسلات', 'Scan channel': 'فحص القناة', 'Downloads': 'التنزيلات',
   'Remove this download from the list?': 'إزالة هذا التنزيل من القائمة؟',
   'Nothing queued.': 'لا شيء في قائمة الانتظار.', 'Pause': 'إيقاف مؤقت', 'Resume': 'استئناف', 
+  'Vault Studio': 'استوديو الخزنة', 'Original title': 'العنوان الأصلي', 'Season': 'الموسم', 'Film': 'فيلم',
+  'Episode': 'الحلقة', 'Original quality': 'الجودة الأصلية',
   'queued': 'في الانتظار', 'running': 'جارٍ التنزيل', 'paused': 'متوقف مؤقتًا', 'done': 'تم', 'failed': 'فشل', 'canceled': 'أُلغي',
   'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
   'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
@@ -12183,7 +12185,7 @@ async function openVault(peer) {
   closeVaultMenu(false);
   vaultState.peer = peer || state.active || '';
   box.hidden = false;
-  $('#vault-title').textContent = 'Series';
+  $('#vault-title').textContent = t('Vault Studio');
   $('#vault-sub').textContent = 'Reading what this channel posted…';
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
@@ -12212,6 +12214,30 @@ async function refreshVault() {
   await refreshDownloads();
 }
 
+// Clean up only an explicit ATV label followed by an exact repeated prefix.
+// The source title still identifies the series, the matching dialog and the
+// queued file. Never delete repeated words within a title or split a series.
+function vaultDisplayTitle(text) {
+  const title = String(text || '');
+  const match = /^(.+?)\s+ATV\s+(.+?)(\s+S\d{1,2}(?:E\d{1,4})?)?$/u.exec(title);
+  if (!match) return title;
+  const prefix = match[1].trim().split(/\s+/u).map(word => word.normalize().toLowerCase());
+  const repeat = match[2].trim().split(/\s+/u).map(word => word.normalize().toLowerCase());
+  if (repeat.length < 2 || prefix.length < repeat.length ||
+      !repeat.every((word, index) => prefix[index] === word)) return title;
+  return match[1].trim() + (match[3] || '');
+}
+
+function vaultEpisodeGroups(episodes) {
+  const groups = new Map();
+  for (const ep of episodes || []) {
+    const key = (ep.episode || 0) + ':' + (ep.episode_end || 0);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ep);
+  }
+  return groups.values();
+}
+
 function renderVault(data) {
   closeVaultMenu(false);
   const body = $('#vault-body');
@@ -12228,25 +12254,42 @@ function renderVault(data) {
     body.innerHTML = '<p class="vault-empty">No series found here yet.</p>';
     return;
   }
-  body.innerHTML = series.map((s) => `
+  body.innerHTML = series.map((s) => {
+    const originalTitle = s.title || s.key;
+    const displayTitle = vaultDisplayTitle(originalTitle);
+    return `
     <section class="vault-series" data-key="${esc(s.key)}">
-      <h4>${esc(s.title || s.key)}${s.year ? ` <span class="vault-year">${s.year}</span>` : ''}</h4>
+      <div class="vault-series-head">
+        <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
+        <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? 'Change TMDB match' : 'Find on TMDB'}</button>
+      </div>
+      ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
-      <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? 'Change TMDB match' : 'Find on TMDB'}</button>
       ${(s.seasons || []).map((season) => `
-        <div class="vault-season" data-season="${season.season}">
-          <span class="vault-season-name">${season.season ? 'Season ' + season.season : 'Film'}</span>
+        <div class="vault-season" data-season="${Number(season.season)}">
+          <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>
           <div class="vault-eps">
-            ${(season.episodes || []).map((e) => `
-              <button class="vault-ep" data-msg="${e.msg_id}" data-file="${e.file_id || 0}" data-size="${e.size || 0}"
-                      data-quality="${esc(e.quality || '')}" data-title="${esc(s.title || s.key)}"
-                      data-season-n="${season.season}" data-ep="${e.episode}">
-                ${e.episode ? 'E' + e.episode + (e.episode_end > e.episode ? '–' + e.episode_end : '') : 'Film'}${e.quality ? ' · ' + esc(e.quality) : ''}
-              </button>`).join('')}
-            ${(season.missing || []).map((n) => `<span class="vault-missing">E${n} missing</span>`).join('')}
+            ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
+              const e = variants[0];
+              const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
+              return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
+                <bdi class="vault-episode-number">${episode}</bdi>
+                <div class="vault-variants">${variants.map((v) => {
+                  const size = Number(v.size) > 0 ? bytes(Number(v.size)) : '';
+                  return `<button type="button" class="vault-ep" data-msg="${esc(v.msg_id)}" data-file="${esc(v.file_id || 0)}" data-size="${esc(v.size || 0)}"
+                          data-quality="${esc(v.quality || '')}" data-title="${esc(originalTitle)}"
+                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(v.quality || t('Original quality'))}${size ? ', ' + esc(size) : ''}">
+                    <bdi class="vault-ep-quality">${esc(v.quality || t('Original quality'))}</bdi>
+                    ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
+                  </button>`;
+                }).join('')}</div>
+              </div>`;
+            }).join('')}
+            ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}
           </div>
         </div>`).join('')}
-    </section>`).join('');
+    </section>`;
+  }).join('');
 }
 
 const tmdbSettings = { revision: 0, busy: false };
@@ -12555,36 +12598,67 @@ function clampProgress(done, total) {
   return { done: safeDone, total: t, pct: Math.floor((safeDone / t) * 100) };
 }
 
+const downloadStates = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
+
 function downloadRowHTML(d) {
-  const { done, total, pct } = clampProgress(d.offset, d.size);
-  const state = typeof d.state === 'string' ? d.state : '';
-  const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
-  const stateLabel = t(known.includes(state) ? state : 'queued');
-  const label = state === 'failed'
-    ? `${stateLabel}${d.last_error ? ' · ' + esc(d.last_error) : ''}`
-    : state === 'running' ? `${stateLabel} · ${pct}%`
-    : state === 'done' ? `${stateLabel}${total > 0 ? ' · ' + esc(bytes(total)) : ''}`
-    : stateLabel;
-  const active = state === 'queued' || state === 'running' || state === 'failed';
-  const name = esc(d.file_name || d.media_id || '');
-  const variant = d.variant ? ` · ${esc(d.variant)}` : '';
-  const title = esc(t('Downloads'));
-  return `<div class="download-row" data-id="${esc(d.id)}" data-state="${esc(state)}" role="group" aria-label="${title}: ${name}${variant}">
+  return `<div class="download-row" data-id="${esc(d.id)}" role="group">
     <div class="download-head">
-      <span class="download-name" dir="auto">${name}${variant}</span>
-      <span class="download-state" role="status">${label}</span>
+      <span class="download-name" dir="auto"><bdi class="download-title"></bdi> <bdi class="download-quality"></bdi></span>
+      <span class="download-state" role="status"><span class="download-status"></span> <span class="download-reason" dir="auto" hidden></span></span>
     </div>
-    <div class="download-bar" role="progressbar" aria-label="${name}${variant}" aria-valuemin="0" aria-valuemax="100"
-      aria-valuenow="${state === 'done' ? 100 : pct}"${total > 0 ? ` aria-valuetext="${esc(bytes(done))} / ${esc(bytes(total))}"` : ''}>
-      <span class="download-fill" style="--download-pct:${state === 'done' ? 100 : pct}%"></span>
-    </div>
-    <div class="download-facts"><bdi dir="ltr">${total > 0 ? esc(bytes(done)) + ' / ' + esc(bytes(total)) : ''}</bdi></div>
+    <div class="download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="download-fill"></span></div>
+    <div class="download-facts"><bdi dir="ltr"></bdi></div>
     <div class="download-actions">
-      <button type="button" class="ghost-btn" data-act="pause" ${active ? '' : 'hidden'} aria-label="${esc(t('Pause'))}: ${name}">${esc(t('Pause'))}</button>
-      <button type="button" class="ghost-btn" data-act="resume" ${state === 'paused' ? '' : 'hidden'} aria-label="${esc(t('Resume'))}: ${name}">${esc(t('Resume'))}</button>
-      <button type="button" class="ghost-btn" data-act="remove" ${state === 'running' ? 'disabled' : ''} aria-label="${esc(t('Remove'))}: ${name}">${esc(t('Remove'))}</button>
+      <button type="button" class="ghost-btn" data-act="pause">${esc(t('Pause'))}</button>
+      <button type="button" class="ghost-btn" data-act="resume">${esc(t('Resume'))}</button>
+      <button type="button" class="ghost-btn" data-act="remove">${esc(t('Remove'))}</button>
     </div>
   </div>`;
+}
+
+function setDownloadRowState(row, status, progressBytes, reason) {
+  const statusKey = downloadStates.includes(status) ? status : 'queued';
+  const progress = $('[role="progressbar"]', row);
+  let pct = Number(progress.getAttribute('aria-valuenow') || 0);
+  row.dataset.state = statusKey;
+  if (progressBytes) {
+    const { done, total, pct: ratio } = clampProgress(progressBytes.done, progressBytes.total);
+    pct = ratio;
+    const count = total > 0 ? `${bytes(done) || '0 B'} / ${bytes(total)}` : '';
+    $('.download-facts bdi', row).textContent = count;
+    if (count) progress.setAttribute('aria-valuetext', count);
+    else progress.removeAttribute('aria-valuetext');
+  }
+  if (statusKey === 'done') pct = 100;
+  progress.setAttribute('aria-valuenow', String(pct));
+  $('.download-fill', row).style.setProperty('--download-pct', pct + '%');
+  $('.download-status', row).textContent = statusKey === 'running' ? `${t(statusKey)} · ${pct}%` : t(statusKey);
+  const failure = $('.download-reason', row);
+  if (statusKey !== 'failed' || typeof reason === 'string') {
+    failure.textContent = statusKey === 'failed' ? reason : '';
+    failure.hidden = !failure.textContent;
+  }
+  $('[data-act="pause"]', row).hidden = !['queued', 'running', 'failed'].includes(statusKey);
+  $('[data-act="resume"]', row).hidden = statusKey !== 'paused';
+  $('[data-act="remove"]', row).disabled = statusKey === 'running';
+}
+
+function setDownloadRow(row, d) {
+  const original = String(d.file_name || d.media_id || '');
+  const display = vaultDisplayTitle(original);
+  const quality = d.variant || '';
+  $('.download-title', row).textContent = display;
+  $('.download-name', row).title = original;
+  const qualityEl = $('.download-quality', row);
+  qualityEl.textContent = quality;
+  qualityEl.hidden = !quality;
+  const label = original + (quality ? ' · ' + quality : '');
+  row.setAttribute('aria-label', `${t('Downloads')}: ${label}`);
+  $('[role="progressbar"]', row).setAttribute('aria-label', label);
+  for (const [action, message] of [['pause', 'Pause'], ['resume', 'Resume'], ['remove', 'Remove']]) {
+    $('[data-act="' + action + '"]', row).setAttribute('aria-label', `${t(message)}: ${original}`);
+  }
+  setDownloadRowState(row, d.state, { done: d.offset, total: d.size }, d.last_error || '');
 }
 
 function renderDownloads(rows) {
@@ -12594,15 +12668,29 @@ function renderDownloads(rows) {
     box.innerHTML = `<p class="vault-empty">${esc(t('Nothing queued.'))}</p>`;
     return;
   }
-  // Repainting must not throw focus away from a button someone is using.
+  // Keep each queue row and button alive during snapshots as well as events.
+  // Setting focus again is needed only if the server changes the row order.
   const focused = document.activeElement?.closest('#vault-downloads [data-act]');
-  const focusID = focused?.closest('.download-row')?.dataset.id;
-  const focusAct = focused?.dataset.act;
-  box.innerHTML = rows.map(downloadRowHTML).join('');
-  if (focusID && focusAct) {
-    const again = $$('.download-row', box).find((row) => row.dataset.id === focusID)
-      ?.querySelector(`[data-act="${focusAct}"]:not([hidden]):not([disabled])`);
-    again?.focus({ preventScroll: true });
+  const existing = new Map($$('.download-row', box).map(row => [row.dataset.id, row]));
+  $('.vault-empty', box)?.remove();
+  let next = box.firstElementChild;
+  for (const d of rows) {
+    const id = String(d.id);
+    let row = existing.get(id);
+    if (!row) {
+      const template = document.createElement('template');
+      template.innerHTML = downloadRowHTML(d);
+      row = template.content.firstElementChild;
+    } else {
+      existing.delete(id);
+    }
+    setDownloadRow(row, d);
+    if (row !== next) box.insertBefore(row, next);
+    next = row.nextElementSibling;
+  }
+  for (const row of existing.values()) row.remove();
+  if (focused?.isConnected && !focused.hidden && !focused.disabled && document.activeElement !== focused) {
+    focused.focus({ preventScroll: true });
   }
 }
 
@@ -12610,41 +12698,11 @@ function applyDownloadEvent(p) {
   if (!p || !p.id) return;
   const box = $('#vault-downloads');
   if (!box || $('#vault').hidden) return;
-  const row = $$('.download-row', box).find((el) => Number(el.dataset.id) === Number(p.id));
+  const row = $$('.download-row', box).find(el => el.dataset.id === String(p.id));
   if (!row) { void refreshDownloads(); return; }
-  const current = { id: p.id, state: row.dataset.state, offset: 0, size: 0 };
-  const facts = $('.download-facts bdi', row);
-  const progress = $('[role="progressbar"]', row);
-  const state = p.state || current.state;
-  row.dataset.state = state;
-  if (typeof p.done === 'number' && typeof p.total === 'number') {
-    const clamped = clampProgress(p.done, p.total);
-    if (progress) {
-      progress.setAttribute('aria-valuenow', String(clamped.pct));
-      progress.setAttribute('aria-valuetext', `${bytes(clamped.done)} / ${bytes(clamped.total)}`);
-    }
-    $('.download-fill', row)?.style.setProperty('--download-pct', state === 'done' ? '100%' : clamped.pct + '%');
-    if (facts) facts.textContent = `${bytes(clamped.done)} / ${bytes(clamped.total)}`;
-  } else if (state === 'done') {
-    progress?.setAttribute('aria-valuenow', '100');
-    $('.download-fill', row)?.style.setProperty('--download-pct', '100%');
-  }
-  const stateEl = $('.download-state', row);
-  if (stateEl) {
-    const known = ['queued', 'running', 'paused', 'done', 'failed', 'canceled'];
-    const stateLabel = t(known.includes(state) ? state : 'queued');
-    const pct = progress ? Number(progress.getAttribute('aria-valuenow') || 0) : 0;
-    const reason = state === 'failed' && typeof p.reason === 'string' ? ' · ' + p.reason : '';
-    stateEl.textContent = state === 'running' ? `${stateLabel} · ${pct}%`
-      : state === 'done' ? stateLabel : stateLabel + reason;
-  }
-  for (const act of ['pause', 'resume', 'remove']) {
-    const button = $(`[data-act="${act}"]`, row);
-    if (!button) continue;
-    if (act === 'pause') button.hidden = !(state === 'queued' || state === 'running' || state === 'failed');
-    if (act === 'resume') button.hidden = state !== 'paused';
-    if (act === 'remove') button.disabled = state === 'running';
-  }
+  const progress = typeof p.done === 'number' && typeof p.total === 'number'
+    ? { done: p.done, total: p.total } : null;
+  setDownloadRowState(row, p.state || row.dataset.state, progress, p.reason);
 }
 
 async function refreshDownloads() {

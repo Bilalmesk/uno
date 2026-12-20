@@ -909,9 +909,14 @@ function avatarStyle(key) {
   return `background: var(--peer-${index})`;
 }
 
+const messageDates = {};
+
 function timeOf(ts) {
   if (!ts) return '';
-  return new Date(ts * 1000).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  const date = new Date(ts * 1000);
+  if (!Number.isFinite(date.getTime())) return '';
+  messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  return messageDates.clock.format(date);
 }
 
 /* A chat row has to say when, not just what time. A row whose last message is
@@ -933,7 +938,7 @@ function rowTime(ts, formats = {}) {
   return dayOf(ts, formats);
 }
 
-function dayOf(ts, formats) {
+function dayOf(ts, formats = messageDates) {
   const d = new Date(ts * 1000);
   const today = new Date();
   const y = new Date();
@@ -2385,8 +2390,8 @@ function refreshRowPreview(key) {
     preview.textContent = text;
     preview.classList.toggle('typing', !!typing);
     preview.classList.toggle('draft', draft);
-    // The next selection must not reuse the pre-edit snapshot as an exact match.
-    renderedDialogs.delete(row.parentElement.firstElementChild);
+    const cached = renderedDialogs.get(row.parentElement.firstElementChild)?.byKey.get(key);
+    if (cached?.node === row) Object.assign(cached, { preview: text, draft, typing });
   }
 }
 
@@ -2635,6 +2640,7 @@ async function archiveAllInView() {
 }
 
 function renderSkeletons(count = 9) {
+  listAvatars.disconnect();
   const list = $('#chatlist');
   list.innerHTML = Array.from({ length: count }, () => `<div class="row skel-row">
       <div class="skel skel-avatar"></div>
@@ -2645,12 +2651,52 @@ function renderSkeletons(count = 9) {
     </div>`).join('');
 }
 
-// Keep the last row content only as long as its DOM survives. Selection and
-// the roving tab stop are separate from content: moving either needn't rebuild
-// hundreds of rows and their avatars before history can even be requested.
+// Only fetch photos near the list viewport. The account and header still
+// hydrate immediately, even when their row is well outside the window.
+const listAvatars = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting && target.isConnected) continue;
+    listAvatars.unobserve(target);
+    if (target.isConnected) hydrateAvatar(target);
+  }
+}, { root: $('#chatlist'), rootMargin: '800px 0px' });
+
+// Keep the displayed values rather than references to mutable dialog objects.
+// Taking the DOM out of the list also retires its account-specific snapshot.
 const renderedDialogs = new WeakMap();
 
-function renderDialogs({ selectionOnly = false } = {}) {
+function markSelectedChat(snapshot, row) {
+  const old = snapshot.selected;
+  if (old === row) return;
+  old?.classList.remove('active');
+  old?.removeAttribute('aria-current');
+  row?.classList.add('active');
+  row?.setAttribute('aria-current', 'true');
+  snapshot.selected = row;
+}
+
+function markChatTabStop(snapshot, row) {
+  if (snapshot.tab === row) return;
+  if (snapshot.tab) snapshot.tab.tabIndex = -1;
+  row.tabIndex = 0;
+  snapshot.tab = row;
+}
+
+// A click or Enter on an existing row changes only selection. Snapshots,
+// folder changes and programmatic opens still reconcile the full list.
+function selectExistingChat(row) {
+  if (!row || !row.isConnected || accountView.changing) return false;
+  const snapshot = renderedDialogs.get($('#chatlist').firstElementChild);
+  if (!snapshot?.account || snapshot.account !== signedInAccount() || snapshot.scope !== chatMenuScope() ||
+      snapshot.day !== new Date().toDateString() || snapshot.folder !== state.folder ||
+      snapshot.byKey.get(state.active)?.node !== row) return false;
+  markSelectedChat(snapshot, row);
+  markChatTabStop(snapshot, row);
+  state.chatFocus = state.active;
+  return true;
+}
+
+function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
@@ -2680,6 +2726,7 @@ function renderDialogs({ selectionOnly = false } = {}) {
     bulk.setAttribute('aria-label', t(label));
   }
   if (!rows.length) {
+    listAvatars.disconnect();
     closeChatRowMenu();
     const label = folder ? 'No chats match this folder.'
       : state.folder === 'archive' ? 'No archived chats.'
@@ -2693,12 +2740,35 @@ function renderDialogs({ selectionOnly = false } = {}) {
   const available = (key) => rows.some((d) => d.peer.key === key);
   if (chatMenuTarget && (!available(chatMenuTarget.peer) || chatMenuTarget.scope !== chatMenuScope())) closeChatRowMenu();
   const tabKey = [focused?.dataset.peer, state.chatFocus, state.active].find(available) || rows[0].peer.key;
-  // One formatter per date shape per pass, not one per conversation.
-  const formats = {};
-  const drafts = draftPeerKeys();
-  const html = rows.map((d) => {
-    const typing = liveTyping(d.peer.key);
+  const account = signedInAccount(), scope = chatMenuScope();
+  const previous = renderedDialogs.get(list.firstElementChild);
+  const day = new Date().toDateString();
+  const reuse = account && !accountView.changing && previous?.account === account &&
+    previous.scope === scope && previous.day === day && previous.folder === state.folder;
+  const byKey = new Map(), formats = {}, drafts = draftPeerKeys();
+  const changed = [];
+  for (const d of rows) {
+    const key = d.peer.key;
+    const old = reuse && previous.byKey.get(key);
+    const typing = liveTyping(key), draft = drafts.has(key);
     const isMuted = chatMenuMuted(d, now);
+    const pinned = folder ? pins.has(key) : d.dialog.pinned;
+    const preview = previewOf(d, { draft, typing, chatList: true });
+    const title = peerTitle(d.peer);
+    const archived = d.dialog.folder === 1;
+    const deleted = isDeletedPeer(d.peer);
+    const { unread, unread_mark, unread_mentions } = d.dialog;
+    const ts = d.last?.ts;
+    if (old && old.title === title && old.deleted === deleted && old.verified === d.peer.verified &&
+        old.isMuted === isMuted && old.pinned === pinned && old.archived === archived &&
+        old.unread === unread && old.unread_mark === unread_mark && old.unread_mentions === unread_mentions &&
+        old.ts === ts && old.typing === typing && old.draft === draft && old.preview === preview) {
+      byKey.set(key, old);
+      continue;
+    }
+    const item = { title, deleted, verified: d.peer.verified, isMuted, pinned, archived,
+      unread, unread_mark, unread_mentions, ts, typing, draft, preview, node: null };
+    byKey.set(key, item);
     const mention = d.dialog.unread_mentions > 0
       ? `<span class="badge mention" role="img" aria-label="${esc(t('You were mentioned'))}">@</span>` : '';
     const count = d.dialog.unread > 0
@@ -2707,12 +2777,11 @@ function renderDialogs({ selectionOnly = false } = {}) {
         ? `<span class="row-dot" role="img" aria-label="${esc(t('Marked as unread'))}"></span>`
         : '';
     const badge = mention && count ? `<span class="row-badges">${mention}${count}</span>` : mention || count;
-    const pin = (folder ? pins.has(d.peer.key) : d.dialog.pinned) ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
+    const pin = pinned ? `<svg class="pin" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>` : '';
     const muted = isMuted ? `<svg class="muted-icon" viewBox="0 0 24 24" role="img" aria-label="${esc(t('Muted'))}"><path d="M6 9v3l-2 3h12l2-3V9a6 6 0 0 0-12 0z"/><path d="M10 19a2 2 0 0 0 4 0M4 4l16 16"/></svg>` : '';
     const verified = d.peer.verified && !isDeletedPeer(d.peer) ? `<svg class="verified" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></svg>` : '';
     // A one-click way to tidy a chat into or out of the archive, beside the
     // context menu action. Hover-only on pointers, always visible on touch.
-    const archived = d.dialog.folder === 1;
     const archiveAction = archived ? 'unarchive' : 'archive';
     // The button carries no peer of its own: the row it lives in is the one
     // peer-bearing element, so a selector for a chat still finds one element.
@@ -2721,40 +2790,53 @@ function renderDialogs({ selectionOnly = false } = {}) {
       aria-pressed="${archived}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
     </button>`;
-    return `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
+    changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${drafts.has(d.peer.key) ? ' draft' : ''}">${esc(previewOf(d, { draft: drafts.has(d.peer.key), typing, chatList: true }))}</div>
+        <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
       </div>
       <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
-    </div>`;
-  }).join('');
-  const account = signedInAccount();
-  const scope = chatMenuScope();
-  const previous = renderedDialogs.get(list.firstElementChild);
-  // Compare exact markup, including order, date labels, badges and mute expiry.
-  if (!selectionOnly || !account || accountView.changing || chatMenuTarget ||
-      !previous || previous.account !== account || previous.scope !== scope ||
-      previous.folder !== state.folder || list.childElementCount !== rows.length || previous.html !== html) {
-    list.innerHTML = html;
-    renderedDialogs.set(list.firstElementChild, { account, scope, folder: state.folder, html });
+    </div>` });
   }
-  const active = list.querySelector('[aria-current="true"]');
-  if (active) {
-    active.classList.remove('active');
-    active.removeAttribute('aria-current');
+  if (!reuse) {
+    listAvatars.disconnect();
+    list.replaceChildren();
+  } else {
+    for (const [key, old] of previous.byKey) {
+      if (byKey.get(key) === old) continue;
+      const face = old.node.querySelector('[data-avatar]');
+      if (face) listAvatars.unobserve(face);
+      old.node.remove();
+    }
   }
-  const selected = list.children[rows.findIndex(d => d.peer.key === state.active)];
-  if (selected) {
-    selected.classList.add('active');
-    selected.setAttribute('aria-current', 'true');
+  if (changed.length) {
+    const template = document.createElement('template');
+    template.innerHTML = changed.map(c => c.html).join('');
+    const nodes = Array.from(template.content.children);
+    changed.forEach(({ item }, index) => {
+      item.node = nodes[index];
+      const face = item.node.querySelector('[data-avatar]');
+      if (face) listAvatars.observe(face);
+    });
+    if (!reuse) list.append(template.content);
   }
-  list.querySelector('[data-peer][tabindex="0"]')?.setAttribute('tabindex', '-1');
-  const tab = list.children[rows.findIndex(d => d.peer.key === tabKey)];
-  tab.tabIndex = 0;
-  hydrateAvatars(list);
-  if (focused) tab.focus({ preventScroll: true });
+  // Move only rows that changed position. In particular an unread badge
+  // on one conversation must leave other rows, focus and avatars intact.
+  if (reuse) {
+    let next = list.firstElementChild;
+    for (const { node } of byKey.values()) {
+      if (node !== next) list.insertBefore(node, next);
+      else next = next.nextElementSibling;
+    }
+  }
+  const snapshot = { account, scope, folder: state.folder, day, byKey,
+    selected: previous?.selected, tab: previous?.tab };
+  renderedDialogs.set(list.firstElementChild, snapshot);
+  markSelectedChat(snapshot, byKey.get(state.active)?.node);
+  const tab = byKey.get(tabKey).node;
+  markChatTabStop(snapshot, tab);
+  if (focused && !focused.contains(document.activeElement)) tab.focus({ preventScroll: true });
 }
 
 // A hover card for a chat row: the five facts the list already holds, so that
@@ -2808,6 +2890,7 @@ function foldForTypeAhead(text) {
 function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
+  const openRow = (row) => openPeer(row.dataset.peer, 0, null, { sourceRow: row });
   // Type-ahead keeps its own little state: the letters so far and when the last
   // one arrived. A pause starts a new search rather than extending the old one.
   const typeAhead = { text: '', at: 0 };
@@ -2822,7 +2905,7 @@ function bindChatList() {
       return;
     }
     const row = rowOf(event.target);
-    if (row) openPeer(row.dataset.peer);
+    if (row) openRow(row);
   });
   // Pointer only: a keyboard user has the row's own name and preview already,
   // and a card that appears without a pointer would cover what they are reading.
@@ -2893,8 +2976,8 @@ function bindChatList() {
     const row = rowOf(event.target);
     if (!row) return;
     state.chatFocus = row.dataset.peer;
-    list.querySelector('[data-peer][tabindex="0"]')?.setAttribute('tabindex', '-1');
-    row.tabIndex = 0;
+    const snapshot = renderedDialogs.get(list.firstElementChild);
+    if (snapshot) markChatTabStop(snapshot, row);
   });
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
@@ -2910,7 +2993,7 @@ function bindChatList() {
     if (event.target.closest('[data-row-archive]')) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (!event.repeat) openPeer(row.dataset.peer);
+      if (!event.repeat) openRow(row);
       return;
     }
     // Type-ahead, the way a desktop chat list has always worked: typing letters
@@ -2938,25 +3021,25 @@ function bindChatList() {
       if (found >= 0) rows[found].focus();
       return;
     }
-    const rows = $$('.row[data-peer]', list);
-    const i = rows.indexOf(row);
-    let next;
-    // A screenful at a time, counted in rows rather than in pixels: one row is
-    // kept on screen so the list does not jump past what the reader was looking
-    // at, which is the same step a page key takes in a text view.
-    const rowHeight = rows[0]?.getBoundingClientRect().height || 72;
-    const step = Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
+    let next = row;
     switch (event.key) {
-      case 'ArrowUp': next = Math.max(0, i - 1); break;
-      case 'ArrowDown': next = Math.min(rows.length - 1, i + 1); break;
-      case 'PageUp': next = Math.max(0, i - step); break;
-      case 'PageDown': next = Math.min(rows.length - 1, i + step); break;
-      case 'Home': next = 0; break;
-      case 'End': next = rows.length - 1; break;
+      case 'ArrowUp': next = row.previousElementSibling; break;
+      case 'ArrowDown': next = row.nextElementSibling; break;
+      case 'Home': next = list.firstElementChild; break;
+      case 'End': next = list.lastElementChild; break;
+      case 'PageUp':
+      case 'PageDown': {
+        // Leave one row of overlap. Only page keys need a layout measurement.
+        const height = list.firstElementChild.getBoundingClientRect().height || 72;
+        const step = Math.max(1, Math.floor(list.clientHeight / height) - 1);
+        const direction = event.key === 'PageUp' ? 'previousElementSibling' : 'nextElementSibling';
+        for (let i = 0; i < step && next[direction]; i++) next = next[direction];
+        break;
+      }
       default: return;
     }
     event.preventDefault();
-    rows[next].focus();
+    next?.focus();
   });
 }
 
@@ -2993,7 +3076,7 @@ function chatMenuScope() {
 }
 
 function chatMenuRow(peer) {
-  return $$('#chatlist .row[data-peer]').find(row => row.dataset.peer === peer);
+  return renderedDialogs.get($('#chatlist').firstElementChild)?.byKey.get(peer)?.node;
 }
 
 function closeChatRowMenu(restore = false) {
@@ -8152,7 +8235,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
   }
-  renderDialogs({ selectionOnly: true });
+  if (!selectExistingChat(opts.sourceRow)) renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
   if (focusLatestHistory) box.focus({ preventScroll: true });
@@ -10821,7 +10904,8 @@ function handleEvent(name, payload) {
       break;
     }
     case 'dialogs':
-      refreshDialogs();
+      // The sync itself publishes this event, even for an empty account.
+      refreshDialogs(false);
       break;
     case 'download':
       applyDownloadEvent(payload);
@@ -11070,7 +11154,16 @@ function handleEvent(name, payload) {
     case 'read': {
       if (!payload?.peer_key) break;
       updateReadOutbox(payload.peer_key, payload.max_id);
-      if (payload.peer_key === state.active && state.messages.length) renderMessages();
+      if (payload.peer_key === state.active && state.messages.length) {
+        for (const tick of $$('#messages .tick:not(.read)')) {
+          const id = Number(tick.closest('.msg')?.dataset.id);
+          if (id > 0 && id <= state.readOutbox) {
+            tick.classList.add('read');
+            tick.title = t('Read');
+            tick.textContent = '✓✓';
+          }
+        }
+      }
       break;
     }
     case 'typing':
@@ -11201,7 +11294,14 @@ function applyDialogMessage({ msg, edited, unread }) {
 }
 
 function applyDialogs(data, changes = []) {
-  const dialogs = data.dialogs || [];
+  // Overlapping pages must not give a peer two rows. Events and the
+  // keyboard both address the first occurrence of a peer in the snapshot.
+  const seen = new Set();
+  const dialogs = (data.dialogs || []).filter(({ peer }) => {
+    if (seen.has(peer.key)) return false;
+    seen.add(peer.key);
+    return true;
+  });
   // The snapshot can arrive before the matching live event. Patch any
   // visible identity before caching the tombstone and redrawing the list.
   for (const { peer } of dialogs) {
@@ -11249,10 +11349,10 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
   }
 }
 
-async function refreshDialogs() {
+async function refreshDialogs(syncIfEmpty = true) {
   try {
     if (!await fetchDialogSnapshot()) return;
-    if (!state.dialogs.length) {
+    if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();

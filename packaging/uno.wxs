@@ -9,25 +9,11 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Uno" Manufacturer="Bilal" Version="0.1.73" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
-    <!-- The bundle owns removing the previous version. A MajorUpgrade here
-         gives removal a second owner: Burn uninstalls the previous bundle,
-         the MSI uninstalls the previous product underneath it, and the upgrade
-         ends with the new bundle's own registration gone while the session
-         still reports success. This detects a newer install and refuses it;
-         it does not remove anything.
-         The cost, accepted deliberately: a loose MSI installed by hand over an
-         older loose MSI may sit side by side. That is visible in Apps and
-         Features and recoverable, which is better than an upgrade that
-         silently registers nothing. -->
-    <Upgrade Id="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70">
-      <UpgradeVersion Minimum="0.1.73" IncludeMinimum="no" OnlyDetect="yes"
-                      Property="UNO_NEWER_INSTALLED" />
-    </Upgrade>
-    <!-- OnlyDetect sets the property and does nothing else; this is the refusal.
-         It is the same shape WiX gives MajorUpgrade's DowngradeErrorMessage,
-         which writes a LaunchCondition row and no removal, and it is what the
-         MSI lost when MajorUpgrade went away. -->
-    <Launch Condition="NOT UNO_NEWER_INSTALLED" Message="A newer version of Uno is already installed." />
+    <!-- Install the new product before removing the old one. Keep the
+         UnoSession component GUID and registry key path stable across versions:
+         its uninstall-only file removals must not run on a shared component
+         during upgrade, but must still run when the last version is removed. -->
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Uno is already installed." />
 
     <!-- Both processes are closed before an upgrade or an uninstall touches the
          files: the shell owns the window and starts the core, and a locked exe

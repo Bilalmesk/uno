@@ -141,10 +141,22 @@ function Start-RegistrationWatch([string]$Directory) {
         param($LogPath, $StopPath)
         while (-not (Test-Path -LiteralPath $StopPath)) {
             $stamp = (Get-Date).ToString('HH:mm:ss.fff')
-            $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-                ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
-                Where-Object { $_.DisplayName -eq 'Uno' } |
-                ForEach-Object { "{0}|syscomp={1}|{2}" -f $_.DisplayVersion, $_.SystemComponent, $_.PSPath })
+            # Every hive, not just the user's. Burn plans one related-bundle
+            # action per registration it finds, and a plan with the same
+            # uninstall in it twice is what the failing legacy log shows - the
+            # first run deletes the cached setup, the second cannot find it, and
+            # the bundle loses its own registration on the way out. A second
+            # registration in another hive is the cheapest explanation for that
+            # plan, and the user hive alone cannot show it.
+            $entries = @(foreach ($hive in @(
+                    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+                Get-ChildItem $hive -ErrorAction SilentlyContinue |
+                    ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+                    Where-Object { $_.DisplayName -eq 'Uno' } |
+                    ForEach-Object { "{0}|syscomp={1}|{2}|{3}" -f $_.DisplayVersion, $_.SystemComponent, ($hive -split ':')[0], $_.PSPath }
+            })
             $processes = @(Get-Process -ErrorAction SilentlyContinue |
                 Where-Object { $_.ProcessName -match '^(uno|uno-shell|msiexec|Uno-Setup.*)$' } |
                 ForEach-Object { "{0}:{1}" -f $_.ProcessName, $_.Id })

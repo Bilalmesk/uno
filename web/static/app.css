@@ -2559,7 +2559,6 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* A composer mode that changes what the send does, so it stays visibly on. */
 #btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 
-#peer-profile { animation: none; }
 @media (max-width: 540px) {
   .chat-head { gap: 5px; padding-inline: 8px; }
   .peer-profile-entry { gap: 7px; }

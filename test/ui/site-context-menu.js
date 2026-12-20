@@ -117,6 +117,13 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.$eval('#chat-title', el => el.textContent.trim()), 'Bilal Meskine');
   const more = '#btn-chat-actions';
   assert.equal(await page.$eval(more, el => el.getAttribute('aria-label')), L.chatActions);
+  // The narrow-width row below only means something for a control that is on
+  // the page: an empty match would pass every width without checking a thing.
+  const missing = await page.evaluate(() => {
+    const history = document.querySelector('#messages');
+    return ['.play.voice', '.msg-more', '.quote'].filter(s => !history.querySelectorAll(s).length);
+  });
+  assert.deepEqual(missing, [], lang + ': the fixture must draw every control the narrow row checks');
   for (const w of [320, 390, 540, 901, width]) {
     await page.setViewport({ width: w, height });
     const clipped = await page.evaluate(() => {

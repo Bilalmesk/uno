@@ -135,9 +135,13 @@ const puppeteer = require('puppeteer-core');
       const list = document.querySelector('#chatlist');
       const originalFetch = window.fetch;
       const reads = [];
+      const avatars = new Set();
       window.fetch = (url, options) => {
         const path = new URL(url, location.href);
-        if (path.pathname === '/api/avatar-b64') return Promise.resolve(Response.json({}));
+        if (path.pathname === '/api/avatar-b64') {
+          avatars.add(path.searchParams.get('peer'));
+          return Promise.resolve(Response.json({}));
+        }
         if (path.pathname === '/api/read') {
           reads.push(JSON.parse(options.body).peer);
           return Promise.resolve(Response.json({}));
@@ -164,19 +168,29 @@ const puppeteer = require('puppeteer-core');
       const stable = scroll > 0 && list.scrollTop === scroll;
       const selected = [...list.querySelectorAll('.active[aria-current="true"]')].map(row => row.dataset.peer);
       const tabs = [...list.querySelectorAll('[tabindex="0"]')].map(row => row.dataset.peer);
+      // A receipt or arrival must not detach the focused row or redraw the
+      // rest of the list. Scrolling to a row should still fetch its picture.
+      handleEvent('dialog_meta', { peer_key: 'user:1001', unread: 3 });
+      const updated = list.children[1].querySelector('.badge')?.textContent;
+      handleEvent('message', { peer_key: 'user:1001', message: {
+        peer_key: 'user:1001', msg_id: 2, ts: 1750000000, text: 'New message' } });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const patch = target.isConnected && avatar.isConnected && document.activeElement === target &&
+        list.firstElementChild.dataset.peer === 'user:1001' && updated === '3';
+      const lazy = avatars.has('user:1055') && avatars.size < dialogs.length;
       // A changed preview must not be skipped even if peer keys are equal.
       dialogs[54].last.text = 'New preview';
       await openPeer('user:1056');
       const preview = list.children[54].querySelector('.row-preview').textContent;
       const row = list.children[54];
       accountView.snapshot = { ...accountView.snapshot, scope: 'second-profile' };
-      renderDialogs({ selectionOnly: true });
+      renderDialogs();
       const isolated = !row.isConnected;
-      return { retained, stable, selected, tabs, preview, isolated, reads };
+      return { retained, stable, selected, tabs, preview, isolated, reads, patch, lazy };
     });
     assert.deepEqual(refresh, {
       retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
-      preview: 'New preview', isolated: true, reads: ['user:1055', 'user:1056'],
+      preview: 'New preview', isolated: true, patch: true, lazy: true, reads: ['user:1055', 'user:1056'],
     });
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');
   } finally {

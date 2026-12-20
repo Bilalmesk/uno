@@ -55,7 +55,15 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
     $entry = @()
     $waited = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        while ($polls -lt 30 -and $waited.Elapsed.TotalSeconds -lt 30) {
+        # The entry appears when Windows finishes registering it, which is not
+        # the moment Setup exits. A flat thirty seconds turned that into a red
+        # job on a loaded runner - the upgrade had worked, the shell and core
+        # were running, the user data was intact, and the poll simply ran out -
+        # and the change under test could not affect registration at all. The
+        # budget is longer and the interval backs off, so a slow runner costs
+        # time instead of a false failure. A genuine loss still ends here.
+        $budget = 150
+        while ($polls -lt 60 -and $waited.Elapsed.TotalSeconds -lt $budget) {
             $polls++
             $entry = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent })
             $registration = $null
@@ -72,7 +80,7 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
                 return
             }
             $previous = $registration
-            Start-Sleep -Seconds 1
+            Start-Sleep -Seconds ([Math]::Min(1 + [Math]::Floor($polls / 10), 5))
         }
         # Say what was actually seen, and say it in the log's own words when the
         # bundle reported losing its registration. Without this a lost
@@ -82,6 +90,17 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
             'no Uno entry carrying a bundle cache path'
         } else {
             ($entry | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)" }) -join ' | '
+        }
+        # What was there instead. "None qualified" says nothing about why, and
+        # the difference between an entry with the wrong version, an entry
+        # flagged SystemComponent, and no entry at all is the whole diagnosis.
+        $everything = @(Get-UnoEntries)
+        $allSeen = if ($everything.Count -eq 0) {
+            'no Uno uninstall entry at all'
+        } else {
+            ($everything | ForEach-Object {
+                "DisplayName=$($_.DisplayName); DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)"
+            }) -join ' | '
         }
         $reason = ''
         $upgradeLog = Join-Path $logs 'upgrade.log'
@@ -97,7 +116,7 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
                     (($decisive | ForEach-Object { $_.Line.Trim() }) -join ' | ')
             }
         }
-        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen.$reason"
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen. Every Uno entry seen: $allSeen.$reason"
     } finally {
         $waited.Stop()
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)

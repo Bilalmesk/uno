@@ -468,6 +468,36 @@ const puppeteer = require('puppeteer-core');
     assert.equal(late.active, activeBefore, `a late resolve navigated the palette: ${JSON.stringify(late)}`);
     assert.equal(late.overlayHidden, false, 'a late resolve closed the palette the reader was using');
 
+    // 8. The wait belongs to the account that earned it. A switch has to end it,
+    // or the next account is shown a countdown for a limit it never hit and the
+    // timer resumes a search that belongs to the previous session. The switch
+    // goes through enterApp, which is where a session is adopted - not through
+    // leaving a chat, which is a different transition.
+    const switched = await page.evaluate(async () => {
+      const arm = () => {
+        state.worldWaitUntil = Date.now() + 60000;
+        state.worldWaitTimer = setTimeout(() => {}, 60000);
+      };
+      const original = state.status.self.id;
+      arm();
+      state.status = { ...state.status, self: { ...state.status.self, id: original + 1 } };
+      await enterApp();
+      const afterSwitch = { until: state.worldWaitUntil, timerCleared: state.worldWaitTimer === null };
+      // A reconnect with the same account is not a switch: the wait it is still
+      // serving has to survive it.
+      arm();
+      await enterApp();
+      const afterReconnect = { until: state.worldWaitUntil };
+      state.worldWaitUntil = 0;
+      clearTimeout(state.worldWaitTimer);
+      state.worldWaitTimer = null;
+      state.status = { ...state.status, self: { ...state.status.self, id: original } };
+      return { afterSwitch, afterReconnect, now: Date.now() };
+    });
+    assert.equal(switched.afterSwitch.until, 0, `an account switch left the previous wait behind: ${JSON.stringify(switched)}`);
+    assert.equal(switched.afterSwitch.timerCleared, true, `an account switch left the previous wait timer armed: ${JSON.stringify(switched)}`);
+    assert.ok(switched.afterReconnect.until > switched.now, `a reconnect with the same account dropped a wait it was still serving: ${JSON.stringify(switched)}`);
+
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +
       'a cut list says it was cut, an empty answer says nothing matched, a rate limit shows its number, ' +

@@ -46,6 +46,8 @@ const state = {
   // snapshot went with it. This one outlives the view and the palette.
   worldWaitUntil: 0,
   worldWaitTimer: null,
+  // Which account the wait above belongs to. enterApp adopts a session here.
+  worldAccount: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -10521,7 +10523,7 @@ function beginWorldSearch(query) {
     phase: waiting ? 'waiting' : (String(query || '').trim() ? 'pending' : 'idle'),
     exact: null, results: [], hidden: 0,
     wait: waiting ? Math.max(1, Math.ceil((state.worldWaitUntil - Date.now()) / 1000)) : 0,
-    waitUntil: waiting ? state.worldWaitUntil : 0, error: '',
+    error: '',
     // Which account asked. A directory answer belongs to the session that asked
     // for it; without this the guard cannot tell one account from another.
     account: signedInAccount(),
@@ -10533,6 +10535,15 @@ function beginWorldSearch(query) {
   if (waiting) armWorldWait(state.worldWaitUntil);
   renderWorldResults();
   return view;
+}
+
+// Ending a wait is one thing, so it is one function: the field is the account's
+// and the timer is the thing that would resume a search from a session that has
+// gone. Both go together or neither does.
+function clearWorldWait() {
+  state.worldWaitUntil = 0;
+  if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+  state.worldWaitTimer = null;
 }
 
 function armWorldWait(until) {
@@ -10549,7 +10560,6 @@ function armWorldWait(until) {
     if (current.phase === 'waiting') {
       current.phase = 'idle';
       current.wait = 0;
-      current.waitUntil = 0;
       renderWorldResults();
     }
     if (current.query.trim()) void runWorldSearch();
@@ -10584,7 +10594,6 @@ async function runWorldSearch() {
     // second timer to it: the later number is the one Telegram is enforcing.
     if (wait > 0) armWorldWait(Date.now() + wait * 1000);
     else state.worldWaitUntil = 0;
-    view.waitUntil = state.worldWaitUntil;
     renderWorldResults();
     return;
   }
@@ -12585,6 +12594,15 @@ async function loadChats(attempt = 1) {
 
 async function enterApp() {
   const account = state.status?.self?.id ?? null;
+  // The flood wait belongs to the account that earned it. A different account
+  // must not inherit the previous one's countdown, and its timer must not
+  // resume a search from a session that has gone. This is the one place a
+  // session is adopted, so it is the one place the wait is dropped; a reconnect
+  // with the same account keeps the wait it is still serving.
+  if (state.worldAccount !== account) {
+    state.worldAccount = account;
+    clearWorldWait();
+  }
   if (state.folderAccount !== account) {
     state.folderAccount = account;
     state.folder = 'all';

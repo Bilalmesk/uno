@@ -34,6 +34,13 @@ const state = {
   searchSenderEntry: null,
   searchDays: 0,
   searchSnapshot: null,
+  // Which half of the search is in front of the reader: the cached messages
+  // ('local') or Telegram's public directory ('public'). Local is the default
+  // every time the palette opens, because the directory is the only search here
+  // that leaves this machine.
+  searchScope: 'local',
+  worldRequest: 0,
+  worldSnapshot: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -598,6 +605,20 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
+  'Public search matches names and usernames, not the text of posts.': 'البحث العام يطابق الأسماء وأسماء المستخدمين، لا نصوص المنشورات.',
+  'Type a name or @username to search Telegram’s public directory.': 'اكتب اسمًا أو @اسم_مستخدم للبحث في دليل تيليجرام العام.',
+  'Searching Telegram…': 'جارٍ البحث في تيليجرام…',
+  'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
+  'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
+  'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
+  'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
+  'Nothing matched that name.': 'لا شيء يطابق هذا الاسم.',
+  '{n} in the public directory': '{n} في الدليل العام',
+  '{n} more matched but has no public username, so it cannot be opened here.': '{n} أخرى تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
+  'In your chats': 'في محادثاتك', 'Not joined': 'غير منضم', '{n} members': '{n} عضوًا',
+  'That chat cannot be opened from here.': 'لا يمكن فتح تلك المحادثة من هنا.',
+  'That username now belongs to a different chat. Search again to see it.': 'اسم المستخدم هذا أصبح لمحادثة أخرى. ابحث مرة أخرى لتراه.',
   'Chat profile': 'ملف المحادثة',
   'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
   'Mutual contact': 'جهة اتصال مشتركة', 
@@ -10199,6 +10220,7 @@ function beginSearch(query) {
 }
 
 function renderSearchResults() {
+  if (state.searchScope === 'public') return; // The public view owns the box.
   const box = $('#palette-results');
   const count = $('#palette-count');
   const view = state.searchSnapshot;
@@ -10277,6 +10299,7 @@ function openSearch(peer = null) {
   const label = peer ? t('Search cached messages in this chat') : t('Search every message you have cached');
   input.placeholder = label;
   input.setAttribute('aria-label', label);
+  if (state.searchScope === 'public') setSearchScope('local');
   input.focus();
   input.select();
   void runSearch(beginSearch(input.value));
@@ -10304,6 +10327,226 @@ async function runSearch(view) {
     view.phase = 'failed';
   }
   renderSearchResults();
+}
+
+// ---------------------------------------------------------------------------
+// The public directory.
+//
+// Telegram's contacts.search matches names and usernames, not the text of
+// posts, and it is a request to Telegram for every query: it can be rate
+// limited per account, and the account is the reader's. So this half is a scope
+// they choose, it waits longer than the local search, one query at a time, and
+// it says what it is in plain words rather than leaving an empty group looking
+// broken.
+
+const WORLD_SCOPE_NOTE = 'Public search matches names and usernames, not the text of posts.';
+const WORLD_DEBOUNCE_MS = 450;
+
+function worldSnapshotCurrent(view) {
+  return !!view && state.searchScope === 'public' && state.worldSnapshot === view &&
+    state.worldRequest === view.request;
+}
+
+function setSearchScope(scope) {
+  const next = scope === 'public' ? 'public' : 'local';
+  if (state.searchScope === next) return;
+  state.searchScope = next;
+  state.worldRequest++;
+  state.worldSnapshot = null;
+  state.searchRequest++;
+  state.searchSnapshot = null;
+  for (const button of $$('#palette-scopes .palette-scope')) {
+    button.setAttribute('aria-pressed', String(button.dataset.scope === next));
+  }
+  const note = $('#palette-note');
+  if (note) {
+    note.textContent = next === 'public' ? t(WORLD_SCOPE_NOTE) : '';
+    note.hidden = next !== 'public';
+  }
+  // The filters narrow cached messages; in the public scope there are none.
+  const filters = $('#palette-filters');
+  if (filters) filters.hidden = next === 'public';
+  clearSearchNarrow();
+  $('#palette-results').replaceChildren();
+  $('#palette-count').textContent = '';
+  const query = $('#palette-input')?.value || '';
+  if (next === 'public') {
+    beginWorldSearch(query);
+    if (query.trim()) void runWorldSearch();
+  } else if (query.trim()) {
+    void runSearch(beginSearch(query));
+  }
+}
+
+function beginWorldSearch(query) {
+  const view = {
+    request: ++state.worldRequest, query: String(query || ''),
+    phase: String(query || '').trim() ? 'pending' : 'idle',
+    exact: null, results: [], hidden: 0, wait: 0,
+  };
+  state.worldSnapshot = view;
+  renderWorldResults();
+  return view;
+}
+
+async function runWorldSearch() {
+  const view = state.worldSnapshot;
+  if (!worldSnapshotCurrent(view) || !view.query.trim()) return;
+  const params = new URLSearchParams({ q: view.query.trim() });
+  let status = 0, data = null;
+  try {
+    const res = await fetch('/api/search/public?' + params, { headers: { 'Accept': 'application/json' } });
+    status = res.status;
+    try { data = await res.json(); } catch (e) { data = null; }
+  } catch {
+    if (worldSnapshotCurrent(view)) { view.phase = 'failed'; renderWorldResults(); }
+    return;
+  }
+  if (!worldSnapshotCurrent(view)) return;
+  if (status === 429) {
+    // Telegram's own number, shown as a wait rather than retried in a loop:
+    // the account that pays for a retry is the reader's.
+    const wait = Number(data && data.retry_after) || 0;
+    view.phase = 'waiting';
+    view.wait = wait;
+    renderWorldResults();
+    return;
+  }
+  if (status !== 200 || !data || !Array.isArray(data.results)) {
+    view.phase = 'failed';
+    renderWorldResults();
+    return;
+  }
+  view.exact = data.exact && typeof data.exact === 'object' ? data.exact : null;
+  view.results = data.results.filter((row) => row && typeof row.kind === 'string' &&
+    Number.isSafeInteger(row.id) && row.id > 0);
+  view.hidden = Number(data.hidden) || 0;
+  view.phase = 'ready';
+  renderWorldResults();
+}
+
+function worldPeerKey(row) {
+  return (row.kind === 'user' ? 'user:' : 'channel:') + row.id;
+}
+
+function renderWorldResults() {
+  if (state.searchScope !== 'public') return;
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.worldSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!view || !view.query.trim()) {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Type a name or @username to search Telegram’s public directory.'))}</div>`;
+    return;
+  }
+  if (view.phase === 'pending') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Searching Telegram…'))}</div>`;
+    return;
+  }
+  if (view.phase === 'waiting') {
+    const line = view.wait > 0
+      ? t('Telegram asks you to wait {s}s before searching again.').replace('{s}', String(view.wait))
+      : t('Telegram is rate limiting this account. Try again shortly.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    return;
+  }
+  if (view.phase === 'failed') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Could not search the public directory. Try again.'))}</div>`;
+    return;
+  }
+  const groups = [];
+  if (view.exact) groups.push([t('Exact username'), [view.exact]]);
+  const channels = view.results.filter((row) => row.kind === 'channel' || row.kind === 'group');
+  const people = view.results.filter((row) => row.kind === 'user');
+  if (channels.length) groups.push([t('Channels and groups'), channels]);
+  if (people.length) groups.push([t('People'), people]);
+  if (!groups.length) {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Nothing matched that name.'))}</div>`;
+    return;
+  }
+  const total = (view.exact ? 1 : 0) + view.results.length;
+  count.textContent = t('{n} in the public directory').replace('{n}', String(total));
+  for (const [title, rows] of groups) {
+    const section = document.createElement('div');
+    section.className = 'palette-group';
+    const heading = document.createElement('div');
+    heading.className = 'palette-group-title';
+    heading.textContent = title;
+    section.append(heading);
+    for (const row of rows) section.append(worldRow(row));
+    box.append(section);
+  }
+  if (view.hidden > 0) {
+    const note = document.createElement('p');
+    note.className = 'palette-note';
+    note.textContent = t('{n} more matched but has no public username, so it cannot be opened here.')
+      .replace('{n}', String(view.hidden));
+    box.append(note);
+  }
+}
+
+function worldRow(row) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'palette-row';
+  button.dataset.username = row.username || '';
+  button.dataset.peer = worldPeerKey(row);
+  const title = document.createElement('span');
+  title.className = 'palette-row-title';
+  title.textContent = row.title || (row.username ? '@' + row.username : worldPeerKey(row));
+  button.append(title);
+  if (row.username) {
+    const handle = document.createElement('span');
+    handle.className = 'palette-row-meta';
+    handle.textContent = '@' + row.username;
+    button.append(handle);
+  }
+  if (row.members) {
+    const members = document.createElement('span');
+    members.className = 'palette-row-meta';
+    members.textContent = t('{n} members').replace('{n}', String(row.members));
+    button.append(members);
+  }
+  const state_ = document.createElement('span');
+  state_.className = 'palette-row-state';
+  state_.textContent = row.in_chats ? t('In your chats') : (row.joinable ? t('Not joined') : '');
+  button.append(state_);
+  button.disabled = !row.username;
+  button.addEventListener('click', () => void openWorldResult(row, button));
+  return button;
+}
+
+// Opening a directory result goes through the link flow, which resolves the
+// username again and previews without joining. A username can be reassigned, so
+// what comes back may not be what the list showed: that is refused and asked for
+// again rather than opened, and nothing here ever offers Join for a chat the
+// reader did not see in the list.
+async function openWorldResult(row, button) {
+  if (!row.username) return;
+  const expected = worldPeerKey(row);
+  button.disabled = true;
+  try {
+    const data = await api('/api/open-link', {
+      method: 'POST', body: JSON.stringify({ url: 'https://t.me/' + row.username }),
+    });
+    if (!data || !data.peer) {
+      toast(t('That chat cannot be opened from here.'), true);
+      return;
+    }
+    if (data.peer !== expected) {
+      // The username now belongs to a different chat. Do not open it, and do
+      // not carry the old row's identity onto the new one.
+      toast(t('That username now belongs to a different chat. Search again to see it.'), true);
+      return;
+    }
+    closeOverlays();
+    void openPeer(data.peer, data.post || 0);
+  } catch (err) {
+    toast(err && err.message ? err.message : t('That chat cannot be opened from here.'), true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function dismissSearch() {
@@ -14057,9 +14300,20 @@ function bindApp() {
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
     clearTimeout(searchTimer);
+    if (state.searchScope === 'public') {
+      // A directory query is a request to Telegram, so it waits longer than the
+      // local search and never runs on every keystroke.
+      const view = beginWorldSearch(e.target.value);
+      if (view.query.trim()) searchTimer = setTimeout(() => void runWorldSearch(), WORLD_DEBOUNCE_MS);
+      return;
+    }
     const view = beginSearch(e.target.value);
     if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
   });
+  for (const button of $$('#palette-scopes .palette-scope')) {
+    button.textContent = t(button.textContent.trim());
+    button.addEventListener('click', () => setSearchScope(button.dataset.scope));
+  }
 
   /* ArrowDown enters from the query. Home, End and modified keys keep
      their usual text-editing behavior there, and only result focus enables

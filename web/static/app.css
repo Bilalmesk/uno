@@ -2650,3 +2650,20 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .bubble .play.voice .wave { min-inline-size: 24px; overflow: hidden; }
   .bubble .play.voice .wave i { flex-shrink: 0; }
 }
+
+/* The search scopes: which half of the search is in front of the reader. The
+   chosen one is pressed, not just coloured, so it reads as a state to a screen
+   reader as well as to the eye. */
+.palette-scopes { display: flex; gap: 6px; padding: 8px 14px 0; }
+.palette-scope { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 12px; font: inherit; font-size: .86em; cursor: pointer; }
+.palette-scope[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.palette-note { margin: 6px 14px 0; color: var(--muted); font-size: .84em; }
+/* A public group is a titled block, never a run of rows that could be mistaken
+   for the chats already in the list. */
+.palette-group { padding: 4px 0; }
+.palette-group-title { margin: 8px 14px 2px; color: var(--muted); font-size: .78em; text-transform: uppercase; letter-spacing: .04em; }
+.palette-row { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: start; padding: 6px 14px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.palette-row:hover, .palette-row:focus-visible { background: var(--panel-2); }
+.palette-row-title { font-weight: 600; }
+.palette-row-meta { color: var(--muted); font-size: .84em; }
+.palette-row-state { margin-inline-start: auto; color: var(--muted); font-size: .8em; white-space: nowrap; }

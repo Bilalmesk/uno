@@ -387,6 +387,15 @@
         <input dir="auto" id="palette-input" placeholder="Search every message you have cached" autocomplete="off" />
         <kbd>Esc</kbd>
       </div>
+      <!-- Two scopes, one box. "My chats" is the cached search and costs no
+           request; "Public Telegram" is a directory lookup that leaves this
+           machine, so it is never the default and never happens by typing
+           alone. -->
+      <div class="palette-scopes" id="palette-scopes" role="group" aria-label="What to search">
+        <button type="button" class="palette-scope" data-scope="local" aria-pressed="true">My chats</button>
+        <button type="button" class="palette-scope" data-scope="public" aria-pressed="false">Public Telegram</button>
+      </div>
+      <p class="palette-note" id="palette-note" role="note" hidden></p>
       <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
       <div class="palette-results" id="palette-results" aria-label="Search results"></div>
       <!-- Filters are for message search only. The forward picker shares this

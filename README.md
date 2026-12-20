@@ -121,7 +121,7 @@ bash test/ui/run-all.sh
 3. `docs/PARITY.md`'s header, which names the release it describes and links to its notes. A stale header is a stale claim in the one file whose purpose is to be accurate.
 4. `releases/v<version>.md`, the notes the update notice links to.
 
-Pushing a version tag such as `v0.1.69` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
+Pushing a version tag such as `v0.1.70` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
 
 To check a download, compare its SHA-256 hash with the entry for that filename in `release-manifest.txt` on the same release. The manifest also identifies the commit and links to the build run.
 

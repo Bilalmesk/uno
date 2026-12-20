@@ -22,6 +22,16 @@ The reason is not ownership. Two people in one branch is how a correct fix gets 
 
 If the branch is claimed and you think it needs a change, say so on the pull request and let its owner land it, or ask for the branch to be handed over. Never force-push a branch another person has claimed.
 
+## What may merge on one green run
+
+Two kinds of change, two bars.
+
+Fixtures, harnesses and CI plumbing merge on one green run at the tree they land on. No second reader, no waiting for a review. The tree is the head that will be squashed, on the base it will land on: a run from an older base is not that run, and a base that moved under a pull request is a refresh, not a re-run.
+
+Product code waits for a review from whoever owns the area, and so does anything that changes what ships: the interface, the core, the shell, the packaging, and the workflow jobs that build, sign, publish or update. If a change is arguable either way, it is product.
+
+Both bars stand on the same floor. The run that justifies a merge is the run at the head being merged, and `--match-head-commit` takes the sha from a command rather than from memory. A cancelled or superseded run is not a verdict.
+
 ## Say so before pushing to someone else's branch
 
 If you are refreshing a branch you did not open - merging current `main` in so branch protection will accept it - announce it on the pull request first and describe it as exactly that: a merge of `main`, no content change, the owner's commits untouched, and the owner free to push over it.

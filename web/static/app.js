@@ -1071,9 +1071,9 @@ const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globa
 
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
-    const { path, entry, resolve } = mediaQueue.shift();
+    const { path, key, entry, resolve } = mediaQueue.shift();
     if (entry.startAllowed && !entry.startAllowed()) {
-      if (mediaCache.get(path) === entry) mediaCache.delete(path);
+      if (mediaCache.get(key) === entry) mediaCache.delete(key);
       resolve('');
       continue;
     }
@@ -1081,6 +1081,7 @@ function drainMediaQueue() {
     mediaRequests++;
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
+      if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       // A gif and a video sticker arrive as video, so the queue hands back the
       // bytes for those as well. There is nothing to decode here: the element
@@ -1120,24 +1121,30 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null) {
-  const old = mediaCache.get(path);
+function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
+  const key = scope ? `${scope}\n${path}` : path;
+  const old = mediaCache.get(key);
   if (old && (!old.startAllowed || old.startAllowed()) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
     return old.promise;
   }
-  const entry = { until: 0, startAllowed };
+  const entry = { until: 0, startAllowed, scope };
   entry.promise = new Promise((resolve) => {
-    if (retry) mediaQueue.unshift({ path, entry, resolve });
-    else mediaQueue.push({ path, entry, resolve });
+    if (retry) mediaQueue.unshift({ path, key, entry, resolve });
+    else mediaQueue.push({ path, key, entry, resolve });
   });
-  mediaCache.set(path, entry);
+  mediaCache.set(key, entry);
   drainMediaQueue();
   return entry.promise;
 }
 
 async function showInlineImage(card, retry = false) {
   if (card.dataset.state === 'loading') return;
+  const photo = card.classList.contains('shot');
+  const scope = photo ? chatMenuScope() : '';
+  const current = () => card.isConnected && (!photo ||
+    (scope && !accountView.changing && scope === chatMenuScope()));
+  if (!current()) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
@@ -1146,8 +1153,8 @@ async function showInlineImage(card, retry = false) {
   if (button) button.hidden = true;
   const video = $('video[data-media]', card);
   const media = video || image;
-  const src = await mediaSrc(media.dataset.media, retry);
-  if (!card.isConnected) return;
+  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
+  if (!current()) return;
   if (!src) {
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
@@ -1155,6 +1162,7 @@ async function showInlineImage(card, retry = false) {
     return;
   }
   media.src = src;
+  if (photo) media.dataset.photoScope = scope;
   media.hidden = false;
   if (video) {
     // A gif and a video sticker play by themselves, muted, the way they do in
@@ -6229,9 +6237,14 @@ function videoPoster(m, info, icon, length, size) {
   </span>`;
 }
 
+function viewerMediaPath(peer, id, thumb = false, revision = '') {
+  const rev = revision ? `&rev=${encodeURIComponent(revision)}` : '';
+  return `/api/media-b64?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}${thumb ? '&thumb=1' : ''}${rev}`;
+}
+
 function inlineImage(m, kind) {
   const photo = kind === 'photo';
-  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}${photo ? '&thumb=1' : ''}`;
+  const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
   const label = t(photo ? 'Photo' : 'Sticker');
   return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
@@ -12684,7 +12697,8 @@ function currentViewerMessage(target) {
   if (!viewerContextCurrent(target)) return null;
   return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
     m.media_kind === target.kind && m.media_json === target.media &&
-    !!m.ttl === target.ttl && !!m.deleted === target.deleted);
+    (target.kind !== 'photo' || String(m.photo_revision || '') === target.revision) &&
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted && !!m.noforwards === target.noforwards);
 }
 
 function viewerTargetFor(m) {
@@ -12692,7 +12706,7 @@ function viewerTargetFor(m) {
     // Which picture this is, as the core stamped it. A photo the core could not
     // stamp has none, and is fetched the way it always was.
     revision: m.media_kind === 'photo' ? String(m.photo_revision || '') : '',
-    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted };
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted, noforwards: !!m.noforwards };
 }
 
 // Only a still image the full-size viewer can draw belongs in the run: a video
@@ -12830,40 +12844,52 @@ function openViewer(m) {
   void loadViewerImage(target);
 }
 
+// Only borrow a decoded thumbnail that was served for this exact account and
+// photo revision. Old rows without a photo stamp still open directly at full size.
+function viewerPhotoPreview(target) {
+  if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards) return '';
+  const node = $(`#messages .msg[data-id="${target.id}"] .shot[data-state="ready"] img[data-media]`);
+  if (!node || node.hidden || !node.complete || !node.naturalWidth || node.dataset.photoScope !== target.scope ||
+      node.dataset.media !== viewerMediaPath(target.peer, target.id, true, target.revision)) return '';
+  return node.getAttribute('src') || '';
+}
+
 async function loadViewerImage(target, retry = false) {
   const box = $('#viewer');
   const img = $('#viewer-img');
   const feedback = $('#viewer-feedback');
   const status = $('#viewer-status');
   const retryButton = $('#viewer-retry');
-  if (viewerTarget !== target || !currentViewerMessage(target) ||
+  const row = currentViewerMessage(target);
+  if (viewerTarget !== target || !row ||
       (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
+  const preview = retry ? (!img.hidden && img.getAttribute('src')) : viewerPhotoPreview(target);
+  if (!retry) {
+    if (preview) img.src = preview;
+    else img.removeAttribute('src');
+    img.hidden = !preview;
+    const { w, h } = mediaInfoOf(row);
+    target.fit = preview && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
+    reclampViewerZoom();
+  }
   box.dataset.state = 'loading';
-  img.hidden = true;
-  feedback.hidden = false;
+  feedback.hidden = Boolean(preview) && !retry;
   status.textContent = t('Loading full image…');
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
-  // Naming the revision is what stops a replaced photo being served as the one
-  // that was opened. A request without one behaves exactly as before.
-  const rev = target.revision ? `&rev=${encodeURIComponent(target.revision)}` : '';
-  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}${rev}`;
-  // The small media queue can outlive a closed viewer. Do not start a full
-  // fetch after the person has left its photo, chat, or account.
-  let src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  const waiting = preview && !retry ? setTimeout(() => {
+    if (viewerTarget === target && currentViewerMessage(target)) feedback.hidden = false;
+  }, 350) : null;
+  const path = viewerMediaPath(target.peer, target.id, false, target.revision);
+  // A stamped image must never retry without its stamp. Refreshing the row is
+  // what gives the viewer a new identity after Telegram replaces a photo.
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), target.scope);
+  clearTimeout(waiting);
   if (viewerTarget !== target) return;
-  if (!currentViewerMessage(target)) { closeViewer(false); return; }
-  // A revision the message no longer holds means the photo was replaced while
-  // this one was loading. Ask once more for the picture the message holds now,
-  // rather than leaving the old one on screen or a dead retry button.
-  if (!src && rev) {
-    src = await mediaSrc(`/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}`, retry,
-      () => viewerTarget === target && currentViewerMessage(target));
-    if (viewerTarget !== target) return;
-    if (!currentViewerMessage(target)) { closeViewer(false); return; }
-  }
+  if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
   if (!src) {
     box.dataset.state = 'failed';
+    feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
     retryButton.removeAttribute('aria-disabled');
@@ -12951,6 +12977,12 @@ function clampViewerPan() {
 // pan is put back inside it rather than left showing background.
 function reclampViewerZoom() {
   if (!$('#viewer').open) return;
+  const img = $('#viewer-img');
+  const stage = $('#viewer-stage');
+  const fit = viewerTarget?.fit;
+  const scale = fit && Math.min(1, stage.clientWidth / fit.w, stage.clientHeight / fit.h);
+  img.style.inlineSize = scale > 0 ? `${fit.w * scale}px` : '';
+  img.style.blockSize = scale > 0 ? `${fit.h * scale}px` : '';
   clampViewerPan();
   applyViewerZoom();
 }

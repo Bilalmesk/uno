@@ -127,7 +127,10 @@ func TestPublicSearchRefusesAnAnswerForARetiredSession(t *testing.T) {
 	fixture := &publicSearchFixture{found: &tg.ContactsFound{
 		Chats: []tg.ChatClass{&tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news"}},
 	}}
-	_, err := m.searchPublic(context.Background(), fixture, "theirs", func() bool { return false })
+	// A query with a space is not a username, so the resolve branch is skipped
+	// and the only guard that can refuse this answer is the one after the
+	// directory read - the one that had no test.
+	_, err := m.searchPublic(context.Background(), fixture, "news channel", func() bool { return false })
 	if !errors.Is(err, errStaleLinkRead) {
 		t.Fatalf("an answer for a retired session came back as %v, want errStaleLinkRead", err)
 	}
@@ -136,7 +139,7 @@ func TestPublicSearchRefusesAnAnswerForARetiredSession(t *testing.T) {
 	live := &publicSearchFixture{found: &tg.ContactsFound{
 		Chats: []tg.ChatClass{&tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news"}},
 	}}
-	if _, err := m.searchPublic(context.Background(), live, "theirs", func() bool { return true }); err != nil {
+	if _, err := m.searchPublic(context.Background(), live, "news channel", func() bool { return true }); err != nil {
 		t.Fatalf("a live session was refused: %v", err)
 	}
 }

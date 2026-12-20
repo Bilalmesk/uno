@@ -10361,8 +10361,14 @@ const WORLD_SCOPE_NOTE = 'Public search matches names and usernames, not the tex
 const WORLD_DEBOUNCE_MS = 450;
 
 function worldSnapshotCurrent(view) {
+  // The same conditions the local gate uses, in the same order. Each one closes
+  // a way for a stale answer to draw: the scope, the snapshot, the request, a
+  // palette that is still open, a forward that is not running, and the account
+  // the question was asked for - a directory answer from the previous account
+  // would otherwise draw that account's rows into this one.
   return !!view && state.searchScope === 'public' && state.worldSnapshot === view &&
-    state.worldRequest === view.request;
+    state.worldRequest === view.request && !$('#overlay').hidden && !state.forwardID &&
+    view.account === signedInAccount();
 }
 
 function setSearchScope(scope) {
@@ -10415,7 +10421,10 @@ function beginWorldSearch(query) {
   const view = {
     request: ++state.worldRequest, query: String(query || ''),
     phase: String(query || '').trim() ? 'pending' : 'idle',
-    exact: null, results: [], hidden: 0, wait: 0,
+    exact: null, results: [], hidden: 0, wait: 0, waitUntil: 0,
+    // Which account asked. A directory answer belongs to the session that asked
+    // for it; without this the guard cannot tell one account from another.
+    account: signedInAccount(),
   };
   state.worldSnapshot = view;
   renderWorldResults();
@@ -10425,6 +10434,9 @@ function beginWorldSearch(query) {
 async function runWorldSearch() {
   const view = state.worldSnapshot;
   if (!worldSnapshotCurrent(view) || !view.query.trim()) return;
+  // A flood wait has to stop the queries, not just describe them: every extra
+  // request lengthens it, and the account that pays is the reader's.
+  if (view.waitUntil && Date.now() < view.waitUntil) return;
   const params = new URLSearchParams({ q: view.query.trim() });
   let status = 0, data = null;
   try {
@@ -10442,7 +10454,20 @@ async function runWorldSearch() {
     const wait = Number(data && data.retry_after) || 0;
     view.phase = 'waiting';
     view.wait = wait;
+    view.waitUntil = Date.now() + wait * 1000;
     renderWorldResults();
+    // When the wait expires the field is live again: the next keystroke asks
+    // once, and only if it is a new question.
+    if (wait > 0) {
+      setTimeout(() => {
+        if (!worldSnapshotCurrent(view) || view.phase !== 'waiting') return;
+        view.phase = 'idle';
+        view.wait = 0;
+        view.waitUntil = 0;
+        renderWorldResults();
+        if (view.query.trim()) void runWorldSearch();
+      }, wait * 1000 + 50);
+    }
     return;
   }
   if (status !== 200 || !data || typeof data !== 'object') {
@@ -14427,7 +14452,10 @@ function bindApp() {
     // scope could only be reached with a mouse or with Tab.
     const world = state.worldSnapshot;
     if (!state.forwardID && state.searchScope === 'public' && world && world.phase === 'ready') {
-      walkPaletteRows(event, $$('#palette-results .palette-row'));
+      // A row with no username is disabled and cannot take focus: walking onto
+      // it would leave focus where it was and the next ArrowDown would compute
+      // the same target again.
+      walkPaletteRows(event, $$('#palette-results .palette-row').filter((row) => !row.disabled));
       return;
     }
     const view = state.searchSnapshot;

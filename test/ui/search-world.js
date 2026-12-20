@@ -29,11 +29,15 @@ const puppeteer = require('puppeteer-core');
     const url = new URL(req.url());
     if (url.pathname === '/api/search/public') {
       worldQueries.push(url.searchParams.get('q'));
-      req.respond({
-        status: answer.status,
+      const held = answer;
+      const send = () => req.respond({
+        status: held.status,
         contentType: 'application/json',
-        body: JSON.stringify(answer.body),
+        body: JSON.stringify(held.body),
       });
+      // A late answer is a case of its own: the palette can close and a forward
+      // can start while this is still in flight.
+      if (held.delay) setTimeout(send, held.delay); else send();
       return;
     }
     if (url.pathname === '/api/open-link') {
@@ -164,6 +168,49 @@ const puppeteer = require('puppeteer-core');
       .map((n) => n.dataset.warned === '1' ? n.querySelector('.palette-row-warning').textContent : ''));
     assert.deepEqual(marked, ['', 'Scam', 'Fake · Restricted'],
       `the marks follow the row they belong to: ${JSON.stringify(marked)}`);
+
+    // 2g. A row with no username is disabled, and the walk has to step over it:
+    // focus() on a disabled button does nothing, so walking onto one would leave
+    // focus where it was and every later ArrowDown would compute the same target.
+    answer = { status: 200, body: { query: 'skip', results: [
+      { kind: 'channel', id: 931, title: 'First', username: 'first' },
+      { kind: 'group', id: 932, title: 'Private Group' },
+      { kind: 'channel', id: 933, title: 'Third', username: 'third' },
+    ] } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'skip');
+    await page.waitForFunction(() => document.querySelectorAll('#palette-results .palette-row').length === 3);
+    await page.focus('#palette-input');
+    await page.keyboard.press('ArrowDown');
+    const walkFirst = await page.evaluate(() => document.activeElement.textContent);
+    await page.keyboard.press('ArrowDown');
+    const walkSecond = await page.evaluate(() => document.activeElement.textContent);
+    assert.match(walkFirst, /First/, `the walk starts on the first row: ${walkFirst}`);
+    assert.match(walkSecond, /Third/, `the walk steps over the disabled row: ${walkSecond}`);
+
+    // 2h. A late directory answer must not draw over a forward picker. The
+    // palette closes, a forward starts, and the answer arrives afterwards.
+    answer = { delay: 400, status: 200, body: { query: 'late', results: [
+      { kind: 'channel', id: 941, title: 'Late', username: 'late' },
+    ] } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'late');
+    // worldQueries lives in this process, not in the page: poll it here.
+    for (let i = 0; i < 40 && !worldQueries.includes('late'); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(worldQueries.includes('late'), 'the late query was never sent');
+    const lateAnswer = await page.evaluate(async () => {
+      closeOverlays();
+      startForward(222);
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        rows: [...document.querySelectorAll('#palette-results .palette-row')].length,
+        hits: [...document.querySelectorAll('#palette-results .hit')].length,
+      };
+    });
+    assert.equal(lateAnswer.rows, 0, `a late directory answer drew over the picker: ${JSON.stringify(lateAnswer)}`);
+    assert.ok(lateAnswer.hits > 0, `the picker lost its destinations: ${JSON.stringify(lateAnswer)}`);
+    await page.evaluate(() => { openSearch(); setSearchScope('public'); });
+    await page.waitForFunction(() => state.searchScope === 'public');
 
     // 2c. The field says what it searches. In the public scope that is the
     // directory, not the cache and not this chat - the directory searches

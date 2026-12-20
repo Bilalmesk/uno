@@ -421,8 +421,20 @@ func (m *Manager) isPremium() bool {
 // SyncDialogs pulls the chat list and caches it. Failures are recorded, not
 // swallowed: an empty chat list that hides its own cause is the worst outcome.
 func (m *Manager) SyncDialogs(ctx context.Context) error {
+	return m.refreshDialogs(ctx, true)
+}
+
+// The gap worker reports one outcome after all pending passes. It still
+// records dialog refresh status, but must not publish every pass's error.
+func (m *Manager) refreshDialogs(ctx context.Context, reportFailure bool) error {
+	if err := ctx.Err(); err != nil && !reportFailure {
+		return err
+	}
 	m.requestFolderRefresh()
 	err := m.syncDialogs(ctx)
+	if ctxErr := ctx.Err(); ctxErr != nil && !reportFailure {
+		return ctxErr // No status update from a retired fallback.
+	}
 	m.mu.Lock()
 	m.lastSyncAt = time.Now().Unix()
 	if err != nil {
@@ -431,7 +443,7 @@ func (m *Manager) SyncDialogs(ctx context.Context) error {
 		m.lastSyncErr = ""
 	}
 	m.mu.Unlock()
-	if err != nil {
+	if err != nil && reportFailure {
 		m.hub.Publish(Event{Type: "notice", Data: map[string]string{
 			"text": "Could not load your chats: " + err.Error(),
 		}})

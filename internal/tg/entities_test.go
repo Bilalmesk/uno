@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sort"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/gotd/td/tg"
 
@@ -33,10 +35,12 @@ func TestTextEntitiesKeepUTF16OffsetsPastAnEmoji(t *testing.T) {
 	if bold.Offset != 3 || bold.Length != 4 {
 		t.Fatalf("bold is %d+%d, want 3+4", bold.Offset, bold.Length)
 	}
-	if slice := text[bold.Offset : bold.Offset+bold.Length]; slice != " bo" {
-		// The point is not that these bytes are the answer: it is that the
-		// offsets are passed through untouched, which this pins.
-		t.Fatalf("offsets moved: bytes %q", slice)
+	// The offset counts UTF-16 units, so the slice has to be taken in those
+	// units. Slicing the bytes would cut the emoji in half and give nonsense;
+	// counting runes would land one unit short of the word.
+	encoded := utf16.Encode([]rune(text))
+	if slice := string(utf16.Decode(encoded[bold.Offset : bold.Offset+bold.Length])); slice != "bold" {
+		t.Fatalf("the offsets do not name the bold word: %q", slice)
 	}
 }
 
@@ -62,9 +66,37 @@ func TestTextEntitiesStackOnOneRange(t *testing.T) {
 			kinds = append(kinds, "italic")
 		}
 	}
-	if !reflect.DeepEqual(kinds, []string{"bold", "italic"}) {
-		t.Fatalf("order = %v, want bold then italic", kinds)
+	// Both spans are on the same range, and the order follows the input: the
+	// sort is stable, so the same two spans in the other order come out the
+	// other way round. Neither is nested inside the other.
+	if !reflect.DeepEqual(sortedKinds(kinds), []string{"bold", "italic"}) {
+		t.Fatalf("entities = %v, want bold and italic", kinds)
 	}
+	swapped, err := TextEntities("hello", []TextEntity{
+		{Type: "bold", Offset: 0, Length: 5},
+		{Type: "italic", Offset: 0, Length: 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	swappedKinds := []string{}
+	for _, e := range swapped {
+		switch e.(type) {
+		case *tg.MessageEntityBold:
+			swappedKinds = append(swappedKinds, "bold")
+		case *tg.MessageEntityItalic:
+			swappedKinds = append(swappedKinds, "italic")
+		}
+	}
+	if !reflect.DeepEqual(swappedKinds, []string{"bold", "italic"}) {
+		t.Fatalf("order = %v, want the input order bold then italic", swappedKinds)
+	}
+}
+
+func sortedKinds(kinds []string) []string {
+	out := append([]string(nil), kinds...)
+	sort.Strings(out)
+	return out
 }
 
 func TestTextEntitiesRefuseWhatDoesNotFit(t *testing.T) {

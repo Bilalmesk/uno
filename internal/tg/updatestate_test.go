@@ -154,57 +154,75 @@ func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
 			defer unsubscribe()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-
+			gaps := newGapRecovery()
 			started := make(chan struct{})
-			done := make(chan struct{})
-			var release sync.Once
-			unblock := func() { release.Do(func() { close(done) }) }
-			m := &Manager{hub: hub, runContext: ctx}
-			defer func() { unblock(); m.background.Wait() }()
-			m.reloadForGap = func(context.Context) error {
-				close(started)
-				<-done
-				if outcome == "failed" {
-					return errors.New("synthetic refresh failure")
-				}
-				return nil
-			}
-
-			m.catchUpFellBack("too many updates were missed to replay them")
-			select {
-			case <-started:
-			case <-time.After(2 * time.Second):
-				t.Fatal("did not attempt to refresh chats")
-			}
+			release := make(chan struct{})
+			exited := make(chan struct{})
+			go func() {
+				defer close(exited)
+				gaps.run(ctx, func(ctx context.Context) error {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					if outcome == "failed" {
+						return errors.New("synthetic refresh failure")
+					}
+					return nil
+				}, func(r gapReason, status string) {
+					hub.Publish(gapNotice(r, status))
+				})
+			}()
+			gaps.request(gapGlobal)
+			awaitGap(t, started)
 			select {
 			case ev := <-events:
 				t.Fatalf("announced the outcome while the reload was still pending: %+v", ev)
 			default:
 			}
-			if outcome == "retired" {
-				cancel()
-			}
-			unblock()
-			m.background.Wait()
-
-			select {
-			case ev := <-events:
+			if outcome != "retired" {
+				close(release)
+				ev := awaitGap(t, events)
 				data, _ := ev.Data.(map[string]string)
-				if outcome == "retired" || ev.Type != "notice" || data["kind"] != "catch-up-fallback" ||
-					data["outcome"] != outcome || data["text"] == "" {
+				if ev.Type != "notice" || data["kind"] != "catch-up-fallback" ||
+					data["reason"] != "global-gap" || data["outcome"] != outcome || data["text"] == "" {
 					t.Fatalf("unexpected notice for %s: %+v", outcome, ev)
 				}
-			default:
-				if outcome != "retired" {
-					t.Fatalf("did not report completed reload outcome %s", outcome)
-				}
 			}
+			cancel()
+			awaitGap(t, exited)
 			select {
 			case ev := <-events:
-				t.Fatalf("duplicate notice: %+v", ev)
+				t.Fatalf("duplicate or retired notice: %+v", ev)
 			default:
 			}
 		})
+	}
+}
+
+func TestGapRefreshDoesNotPublishPerPassFailure(t *testing.T) {
+	hub := NewHub()
+	events, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	m := &Manager{hub: hub} // A disconnected fake; no Telegram requests.
+	if err := m.syncAndCatchUp(t.Context()); err == nil {
+		t.Fatal("disconnected fallback returned success")
+	}
+	if m.lastSyncErr == "" || m.lastSyncAt == 0 {
+		t.Fatal("disconnected fallback did not record its dialog refresh status")
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("a fallback pass published a separate failure notice: %+v", ev)
+	default:
+	}
+	if err := m.SyncDialogs(t.Context()); err == nil {
+		t.Fatal("disconnected manual refresh returned success")
+	}
+	if ev := awaitGap(t, events); ev.Type != "notice" {
+		t.Fatalf("manual refresh notice = %+v", ev)
 	}
 }
 

@@ -598,6 +598,16 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Advanced': 'متقدّم', 'Build': 'البنية', 'Connection': 'الاتصال', 'Diagnostics': 'التشخيص',
+  'Copy diagnostics': 'نسخ التشخيص', 'Diagnostics copied.': 'نُسخ التشخيص.',
+  'Could not copy to the clipboard.': 'تعذّر النسخ إلى الحافظة.', 'There is nothing to copy yet.': 'لا يوجد ما يُنسخ بعد.',
+  'The version, revision and platform you are running.': 'الإصدار والمراجعة والنظام الذي تشغّله.',
+  'What Uno is doing with Telegram right now.': 'ما يفعله Uno مع تيليجرام الآن.',
+  'Chats and peers kept in the local database.': 'المحادثات والأطراف المحفوظة في قاعدة البيانات المحلية.',
+  'Copy the typed report, with no message text and no phone number in it.': 'انسخ التقرير المنظّم، دون نصوص رسائل أو رقم هاتف.',
+  'Could not read the diagnostics.': 'تعذّرت قراءة التشخيص.', 'Not reported': 'غير مُبلَّغ عنه',
+  'unknown': 'غير معروف', '{chats} chats, {peers} peers': '{chats} محادثة، {peers} طرفًا',
+  'Cached on this device': 'المخزّن على هذا الجهاز',
   'The chats in your list whose messages Uno has downloaded and kept.': 'المحادثات في قائمتك التي نزّل Uno رسائلها واحتفظ بها.',
   'Files Uno fetched for you, and how much room they take on this device.': 'ملفات نزّلها Uno لك، والمساحة التي تشغلها على هذا الجهاز.',
   'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
@@ -10768,6 +10778,7 @@ function selectSettingsTab(id, focus = false) {
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
+  if (id === 'settings-tab-advanced') void renderAdvancedSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
@@ -10863,6 +10874,11 @@ function bindSettingsTabs() {
   for (const tab of $$('.settings-tab', $('#settings'))) {
     if (tab.dataset.available === undefined) setSettingsTabAvailable(tab, true);
   }
+  const copy = $('#advanced-copy');
+  if (copy && !copy.dataset.bound) {
+    copy.dataset.bound = '1';
+    copy.addEventListener('click', () => void copyAdvancedDiagnostics());
+  }
   const search = $('#settings-search');
   if (search && !search.dataset.bound) {
     search.dataset.bound = '1';
@@ -10951,9 +10967,14 @@ function formatBytes(bytes) {
     const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
     text = t('{n} {unit}').replace('{n}', number(rounded)).replace('{unit}', units[unit]);
   }
-  // A Latin number and unit inside an Arabic sentence reorder themselves: the
-  // unit can land on the wrong side of the number. The isolate keeps them one
-  // run, in their own direction, inside whatever sentence they sit in.
+  return ltrIsolate(text);
+}
+
+// A Latin run inside an Arabic sentence reorders itself: the unit lands on the
+// wrong side of the number, and a version triple reads backwards. The isolate
+// keeps the run together, in its own direction, inside whatever sentence it
+// sits in.
+function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
@@ -10981,6 +11002,60 @@ async function renderStorageSettings() {
     // A download list that cannot be read is not a number, and saying so is
     // better than a zero that reads as "nothing downloaded".
     files.textContent = t('Could not read the download list.');
+  }
+}
+
+// Advanced is the page a person opens when something is wrong: the build they
+// are running, what the connection is doing, what is cached, and one button that
+// puts the typed diagnostics on the clipboard. The report is the one the support
+// endpoint already produces - typed data with no message text and no phone
+// number - so this adds no new disclosure, only a way to hand it over.
+let advancedReport = null;
+
+async function renderAdvancedSettings() {
+  const build = $('#advanced-build');
+  const connection = $('#advanced-connection');
+  const cache = $('#advanced-cache');
+  const status = $('#advanced-status');
+  if (!build || !connection || !cache) return;
+  $('#advanced-build-hint').textContent = t('The version, revision and platform you are running.');
+  $('#advanced-connection-hint').textContent = t('What Uno is doing with Telegram right now.');
+  $('#advanced-cache-hint').textContent = t('Chats and peers kept in the local database.');
+  $('#advanced-copy-hint').textContent = t('Copy the typed report, with no message text and no phone number in it.');
+  $('#advanced-copy').textContent = t('Copy diagnostics');
+  if (status) status.textContent = '';
+  try {
+    const data = await api('/api/support-report');
+    advancedReport = data || null;
+    const version = data && data.version ? String(data.version) : t('unknown');
+    const revision = data && data.revision ? String(data.revision).slice(0, 7) : t('unknown');
+    const platform = data && data.platform ? String(data.platform) : t('unknown');
+    build.textContent = ltrIsolate([version, revision, platform].join(' · '));
+    connection.textContent = data && data.connection ? String(data.connection) : t('unknown');
+    const counts = (data && data.counts) || null;
+    cache.textContent = counts
+      ? t('{chats} chats, {peers} peers').replace('{chats}', String(counts.dialogs))
+        .replace('{peers}', String(counts.peers))
+      : t('Not reported');
+  } catch {
+    advancedReport = null;
+    build.textContent = t('Could not read the diagnostics.');
+    connection.textContent = t('Could not read the diagnostics.');
+    cache.textContent = t('Could not read the diagnostics.');
+  }
+}
+
+async function copyAdvancedDiagnostics() {
+  const status = $('#advanced-status');
+  const say = (text) => { if (status) status.textContent = text; };
+  if (!advancedReport) { say(t('There is nothing to copy yet.')); return; }
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(advancedReport, null, 2));
+    say(t('Diagnostics copied.'));
+  } catch {
+    // A refused clipboard is not a silent failure: the reader pressed a button
+    // and is owed an answer about what happened.
+    say(t('Could not copy to the clipboard.'));
   }
 }
 

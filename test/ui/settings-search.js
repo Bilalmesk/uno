@@ -20,6 +20,17 @@ const puppeteer = require('puppeteer-core');
   await page.setRequestInterception(true);
   page.on('request', (req) => {
     const url = new URL(req.url());
+    if (url.pathname === '/api/support-report') {
+      req.respond({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          schema: 1, version: '0.1.73', revision: '6ab387a769c0a6d6bdb5d65077b5a4b624af6bd8',
+          build: 'revision', platform: 'windows', connection: 'ready',
+          counts: { dialogs: 7, peers: 12 },
+        }),
+      });
+      return;
+    }
     if (url.pathname === '/api/downloads') {
       req.respond({
         status: 200, contentType: 'application/json',
@@ -130,6 +141,25 @@ const puppeteer = require('puppeteer-core');
     assert.equal(storage.chats, String(storage.dialogs), `cached chats = ${storage.chats}, list = ${storage.dialogs}`);
     assert.equal(storage.files, '2 files, 3.5 KB',
       `the read-out counts the finished files and their room: ${storage.files}`);
+
+    // 8. Advanced is the page for when something is wrong: the build, the
+    // connection, what is cached, and a copy button that says what happened.
+    await page.evaluate(() => selectSettingsTab('settings-tab-advanced'));
+    await page.waitForFunction(() => {
+      const n = document.querySelector('#advanced-build');
+      return n && !/…/.test(n.textContent);
+    });
+    const advanced = await page.evaluate(() => ({
+      build: (document.querySelector('#advanced-build')?.textContent || '').replace(/[\u2066-\u2069]/g, ''),
+      connection: document.querySelector('#advanced-connection')?.textContent,
+      cache: document.querySelector('#advanced-cache')?.textContent,
+      hint: document.querySelector('#advanced-copy-hint')?.textContent,
+    }));
+    assert.equal(advanced.build, '0.1.73 · 6ab387a · windows', `the build line: ${advanced.build}`);
+    assert.equal(advanced.connection, 'ready', `the connection line: ${advanced.connection}`);
+    assert.equal(advanced.cache, '7 chats, 12 peers', `the cache line: ${advanced.cache}`);
+    assert.match(advanced.hint, /no message text and no phone number/,
+      `the copy button says what it hands over: ${advanced.hint}`);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

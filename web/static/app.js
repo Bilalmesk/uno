@@ -155,6 +155,7 @@ const AR = {
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
+  'Archived chats': 'المحادثات المؤرشفة',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -2706,7 +2707,12 @@ function renderDialogs() {
   // are and the back button returns to the main list.
   const inArchive = state.folder === 'archive';
   const titleEl = $('#list-title-text');
-  if (titleEl) titleEl.textContent = inArchive ? t('Archive') : t('Chats');
+  const heading = inArchive ? t('Archive') : t('Chats');
+  if (titleEl.textContent !== heading) titleEl.textContent = heading;
+  const count = state.dialogs.reduce((n, d) => n + Number(d.dialog.folder === 1), 0);
+  $('#open-archive').hidden = inArchive || !count;
+  const total = new Intl.NumberFormat(document.documentElement.lang || 'en').format(count);
+  if ($('#archive-count').textContent !== total) $('#archive-count').textContent = total;
   const back = $('#archive-back');
   if (back) {
     back.hidden = !inArchive;
@@ -13112,6 +13118,14 @@ function bindApp() {
     state.folder = chip.dataset.folder;
     renderDialogs();
     revealFolderChip(folders);
+  });
+
+  $('#open-archive').addEventListener('click', () => {
+    closeFolderPreview();
+    state.folder = 'archive';
+    renderDialogs();
+    revealFolderChip(folders);
+    $('#archive-back').focus({ preventScroll: true });
   });
 
   // Leaving the archive is one click away from inside it.

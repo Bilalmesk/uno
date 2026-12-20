@@ -1,9 +1,92 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
+
+func TestPeersByKeys(t *testing.T) {
+	s := openTest(t)
+	var keys []string
+	want := map[string]Peer{}
+	for i := 1; i <= 805; i++ {
+		key := fmt.Sprintf("user:%d", i)
+		keys = append(keys, key, key)
+		// Unknown identities must stay absent, even across chunk boundaries.
+		if i%5 == 0 {
+			continue
+		}
+		p := Peer{Key: key, Kind: KindUser, ID: int64(i), Title: key, Deleted: i == 803}
+		if err := s.UpsertPeer(p); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := s.GetPeer(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[key] = stored
+	}
+	if err := s.UpsertPeer(Peer{Key: "user:900", Kind: KindUser, ID: 900}); err != nil {
+		t.Fatal(err)
+	}
+	keys = append(keys, "", "user:1' OR 1=1 --")
+	got, err := s.PeersByKeys(t.Context(), keys)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("batch identity mismatch: got %d, want %d, err %v", len(got), len(want), err)
+	}
+	if empty, err := s.PeersByKeys(t.Context(), nil); err != nil || len(empty) != 0 {
+		t.Fatalf("empty lookup: %v %v", empty, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.PeersByKeys(ctx, []string{"user:1"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lookup returned %v", err)
+	}
+}
+
+func BenchmarkSenderReads(b *testing.B) {
+	s, err := Open(b.TempDir() + "/senders.db")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	var keys []string
+	for i := 1; i <= 800; i++ {
+		key := fmt.Sprintf("user:%d", i)
+		keys = append(keys, key)
+		if err := s.UpsertPeer(Peer{Key: key, Kind: KindUser, ID: int64(i), Title: key}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, n := range []int{50, 800} {
+		b.Run(fmt.Sprintf("individual-%d", n), func(b *testing.B) {
+			for b.Loop() {
+				peers := map[string]Peer{}
+				for _, key := range keys[:n] {
+					p, err := s.GetPeer(key)
+					if err != nil {
+						b.Fatal(err)
+					}
+					peers[key] = p
+				}
+				if len(peers) != n {
+					b.Fatal(len(peers))
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("batch-%d", n), func(b *testing.B) {
+			for b.Loop() {
+				peers, err := s.PeersByKeys(b.Context(), keys[:n])
+				if err != nil || len(peers) != n {
+					b.Fatalf("got %d peers: %v", len(peers), err)
+				}
+			}
+		})
+	}
+}
 
 func TestChatListPreviewsAndReadMarkers(t *testing.T) {
 	s := openTest(t)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,11 +146,7 @@ func TestACorruptStateRowStartsFreshInsteadOfFailing(t *testing.T) {
 	}
 }
 
-// A refresh that works closes the gaps that made it necessary, so it says
-// nothing at all: the old code told people "some updates could not be replayed"
-// for a routine resync of their own chat list. Only a refresh that could not
-// finish is worth a line, and the line is about the chat list.
-func TestAFallbackRefreshStaysQuietUnlessItFails(t *testing.T) {
+func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
 	for _, outcome := range []string{"refreshed", "failed", "retired"} {
 		t.Run(outcome, func(t *testing.T) {
 			hub := NewHub()
@@ -159,119 +154,75 @@ func TestAFallbackRefreshStaysQuietUnlessItFails(t *testing.T) {
 			defer unsubscribe()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-
+			gaps := newGapRecovery()
 			started := make(chan struct{})
-			done := make(chan struct{})
-			var release sync.Once
-			unblock := func() { release.Do(func() { close(done) }) }
-			m := &Manager{hub: hub, runContext: ctx}
-			defer func() { unblock(); m.background.Wait() }()
-			m.reloadForGap = func(context.Context) error {
-				close(started)
-				<-done
-				if outcome == "failed" {
-					return errors.New("synthetic refresh failure")
-				}
-				return nil
-			}
-
-			m.catchUpFellBack("too many updates were missed to replay them")
-			select {
-			case <-started:
-			case <-time.After(2 * time.Second):
-				t.Fatal("did not attempt to refresh chats")
-			}
+			release := make(chan struct{})
+			exited := make(chan struct{})
+			go func() {
+				defer close(exited)
+				gaps.run(ctx, func(ctx context.Context) error {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					if outcome == "failed" {
+						return errors.New("synthetic refresh failure")
+					}
+					return nil
+				}, func(r gapReason, status string) {
+					hub.Publish(gapNotice(r, status))
+				})
+			}()
+			gaps.request(gapGlobal)
+			awaitGap(t, started)
 			select {
 			case ev := <-events:
-				t.Fatalf("announced something while the reload was still pending: %+v", ev)
+				t.Fatalf("announced the outcome while the reload was still pending: %+v", ev)
 			default:
 			}
-			if outcome == "retired" {
-				cancel()
-			}
-			unblock()
-			m.background.Wait()
-
-			if outcome != "failed" {
-				select {
-				case ev := <-events:
-					t.Fatalf("a %s refresh must say nothing to the reader: %+v", outcome, ev)
-				default:
-				}
-				return
-			}
-			select {
-			case ev := <-events:
+			if outcome != "retired" {
+				close(release)
+				ev := awaitGap(t, events)
 				data, _ := ev.Data.(map[string]string)
-				if ev.Type != "notice" || data["kind"] != "catch-up-fallback" || data["outcome"] != "failed" {
-					t.Fatalf("unexpected notice: %+v", ev)
+				if ev.Type != "notice" || data["kind"] != "catch-up-fallback" ||
+					data["reason"] != "global-gap" || data["outcome"] != outcome || data["text"] == "" {
+					t.Fatalf("unexpected notice for %s: %+v", outcome, ev)
 				}
-				if strings.Contains(data["text"], "replayed") {
-					t.Fatalf("the notice still talks about replayed updates: %q", data["text"])
-				}
-				if data["text"] == "" {
-					t.Fatal("a refresh that could not finish said nothing")
-				}
-			default:
-				t.Fatal("a refresh that could not finish must say so")
 			}
+			cancel()
+			awaitGap(t, exited)
 			select {
 			case ev := <-events:
-				t.Fatalf("duplicate notice: %+v", ev)
+				t.Fatalf("duplicate or retired notice: %+v", ev)
 			default:
 			}
 		})
 	}
 }
 
-// Three gaps while the connection settles are one reason to resync, not three:
-// one refresh runs at a time, and the other two join it instead of starting
-// their own.
-func TestGapsDuringOneRefreshAreCoalesced(t *testing.T) {
+func TestGapRefreshDoesNotPublishPerPassFailure(t *testing.T) {
 	hub := NewHub()
 	events, unsubscribe := hub.Subscribe()
 	defer unsubscribe()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	var mu sync.Mutex
-	runs := 0
-	started := make(chan struct{}, 4)
-	done := make(chan struct{})
-	var release sync.Once
-	unblock := func() { release.Do(func() { close(done) }) }
-	m := &Manager{hub: hub, runContext: ctx}
-	defer func() { unblock(); m.background.Wait() }()
-	m.reloadForGap = func(context.Context) error {
-		mu.Lock()
-		runs++
-		mu.Unlock()
-		started <- struct{}{}
-		<-done
-		return nil
+	m := &Manager{hub: hub} // A disconnected fake; no Telegram requests.
+	if err := m.syncAndCatchUp(t.Context()); err == nil {
+		t.Fatal("disconnected fallback returned success")
 	}
-
-	m.catchUpFellBack("a channel was too far behind to replay")
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("did not attempt to refresh chats")
-	}
-	m.catchUpFellBack("the stored update state was gone")
-	m.catchUpFellBack("too many updates were missed to replay them")
-	unblock()
-	m.background.Wait()
-
-	mu.Lock()
-	got := runs
-	mu.Unlock()
-	if got != 1 {
-		t.Fatalf("three gaps started %d refreshes, want one", got)
+	if m.lastSyncErr == "" || m.lastSyncAt == 0 {
+		t.Fatal("disconnected fallback did not record its dialog refresh status")
 	}
 	select {
 	case ev := <-events:
-		t.Fatalf("a refresh that worked reported something: %+v", ev)
+		t.Fatalf("a fallback pass published a separate failure notice: %+v", ev)
 	default:
+	}
+	if err := m.SyncDialogs(t.Context()); err == nil {
+		t.Fatal("disconnected manual refresh returned success")
+	}
+	if ev := awaitGap(t, events); ev.Type != "notice" {
+		t.Fatalf("manual refresh notice = %+v", ev)
 	}
 }
 

@@ -199,9 +199,9 @@ type Manager struct {
 
 	updaterMu          sync.Mutex
 	updater            updateApplier
+	updaterCancel      context.CancelFunc
 	newUpdater         func() updateApplier
 	reloadForGap       func(context.Context) error
-	catchUpBusy        bool
 	client             *telegram.Client
 	sessionsConnection *sessionConnection
 	inlineButtonKey    [32]byte
@@ -406,7 +406,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.72",
+			AppVersion:     "0.1.73",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -552,24 +552,32 @@ func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) 
 // difference loop when a gap appears, and differenceTooLong handled as its own
 // state. The numbers live in the store, so a restart resumes instead of
 // starting over.
-func (m *Manager) newUpdateManager() updateApplier {
+func (m *Manager) newUpdateManager(ctx context.Context, gaps *gapRecovery) updateApplier {
+	request := func(reason gapReason) {
+		if ctx.Err() == nil {
+			gaps.request(reason)
+		}
+	}
 	return updates.New(updates.Config{
 		Handler: m.dispatcher,
 		Storage: kvUpdatesState{st: m.st},
 		Logger:  gotdLogger{},
 		OnTooLong: func() {
-			m.catchUpFellBack("too many updates were missed to replay them")
+			request(gapGlobal)
 		},
 		OnLoadUserStateFailed: func() {
 			// A first run has no state and nothing to miss, so it must stay
 			// quiet. A store that already holds chats and has lost its update
 			// state is a returning user who may have missed something.
+			if ctx.Err() != nil {
+				return
+			}
 			if dialogs, err := m.st.Dialogs(); err == nil && len(dialogs) > 0 {
-				m.catchUpFellBack("the stored update state was gone")
+				request(gapMissingState)
 			}
 		},
-		OnChannelGap: func(gap updates.ChannelGap) {
-			m.catchUpFellBack("a channel was too far behind to replay")
+		OnChannelGap: func(updates.ChannelGap) {
+			request(gapChannel)
 		},
 	})
 }
@@ -579,13 +587,23 @@ func (m *Manager) newUpdateManager() updateApplier {
 // connection starts another; the fallback in handleRawUpdates covers the
 // moment in between.
 func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int64) {
-	factory := m.newUpdater
-	if factory == nil {
-		factory = m.newUpdateManager
+	upCtx, cancel := context.WithCancel(ctx)
+	gaps := newGapRecovery()
+	var up updateApplier
+	if factory := m.newUpdater; factory != nil {
+		up = factory()
+	} else {
+		up = m.newUpdateManager(upCtx, gaps)
 	}
-	up := factory()
+	m.mu.Lock()
+	reload := m.reloadForGap
+	m.mu.Unlock()
 	m.updaterMu.Lock()
+	if m.updaterCancel != nil {
+		m.updaterCancel()
+	}
 	m.updater = up
+	m.updaterCancel = cancel
 	m.updaterMu.Unlock()
 	m.background.Add(1)
 	go func() {
@@ -595,84 +613,72 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 				log.Printf("uno: panic in update catch-up: %v", r)
 			}
 		}()
+		var recoveryDone chan struct{}
 		defer func() {
-			// This connection's loop is over; stop routing through it.
+			cancel()
+			// This connection's loop is over; stop routing through it before
+			// waiting for its canceled fallback to finish.
 			m.updaterMu.Lock()
 			if m.updater == up {
 				m.updater = nil
+				m.updaterCancel = nil
 			}
 			m.updaterMu.Unlock()
+			if recoveryDone != nil {
+				<-recoveryDone
+			}
 		}()
-		if err := up.Run(ctx, api, userID, updates.AuthOptions{}); err != nil && ctx.Err() == nil {
+		if reload != nil {
+			recoveryDone = make(chan struct{})
+			go func() {
+				defer close(recoveryDone)
+				gaps.run(upCtx, reload, func(reasons gapReason, outcome string) {
+					m.updaterMu.Lock()
+					defer m.updaterMu.Unlock()
+					if m.updater != up || upCtx.Err() != nil ||
+						(m.verifyAccount != nil && !m.profileVerified.Load()) {
+						return
+					}
+					log.Printf("uno: update gap fallback: reason=%s outcome=%s", reasons, outcome)
+					// A refresh that worked closed the gaps that made it
+					// necessary, and the chat list is current afterwards, so
+					// there is nothing to tell the reader. Only one that could
+					// not finish is worth a line.
+					if outcome == "refreshed" {
+						log.Printf("uno: chat list refreshed after a gap (%s); nothing is reported to the reader", reasons)
+					} else {
+						m.hub.Publish(gapNotice(reasons, outcome))
+					}
+				})
+			}()
+		}
+		if err := up.Run(upCtx, api, userID, updates.AuthOptions{}); err != nil && upCtx.Err() == nil {
 			log.Printf("uno: update catch-up stopped: %v", err)
 		}
 	}()
 }
 
-// catchUpFellBack attempts a local chat-list refresh when Telegram cannot
-// replay a gap. One refresh at a time: a gap in three channels, or a state that
-// arrives twice while the connection settles, is one reason to resync, not
-// three.
-//
-// A refresh that works is not news. It closes the gaps that made it necessary,
-// and the chat list a person is looking at is current afterwards, so nothing is
-// said. Only a refresh that could not finish is worth a sentence, and then a
-// short one about the chat list rather than a story about replayed updates:
-// which updates were replayed is the client's business, not the reader's.
-func (m *Manager) catchUpFellBack(reason string) {
-	log.Printf("uno: catch-up fell back to a reload: %s", reason)
-	m.mu.Lock()
-	reload, ctx := m.reloadForGap, m.runContext
-	if m.catchUpBusy {
-		m.mu.Unlock()
-		log.Printf("uno: a chat-list refresh is already running; %s joins it", reason)
-		return
-	}
-	if reload == nil || ctx == nil || ctx.Err() != nil {
-		m.mu.Unlock()
-		return
-	}
-	m.catchUpBusy = true
-	m.mu.Unlock()
-	m.background.Add(1)
-	go func() {
-		defer m.background.Done()
-		defer func() {
-			m.mu.Lock()
-			m.catchUpBusy = false
-			m.mu.Unlock()
-		}()
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("uno: panic while reloading after a long gap: %v", r)
-			}
-		}()
-		rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		defer cancel()
-		err := reload(rctx)
-		if err == nil {
-			err = rctx.Err()
-		}
-		if err != nil {
-			log.Printf("uno: reload after a long gap could not finish: %v", err)
-			if ctx.Err() == nil {
-				m.hub.Publish(Event{Type: "notice", Data: map[string]string{
-					"kind":    "catch-up-fallback",
-					"outcome": "failed",
-					"text":    "Uno couldn’t refresh your chat list.",
-				}})
-			}
-			return
-		}
-		log.Printf("uno: chat list refreshed after a gap; nothing is reported to the reader")
-	}()
+// gapNotice describes a dialog-list refresh, not a proven catch-up
+// of every message; the recent-history refresh is still best-effort.
+func gapNotice(reasons gapReason, outcome string) Event {
+	// About the chat list, not about replayed updates: which updates were
+	// replayed is the client's bookkeeping, and a reader cannot act on it.
+	return Event{Type: "notice", Data: map[string]string{
+		"kind":    "catch-up-fallback",
+		"reason":  reasons.String(),
+		"outcome": outcome,
+		"text":    "Uno couldn’t refresh your chat list.",
+	}}
 }
 
 // syncAndCatchUp is the reload itself: the chat list, then the recent history
 // of the chats it knows. It is a resync, not a replay, which is why the user is
 // told the gap was not replayed.
 func (m *Manager) syncAndCatchUp(ctx context.Context) error {
-	if err := m.SyncDialogs(ctx); err != nil {
+	if m.verifyAccount != nil && !m.profileVerified.Load() {
+		return context.Canceled
+	}
+	if err := m.refreshDialogs(ctx, false); err != nil {
 		return err
 	}
 	m.catchUp(ctx)
@@ -1201,7 +1207,7 @@ func (m *Manager) catchUp(ctx context.Context) {
 		}
 		refreshed++
 	}
-	if refreshed > 0 {
+	if refreshed > 0 && ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d chats", refreshed)
 		m.hub.Publish(Event{Type: "dialogs", Data: nil})
 	}

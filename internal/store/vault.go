@@ -109,6 +109,14 @@ ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET
 	return nil
 }
 
+// VaultDocument returns the original document ID and size for one exact
+// indexed variant. Unlike JSON numbers, the database preserves all ID bits.
+func (s *Store) VaultDocument(peerKey string, msgID int, quality string) (fileID, size int64, err error) {
+	err = s.db.QueryRow(`SELECT file_id, size FROM vault_items
+WHERE peer_key = ? AND msg_id = ? AND quality = ?`, peerKey, msgID, quality).Scan(&fileID, &size)
+	return
+}
+
 // VaultItems returns everything parsed for a channel, in watch order.
 func (s *Store) VaultItems(peerKey string) ([]VaultItem, error) {
 	rows, err := s.db.Query(`

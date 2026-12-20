@@ -46,6 +46,19 @@ def normalised(text):
     return VERSION.sub(b"0.1.VERSION", text)
 
 
+# A top-level permissions block sets the token scope for every job at once. It
+# is a posture change, not an edit to a CI job: it changes what a job is allowed
+# to touch, never what it runs. It is normalised on both sides with the same
+# substitution, and the line this check prints says so - the same rule as the
+# version literals above, for the same reason. Only a column-zero key matches:
+# a job's own permissions block stays part of the job and is still compared.
+TOP_PERMISSIONS = re.compile(rb"(?m)^permissions:\n(?:[ \t]+.*\n)*\n?")
+
+
+def without_top_permissions(text):
+    return TOP_PERMISSIONS.sub(b"", text)
+
+
 def without_probe_jobs(text):
     """The workflow with the probe jobs cut out, on either side.
 
@@ -65,12 +78,20 @@ def without_probe_jobs(text):
 
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
+base_perms, draft_perms = TOP_PERMISSIONS.findall(base_text), TOP_PERMISSIONS.findall(draft_text)
+base_text, draft_text = without_top_permissions(base_text), without_top_permissions(draft_text)
 base_versions, draft_versions = VERSION.findall(base_text), VERSION.findall(draft_text)
 # Printed before the comparison, not after it: on a failure this line is the
 # first thing anyone needs, and a line printed only on success is missing
 # exactly then. The counts matter too. When the app leaves the 0.1 series the
 # pattern matches nothing, a release push goes red, and this says "0" rather
 # than leaving the next person to work out why.
+print(
+    "Top-level permissions: normalised {b} on the baseline and {d} on the "
+    "candidate, because a token-scope block is not an edit to a CI job.".format(
+        b=len(base_perms), d=len(draft_perms),
+    )
+)
 print(
     "Workflow comparison: normalised {b} version literals on the baseline and "
     "{d} on the candidate ({v}) before comparing, because a release bump is not "

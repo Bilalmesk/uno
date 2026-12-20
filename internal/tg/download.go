@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
@@ -116,26 +116,66 @@ func openVaultPartial(path string, size, prefix int64, proven bool) (*os.File, e
 	return file, nil
 }
 
-// DownloadAttachment fetches or resumes the queue's exact cached document.
+type vaultSource func(context.Context, store.Download) (MediaInfo, error)
+
+// DownloadAttachment fetches or resumes the exact live document named by the
+// account's Vault index. A scan does not put its posts in the chat cache.
 func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, progress func(done, total int64)) (vaultDownloadResult, error) {
-	client := m.connectedClient()
-	if client == nil {
-		return vaultDownloadResult{}, fmt.Errorf("not connected to Telegram")
+	m.mu.Lock()
+	client, self, ready := m.client, m.self, m.state == StateReady
+	m.mu.Unlock()
+	if client == nil || self == nil || self.ID <= 0 || !ready {
+		return vaultDownloadResult{}, errVaultSourceOffline
 	}
-	return m.downloadAttachment(ctx, dl, progress, client.Download)
+	current := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		same := m.client == client && m.self == self && m.state == StateReady
+		m.mu.Unlock()
+		if !same {
+			return errVaultSourceOffline
+		}
+		if !m.st.DownloadRunCurrent(dl) {
+			return store.ErrDownloadRunStale
+		}
+		return nil
+	}
+	return m.downloadAttachment(ctx, dl, progress, client.Download, func(ctx context.Context, dl store.Download) (MediaInfo, error) {
+		peer, err := m.inputPeer(dl.PeerKey)
+		if err != nil || folderPeerKey(peer, self.ID) != dl.PeerKey {
+			return MediaInfo{}, errVaultSourceUnavailable
+		}
+		// Only the metadata check is bounded here; the file can be large.
+		verifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		info, err := m.indexedVaultSource(verifyCtx, dl, client.API(), peer, self.ID)
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return MediaInfo{}, errVaultSourceVerify
+		}
+		return info, err
+	}, current)
 }
 
-func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, progress func(int64, int64), newBuilder downloadBuilder) (saved vaultDownloadResult, retErr error) {
-	if dl.PeerKey == "" || dl.MsgID == 0 || !strings.HasSuffix(dl.Path, ".part") {
+func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, progress func(int64, int64), newBuilder downloadBuilder, source vaultSource, current func() error) (saved vaultDownloadResult, retErr error) {
+	if dl.PeerKey == "" || dl.MsgID <= 0 || !strings.HasSuffix(dl.Path, ".part") {
 		return vaultDownloadResult{}, fmt.Errorf("that download does not name a partial file and message")
 	}
-	msg, err := m.st.GetMessage(dl.PeerKey, dl.MsgID)
-	if err != nil {
-		return vaultDownloadResult{}, fmt.Errorf("message not cached")
+	if current == nil {
+		current = ctx.Err
 	}
-	var info MediaInfo
-	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil ||
-		info.PhotoID != 0 || info.DocID <= 0 || info.Size <= 0 {
+	if err := current(); err != nil {
+		return vaultDownloadResult{}, err
+	}
+	info, err := source(ctx, dl)
+	if err != nil {
+		return vaultDownloadResult{}, err
+	}
+	if err := current(); err != nil {
+		return vaultDownloadResult{}, err
+	}
+	if info.PhotoID != 0 || info.DocID <= 0 || info.Size <= 0 {
 		return vaultDownloadResult{}, errVaultPartial
 	}
 	if (dl.FileID != 0 && dl.FileID != info.DocID) || (dl.Size != 0 && dl.Size != info.Size) {
@@ -186,6 +226,9 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 			if hashErr != nil || !bytes.Equal(digest, cp.Digest) {
 				return vaultDownloadResult{}, errVaultDestination
 			}
+			if err := current(); err != nil {
+				return vaultDownloadResult{}, err
+			}
 			return vaultDownloadResult{Bytes: cp.Size, File: actual, AlreadyPublished: true}, nil
 		}
 		if partErr != nil || !partInfo.Mode().IsRegular() || !os.SameFile(partInfo, finalInfo) {
@@ -195,6 +238,9 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 		return vaultDownloadResult{}, errVaultDestination
 	}
 
+	if err := current(); err != nil {
+		return vaultDownloadResult{}, err
+	}
 	file, err := openVaultPartial(dl.Path, cp.Size, cp.Prefix, found)
 	if err != nil {
 		return vaultDownloadResult{}, err
@@ -225,6 +271,9 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 		return vaultDownloadResult{}, err
 	}
 	completed := func() (vaultDownloadResult, error) {
+		if err := current(); err != nil {
+			return vaultDownloadResult{Bytes: cp.Prefix}, err
+		}
 		info, err := file.Stat()
 		if err != nil || info.Size() != cp.Size {
 			return vaultDownloadResult{}, errVaultPartial
@@ -235,6 +284,9 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 		return completed()
 	}
 
+	if err := current(); err != nil {
+		return vaultDownloadResult{Bytes: start}, err
+	}
 	threads := download.Parallel(cp.Size-start, download.MaxParallel)
 	prefix, err := transfer(ctx, newBuilder, loc, file, cp.Size, start, threads, func(written int64) {
 		if progress != nil {

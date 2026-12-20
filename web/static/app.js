@@ -10624,13 +10624,15 @@ async function loadAccountSessions(outcome = '') {
     renderAccountSessions();
   } catch (err) {
     if (isCurrent()) {
-      // A server or transport failure arrives in the server's own words, and a
-      // raw one ("File not found") tells the reader nothing they can act on.
-      // They get our sentence; the raw text goes to the log a bug report can
-      // carry, where the detail is worth something.
-      const failed = !!err.status;
-      if (failed) console.warn('active sessions: request failed', err.status, err.message);
-      const error = failed || !err.message ? t('Could not load active sessions.') : err.message;
+      // A server or transport failure arrives in the server's own words. Some
+      // of those words are ours - "Telegram did not answer." is a sentence the
+      // interface says elsewhere and can say in the reader's language - and
+      // those stay. One that is not in the table ("File not found") is a raw
+      // system error the reader can do nothing with: they get our sentence and
+      // the raw text goes to the log a bug report can carry.
+      const ours = !!err.message && Object.prototype.hasOwnProperty.call(AR, err.message);
+      if (err.status && !ours) console.warn('active sessions: request failed', err.status, err.message);
+      const error = ours ? err.message : t('Could not load active sessions.');
       status.textContent = outcome ? outcome + ' ' + error : error;
     }
   }

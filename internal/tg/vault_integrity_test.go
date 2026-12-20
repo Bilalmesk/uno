@@ -3,6 +3,7 @@ package tg
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,19 @@ import (
 	"uno/internal/download"
 	"uno/internal/store"
 )
+
+// These tests isolate byte integrity and publication from source lookup.
+func downloadIntegrityFixture(m *Manager, ctx context.Context, dl store.Download, progress func(int64, int64), builder downloadBuilder) (vaultDownloadResult, error) {
+	return m.downloadAttachment(ctx, dl, progress, builder, func(_ context.Context, d store.Download) (MediaInfo, error) {
+		var info MediaInfo
+		msg, err := m.st.GetMessage(d.PeerKey, d.MsgID)
+		if err != nil {
+			return info, err
+		}
+		err = json.Unmarshal([]byte(msg.MediaJSON), &info)
+		return info, err
+	}, nil)
+}
 
 type integrityMemorySource struct {
 	memoryFile
@@ -106,7 +120,7 @@ func TestVaultResumeRereadsMissingFirstPartAfterHigherOffset(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	result, err := m.downloadAttachment(ctx, dl, func(done, _ int64) {
+	result, err := downloadIntegrityFixture(m, ctx, dl, func(done, _ int64) {
 		if done > 0 {
 			once.Do(func() { close(abort) })
 		}
@@ -132,7 +146,7 @@ func TestVaultResumeRereadsMissingFirstPartAfterHigherOffset(t *testing.T) {
 	}
 	dl = claimIntegrityJob(t, st)
 	memory := &integrityMemorySource{memoryFile: memoryFile{data: data}}
-	result, err = m.downloadAttachment(t.Context(), dl, nil, memory.builder)
+	result, err = downloadIntegrityFixture(m, t.Context(), dl, nil, memory.builder)
 	if err != nil || result.Bytes != int64(len(data)) {
 		t.Fatalf("verified resume: %+v, %v", result, err)
 	}
@@ -163,7 +177,7 @@ func TestVaultResumeBindsSourceAndValidatesSavedBytes(t *testing.T) {
 				}
 				return nil
 			}}
-			if result, err := m.downloadAttachment(ctx, dl, func(n, _ int64) {
+			if result, err := downloadIntegrityFixture(m, ctx, dl, func(n, _ int64) {
 				if n == download.PartSize {
 					cancel()
 				}
@@ -210,7 +224,7 @@ func TestVaultResumeBindsSourceAndValidatesSavedBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 			fixture := &integrityMemorySource{memoryFile: memoryFile{data: data}}
-			result, err := m.downloadAttachment(t.Context(), dl, nil, fixture.builder)
+			result, err := downloadIntegrityFixture(m, t.Context(), dl, nil, fixture.builder)
 			after, readErr := os.ReadFile(dl.Path)
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -237,7 +251,7 @@ func TestVaultLeavesLegacyFileAndCannotPublishPausedOrReplaceOutput(t *testing.T
 		t.Fatal(err)
 	}
 	fixture := &integrityMemorySource{memoryFile: memoryFile{data: []byte("new")}}
-	if _, err := m.downloadAttachment(t.Context(), dl, nil, fixture.builder); !errors.Is(err, errVaultPartial) || len(fixture.offsets) != 0 {
+	if _, err := downloadIntegrityFixture(m, t.Context(), dl, nil, fixture.builder); !errors.Is(err, errVaultPartial) || len(fixture.offsets) != 0 {
 		t.Fatalf("legacy partial was trusted: %v, reads %v", err, fixture.offsets)
 	}
 	if got, _ := os.ReadFile(dl.Path); !bytes.Equal(got, []byte("old")) {
@@ -308,7 +322,7 @@ func TestVaultOnlyPublishesVerifiedBytesAndRecoversAnInterruptedPublish(t *testi
 			final := strings.TrimSuffix(dl.Path, ".part")
 			fixture := &integrityMemorySource{memoryFile: memoryFile{data: data}}
 			fetch := func(ctx context.Context, dl store.Download, progress func(int64, int64)) (vaultDownloadResult, error) {
-				return m.downloadAttachment(ctx, dl, progress, fixture.builder)
+				return downloadIntegrityFixture(m, ctx, dl, progress, fixture.builder)
 			}
 			if mode != "normal publish" {
 				if _, err := fetch(t.Context(), dl, nil); err != nil {
@@ -363,7 +377,7 @@ func TestVaultDoesNotBorrowAnotherJobPartialForSamePath(t *testing.T) {
 	data := []byte("first file")
 	first := queuedIntegrityJob(t, st, dir, len(data))
 	source := &integrityMemorySource{memoryFile: memoryFile{data: data}}
-	if _, err := m.downloadAttachment(t.Context(), first, nil, source.builder); err != nil {
+	if _, err := downloadIntegrityFixture(m, t.Context(), first, nil, source.builder); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PauseDownload(first.ID); err != nil {
@@ -379,7 +393,7 @@ func TestVaultDoesNotBorrowAnotherJobPartialForSamePath(t *testing.T) {
 		t.Fatal("not a different job on the same target path")
 	}
 	other := &integrityMemorySource{memoryFile: memoryFile{data: []byte("other data")}}
-	if _, err := m.downloadAttachment(t.Context(), next, nil, other.builder); !errors.Is(err, errVaultPartial) || len(other.offsets) != 0 {
+	if _, err := downloadIntegrityFixture(m, t.Context(), next, nil, other.builder); !errors.Is(err, errVaultPartial) || len(other.offsets) != 0 {
 		t.Fatalf("different job used a known path without its own checkpoint: %v", err)
 	}
 	got, err := os.ReadFile(first.Path)

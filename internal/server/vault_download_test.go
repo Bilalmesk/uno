@@ -1,0 +1,108 @@
+package server
+
+import (
+	"crypto/sha256"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"uno/internal/download"
+	"uno/internal/store"
+)
+
+func TestVaultDownloadUsesExactIndexedIdentity(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const id int64 = 9007199254740993
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: id, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a queue row made by an earlier renderer with the rounded ID.
+	// Re-queueing the indexed item must repair its identity without replacing
+	// the file path (the worker still checks any existing verified prefix).
+	legacyID, err := st.EnqueueDownload(store.Download{
+		MediaID: MediaID("channel:5", 12), PeerKey: "channel:5", MsgID: 12, Variant: "576p",
+		FileID: id - 1, Size: 925000000, State: store.DownloadFailed, Path: filepath.Join(dir, "legacy.part"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Server{st: st, dir: dir}
+	call := func(body string, code int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download", strings.NewReader(body)))
+		if w.Code != code {
+			t.Fatalf("got status %d; want %d: %s", w.Code, code, w.Body.String())
+		}
+	}
+	call(`{"peer":"channel:5","msg_id":12,"variant":"720p","file_id":9007199254740992,"name":"Example"}`, http.StatusNotFound)
+	call(`{"peer":"channel:6","msg_id":12,"variant":"576p","file_id":9007199254740992,"name":"Example"}`, http.StatusNotFound)
+	call(`{"peer":"channel:5","msg_id":12,"variant":"576p","file_id":9007199254740992,"size":9,"name":"Example"}`, http.StatusOK)
+
+	rows, err := st.Downloads()
+	if err != nil || len(rows) != 1 || rows[0].ID != legacyID ||
+		rows[0].FileID != id || rows[0].Size != 925000000 || rows[0].Path != filepath.Join(dir, "legacy.part") ||
+		rows[0].State != store.DownloadQueued {
+		t.Fatalf("queue used renderer metadata rather than index: %#v, %v", rows, err)
+	}
+}
+
+func TestVaultDownloadCannotRebindActiveOrVerifiedJob(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const peer = "channel:5"
+	const size = int64(925000000)
+	const oldFile, newFile = int64(9007199254740993), int64(9007199254740995)
+	if err := st.PutVaultItem(store.VaultItem{PeerKey: peer, MsgID: 12, Quality: "576p", FileID: newFile, Size: size}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.EnqueueDownload(store.Download{MediaID: MediaID(peer, 12), PeerKey: peer, MsgID: 12,
+		Variant: "576p", FileID: oldFile, Size: size, Path: filepath.Join(dir, "original.part")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, ok, err := st.ClaimNextDownload(1)
+	if err != nil || !ok || dl.ID != id {
+		t.Fatalf("claim: %+v, %v, %v", dl, ok, err)
+	}
+	s := &Server{st: st, dir: dir}
+	check := func(state string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download", strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","name":"Episode"}`)))
+		got, ok, err := st.GetDownload(id)
+		if w.Code != http.StatusConflict || err != nil || !ok || got.State != state || got.FileID != oldFile || got.Path != dl.Path {
+			t.Fatalf("existing %s job was rebound: %d %#v %v", state, w.Code, got, err)
+		}
+	}
+	check(store.DownloadRunning)
+	if !st.DownloadRunCurrent(dl) {
+		t.Fatal("replacement disturbed the current claim")
+	}
+	digest := sha256.Sum256(nil)
+	if err := st.SaveDownloadCheckpoint(dl, store.DownloadCheckpoint{DocumentID: oldFile, Size: size, PartSize: download.PartSize, Digest: digest[:]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDownloadState(id, store.DownloadFailed, "fixture failure", 0); err != nil {
+		t.Fatal(err)
+	}
+	check(store.DownloadFailed)
+	if err := st.SetDownloadState(id, store.DownloadDone, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	check(store.DownloadDone)
+}

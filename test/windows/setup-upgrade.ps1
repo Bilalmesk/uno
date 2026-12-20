@@ -123,7 +123,14 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
                     (($decisive | ForEach-Object { $_.Line.Trim() }) -join ' | ')
             }
         }
-        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen. Every Uno entry seen: $allSeen.$reason"
+        # Printed, not thrown. A throw goes through the runner's annotation
+        # formatter, which truncates a long single line, and the part it cuts is
+        # the part that says what was actually in the registry. These lines are
+        # the whole diagnosis of a lost registration, so they get their own.
+        Write-Host "FAILED: no stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen"
+        Write-Host "FAILED: every Uno entry seen: $allSeen"
+        if ($reason) { Write-Host "FAILED:$reason" }
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen."
     } finally {
         $waited.Stop()
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
@@ -141,10 +148,22 @@ function Start-RegistrationWatch([string]$Directory) {
         param($LogPath, $StopPath)
         while (-not (Test-Path -LiteralPath $StopPath)) {
             $stamp = (Get-Date).ToString('HH:mm:ss.fff')
-            $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-                ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
-                Where-Object { $_.DisplayName -eq 'Uno' } |
-                ForEach-Object { "{0}|syscomp={1}|{2}" -f $_.DisplayVersion, $_.SystemComponent, $_.PSPath })
+            # Every hive, not just the user's. Burn plans one related-bundle
+            # action per registration it finds, and a plan with the same
+            # uninstall in it twice is what the failing legacy log shows - the
+            # first run deletes the cached setup, the second cannot find it, and
+            # the bundle loses its own registration on the way out. A second
+            # registration in another hive is the cheapest explanation for that
+            # plan, and the user hive alone cannot show it.
+            $entries = @(foreach ($hive in @(
+                    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+                    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+                Get-ChildItem $hive -ErrorAction SilentlyContinue |
+                    ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+                    Where-Object { $_.DisplayName -eq 'Uno' } |
+                    ForEach-Object { "{0}|syscomp={1}|{2}|{3}" -f $_.DisplayVersion, $_.SystemComponent, ($hive -split ':')[0], $_.PSPath }
+            })
             $processes = @(Get-Process -ErrorAction SilentlyContinue |
                 Where-Object { $_.ProcessName -match '^(uno|uno-shell|msiexec|Uno-Setup.*)$' } |
                 ForEach-Object { "{0}:{1}" -f $_.ProcessName, $_.Id })

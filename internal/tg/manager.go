@@ -197,6 +197,13 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
+	// One public directory query at a time. A new search cancels the one in
+	// flight, and publicSearchGen is what stops a cancelled older call from
+	// clearing the cancel of the search that replaced it.
+	publicSearchMu     sync.Mutex
+	publicSearchCancel context.CancelFunc
+	publicSearchGen    int
+
 	updaterMu          sync.Mutex
 	updater            updateApplier
 	updaterCancel      context.CancelFunc

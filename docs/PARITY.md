@@ -129,9 +129,9 @@ client, not a live account.
 | --- | --- | --- |
 | Search across cached messages | done | SQLite FTS5, prefix matching, Ctrl+K |
 | Search inside one chat | done | Ctrl/Cmd+F or chat search button filters the local cache |
-| Server-side global search | missing | `messages.search` with `InputPeerEmpty` |
+| Server-side global search | part | `contacts.search` for the public directory, chosen as its own scope in the palette and never reached by typing alone. It matches names and usernames, not message text, and it cannot be paged: Telegram has no offset and no total, so a reply that fills the page is reported as "showing the first N" rather than as the whole directory. A flood wait answers 429 with Telegram's own number and the page counts it down instead of retrying. Searching the text of messages across the server (`messages.search` with `InputPeerEmpty`) is still missing |
 | Search filters (from, media type, date) | part | The palette narrows its matches three ways: by attachment (All, Photos, Videos, Audio, Files, Links), by sender, and by date (Any time, Today, Last 7 days, Last 30 days). All three narrow the newest 40 cached matches, which the palette says rather than hides. The sender chips are built from the people who wrote the rows in the current window, so one sender offers no row at all, and your own messages are one sender. The chat is never used as the sender: a member whose account is not loaded is named by its kind and id ("User 4242"), two people who share a display name are told apart by username or by id, and a row says which is the chat (its title) and which is the sender (a "From" line). See `test/ui/search-filters.js`. Pushing any of these filters into the SQL is not there, so a match older than the newest 40 is still out of reach |
-| Search results navigation | done | Arrow keys, Home and End walk the results and Enter opens the focused one; the rows stay real buttons, so Tab still works |
+| Search results navigation | done | Arrow keys, Home and End walk the results and Enter opens the focused one; the rows stay real buttons, so Tab still works. The public directory walks the same way, with ArrowDown from the field entering its first row |
 | Jump to the matched message | done | Opens a bounded cached window and highlights the exact result |
 
 ## 9. AyuGram's feature set

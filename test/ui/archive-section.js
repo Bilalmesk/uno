@@ -28,7 +28,6 @@ const puppeteer = require('puppeteer-core');
       let failPeer = '';
       // A held action, for the row that moves the scope while it is in flight.
       let holdPeer = '';
-      let heldAction = null;
       let failRefresh = false;
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       await page.setRequestInterception(true);
@@ -42,10 +41,7 @@ const puppeteer = require('puppeteer-core');
         }
         const data = JSON.parse(req.postData() || '{}');
         actions.push(data);
-        if (holdPeer && data.peer === holdPeer) {
-          heldAction = req;
-          return;
-        }
+        if (holdPeer && data.peer === holdPeer) return;
         if (failPeer && data.peer === failPeer) {
           // Late enough that a row can change the list under the request.
           return setTimeout(() => req.respond({ status: 200, contentType: 'application/json',
@@ -76,6 +72,18 @@ const puppeteer = require('puppeteer-core');
       };
 
       const settled = () => page.waitForFunction(() => pendingChatMenuActions.size === 0);
+      // The list moves synchronously. Wait for the actual request before
+      // replying to it, even when the browser delivers it several turns later.
+      const holdMove = async (peer, activate) => {
+        holdPeer = peer;
+        const [request] = await Promise.all([
+          page.waitForRequest(req => new URL(req.url()).pathname === '/api/dialog/action' &&
+            JSON.parse(req.postData() || '{}').peer === peer),
+          activate(),
+        ]);
+        holdPeer = '';
+        return request;
+      };
       // The strip always offers the archive, even with only one archived chat.
       const chip = '.chip[data-folder="archive"]';
       await page.waitForSelector(chip);
@@ -122,8 +130,11 @@ const puppeteer = require('puppeteer-core');
 
       // The quick button archives a chat from the main list; the strip badge follows.
       await page.hover(row('user:1'));
-      await press(archiveBtn('user:1'));
-      await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:1');
+      assert.equal(await page.evaluate((button, item) => {
+        document.querySelector(button).click();
+        return document.querySelector(item) === null;
+      }, archiveBtn('user:1'), row('user:1')), true, 'the click must move the row before any response');
+      await settled();
       assert.deepEqual(actions, [{ peer: 'user:2', action: 'unarchive' }, { peer: 'user:1', action: 'archive' }]);
       // The badge counts unread archived chats; Layla's two unread messages
       // land in the archive with her.
@@ -133,7 +144,6 @@ const puppeteer = require('puppeteer-core');
       // Clicking the button never opens the chat: reading is the row's job.
       assert.equal(await page.$eval('#chat-pane', el => el.hidden), true);
 
-      await settled();
       // Back into the archive: Layla's chat is there with its unread badge.
       await press(chip);
       await page.waitForSelector(row('user:1'));
@@ -166,10 +176,10 @@ const puppeteer = require('puppeteer-core');
         'Tab from a chat row must reach its archive button');
       await page.keyboard.press('Enter');
       await page.waitForFunction(peer => !document.querySelector(`#chatlist .row[data-peer="${peer}"]`), {}, 'user:3');
+      await settled();
       assert.equal(actions.length, beforeTab + 1);
       assert.deepEqual(actions.at(-1), { peer: 'user:3', action: 'archive' });
 
-      await settled();
       // The button's own guards refuse before any request goes out: a switch in
       // flight, and a status that is not ready. Both are set, not raced.
       const beforeGuards = actions.length;
@@ -208,23 +218,19 @@ const puppeteer = require('puppeteer-core');
 
       // The revert is by identity, not by session: a scope change while the
       // request is in flight must still correct a row that survived it.
-      holdPeer = 'user:2';
-      await page.evaluate(() => document.querySelector('#chatlist .row[data-peer="user:2"] [data-row-archive]').click());
+      const refused = await holdMove('user:2', () => press(archiveBtn('user:2')));
       await page.waitForFunction(() => state.dialogs.find(d => d.peer.key === 'user:2')?.dialog.folder === 1);
       const oldID = await page.evaluate(() => {
         const before = state.status.self.id;
         state.status.self.id = before + 1;
         return before;
       });
-      await page.evaluate(() => {}); // let the render settle before the reply
-      heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
-      await new Promise(resolve => setTimeout(resolve, 400));
+      await refused.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
+      await settled();
       assert.equal(await page.evaluate(() => state.dialogs.find(d => d.peer.key === 'user:2')?.dialog.folder), 0,
         'a refused reply must revert the folder even when the scope moved under it');
       assert.notEqual(await page.$(row('user:2')), null, 'the chat stays in the list when the refused reply lands under a moved scope');
       await page.evaluate((id) => { state.status.self.id = id; }, oldID);
-      holdPeer = '';
-      heldAction = null;
 
       // The case that tells identity from a key lookup: a scope change replaces
       // the list with a different object under the same peer key, as another
@@ -240,7 +246,7 @@ const puppeteer = require('puppeteer-core');
         state.dialogs = state.dialogs.map(d => d === target ? replacement : d);
         window.__replacement = replacement;
       });
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await settled();
       assert.equal(await page.evaluate(() => window.__replacement.dialog.folder), 1,
         'a refused reply from the old session must not rewrite the replacement row');
       assert.equal(await page.evaluate(() => state.dialogs.includes(window.__replacement)), true,
@@ -321,8 +327,7 @@ const puppeteer = require('puppeteer-core');
       await openHeader();
       assert.equal(await page.$eval(unarchive, el => el.textContent.trim()),
         lang === 'ar' ? 'إخراج المحادثة من الأرشيف' : 'Unarchive chat');
-      holdPeer = 'user:1';
-      await page.click(unarchive);
+      const returning = await holdMove('user:1', () => page.click(unarchive));
       await page.waitForSelector(row('user:1'));
       // A second, opposite action through either the row or header is refused.
       await press(archiveBtn('user:1'));
@@ -333,7 +338,7 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual(actions.slice(beforeHeader), [
         {peer: 'user:1', action: 'archive'}, {peer: 'user:1', action: 'unarchive'}]);
       dialogs[0].dialog.folder = 0;
-      await heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await returning.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
       await settled();
       assert.ok(await page.$(row('user:1')), 'confirmed unarchive returns the original chat');
       assert.equal(await page.evaluate(() => state.active), 'user:1');
@@ -350,15 +355,14 @@ const puppeteer = require('puppeteer-core');
       });
       assert.notEqual(livePeer, '', 'the interleaving row needs a chat in the inbox');
       const folderOf = peer => page.evaluate(p => state.dialogs.find(d => d.peer.key === p)?.dialog.folder ?? 'gone', peer);
-      holdPeer = livePeer;
-      await press(archiveBtn(livePeer));
+      const moving = await holdMove(livePeer, () => press(archiveBtn(livePeer)));
       assert.equal(await folderOf(livePeer), 1, 'the optimistic move lands at once');
       // The competing read: the list as it was before the move, applied while
       // the answer is still held.
       await page.evaluate(() => { void refreshDialogs().catch(() => {}); });
       await page.waitForFunction(peer => state.dialogs.find(d => d.peer.key === peer)?.dialog.folder === 0, {}, livePeer);
       failRefresh = true;
-      await heldAction.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await moving.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
       await page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')].some(el =>
         el.textContent === t('Chat updated, but the list did not refresh.')));
       await settled();
@@ -367,8 +371,6 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$(row(livePeer)), null,
         'the archived chat stays out of the inbox after the failed refresh');
       failRefresh = false;
-      holdPeer = '';
-      heldAction = null;
 
       if (errors.length) assert.fail(`page errors: ${errors.join(' | ')}`);
     }

@@ -61,13 +61,19 @@ const EMOJI = '\u{1F642}';
     assert.ok(quoteBody.startsWith(selectBody), 'the select clip is a prefix of the quote clip');
     assert.ok(pinBody.startsWith(quoteBody), 'the quote clip is a prefix of the pinned clip');
 
-    // 3. A ZWJ family exactly at the boundary stays whole. 119 ASCII units plus
-    //    the family is one grapheme past the 120 the banner allows, so the
-    //    family is the character the cut would have landed on.
+    // 3. Exactly 120 graphemes keeps the family whole, with no ellipsis.
+    // An extra grapheme is omitted and replaced by an ellipsis.
     const boundary = 'a'.repeat(119) + FAMILY;
-    const fam = await through(boundary);
-    assert.ok(fam.pin.endsWith(FAMILY + '\u2026'), `the family emoji survives whole: ${JSON.stringify(fam.pin.slice(-14))}`);
+    const exact = await through(boundary);
+    assert.equal(exact.pin, boundary, 'an exact-length family preview is not clipped');
+    const fam = await through(boundary + 'b');
+    assert.equal(fam.pin, boundary + '\u2026', 'clipping omits only the extra grapheme');
     assert.ok(!LONE.test(fam.pin), 'no lone surrogate at the family boundary');
+
+    const shortEmoji = EMOJI.repeat(61);
+    const shortArabic = 'مَ'.repeat(50);
+    assert.equal((await through(shortEmoji)).pin, shortEmoji, 'short emoji preview has no ellipsis');
+    assert.equal((await through(shortArabic)).quote, shortArabic, 'short Arabic preview has no ellipsis');
 
     // 4. Short text is returned untouched, with no ellipsis.
     const short = 'a'.repeat(119);

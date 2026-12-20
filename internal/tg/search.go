@@ -99,6 +99,10 @@ type PublicSearch struct {
 // SearchPublic asks the directory for users, groups and channels matching the
 // query. It is called only when a person asks for the public group of the
 // search, never on a keystroke by itself.
+// ErrPublicSearchOffline says the account is not connected, which the page
+// answers with a sentence of its own rather than whatever the transport said.
+var ErrPublicSearchOffline = errors.New("Telegram is not connected yet. Try again in a moment.")
+
 func (m *Manager) SearchPublic(ctx context.Context, query string) (PublicSearch, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -108,7 +112,7 @@ func (m *Manager) SearchPublic(ctx context.Context, query string) (PublicSearch,
 	}
 	client, current := m.linkReadSession(ctx)
 	if client == nil {
-		return PublicSearch{}, errors.New("Telegram is not connected yet. Try again in a moment.")
+		return PublicSearch{}, ErrPublicSearchOffline
 	}
 	ctx, release := m.beginPublicSearch(ctx)
 	defer release()

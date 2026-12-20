@@ -1595,7 +1595,22 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusTooManyRequests, err)
 			return
 		}
-		fail(w, http.StatusBadGateway, err)
+		// A code, not the error's own words. humanError passes anything that is
+		// not a Telegram error straight through, so the raw text here can be
+		// "context deadline exceeded" or a dialer message carrying the data
+		// centre's address - neither belongs in the results box, and neither can
+		// be translated. The page maps these three codes to sentences it owns.
+		code := "search_failed"
+		switch {
+		case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
+			// The handler's own deadline, or one the transport reported: either
+			// way the reader gets the sentence for a slow answer, not the
+			// transport's words.
+			code = "search_timeout"
+		case errors.Is(err, tg.ErrPublicSearchOffline):
+			code = "search_offline"
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code})
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

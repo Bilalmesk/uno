@@ -5090,22 +5090,28 @@ function renderComposerMirror() {
   const list = composerFormat()
     .filter((e) => e.o >= 0 && e.l > 0 && e.o + e.l <= text.length)
     .sort((a, b) => a.o - b.o || b.l - a.l);
-  const marks = new Map();
-  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
-  for (const e of list) {
-    at(e.o).open.push('<span class="fmt-' + e.t + '">');
-    at(e.o + e.l).close.push('</span>');
-  }
-  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  // Styles are drawn per segment rather than as open and close tags at the
+  // range edges. Two ranges that overlap partially cannot both be expressed as
+  // a tag pair without crossing, which is how "abc" bold plus "cde" italic used
+  // to draw bold through "de" (#393): every boundary is a segment edge, and a
+  // segment is wrapped in exactly the styles covering it, so nothing crosses.
+  const points = new Set([0, text.length]);
+  for (const e of list) { points.add(e.o); points.add(e.o + e.l); }
+  const edges = Array.from(points).filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
   let out = '';
-  let cursor = 0;
-  for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
-    const mark = marks.get(p);
-    out += mark.close.reverse().join('') + mark.open.join('');
-    cursor = p;
+  for (let i = 0; i < edges.length - 1; i += 1) {
+    const from = edges[i];
+    const to = edges[i + 1];
+    if (to <= from) continue;
+    const piece = esc(text.slice(from, to));
+    const covering = COMPOSER_FORMATS.filter((type) =>
+      list.some((e) => e.t === type && e.o <= from && e.o + e.l >= to));
+    let wrapped = piece;
+    for (let k = covering.length - 1; k >= 0; k -= 1) {
+      wrapped = '<span class="fmt-' + covering[k] + '">' + wrapped + '</span>';
+    }
+    out += wrapped;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
   // A trailing newline would collapse in the mirror and leave the last line
   // shorter than the textarea's, so a zero-width space holds the height.
   mirror.innerHTML = text.endsWith('\n') ? out + '\u200b' : out;

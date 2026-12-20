@@ -152,6 +152,40 @@ const puppeteer = require('puppeteer-core');
     assert.ok(arrived.bubble.includes(withEmoji), `the whole line arrived: ${arrived.bubble}`);
     assert.deepEqual(await formats(), [], 'sending clears the formatting with the text');
 
+    // 5b. Two styles over partially overlapping selections. "abcde" with
+    // "abc" bold and "cde" italic has to draw as: ab bold, c bold and italic,
+    // de italic. The spans cannot cross, so the mirror has to split them.
+    await put('abcde');
+    await select(0, 3);
+    await bold();
+    await select(2, 5);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('i');
+    await page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 60));
+    const segments = await page.evaluate(() => {
+      const out = [];
+      const walk = (node, styles) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === 3) {
+            for (const ch of child.textContent) out.push({ ch, styles: [...styles].sort().join('+') });
+          } else if (child.nodeType === 1) {
+            const cls = [...child.classList].filter((c) => c.startsWith('fmt-')).map((c) => c.slice(4));
+            walk(child, new Set([...styles, ...cls]));
+          }
+        }
+      };
+      walk($('#composer-mirror'), new Set());
+      return out;
+    });
+    assert.deepEqual(segments, [
+      { ch: 'a', styles: 'bold' }, { ch: 'b', styles: 'bold' },
+      { ch: 'c', styles: 'bold+italic' },
+      { ch: 'd', styles: 'italic' }, { ch: 'e', styles: 'italic' },
+    ], `overlapping selections draw as three segments: ${JSON.stringify(segments)}`);
+    assert.deepEqual((await formats()).sort((a, b) => a.t.localeCompare(b.t)),
+      [{ t: 'bold', o: 0, l: 3 }, { t: 'italic', o: 2, l: 3 }], 'the two ranges are kept as they were');
+
     // 6b. The composer trims what it sends. A span measured against the
     // composer has to move onto the text that goes out, or a bold word after
     // leading spaces is refused by the server for not fitting.

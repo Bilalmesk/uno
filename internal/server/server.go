@@ -733,10 +733,11 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Peer    string `json:"peer"`
-		Text    string `json:"text"`
-		ReplyTo int    `json:"reply_to"`
-		Silent  bool   `json:"silent"`
+		Peer     string          `json:"peer"`
+		Text     string          `json:"text"`
+		ReplyTo  int             `json:"reply_to"`
+		Silent   bool            `json:"silent"`
+		Entities []tg.TextEntity `json:"entities"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -752,9 +753,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent)
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent, req.Entities)
 	if err != nil {
-		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) || errors.Is(err, tg.ErrEntityInvalid) {
 			fail(w, http.StatusBadRequest, err)
 			return
 		}
@@ -996,9 +997,10 @@ func (s *Server) handleVote(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Peer string `json:"peer"`
-		ID   int    `json:"id"`
-		Text string `json:"text"`
+		Peer     string          `json:"peer"`
+		ID       int             `json:"id"`
+		Text     string          `json:"text"`
+		Entities []tg.TextEntity `json:"entities"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
@@ -1018,8 +1020,12 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text)
+	msg, err := s.mgr.EditMessage(ctx, req.Peer, req.ID, req.Text, req.Entities)
 	if err != nil {
+		if errors.Is(err, tg.ErrEntityInvalid) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
 		if errors.Is(err, tg.ErrMessageEmpty) {
 			fail(w, http.StatusBadRequest, errors.New("A message with no media has nothing left once its text is removed."))
 			return

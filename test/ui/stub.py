@@ -909,7 +909,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     if queue in SUBSCRIBERS:
                         SUBSCRIBERS.remove(queue)
             return
-        if p == '/api/_stats': return self._json({"typing_posts": STATS["typing"],
+        if p == '/api/_stats': return self._json({"sent_bodies": STATS.get("sent_bodies", []),
+            "typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
             "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", [])})
         if p == '/api/media':
@@ -1081,10 +1082,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return
             n = STATS.setdefault("sent", 0) + 1
             STATS["sent"] = n
+            # What the page asked to send, kept so a harness can check the
+            # entities that went out rather than only what came back.
+            STATS.setdefault("sent_bodies", []).append(body)
             self._json({"ok": True, "message": {
                 "peer_key": body.get("peer", "user:1"), "msg_id": 9000 + n,
                 "sender_key": "user:1", "ts": int(_t.time()), "text": body.get("text", ""),
-                "media_kind": "", "media_json": "", "entities": "", "out": True,
+                "media_kind": "", "media_json": "",
+                "entities": json.dumps(body.get("entities") or []), "out": True,
                 "reply_to": body.get("reply_to", 0), "edit_ts": 0, "reactions": ""}})
             return
         if route == '/api/bot-button' and MODE == 'app-inline':

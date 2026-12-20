@@ -4636,14 +4636,17 @@ function noteDraftGeneration(peer) {
   draftGenerations.set(key, draftGeneration(key) + 1);
 }
 
-function queueServerDraft(peer, text, allowed) {
+function queueServerDraft(peer, text, entities, allowed) {
+  // The spans are the ones captured with the text, never the composer's state
+  // when the queue drains: a draft must come back exactly as it was left.
+  const spans = Array.isArray(entities) ? entities : [];
   const prior = serverDraftQueue.get(peer) || Promise.resolve();
   const next = prior.catch(() => {})
     .then(() => {
       // Checked again when the write actually runs: a request queued behind a
       // slow save may have waited through an account switch or new typing.
       if (allowed && !allowed()) return;
-      return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text }) });
+      return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text, entities: spans }) });
     });
   serverDraftQueue.set(peer, next);
   void next.catch(() => {}).then(() => {
@@ -4693,7 +4696,7 @@ function scheduleServerDraft(text) {
   cancelServerDraft();
   const account = signedInAccount(), scope = chatMenuScope();
   if (!state.active || !account || !scope || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
-  const item = { peer: state.active, account, scope, text };
+  const item = { peer: state.active, account, scope, text, entities: draftFormatOf(state.active, text) };
   item.timer = setTimeout(() => { if (pendingServerDraft === item) void flushServerDraft(item); }, 1200);
   pendingServerDraft = item;
 }
@@ -4704,7 +4707,7 @@ async function flushServerDraft(item) {
     item.account === signedInAccount() && item.scope === chatMenuScope();
   if (!allowed()) return;
   try {
-    await queueServerDraft(item.peer, item.text, allowed);
+    await queueServerDraft(item.peer, item.text, item.entities, allowed);
   } catch (e) { /* best effort; the local draft is kept */ }
 }
 
@@ -4734,7 +4737,7 @@ function clearServerDraft(peer, sent) {
   if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
   const allowed = () => !accountView.changing && !draftSignOutPending &&
     account === signedInAccount() && scope === chatMenuScope() && !hasNewerDraft();
-  void queueServerDraft(peer, '', allowed).catch(() => {});
+  void queueServerDraft(peer, '', [], allowed).catch(() => {});
 }
 
 function saveDraft() {
@@ -4764,6 +4767,11 @@ function restoreDraft() {
       box.style.height = Math.min(box.scrollHeight, 160) + 'px';
     }
   } catch (e) { /* ignore */ }
+  composerBefore = box.value;
+  // The restored text is the one the draft's spans were measured against; any
+  // that no longer fit are dropped here rather than drawn on this draft.
+  setComposerFormat(draftFormatOf(state.active, box.value));
+  renderComposerMirror();
 }
 
 // A local emoji set: no API call, no picker state to sync, works offline.
@@ -4937,6 +4945,223 @@ function insertAtCursor(box, text) {
   const pos = start + text.length;
   box.setSelectionRange(pos, pos);
   box.focus();
+}
+
+
+/* ---------- composer formatting ---------- */
+// Formatting lives beside the draft as a list of {t, o, l} in UTF-16 code
+// units: the unit the textarea's own selection reports and the unit Telegram
+// measures entities in, so nothing here counts characters or runes. An emoji
+// is two units on both sides of the wire, which is what keeps a bold word after
+// an emoji bold.
+const COMPOSER_FORMATS = ['bold', 'italic', 'code', 'pre', 'underline', 'strike', 'spoiler', 'quote'];
+const draftFormats = new Map();
+let editingFormat = [];
+let composerBefore = '';
+
+function composerFormat() {
+  return state.editing ? editingFormat : draftFormatOf(state.active, $('#composer')?.value || '');
+}
+
+// A format list belongs to a profile and a peer, exactly like the draft it
+// describes: two profiles can hold the same peer key, and one profile's bold
+// must never land on the other's draft.
+function draftFormatKey(peer) {
+  return profileKey('uno-fmt:' + (peer || ''));
+}
+
+// Spans are only meaningful for the text they were measured against. Given the
+// text, a span that no longer fits is dropped rather than carried onto a
+// different draft.
+function draftFormatOf(peer, text) {
+  const key = draftFormatKey(peer);
+  const list = draftFormats.get(key) || [];
+  if (typeof text !== 'string') return list;
+  const fits = list.filter((e) => e && e.o >= 0 && e.l > 0 && e.o + e.l <= text.length);
+  if (fits.length !== list.length) {
+    if (fits.length) draftFormats.set(key, fits);
+    else draftFormats.delete(key);
+  }
+  return fits;
+}
+
+// The composer's text is trimmed on the way out, so a span measured against the
+// composer has to be moved onto the text that is actually sent or saved. Only
+// the two ends can move: trimming removes whitespace and nothing else.
+function entitiesForOutgoing(entities, source, outgoing) {
+  const list = Array.isArray(entities) ? entities : [];
+  const raw = String(source == null ? '' : source);
+  const out = String(outgoing == null ? '' : outgoing);
+  if (!list.length || raw === out) return list;
+  const lead = raw.length - raw.replace(/^\s+/, '').length;
+  const tail = raw.length - raw.replace(/\s+$/, '').length;
+  const end = Math.max(lead, raw.length - tail);
+  const moved = [];
+  for (const e of list) {
+    const start = Math.max(e.o, lead);
+    const stop = Math.min(e.o + e.l, end);
+    if (!(stop > start)) continue;
+    moved.push({ t: e.t, o: start - lead, l: stop - start });
+  }
+  return moved;
+}
+
+// Signing out clears this profile's drafts, so it clears the formatting that
+// belonged to them as well.
+function clearProfileFormats() {
+  const marker = profileKey('uno-fmt:');
+  for (const key of [...draftFormats.keys()]) {
+    if (key.startsWith(marker)) draftFormats.delete(key);
+  }
+}
+
+function setComposerFormat(list) {
+  const clean = (list || []).filter((e) => e && COMPOSER_FORMATS.includes(e.t) && e.o >= 0 && e.l > 0);
+  if (state.editing) {
+    editingFormat = clean;
+  } else if (clean.length) {
+    draftFormats.set(draftFormatKey(state.active), clean);
+  } else {
+    draftFormats.delete(draftFormatKey(state.active));
+  }
+  renderComposerMirror();
+  return clean;
+}
+
+function parseComposerEntities(json) {
+  let list = [];
+  try { list = JSON.parse(json || '[]') || []; } catch (e) { list = []; }
+  return (Array.isArray(list) ? list : [])
+    .filter((e) => e && COMPOSER_FORMATS.includes(e.t) && e.o >= 0 && e.l > 0)
+    .map((e) => ({ t: e.t, o: e.o, l: e.l }));
+}
+
+// Where a boundary moves when text is replaced. The start and end of a span
+// are mapped differently on purpose: typing at a span's left edge pushes it
+// along without growing it, and typing at its right edge does not extend it,
+// while typing strictly inside it does.
+function composerBoundary(p, start, end, delta, isEnd) {
+  if (start === end) {
+    const before = isEnd ? p <= start : p < start;
+    return before ? p : p + delta;
+  }
+  if (p <= start) return p;
+  if (p >= end) return p + delta;
+  return start;
+}
+
+function adjustComposerFormat(list, start, end, inserted) {
+  const delta = inserted - (end - start);
+  const out = [];
+  for (const e of list) {
+    const o = composerBoundary(e.o, start, end, delta, false);
+    const eEnd = composerBoundary(e.o + e.l, start, end, delta, true);
+    if (eEnd - o > 0) out.push({ t: e.t, o, l: eEnd - o });
+  }
+  return out;
+}
+
+// The mirror draws the same characters the textarea holds, in the same order
+// and with the same metrics, so the two line up while typing - including in
+// Arabic, where the browser decides the visual order for both layers from the
+// same plaintext text and the same direction.
+function renderComposerMirror() {
+  const box = $('#composer');
+  const mirror = $('#composer-mirror');
+  if (!box || !mirror) return;
+  // The mirror is a sibling of the textarea, not a wrapper around it, so it is
+  // placed over the box the textarea actually occupies: the same border and
+  // padding, so the glyphs line up to the pixel.
+  mirror.style.left = box.offsetLeft + 'px';
+  mirror.style.top = box.offsetTop + 'px';
+  mirror.style.width = box.offsetWidth + 'px';
+  mirror.style.height = box.offsetHeight + 'px';
+  const text = box.value;
+  const list = composerFormat()
+    .filter((e) => e.o >= 0 && e.l > 0 && e.o + e.l <= text.length)
+    .sort((a, b) => a.o - b.o || b.l - a.l);
+  const marks = new Map();
+  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
+  for (const e of list) {
+    at(e.o).open.push('<span class="fmt-' + e.t + '">');
+    at(e.o + e.l).close.push('</span>');
+  }
+  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  let out = '';
+  let cursor = 0;
+  for (const p of points) {
+    if (p > cursor) out += esc(text.slice(cursor, p));
+    const mark = marks.get(p);
+    out += mark.close.reverse().join('') + mark.open.join('');
+    cursor = p;
+  }
+  if (cursor < text.length) out += esc(text.slice(cursor));
+  // A trailing newline would collapse in the mirror and leave the last line
+  // shorter than the textarea's, so a zero-width space holds the height.
+  mirror.innerHTML = text.endsWith('\n') ? out + '\u200b' : out;
+  mirror.scrollTop = box.scrollTop;
+  mirror.scrollLeft = box.scrollLeft;
+}
+
+// The changed span is what differs between the old and new text, found from the
+// outside in: an insertion at [start,start) or a replacement of [start,end).
+function composerTextChanged() {
+  const box = $('#composer');
+  if (!box) return;
+  const text = box.value;
+  const before = composerBefore;
+  composerBefore = text;
+  if (text !== before) {
+    let start = 0;
+    const max = Math.min(before.length, text.length);
+    while (start < max && before[start] === text[start]) start += 1;
+    let endBefore = before.length;
+    let endAfter = text.length;
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === text[endAfter - 1]) {
+      endBefore -= 1;
+      endAfter -= 1;
+    }
+    const list = adjustComposerFormat(composerFormat(), start, endBefore, endAfter - start);
+    const clean = list.filter((e) => e.o + e.l <= text.length);
+    if (state.editing) editingFormat = clean;
+    else if (clean.length) draftFormats.set(draftFormatKey(state.active), clean);
+    else draftFormats.delete(draftFormatKey(state.active));
+  }
+  renderComposerMirror();
+}
+
+// Applying a style over a selection that is already entirely that style takes
+// it away, which is what every editor does. Bold over italic is two spans on
+// one range, never a nested one.
+function applyComposerFormat(type) {
+  const box = $('#composer');
+  if (!box || box.disabled || !COMPOSER_FORMATS.includes(type)) return false;
+  const start = box.selectionStart ?? 0;
+  const end = box.selectionEnd ?? 0;
+  if (end <= start) return false;
+  const list = composerFormat();
+  const covered = list.some((e) => e.t === type && e.o <= start && e.o + e.l >= end);
+  let next;
+  if (covered) {
+    next = list.filter((e) => !(e.t === type && e.o <= start && e.o + e.l >= end));
+  } else {
+    next = list.filter((e) => !(e.t === type && e.o < end && e.o + e.l > start));
+    next.push({ t: type, o: start, l: end - start });
+  }
+  setComposerFormat(next);
+  box.focus();
+  return true;
+}
+
+function composerFormatEntities() {
+  return composerFormat().map((e) => ({ t: e.t, o: e.o, l: e.l }));
+}
+
+function resetComposerFormat() {
+  editingFormat = [];
+  draftFormats.delete(draftFormatKey(state.active));
+  composerBefore = $('#composer')?.value || '';
+  renderComposerMirror();
 }
 
 function peerOf(key) {
@@ -7244,6 +7469,9 @@ function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID &
   $('#reply-bar').hidden = true;
   const box = $('#composer');
   box.value = target.text;
+  editingFormat = parseComposerEntities(target.entities);
+  composerBefore = box.value;
+  renderComposerMirror();
   box.focus();
   box.style.height = 'auto';
   box.style.height = Math.min(box.scrollHeight, 160) + 'px';
@@ -7257,6 +7485,9 @@ function cancelEdit() {
   state.editing = null;
   const composer = $('#composer');
   composer.value = '';
+  editingFormat = [];
+  composerBefore = '';
+  renderComposerMirror();
   composer.style.height = 'auto';
   // The cancel control disappears. Hand focus back before hiding it.
   if (document.activeElement === $('#edit-cancel')) composer.focus({ preventScroll: true });
@@ -7266,7 +7497,8 @@ function cancelEdit() {
 
 async function saveEdit() {
   const box = $('#composer');
-  const text = box.value.trim();
+  const raw = box.value;
+  const text = raw.trim();
   const id = state.editing;
   const peer = state.active;
   const load = state.chatLoad;
@@ -7285,7 +7517,7 @@ async function saveEdit() {
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
-    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text }) });
+    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text, entities: entitiesForOutgoing(editingFormat, raw, text) }) });
     if (!current()) return;
     const previous = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
     const edited = data?.message;
@@ -8884,7 +9116,8 @@ function updateComposerCount() {
 
 async function sendMessage() {
   const box = $('#composer');
-  const text = box.value.trim();
+  const raw = box.value;
+  const text = raw.trim();
   const peer = state.active;
   const current = textSendView(peer);
   // Editing is not sending. An empty composer during an edit means the caption
@@ -8897,6 +9130,9 @@ async function sendMessage() {
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   const replyTo = state.replyTo || 0;
+  // The formatting the composer is showing travels with the message, in the
+  // same UTF-16 offsets, so what arrives is what was on screen.
+  const entities = entitiesForOutgoing(composerFormatEntities(), raw, text);
   // The clear this send may earn belongs to the account, the scope and the
   // draft generation it started under. Captured now, carried into the clear.
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
@@ -8905,6 +9141,7 @@ async function sendMessage() {
   // server draft - a clear, even if the send is refused.
   cancelDraftSave();
   box.value = '';
+  setComposerFormat([]);
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
   // The message replaces the draft on the server as well, but only once the
   // send has actually gone: a refused send keeps the draft for the retry.
@@ -8917,6 +9154,7 @@ async function sendMessage() {
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
     text,
+    entities: entities.length ? JSON.stringify(entities) : '',
     out: true,
     silent: state.silent === true,
     media_kind: '',
@@ -8936,7 +9174,7 @@ async function sendMessage() {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true, entities }),
     });
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
@@ -8993,7 +9231,7 @@ async function retrySend(id) {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true }),
+      body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true, entities: parseComposerEntities(row.entities) }),
     });
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
@@ -13210,11 +13448,36 @@ function bindApp() {
   composer.addEventListener('input', () => {
     composer.style.height = 'auto';
     composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    composerTextChanged();
     updateComposerCount();
     scheduleDraftSave();
     maybeSendTyping();
     updateShortcodeSuggest();
   });
+  // The mirror follows the textarea's own scroll, so a long draft keeps the
+  // styling on the line it belongs to.
+  composer.addEventListener('scroll', () => {
+    const mirror = $('#composer-mirror');
+    if (!mirror) return;
+    mirror.scrollTop = composer.scrollTop;
+    mirror.scrollLeft = composer.scrollLeft;
+  });
+  // The composer moves and resizes with the window, the pane and the textarea's
+  // own growth; the mirror is placed from that box every time it changes.
+  window.addEventListener('resize', () => {
+    // A narrower window wraps the draft onto more lines; the box has to grow
+    // before the mirror is placed on it, or the last line is cut off.
+    if (composer.value) {
+      composer.style.height = 'auto';
+      composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    }
+    renderComposerMirror();
+  });
+  // The textarea also grows by itself when a line wraps or the draft gets a
+  // line longer; watching its box covers that, the window and the pane alike.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => renderComposerMirror()).observe(composer);
+  }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
   $('#shortcode-pop').addEventListener('mousedown', (e) => e.preventDefault());
@@ -13228,6 +13491,16 @@ function bindApp() {
   composer.addEventListener('blur', closeShortcode);
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
+    // The four formatting shortcuts. They come before anything else so a
+    // browser binding for the same chord never sees them.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing) {
+      const key = e.key.toLowerCase();
+      const style = key === 'b' && !e.shiftKey ? 'bold'
+        : key === 'i' && !e.shiftKey ? 'italic'
+          : key === 'm' && e.shiftKey ? 'code'
+            : key === 'b' && e.shiftKey ? 'pre' : '';
+      if (style && applyComposerFormat(style)) { e.preventDefault(); return; }
+    }
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
     // even when composition has already ended.
@@ -13592,6 +13865,7 @@ function bindApp() {
     cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      clearProfileFormats();
       retireNotifications();
       clearTypingPeers();
       state.status = status;

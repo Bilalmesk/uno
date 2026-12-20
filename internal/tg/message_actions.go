@@ -169,7 +169,7 @@ func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*
 // media the same request would leave nothing at all, and it stays refused
 // before any network call. Whether Telegram accepts the empty edit is not
 // something this code decides: the answer, including a refusal, passes through.
-func (m *Manager) EditMessage(ctx context.Context, key string, id int, text string) (store.Message, error) {
+func (m *Manager) EditMessage(ctx context.Context, key string, id int, text string, entities []TextEntity) (store.Message, error) {
 	if strings.TrimSpace(text) == "" {
 		// Without a store there is no way to know whether this message has
 		// media, and a guess here would either refuse a real caption clear or
@@ -191,10 +191,10 @@ func (m *Manager) EditMessage(ctx context.Context, key string, id int, text stri
 	if !current() {
 		return store.Message{}, ErrMessageActionOffline
 	}
-	return m.editMessage(ctx, client.API(), current, key, id, text)
+	return m.editMessage(ctx, client.API(), current, key, id, text, entities)
 }
 
-func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current func() bool, key string, id int, text string) (store.Message, error) {
+func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current func() bool, key string, id int, text string, entities []TextEntity) (store.Message, error) {
 	var empty store.Message
 	if !current() || id <= 0 || id > 1<<31-1 {
 		return empty, ErrMessageActionStale
@@ -211,8 +211,15 @@ func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current
 	if !current() || ctx.Err() != nil {
 		return empty, ErrMessageActionStale
 	}
+	styled, err := TextEntities(text, entities)
+	if err != nil {
+		return empty, err
+	}
 	request := &tg.MessagesEditMessageRequest{Peer: peer, ID: id}
 	request.SetMessage(text)
+	if len(styled) > 0 {
+		request.SetEntities(styled)
+	}
 	result, err := api.MessagesEditMessage(ctx, request)
 	if err != nil {
 		return empty, humanError(err)

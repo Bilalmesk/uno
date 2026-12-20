@@ -139,7 +139,7 @@ func TestForwardResponseScope(t *testing.T) {
 func TestEditResponseIdentity(t *testing.T) {
 	for _, key := range []string{"user:4", "channel:7"} {
 		m, f := replyFixture(t)
-		saved, err := m.editMessage(t.Context(), f, func() bool { return true }, key, 11, "new")
+		saved, err := m.editMessage(t.Context(), f, func() bool { return true }, key, 11, "new", nil)
 		if err != nil || saved.MsgID != 11 || saved.PeerKey != key || saved.Text != "new" || saved.EditTS != 40 || saved.Entities == "" {
 			t.Fatalf("saved=%+v err=%v", saved, err)
 		}
@@ -169,7 +169,7 @@ func TestEditResponseCannotInventOrRevive(t *testing.T) {
 					active = false
 				}
 			}
-			if _, err := m.editMessage(t.Context(), f, func() bool { return active }, "user:4", 11, "new"); !errors.Is(err, ErrMessageActionUnconfirmed) {
+			if _, err := m.editMessage(t.Context(), f, func() bool { return active }, "user:4", 11, "new", nil); !errors.Is(err, ErrMessageActionUnconfirmed) {
 				t.Fatalf("unconfirmed edit: %v", err)
 			}
 			row, err := m.st.GetMessage("user:4", 11)

@@ -2563,12 +2563,19 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 #btn-voice-call, #btn-video-call { color: var(--accent); }
 #btn-voice-call svg, #btn-video-call svg, #btn-chat-actions svg { inline-size: 19px; block-size: 19px; }
 #btn-chat-actions[aria-expanded="true"] { background: var(--fill-2); color: var(--text); }
+#peer-profile, #outgoing-call { animation: none; }
 @media (max-width: 540px) {
   .chat-head { gap: 5px; padding-inline: 8px; }
+  .peer-profile-entry { gap: 7px; }
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
   .chat-head-actions .icon-btn { width: 31px; }
   .chat-head-actions #btn-refresh { display: none; }
+  .messages { padding-inline: 12px; }
+  .msg:has(> .bubble > .play.voice) { max-inline-size: 100%; }
+  .msg > .bubble:has(> .play.voice), .bubble .play.voice { min-inline-size: 0; }
+  .bubble .play.voice { inline-size: 230px; max-inline-size: 100%; gap: 6px; }
+  .bubble .play.voice .wave { overflow: hidden; }
 }
 @media (max-width: 370px) {
   .chat-head-actions #btn-vault { display: none; }

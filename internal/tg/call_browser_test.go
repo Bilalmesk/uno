@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,9 @@ import (
 func TestCallBrowserMedia(t *testing.T) {
 	chrome, err := exec.LookPath("google-chrome")
 	if err != nil {
+		if runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatalf("cannot exercise the browser media connection on the hosted runner: %v", err)
+		}
 		t.Skip("google-chrome is not installed")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

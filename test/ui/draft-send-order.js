@@ -31,6 +31,23 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
     (await (await fetch('/api/_stats', { cache: 'no-store' })).json()).drafts || []);
   const waitSendDone = (text) => page.waitForFunction(
     (t) => window.__net.events.includes('send-done:' + JSON.stringify(t)), { timeout: 8000 }, text);
+  // A state wait that fails with what it was waiting for and what the page
+  // actually had. A bare waitForFunction times out with "Waiting failed:
+  // 6000ms exceeded", which says nothing about what broke - and when the
+  // failure is a write the app never sent, that is the whole diagnosis.
+  const waitForDraft = async (name, text) => {
+    try {
+      await page.waitForFunction((t) => window.__net.draftPosts.some((d) => d.text === t), { timeout: 6000 }, text);
+    } catch (e) {
+      const seen = await page.evaluate(() => ({
+        drafts: window.__net.draftPosts.map((d) => ({ peer: d.peer, text: d.text })),
+        events: window.__net.events.slice(-8),
+        sends: window.__net.sends.map((s) => s.text),
+      })).catch(() => null);
+      throw new Error(name + ' - no draft write for ' + JSON.stringify(text) + ' within 6s; the page had ' +
+        JSON.stringify(seen));
+    }
+  };
 
   try {
     await page.goto(TARGET, { waitUntil: 'domcontentloaded' });
@@ -111,15 +128,14 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
     // The retry's own clear has to land before the next row types: a clear still
     // on its way would cancel that row's pending draft save and make the row
     // wait on a write that is never sent.
-    await page.waitForFunction(() => window.__net.draftPosts.some((d) => d.text === ''), { timeout: 6000 });
+    await waitForDraft('the retry\'s clear never reached the engine', '');
     await sleep(100);
 
     // 1. A refused send must not clear the synced draft: the user's text is
     //    still unsent, so another device should still show it as a draft.
     await page.click('#composer');
     await page.type('#composer', 'draft kept when the send is refused');
-    await page.waitForFunction(() =>
-      window.__net.draftPosts.some((d) => d.text === 'draft kept when the send is refused'), { timeout: 6000 });
+    await waitForDraft('the typed draft never reached the engine', 'draft kept when the send is refused');
     await sleep(100);
     const beforeRefused = (await net()).drafts.length;
     await page.evaluate(() => { window.__net.sendMode = 'reject'; });

@@ -34,6 +34,11 @@ def check(root, version):
     locked = [p.get("version") for p in packages if p.get("name") == "uno-shell"]
     expect("shell/Cargo.lock uno-shell", locked[0] if len(locked) == 1 else locked)
     wix_value("packaging/uno.wxs", "Package", "Version")
+    # The downgrade guard compares against the package's own version, so it is a
+    # copy of the version like the rest of these. A bump that misses it leaves
+    # the guard refusing a legitimate reinstall of the current build and missing
+    # a real downgrade from the next one.
+    wix_value("packaging/uno.wxs", "UpgradeVersion", "Minimum")
     wix_value("packaging/bundle.wxs", "Bundle", "Version")
     wix_value("packaging/bundle.wxs", "MsiPackage", "SourceFile", fr"dist\uno-{version}-x64.msi")
 

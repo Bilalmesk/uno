@@ -21,9 +21,13 @@
          silently registers nothing. -->
     <Upgrade Id="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70">
       <UpgradeVersion Minimum="0.1.73" IncludeMinimum="no" OnlyDetect="yes"
-                      Property="UNO_NEWER_INSTALLED"
-                      Message="A newer version of Uno is already installed." />
+                      Property="UNO_NEWER_INSTALLED" />
     </Upgrade>
+    <!-- OnlyDetect sets the property and does nothing else; this is the refusal.
+         It is the same shape WiX gives MajorUpgrade's DowngradeErrorMessage,
+         which writes a LaunchCondition row and no removal, and it is what the
+         MSI lost when MajorUpgrade went away. -->
+    <Launch Condition="NOT UNO_NEWER_INSTALLED" Message="A newer version of Uno is already installed." />
 
     <!-- Both processes are closed before an upgrade or an uninstall touches the
          files: the shell owns the window and starts the core, and a locked exe

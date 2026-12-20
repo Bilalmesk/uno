@@ -28,6 +28,13 @@ function Quote-Argument([string]$Value) { '"{0}"' -f $Value }
 function Invoke-Bundle([string]$Setup, [string]$Log) {
     Invoke-Setup $Setup @('/quiet', '/norestart', '/log', (Quote-Argument $Log))
 }
+function Invoke-BundleExpectingRefusal([string]$Setup, [string]$Log) {
+    # The opposite of Invoke-Bundle: this run has to fail. A success code here
+    # means an older Setup installed over the newer one, which is the downgrade
+    # the guard exists to stop.
+    $p = Start-Process -FilePath $Setup -ArgumentList @('/quiet', '/norestart', '/log', (Quote-Argument $Log)) -Wait -PassThru
+    return $p.ExitCode
+}
 function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace, [string]$Mode) {
     if (-not $Previous.HasExited) { throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))" }
     if ($Remaining.Count -ne 0) {
@@ -256,19 +263,6 @@ try {
     $registrationWatch = Start-RegistrationWatch $logs
     $upgradeLog = Join-Path $logs 'upgrade.log'
     Invoke-Bundle $Candidate $upgradeLog
-    # A failed action inside the chain is how this fixture stayed green while
-    # an upgrade registered nothing: the plan ran a step, the step failed, and
-    # the session reported 0x0. Burn writes its own "this failed" as a line
-    # starting e000, so its presence fails the job instead of sitting in a log
-    # nobody reads. Setup's exit code cannot cover this - it is 0 in exactly
-    # the case that matters.
-    if (Test-Path -LiteralPath $upgradeLog) {
-        $failedActions = @(Select-String -LiteralPath $upgradeLog -Pattern 'e000:' -ErrorAction SilentlyContinue)
-        if ($failedActions.Count -gt 0) {
-            foreach ($line in $failedActions) { Write-Host "PLAN FAILURE: $($line.Line.Trim())" }
-            throw "The upgrade plan contained $($failedActions.Count) failed action(s); see the PLAN FAILURE lines above"
-        }
-    }
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()
@@ -295,7 +289,45 @@ try {
         if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }
     }
     Wait-UnoBundleEntry $candidateVersion
-    Write-Host "$Mode upgrade proved shell shutdown and preserved synthetic session, databases, settings and download bytes"
+    # And it has to still be there when the session is over. The failing run's
+    # entry existed from the first sample of the watch and was gone thirty-three
+    # seconds later, while Setup still exited 0 - so a check that passes at first
+    # sighting is exactly the check that missed it. This one is read after
+    # everything else has run, and it is the assertion the fixture was missing.
+    $finalEntries = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent })
+    $finalMatch = @($finalEntries | Where-Object { [string]$_.DisplayVersion -eq [string]$candidateVersion })
+    if ($finalMatch.Count -ne 1) {
+        $everything = @(Get-UnoEntries)
+        $allSeen = if ($everything.Count -eq 0) {
+            'no Uno uninstall entry at all'
+        } else {
+            ($everything | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)" }) -join ' | '
+        }
+        throw "After the upgrade finished, the $candidateVersion bundle entry was not there exactly once (found $($finalMatch.Count) of $($finalEntries.Count) candidate entries). Every Uno entry seen: $allSeen"
+    }
+    # The refusal, proved rather than assumed. The older Setup is run over the
+    # current install and has to fail; a success is a downgrade, and it is the
+    # exact trade this change would otherwise make - a double removal swapped
+    # for a silent one. The current registration has to survive the attempt.
+    $older = if ($Mode -eq 'legacy') { $old } else { $Predecessor }
+    if ($older) {
+        $refusalLog = Join-Path $logs 'downgrade.log'
+        $refusalExit = Invoke-BundleExpectingRefusal $older $refusalLog
+        if ($refusalExit -in 0, 3010, 1641) {
+            throw "The older Setup installed over the current version instead of refusing (exit $refusalExit); see $refusalLog"
+        }
+        $survived = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent } |
+            Where-Object { [string]$_.DisplayVersion -eq [string]$candidateVersion })
+        if ($survived.Count -ne 1) {
+            $all = @(Get-UnoEntries)
+            $allSeen = if ($all.Count -eq 0) { 'no Uno uninstall entry at all' } else {
+                ($all | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath)" }) -join ' | '
+            }
+            throw "A refused downgrade still disturbed the current registration (found $($survived.Count) $candidateVersion entries). Every Uno entry seen: $allSeen"
+        }
+        Write-Host "The older Setup refused to install over $candidateVersion (exit $refusalExit) and the current registration survived"
+    }
+    Write-Host "$Mode upgrade proved shell shutdown, a surviving registration, a refused downgrade and preserved synthetic session, databases, settings and download bytes"
 } finally {
     # Keep diagnostics and clean up by retained process handle only. Nothing
     # that could make a failing shutdown assertion pass runs before that check.

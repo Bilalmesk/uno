@@ -1778,6 +1778,13 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .viewer #viewer-count { margin: -6px 0 0; color: #aeb6c4; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .viewer #viewer-count:empty { display: none; }
 .viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
+/* Do not shrink or move an already visible photo to make room for status. */
+#viewer-img:not([hidden]) ~ .viewer-feedback {
+  position: absolute; inset-inline: 12px; inset-block-end: 12px;
+  inline-size: max-content; max-inline-size: calc(100% - 24px); margin-inline: auto;
+  box-sizing: border-box; padding: 8px 12px; border-radius: 8px;
+  background: rgba(21, 25, 33, .92); z-index: 2;
+}
 .viewer-feedback p { margin: 0; color: #e9edf5; }
 .viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
 .viewer-feedback button[aria-disabled="true"] { opacity: .7; cursor: wait; }

@@ -244,8 +244,14 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		wg.Wait()
 	}()
 
-	handle := func(req Request) {
-		defer wg.Done()
+	superseded := func(req Request) {
+		_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusConflict, Error: "Chat selection changed."})
+	}
+	handle := func(ctx context.Context, req Request) {
+		if ctx.Err() != nil {
+			superseded(req)
+			return
+		}
 		started := time.Now()
 		route, _, _ := strings.Cut(req.Path, "?")
 		log.Printf("ipc: request id=%d %s %s", req.ID, methodOf(req), route)
@@ -257,7 +263,7 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		if len(req.Body) > 0 {
 			body = bytes.NewReader(req.Body)
 		}
-		httpReq, err := http.NewRequest(method, "http://ipc"+req.Path, body)
+		httpReq, err := http.NewRequestWithContext(ctx, method, "http://ipc"+req.Path, body)
 		if err != nil {
 			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: 400, Error: "invalid request path"})
 			return
@@ -327,6 +333,10 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		if retireProgress != nil {
 			retireProgress()
 		}
+		if ctx.Err() != nil {
+			superseded(req)
+			return
+		}
 		// A response body has to be valid JSON or the whole answer disappears:
 		// json.Marshal refuses a RawMessage holding plain text, write fails, and
 		// the page waits for an answer that never comes. A path nobody serves
@@ -357,6 +367,11 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		}
 	}
 
+	// The cache should stay available while a network refresh is pending.
+	cached := newChatReader(&wg, handle, superseded)
+	refresh := newChatReader(&wg, handle, superseded)
+	defer close(cached.next)
+	defer close(refresh.next)
 	reader := bufio.NewReaderSize(in, 1<<20)
 	for {
 		line, err := readLine(reader, lineLimit)
@@ -384,8 +399,20 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		}
 		if req.Path == "/api/state" || req.Path == "/api/accounts/bootstrap" {
 			wg.Add(1)
-			go handle(req)
+			go func() {
+				defer wg.Done()
+				handle(context.Background(), req)
+			}()
 			continue
+		}
+		if local, ok := chatOpen(req); ok {
+			queue := refresh
+			if local {
+				queue = cached
+			}
+			if queue.offer(req) {
+				continue
+			}
 		}
 		route, _, _ := strings.Cut(req.Path, "?")
 		isUpload := (route == "/api/upload-b64" || req.Path == "/api/large-upload/send") && methodOf(req) == http.MethodPost
@@ -403,8 +430,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 		case slots <- struct{}{}:
 			wg.Add(1)
 			go func(req Request, slot chan struct{}) {
+				defer wg.Done()
 				defer func() { <-slot }()
-				handle(req)
+				handle(context.Background(), req)
 			}(req, slots)
 		default:
 			if isUploadCancel {

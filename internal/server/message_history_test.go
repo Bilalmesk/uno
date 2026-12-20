@@ -72,6 +72,38 @@ func fixtureMessageHistoryHandler(t *testing.T, initial []store.Message, source 
 	return st, mux
 }
 
+func TestCachedHistoryReturnsOnlyItsKnownSenders(t *testing.T) {
+	const key = "chat:9"
+	st, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: key, MsgID: 1, SenderKey: "user:1"},
+		{PeerKey: key, MsgID: 2, SenderKey: "user:1"},
+		{PeerKey: key, MsgID: 3, SenderKey: "user:2"},
+		{PeerKey: key, MsgID: 4, SenderKey: "user:999"},
+		{PeerKey: key, MsgID: 5},
+	}, messageHistoryFixture{})
+	for _, p := range []store.Peer{
+		{Key: key, Kind: store.KindChat, ID: 9, Title: "Group"},
+		{Key: "user:1", Kind: store.KindUser, ID: 1, Title: "One"},
+		{Key: "user:2", Kind: store.KindUser, ID: 2, Title: "Two", Deleted: true},
+		{Key: "user:3", Kind: store.KindUser, ID: 3, Title: "Unrelated"},
+	} {
+		if err := st.UpsertPeer(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&cached=1", nil))
+	var body struct {
+		Messages []store.Message
+		Peers    map[string]store.Peer
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK ||
+		len(body.Messages) != 5 || len(body.Peers) != 3 || body.Peers[key].Title != "Group" ||
+		body.Peers["user:1"].Title != "One" || !body.Peers["user:2"].Deleted {
+		t.Fatalf("cached group identities: status %d, peers %+v, messages %d, error %v", w.Code, body.Peers, len(body.Messages), err)
+	}
+}
+
 func TestFailedHistoryRefreshRereadsCacheAfterConfirmedDeletion(t *testing.T) {
 	for _, tc := range []struct {
 		name string

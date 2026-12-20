@@ -152,6 +152,35 @@ const puppeteer = require('puppeteer-core');
     assert.ok(arrived.bubble.includes(withEmoji), `the whole line arrived: ${arrived.bubble}`);
     assert.deepEqual(await formats(), [], 'sending clears the formatting with the text');
 
+    // 7. A save that waits in the queue carries the spans captured with its
+    // text. Reading them from the composer when the queue drains would store
+    // the wrong formatting on a draft the user expects back exactly as left.
+    const draft = await page.evaluate(async () => {
+      // A composer state that has moved on: different text, no formatting.
+      const box = $('#composer');
+      setComposerFormat([]);
+      box.value = 'unrelated text now';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      const base = (await (await fetch('/api/_stats')).json()).drafts?.length || 0;
+      // The save that was scheduled for the earlier text, with its own spans.
+      const item = {
+        peer: state.active, account: signedInAccount(), scope: chatMenuScope(),
+        text: 'سعر 1200', entities: [{ t: 'bold', o: 5, l: 4 }],
+      };
+      await flushServerDraft(item);
+      for (let i = 0; i < 40; i += 1) {
+        const stats = await (await fetch('/api/_stats')).json();
+        const list = stats.drafts || [];
+        if (list.length > base) return list[list.length - 1];
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    });
+    assert.ok(draft, 'the queued save reached the server');
+    assert.equal(draft.text, 'سعر 1200', `the save wrote its own text: ${draft.text}`);
+    assert.deepEqual(draft.entities, [{ t: 'bold', o: 5, l: 4 }],
+      `the save carried the spans that belonged to its text: ${JSON.stringify(draft.entities)}`);
+
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
     console.log('composer-format: ok');
   } finally {

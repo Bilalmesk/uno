@@ -4615,14 +4615,17 @@ function noteDraftGeneration(peer) {
   draftGenerations.set(key, draftGeneration(key) + 1);
 }
 
-function queueServerDraft(peer, text, allowed) {
+function queueServerDraft(peer, text, entities, allowed) {
+  // The spans are the ones captured with the text, never the composer's state
+  // when the queue drains: a draft must come back exactly as it was left.
+  const spans = Array.isArray(entities) ? entities : [];
   const prior = serverDraftQueue.get(peer) || Promise.resolve();
   const next = prior.catch(() => {})
     .then(() => {
       // Checked again when the write actually runs: a request queued behind a
       // slow save may have waited through an account switch or new typing.
       if (allowed && !allowed()) return;
-      return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text, entities: draftFormatOf(peer) }) });
+      return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text, entities: spans }) });
     });
   serverDraftQueue.set(peer, next);
   void next.catch(() => {}).then(() => {
@@ -4672,7 +4675,7 @@ function scheduleServerDraft(text) {
   cancelServerDraft();
   const account = signedInAccount(), scope = chatMenuScope();
   if (!state.active || !account || !scope || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
-  const item = { peer: state.active, account, scope, text };
+  const item = { peer: state.active, account, scope, text, entities: draftFormatOf(state.active) };
   item.timer = setTimeout(() => { if (pendingServerDraft === item) void flushServerDraft(item); }, 1200);
   pendingServerDraft = item;
 }
@@ -4683,7 +4686,7 @@ async function flushServerDraft(item) {
     item.account === signedInAccount() && item.scope === chatMenuScope();
   if (!allowed()) return;
   try {
-    await queueServerDraft(item.peer, item.text, allowed);
+    await queueServerDraft(item.peer, item.text, item.entities, allowed);
   } catch (e) { /* best effort; the local draft is kept */ }
 }
 
@@ -4713,7 +4716,7 @@ function clearServerDraft(peer, sent) {
   if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
   const allowed = () => !accountView.changing && !draftSignOutPending &&
     account === signedInAccount() && scope === chatMenuScope() && !hasNewerDraft();
-  void queueServerDraft(peer, '', allowed).catch(() => {});
+  void queueServerDraft(peer, '', [], allowed).catch(() => {});
 }
 
 function saveDraft() {

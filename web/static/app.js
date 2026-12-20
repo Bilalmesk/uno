@@ -1120,7 +1120,7 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null) {
+function mediaSrc(path, retry = false, startAllowed = null, priority = false) {
   const old = mediaCache.get(path);
   if (old && (!old.startAllowed || old.startAllowed()) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
@@ -1128,7 +1128,10 @@ function mediaSrc(path, retry = false, startAllowed = null) {
   }
   const entry = { until: 0, startAllowed };
   entry.promise = new Promise((resolve) => {
-    if (retry) mediaQueue.unshift({ path, entry, resolve });
+    // A picture a person has opened is worth more than a thumbnail they have
+    // not scrolled to yet, so it goes to the front of the two slots. The queue
+    // still runs two at a time: priority changes the order, not the count.
+    if (retry || priority) mediaQueue.unshift({ path, entry, resolve });
     else mediaQueue.push({ path, entry, resolve });
   });
   mediaCache.set(path, entry);
@@ -12830,6 +12833,25 @@ function openViewer(m) {
   void loadViewerImage(target);
 }
 
+// The preview the chat has already decoded for this photo, if it has one. It is
+// in the session's media cache under the same peer and message, so it costs no
+// request and arrives without a frame of nothing. A photo that carries a
+// revision was replaced: the preview belongs to the picture before it, and
+// showing it would put old bytes under a new caption.
+async function viewerPreviewSrc(target) {
+  if (target.revision) return '';
+  const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${encodeURIComponent(target.id)}&thumb=1`;
+  const entry = mediaCache.get(path);
+  if (!entry || entry.until !== Infinity) return '';
+  const src = await entry.promise;
+  return typeof src === 'string' && src.startsWith('data:image/') ? src : '';
+}
+
+// How long a photo that already has its preview on screen may load before the
+// label appears. Under this, the picture just sharpens; over it, the person is
+// told why it is still soft.
+const VIEWER_BUSY_LABEL_MS = 400;
+
 async function loadViewerImage(target, retry = false) {
   const box = $('#viewer');
   const img = $('#viewer-img');
@@ -12838,10 +12860,35 @@ async function loadViewerImage(target, retry = false) {
   const retryButton = $('#viewer-retry');
   if (viewerTarget !== target || !currentViewerMessage(target) ||
       (retry && (box.dataset.state !== 'failed' || target.ttl || target.deleted))) return;
-  box.dataset.state = 'loading';
-  img.hidden = true;
-  feedback.hidden = false;
-  status.textContent = t('Loading full image…');
+  // Open on the picture that is already on screen in the chat and sharpen it in
+  // place. Hiding a photo the person can see, to put a label where it was, is
+  // what made this feel broken: the fetch below waits for the whole original.
+  const preview = await viewerPreviewSrc(target);
+  if (viewerTarget !== target || !currentViewerMessage(target)) return;
+  let busyTimer = 0;
+  const stopBusyLabel = () => { if (busyTimer) { clearTimeout(busyTimer); busyTimer = 0; } };
+  if (preview) {
+    img.src = preview;
+    img.hidden = false;
+    // The retry button lives in the feedback box, and a hidden box cannot hold
+    // the focus that brought the retry here, so a retry keeps the box open with
+    // no label in it.
+    feedback.hidden = !retry;
+    if (retry) status.textContent = '';
+    box.dataset.state = 'loading';
+    busyTimer = setTimeout(() => {
+      busyTimer = 0;
+      if (viewerTarget === target && box.dataset.state === 'loading') {
+        feedback.hidden = false;
+        status.textContent = t('Loading full image…');
+      }
+    }, VIEWER_BUSY_LABEL_MS);
+  } else {
+    box.dataset.state = 'loading';
+    img.hidden = true;
+    feedback.hidden = false;
+    status.textContent = t('Loading full image…');
+  }
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
   // Naming the revision is what stops a replaced photo being served as the one
@@ -12850,7 +12897,8 @@ async function loadViewerImage(target, retry = false) {
   const path = `/api/media-b64?peer=${encodeURIComponent(target.peer)}&id=${target.id}${rev}`;
   // The small media queue can outlive a closed viewer. Do not start a full
   // fetch after the person has left its photo, chat, or account.
-  let src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target));
+  let src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), true);
+  stopBusyLabel();
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { closeViewer(false); return; }
   // A revision the message no longer holds means the photo was replaced while
@@ -12864,6 +12912,9 @@ async function loadViewerImage(target, retry = false) {
   }
   if (!src) {
     box.dataset.state = 'failed';
+    // A failed original is not a reason to take the picture away again: the
+    // preview stays up, and the label and the retry sit over it.
+    feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
     retryButton.removeAttribute('aria-disabled');

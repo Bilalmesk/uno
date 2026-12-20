@@ -37,7 +37,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         assert.equal(url.searchParams.get('peer'), 'user:1');
         full.push(id);
         if ((id === 901 && full.filter(x => x === id).length === 1) || id === 905) return req.respond(busy);
-        if (id === 903 || id === 906) { held.set(id, req); return; }
+        if (id === 903 || id === 906 || id === 908) { held.set(id, req); return; }
         if (id === 904) return req.continue(); // The stock stub returns a different 320px-wide valid PNG.
         return req.respond(json(tiny));
       });
@@ -53,7 +53,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         });
         state.messages = [message(901, caption), message(903, 'A pending image'),
           message(904, 'The second image'), message(905, 'TTL', { ttl: 20 }), message(906, 'Removed image'),
-          message(907, 'Closed while queued')];
+          message(907, 'Closed while queued'), message(908, 'A held original')];
         state.hasMore = false;
         state.pinBottom = true;
         renderMessages();
@@ -84,7 +84,13 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
             status: await page.$eval('#viewer', el => ({ image: el.querySelector('img').getAttribute('src'),
               retry: !!el.querySelector('#viewer-retry'), visible: !el.hidden })) })}; ${err.message}`);
         });
-      assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
+      // A failed original does not take the picture away again. The preview the
+      // chat already decoded stays on screen and the label and the retry sit
+      // over it, instead of a blank frame where the photo was.
+      const failedImage = await page.$eval('#viewer-img', el =>
+        ({ hidden: el.hidden, src: el.getAttribute('src') || '' }));
+      assert.equal(failedImage.hidden, false, 'a failed original must not blank the photo that is already on screen');
+      assert.ok(failedImage.src.startsWith('data:image/'), 'the preview must stay up: ' + JSON.stringify(failedImage));
       assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
         ? 'الصورة بالحجم الكامل غير متاحة' : 'Full image unavailable');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), caption);
@@ -126,8 +132,14 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       await page.focus(opener(903));
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
-      assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
-        ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…');
+      // The photo opens on the preview it already has, and nothing says
+      // "loading" while that preview is up: the label is held back.
+      const pendingImage = await page.$eval('#viewer-img', el =>
+        ({ hidden: el.hidden, src: el.getAttribute('src') || '' }));
+      assert.equal(pendingImage.hidden, false, 'the photo must open on the preview instead of a blank frame');
+      assert.ok(pendingImage.src.startsWith('data:image/'), 'the open photo is the decoded preview: ' + JSON.stringify(pendingImage));
+      assert.equal(await page.$eval('#viewer-status', el => el.textContent), '',
+        'a preview on screen needs no loading label');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(opener(903), el => el === document.activeElement), true);
       await scrollReady(904);
@@ -177,6 +189,24 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       await page.evaluate(() => { mediaRequests = 0; drainMediaQueue(); });
       assert.equal(await page.evaluate(() => ![...mediaCache.keys()].some(p => p.endsWith('&id=907'))), true);
       assert.deepEqual(full, [901, 901, 903, 904, 905, 906], 'a closed viewer does not dispatch queued full image GETs');
+      // A held original: the preview is what the person sees, and the sharper
+      // copy replaces it in place when the bytes arrive - no blank frame, no
+      // second click, no change of what is open.
+      await scrollReady(908);
+      await page.click(opener(908));
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
+      assert.ok(held.has(908), 'the original was truly pending');
+      assert.equal(await page.$eval('#viewer-img', el => el.naturalWidth), 320,
+        'the preview is on screen while the original is still on its way');
+      await held.get(908).respond(json(tiny));
+      held.delete(908);
+      await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
+      assert.equal(await page.$eval('#viewer-img', el => el.naturalWidth), 1,
+        'the original must replace the preview in place');
+      assert.equal(await page.$eval('#viewer-status', el => el.textContent), '');
+      assert.equal(await page.$eval('#viewer-name', el => el.textContent), 'A held original');
+      await page.keyboard.press('Escape');
+      assert.deepEqual(full, [901, 901, 903, 904, 905, 906, 908], 'no original is fetched that was not opened');
       assert.deepEqual(errors, []);
       await page.close();
     }

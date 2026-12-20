@@ -1777,7 +1777,13 @@ body { padding-top: 34px; }
 html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .viewer #viewer-count { margin: -6px 0 0; color: #aeb6c4; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .viewer #viewer-count:empty { display: none; }
-.viewer-feedback { display: grid; justify-items: center; gap: 12px; padding: 16px; text-align: center; }
+/* The label and the retry sit over the picture rather than beside it: a failed
+   original leaves the preview on screen, so the stage holds both at once, and a
+   row of two would push the buttons off a narrow window. */
+.viewer-feedback {
+  position: absolute; inset: 0; display: grid; justify-items: center; align-content: center;
+  gap: 12px; padding: 16px; text-align: center; background: rgba(12, 15, 20, .62);
+}
 .viewer-feedback p { margin: 0; color: #e9edf5; }
 .viewer-feedback button { min-block-size: 36px; padding: 6px 12px; border: 1px solid #656a74; border-radius: 8px; background: #252930; color: #fff; }
 .viewer-feedback button[aria-disabled="true"] { opacity: .7; cursor: wait; }

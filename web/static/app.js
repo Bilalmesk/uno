@@ -5531,12 +5531,6 @@ function bindOutgoingCalls() {
 
 function bindChatHeaderMenu() {
   bindOutgoingCalls();
-  const more = $('#btn-chat-actions');
-  more.addEventListener('click', event => {
-    if (!event.isTrusted) return;
-    if (chatHeaderMenuTarget) closeChatHeaderMenu(true);
-    else showChatHeaderMenu(more, null);
-  });
   const header = $('.chat-head');
   const menu = $('#chat-header-menu');
   const more = $('#btn-chat-actions');
@@ -15243,8 +15237,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
-  for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

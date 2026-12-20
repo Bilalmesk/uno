@@ -41,6 +41,23 @@ const puppeteer = require('puppeteer-core');
       }, lang);
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
       await page.waitForSelector('#btn-chat-actions', { visible: true });
+      await page.waitForSelector('.play.voice');
+      for (const narrow of [320, 390, 540, 901, width]) {
+        await page.setViewport({ width: narrow, height: 720 });
+        const clipped = await page.evaluate(() => {
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const history = rect('#messages');
+          const voice = rect('.play.voice');
+          const errors = [];
+          if (voice.left < history.left || voice.right > history.right) errors.push('voice note');
+          for (const id of ['btn-peer-profile', 'btn-voice-call', 'btn-video-call', 'btn-chat-actions']) {
+            const b = rect('#' + id);
+            if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button')?.id !== id) errors.push(id);
+          }
+          return errors;
+        });
+        assert.deepEqual(clipped, [], lang + ' at ' + narrow + 'px');
+      }
       await page.click('#btn-chat-actions');
       await page.waitForSelector('#chat-header-menu:not([hidden])');
       assert.equal(await page.$eval('#btn-chat-actions', el => el.getAttribute('aria-expanded')), 'true');

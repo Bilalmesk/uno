@@ -223,9 +223,16 @@ type Manager struct {
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
-	profileVerified     atomic.Bool
-	signOutUnconfirmed  atomic.Bool
-	background          sync.WaitGroup
+	// catchUpDialogs and catchUpHistory are the two network phases of the gap
+	// catch-up: the chat list, then one chat's newest page. They are fields so
+	// a test can drive the case that matters most here - the chat list coming
+	// back while the history behind it does not - without a Telegram client.
+	// The outcome the pass reports and the notice the reader gets stay real.
+	catchUpDialogs     func(context.Context) error
+	catchUpHistory     func(context.Context, string, int, int) ([]store.Message, error)
+	profileVerified    atomic.Bool
+	signOutUnconfirmed atomic.Bool
+	background         sync.WaitGroup
 }
 
 // New builds a manager. Call Start to connect.
@@ -517,7 +524,13 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		if err := m.SyncDialogs(sctx); err != nil {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
-		m.catchUp(sctx)
+		if err := m.catchUp(sctx); err != nil {
+			// The chat list is on screen already, and opening a chat re-fetches
+			// its history, so a catch-up that left history behind is logged
+			// here rather than announced: the reader can act on the list, and
+			// the history arrives when they open the chat.
+			log.Printf("uno: catch-up after connect: %v", err)
+		}
 	}()
 }
 
@@ -640,7 +653,16 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 						return
 					}
 					log.Printf("uno: update gap fallback: reason=%s outcome=%s", reasons, outcome)
-					m.hub.Publish(gapNotice(reasons, outcome))
+					// A refresh that worked closed the gaps that made it
+					// necessary, and the chat list is current afterwards, so
+					// there is nothing to tell the reader. One that could not
+					// finish is worth a line, and gapNotice says which half
+					// finished.
+					if outcome == "refreshed" {
+						log.Printf("uno: chat list refreshed after a gap (%s); nothing is reported to the reader", reasons)
+					} else {
+						m.hub.Publish(gapNotice(reasons, outcome))
+					}
 				})
 			}()
 		}
@@ -650,30 +672,65 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 	}()
 }
 
-// gapNotice describes a dialog-list refresh, not a proven catch-up
-// of every message; the recent-history refresh is still best-effort.
+// What a gap pass tells the reader, by outcome. A refreshed chat list with
+// unfinished history is not the same news as a refresh that failed, and the
+// reader can only act on the difference if it is stated.
+const (
+	gapNoticeFailedText  = "Uno couldn’t refresh your chat list."
+	gapNoticePartialText = "Uno refreshed your chat list, but some older messages may not be there."
+)
+
+// gapNotice describes what the reload actually reached. A dialog-list refresh
+// on its own is not a proven catch-up of every message, so a pass that
+// refreshed the list and left history behind says so instead of borrowing
+// either the failure line or silence.
 func gapNotice(reasons gapReason, outcome string) Event {
-	text := "Uno couldn’t finish refreshing your chat list. Some updates could not be replayed."
-	if outcome == "refreshed" {
-		text = "Uno refreshed your chat list, but some updates could not be replayed."
+	// About the chat list, not about replayed updates: which updates were
+	// replayed is the client's bookkeeping, and a reader cannot act on it.
+	text := gapNoticeFailedText
+	if outcome == "partial" {
+		text = gapNoticePartialText
 	}
 	return Event{Type: "notice", Data: map[string]string{
-		"kind": "catch-up-fallback", "reason": reasons.String(), "outcome": outcome, "text": text,
+		"kind":    "catch-up-fallback",
+		"reason":  reasons.String(),
+		"outcome": outcome,
+		"text":    text,
 	}}
 }
 
 // syncAndCatchUp is the reload itself: the chat list, then the recent history
 // of the chats it knows. It is a resync, not a replay, which is why the user is
 // told the gap was not replayed.
+//
+// The two phases report separately, because they fail separately: a chat list
+// that came back says nothing about the history behind it. An error from the
+// chat list is a failed refresh; errCatchUpPartial means the list is current
+// and the history is not.
 func (m *Manager) syncAndCatchUp(ctx context.Context) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return context.Canceled
 	}
-	if err := m.refreshDialogs(ctx, false); err != nil {
+	if err := m.refreshForCatchUp(ctx); err != nil {
 		return err
 	}
-	m.catchUp(ctx)
-	return nil
+	return m.catchUp(ctx)
+}
+
+// refreshForCatchUp is the chat-list phase of the gap catch-up.
+func (m *Manager) refreshForCatchUp(ctx context.Context) error {
+	if m.catchUpDialogs != nil {
+		return m.catchUpDialogs(ctx)
+	}
+	return m.refreshDialogs(ctx, false)
+}
+
+// historyForCatchUp is one chat's history phase of the gap catch-up.
+func (m *Manager) historyForCatchUp(ctx context.Context, peerKey string, before, limit int) ([]store.Message, error) {
+	if m.catchUpHistory != nil {
+		return m.catchUpHistory(ctx, peerKey, before, limit)
+	}
+	return m.History(ctx, peerKey, before, limit)
 }
 
 func (m *Manager) handleProfileUpdate(ctx context.Context, update tg.UpdatesClass) error {
@@ -1173,35 +1230,57 @@ func contains(s, sub string) bool {
 	})()
 }
 
+// errCatchUpPartial says the chat list came back and at least one chat's
+// history did not. It is its own outcome rather than a plain failure: the
+// reader has a current chat list and stale history, which is worth saying
+// plainly instead of calling the whole pass a failure.
+var errCatchUpPartial = errors.New("catch-up left some chat history unrefreshed")
+
 // catchUp pulls the newest page of the most recent chats after a connect. It is
 // the bounded re-fetch that fills in what the update difference does not carry:
 // a chat the difference skipped, or history that moved on without an update the
 // client kept. The difference itself runs through gotd's updates.Manager with
 // the pts counter this build does keep (see updatestate.go), so the two can
 // overlap on the same message and must agree on what lands.
-func (m *Manager) catchUp(ctx context.Context) {
+//
+// It returns nil only when every chat in its window landed. One that did not is
+// reported through errCatchUpPartial, because the chat list this ran after is
+// already current and a caller that hears nothing would take that as a finished
+// catch-up.
+func (m *Manager) catchUp(ctx context.Context) error {
 	dialogs, err := m.st.Dialogs()
-	if err != nil || len(dialogs) == 0 {
-		return
+	if err != nil {
+		return fmt.Errorf("%w: the chat list it just refreshed could not be read: %v", errCatchUpPartial, err)
+	}
+	if len(dialogs) == 0 {
+		// A fresh account has no chats to re-fetch. Nothing failed.
+		return nil
 	}
 	limit := 20
 	if len(dialogs) < limit {
 		limit = len(dialogs)
 	}
-	refreshed := 0
+	attempted, refreshed := 0, 0
 	for _, d := range dialogs[:limit] {
 		if ctx.Err() != nil {
 			break
 		}
-		if _, err := m.History(ctx, d.PeerKey, 0, 20); err != nil {
+		attempted++
+		if _, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20); err != nil {
 			continue
 		}
 		refreshed++
 	}
+	if ctx.Err() == nil {
+		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)
+	}
 	if refreshed > 0 && ctx.Err() == nil {
-		log.Printf("uno: catch-up refreshed %d chats", refreshed)
 		m.hub.Publish(Event{Type: "dialogs", Data: nil})
 	}
+	if refreshed < attempted {
+		return fmt.Errorf("%w: %d of %d chats", errCatchUpPartial, attempted-refreshed, attempted)
+	}
+	return nil
 }
 
 // currentUpdater is the loop updates are routed through, or nil between

@@ -213,9 +213,8 @@ const AR = {
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'First unread message': 'أول رسالة غير مقروءة',
   'Could not open the first unread message. Your unread messages are unchanged.': 'تعذّر فتح أول رسالة غير مقروءة. لم تتغيّر رسائلك غير المقروءة.',
-  'Uno refreshed your chat list, but some updates could not be replayed.': 'حدّث Uno قائمة محادثاتك، لكن تعذرت استعادة بعض التحديثات.',
-  'Uno couldn’t finish refreshing your chat list. Some updates could not be replayed.': 'لم يتمكن Uno من إكمال تحديث قائمة محادثاتك. تعذرت استعادة بعض التحديثات.',
-  'Some updates could not be replayed. Your chat list may be out of date.': 'تعذرت استعادة بعض التحديثات. قد تكون قائمة محادثاتك غير محدّثة.',
+  'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
+  'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
@@ -11448,12 +11447,18 @@ function handleEvent(name, payload) {
     }
     case 'notice':
       if (payload?.kind === 'catch-up-fallback') {
-        const text = payload.outcome === 'refreshed'
-          ? 'Uno refreshed your chat list, but some updates could not be replayed.'
-          : payload.outcome === 'failed'
-            ? 'Uno couldn’t finish refreshing your chat list. Some updates could not be replayed.'
-            : 'Some updates could not be replayed. Your chat list may be out of date.';
-        toast(t(text), true);
+        // A refresh that worked says nothing: it closed the gaps that made it
+        // necessary. One that could not finish is worth a line, and the line is
+        // the page's own so it can be read in the reader's language.
+        //
+        // A chat list that came back over history that did not is its own case.
+        // The list is current, so the failure line would be false, and silence
+        // would claim a catch-up that did not finish. It gets one sentence that
+        // says exactly which half is current.
+        if (payload.outcome === 'failed') toast(t('Uno couldn’t refresh your chat list.'), true);
+        if (payload.outcome === 'partial') {
+          toast(t('Uno refreshed your chat list, but some older messages may not be there.'), true);
+        }
         break;
       }
       if (payload && payload.text) toast(payload.text, true);

@@ -128,6 +128,44 @@ const puppeteer = require('puppeteer-core');
     const wholeCount = await page.$eval('#palette-count', (n) => n.textContent);
     assert.doesNotMatch(wholeCount, /first/, `a complete list is not hedged: ${wholeCount}`);
 
+    // 2c. The field says what it searches. In the public scope that is the
+    // directory, not the cache and not this chat - the directory searches
+    // neither of those.
+    const publicLabel = await page.evaluate(() => ({
+      placeholder: $('#palette-input').placeholder,
+      aria: $('#palette-input').getAttribute('aria-label'),
+    }));
+    assert.match(publicLabel.placeholder, /public directory/, `the field says it searches the directory: ${publicLabel.placeholder}`);
+    assert.equal(publicLabel.aria, publicLabel.placeholder, 'the accessible name matches the visible one');
+    await page.click('#palette-scopes .palette-scope[data-scope="local"]');
+    const localLabel = await page.$eval('#palette-input', (n) => n.placeholder);
+    assert.match(localLabel, /cached/, `switching back restores the cache wording: ${localLabel}`);
+    // Back to the directory: everything after this case is about its answers.
+    await page.click('#palette-scopes .palette-scope[data-scope="public"]');
+    await page.waitForFunction(() => document.querySelector('#palette-scopes .palette-scope[data-scope="public"]').getAttribute('aria-pressed') === 'true');
+
+    // 2d. The forward picker reuses this overlay and has no scope: choosing one
+    // there would replace the destinations with directory rows that open a peer
+    // instead of forwarding to it.
+    const forward = await page.evaluate(() => {
+      setSearchScope('local');
+      startForward(222);
+      const scopes = document.querySelector('#palette-scopes');
+      const hidden = scopes ? scopes.hidden : null;
+      setSearchScope('public');
+      const scope = state.searchScope;
+      const rows = [...document.querySelectorAll('#palette-results .hit')].length;
+      closeOverlays();
+      return { hidden, scope, rows };
+    });
+    assert.equal(forward.hidden, true, 'the scope row is not offered in the forward picker');
+    assert.equal(forward.scope, 'local', 'a scope change while forwarding was ignored');
+    assert.ok(forward.rows > 0, `the picker kept its destinations: ${forward.rows}`);
+    // Back to a directory search: the cases after this one are about its answers.
+    await page.evaluate(() => { openSearch(); setSearchScope('public'); });
+    await page.waitForFunction(() => state.searchScope === 'public' &&
+      document.querySelector('#palette-scopes .palette-scope[data-scope="public"]').getAttribute('aria-pressed') === 'true');
+
     // 3. An empty answer reads as "nothing matched that name", not as a broken
     // search.
     answer = { status: 200, body: { query: 'zzz', results: [] } };

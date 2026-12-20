@@ -10171,7 +10171,22 @@ function renderSearchFilters() {
   // The forward picker reuses this overlay to choose a chat. An attachment
   // filter means nothing there, so the control leaves rather than sitting
   // above a list it cannot apply.
-  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); clearSearchNarrow(); return; }
+  if (state.forwardID) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    clearSearchNarrow();
+    // The scopes are the same choice as the filters: "Public Telegram" in a
+    // picker whose job is to choose a destination would replace the
+    // destinations with directory rows that open a peer instead of forwarding
+    // to it, and "My chats" would clear the list. Both leave with the filters.
+    const scopes = $('#palette-scopes');
+    if (scopes) scopes.hidden = true;
+    const note = $('#palette-note');
+    if (note) { note.textContent = ''; note.hidden = true; }
+    return;
+  }
+  const scopes = $('#palette-scopes');
+  if (scopes) scopes.hidden = false;
   bar.hidden = false;
   bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
     `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
@@ -10350,6 +10365,10 @@ function worldSnapshotCurrent(view) {
 }
 
 function setSearchScope(scope) {
+  // The picker has no scope: it chooses a destination. Guarded here as well as
+  // by hiding the row, because a click that arrives from a queued event or a
+  // keyboard path must not turn a forward into a directory search.
+  if (state.forwardID) return;
   const next = scope === 'public' ? 'public' : 'local';
   if (state.searchScope === next) return;
   state.searchScope = next;
@@ -10364,6 +10383,17 @@ function setSearchScope(scope) {
   if (note) {
     note.textContent = next === 'public' ? t(WORLD_SCOPE_NOTE) : '';
     note.hidden = next !== 'public';
+  }
+  // The field says what it searches. In the public scope that is the directory
+  // by name or username - not "every message you have cached", and not "in this
+  // chat", which the directory does not search at all.
+  const input = $('#palette-input');
+  if (input) {
+    const label = next === 'public'
+      ? t('Type a name or @username to search Telegram’s public directory.')
+      : (state.searchPeer ? t('Search cached messages in this chat') : t('Search every message you have cached'));
+    input.placeholder = label;
+    input.setAttribute('aria-label', label);
   }
   // The filters narrow cached messages; in the public scope there are none.
   const filters = $('#palette-filters');

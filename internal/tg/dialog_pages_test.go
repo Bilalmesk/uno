@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
@@ -182,5 +184,176 @@ func TestSyncDialogPagesWaitsOutAFloodWait(t *testing.T) {
 	}
 	if _, ok := m.st.GetKV(floodKey); !ok {
 		t.Fatal("the pause was not written down")
+	}
+}
+
+type dialogFolderFixture struct{ calls int }
+
+func (f *dialogFolderFixture) MessagesGetDialogs(_ context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+	f.calls++
+	folder, set := req.GetFolderID()
+	if !set || req.Limit != 100 {
+		return nil, errors.New("missing explicit folder or limit")
+	}
+	var page *tg.MessagesDialogsSlice
+	switch {
+	case f.calls == 1 && folder == 0 && req.OffsetID == 0:
+		page = dialogPage(9, 9)
+	case f.calls == 2 && folder == 1 && req.OffsetID == 0:
+		page = dialogPage(4, 4)
+		page.Count = 2
+	case f.calls == 3 && folder == 1 && req.OffsetID == 4:
+		page = dialogPage(3, 3)
+	default:
+		return nil, fmt.Errorf("unexpected folder %d offset %d", folder, req.OffsetID)
+	}
+	if f.calls != 3 {
+		for _, d := range page.Dialogs {
+			d.(*tg.Dialog).SetFolderID(folder)
+		}
+	}
+	if page.Count != 0 {
+		return page, nil
+	}
+	return &tg.MessagesDialogs{Dialogs: page.Dialogs, Messages: page.Messages, Chats: page.Chats}, nil
+}
+
+func TestSyncIncludesExistingArchiveWithItsOwnCursor(t *testing.T) {
+	m := dialogPageManager(t)
+	f := &dialogFolderFixture{}
+	if err := m.syncDialogFolders(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.st.Dialogs()
+	if err != nil || f.calls != 3 || len(rows) != 3 || rows[0].Folder != 0 || rows[1].Folder != 1 || rows[2].Folder != 1 {
+		t.Fatalf("calls %d dialogs %+v err %v", f.calls, rows, err)
+	}
+}
+
+func TestEmptyArchiveDoesNotRefreshTheListTwice(t *testing.T) {
+	m := dialogPageManager(t)
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	list := dialogquery.QueryFunc(func(context.Context, dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		page := dialogPage(9, 9)
+		return &tg.MessagesDialogs{Dialogs: page.Dialogs, Messages: page.Messages, Chats: page.Chats}, nil
+	})
+	empty := dialogquery.QueryFunc(func(context.Context, dialogquery.Request) (tg.MessagesDialogsClass, error) {
+		return &tg.MessagesDialogs{}, nil
+	})
+	if err := m.syncDialogPages(t.Context(), list, empty); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d list refreshes, want 1", len(events))
+	}
+}
+
+// Two walks of the chat list must not interleave. The fixture holds every
+// request until the test lets it through, so the second walk is provably
+// waiting on the sync rather than running beside the first, and the counter
+// records how many requests were ever in flight at once.
+type overlapFixture struct {
+	entered                         chan struct{}
+	release                         chan struct{}
+	mu                              sync.Mutex
+	inFlight, maxInFlight, requests int
+}
+
+func (f *overlapFixture) MessagesGetDialogs(ctx context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+	f.mu.Lock()
+	f.inFlight++
+	f.requests++
+	if f.inFlight > f.maxInFlight {
+		f.maxInFlight = f.inFlight
+	}
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.inFlight--
+		f.mu.Unlock()
+	}()
+	f.entered <- struct{}{}
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &tg.MessagesDialogs{}, nil
+}
+
+func TestOverlappingSyncsDoNotInterleave(t *testing.T) {
+	m := dialogPageManager(t)
+	f := &overlapFixture{entered: make(chan struct{}, 8), release: make(chan struct{})}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = m.syncDialogFolders(t.Context(), f)
+		}(i)
+	}
+	// The first walk is inside its first request; the second has to be waiting.
+	<-f.entered
+	time.Sleep(50 * time.Millisecond)
+	f.mu.Lock()
+	started := f.requests
+	f.mu.Unlock()
+	if started != 1 {
+		t.Fatalf("the second walk started while the first held the sync: %d requests", started)
+	}
+	close(f.release)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("walk %d: %v", i, err)
+		}
+	}
+	if f.maxInFlight != 1 {
+		t.Fatalf("two walks were in flight at once: %d requests", f.maxInFlight)
+	}
+	if f.requests != 4 {
+		t.Fatalf("got %d requests, want 4 (two folders, two walks)", f.requests)
+	}
+}
+
+// The archive walk is the second half of a sync. Cancelling there must leave
+// the main folder's rows in place and add no archive row of its own.
+type cancelArchiveFixture struct {
+	cancel func()
+}
+
+func (f *cancelArchiveFixture) MessagesGetDialogs(ctx context.Context, req *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error) {
+	folder, set := req.GetFolderID()
+	if !set {
+		return nil, errors.New("missing explicit folder")
+	}
+	if folder == 0 {
+		page := dialogPage(3, 3)
+		return &tg.MessagesDialogs{Dialogs: page.Dialogs, Messages: page.Messages, Chats: page.Chats}, nil
+	}
+	f.cancel()
+	return nil, ctx.Err()
+}
+
+func TestCancelInArchiveKeepsTheMainFolder(t *testing.T) {
+	m := dialogPageManager(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := m.syncDialogFolders(ctx, &cancelArchiveFixture{cancel: cancel}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	rows, err := m.st.Dialogs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("the main folder's rows were dropped by a cancelled archive walk")
+	}
+	for _, row := range rows {
+		if row.Folder == 1 {
+			t.Fatalf("an archive row survived a cancelled archive walk: %+v", row)
+		}
 	}
 }

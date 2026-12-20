@@ -161,6 +161,7 @@ type Manager struct {
 	joinReview  *joinRequestReview  // guarded by mu
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
+	dialogSyncMu    sync.Mutex // one chat-list walk at a time; see syncDialogFolders
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile

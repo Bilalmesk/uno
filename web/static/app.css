@@ -2654,10 +2654,14 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* The search scopes: which half of the search is in front of the reader. The
    chosen one is pressed, not just coloured, so it reads as a state to a screen
    reader as well as to the eye. */
-.palette-scopes { display: flex; gap: 6px; padding: 8px 14px 0; }
+/* Written after the results so Tab from the field reaches them, painted under
+   the field by order. */
+.palette-scopes { order: 1; display: flex; gap: 6px; padding: 8px 14px 0; }
+.palette-note { order: 1; }
 .palette-scope { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 12px; font: inherit; font-size: .86em; cursor: pointer; }
 .palette-scope[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .palette-note { margin: 6px 14px 0; color: var(--muted); font-size: .84em; }
+.palette-note[hidden] { display: none; }
 /* A public group is a titled block, never a run of rows that could be mistaken
    for the chats already in the list. */
 .palette-group { padding: 4px 0; }

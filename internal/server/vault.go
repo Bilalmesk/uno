@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -73,16 +74,25 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		Peer    string `json:"peer"`
 		MsgID   int    `json:"msg_id"`
 		Variant string `json:"variant"`
-		Size    int64  `json:"size"`
 		Name    string `json:"name"`
-		FileID  int64  `json:"file_id"`
 	}
 	if err := decode(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.Peer == "" || body.MsgID == 0 {
+	if body.Peer == "" || body.MsgID <= 0 {
 		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	// The browser's file ID is a JavaScript number and may have lost bits.
+	// The account's index owns the exact identity; the worker verifies it live.
+	fileID, size, err := s.st.VaultDocument(body.Peer, body.MsgID, body.Variant)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (fileID <= 0 || size <= 0)) {
+		fail(w, http.StatusNotFound, errors.New("This Vault item is no longer indexed. Refresh the Vault and try again."))
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not read this Vault item. Try again."))
 		return
 	}
 	dir := filepath.Join(s.dir, "downloads")
@@ -97,7 +107,7 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 	// The directory is the file's identity, so two posts with the same caption
 	// are two files rather than two jobs writing one. The document id is the
 	// identity when we have it: a message id changes when a channel re-posts.
-	target := download.Path(dir, MediaID(body.Peer, body.MsgID), body.FileID, name, body.Variant)
+	target := download.Path(dir, MediaID(body.Peer, body.MsgID), fileID, name, body.Variant)
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
@@ -106,10 +116,10 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 	id, err := s.st.EnqueueDownload(store.Download{
 		MediaID:  MediaID(body.Peer, body.MsgID),
 		Variant:  body.Variant,
-		FileID:   body.FileID,
+		FileID:   fileID,
 		PeerKey:  body.Peer,
 		MsgID:    body.MsgID,
-		Size:     body.Size,
+		Size:     size,
 		FileName: name,
 		Path:     target,
 		Priority: 0,
@@ -118,7 +128,15 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	dl, _, _ := s.st.GetDownload(id)
+	dl, found, err := s.st.GetDownload(id)
+	if err != nil || !found {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not confirm this download. Try again."))
+		return
+	}
+	if dl.FileID != fileID || dl.Size != size {
+		fail(w, http.StatusConflict, errors.New("This post now points to a different file. Stop or remove the previous queue entry before starting a new download. Existing files are untouched."))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"download": dl})
 }
 

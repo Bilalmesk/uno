@@ -50,7 +50,8 @@ type Download struct {
 //
 // Re-queueing something already finished keeps it finished: pressing download
 // twice must not download the file twice. Re-queueing something failed puts it
-// back in the queue with its offset intact, so it resumes.
+// back in the queue with its offset intact, so it resumes. A different
+// document must not rewrite a running/completed job or a verified partial.
 func (s *Store) EnqueueDownload(d Download) (int64, error) {
 	now := time.Now().Unix()
 	if d.State == "" {
@@ -69,7 +70,10 @@ ON CONFLICT(media_id, variant) DO UPDATE SET
   attempts   = CASE WHEN downloads.state = 'failed' THEN 0 ELSE downloads.attempts END,
   retry_at   = 0,
   last_error = CASE WHEN downloads.state IN ('done', 'running') THEN downloads.last_error ELSE '' END,
-  updated_at = excluded.updated_at`,
+  updated_at = excluded.updated_at
+WHERE NOT ((downloads.state IN ('running', 'done') OR COALESCE(length(downloads.vault_checkpoint), 0) > 0)
+  AND ((excluded.file_id > 0 AND downloads.file_id != excluded.file_id)
+    OR (excluded.size > 0 AND downloads.size != excluded.size)))`,
 		d.MediaID, d.Variant, d.FileID, d.PeerKey, d.MsgID, d.Size, d.FileName, d.Path, d.State, d.Priority, d.Offset, d.Attempts, d.LastError, d.RetryAt, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue download: %w", err)

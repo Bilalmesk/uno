@@ -140,7 +140,12 @@ func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultD
 
 	// A throttle keeps the existing shared wait even if an explicit Pause
 	// wins the state transition for this row.
-	if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
+	wait, isFlood := tgerr.AsFloodWait(err)
+	var explainedWait *WaitError
+	if !isFlood && errors.As(err, &explainedWait) {
+		wait, isFlood = explainedWait.D, explainedWait.D > 0
+	}
+	if isFlood {
 		q.m.gate.Note(wait, "flood wait")
 		until, _ := q.m.gate.Until()
 		_ = q.m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
@@ -149,7 +154,8 @@ func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultD
 	}
 	var retryAt int64
 	idx := max(0, dl.Attempts-1)
-	if !errors.Is(err, errVaultPartial) && !errors.Is(err, errVaultDestination) && idx < len(downloadRetryBackoff) {
+	if !errors.Is(err, errVaultPartial) && !errors.Is(err, errVaultDestination) &&
+		!errors.Is(err, errVaultSourceUnavailable) && !errors.Is(err, errVaultSourceProtected) && idx < len(downloadRetryBackoff) {
 		retryAt = time.Now().Add(downloadRetryBackoff[idx]).Unix()
 	}
 	q.failDownload(dl, messageOf(err), retryAt)

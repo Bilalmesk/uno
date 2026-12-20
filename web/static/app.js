@@ -605,6 +605,7 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  '{n} matched but has no public username, so it cannot be opened here.': '{n} تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
   'Public search matches names and usernames, not the text of posts.': 'البحث العام يطابق الأسماء وأسماء المستخدمين، لا نصوص المنشورات.',
   'Type a name or @username to search Telegram’s public directory.': 'اكتب اسمًا أو @اسم_مستخدم للبحث في دليل تيليجرام العام.',
@@ -10412,13 +10413,22 @@ async function runWorldSearch() {
     renderWorldResults();
     return;
   }
-  if (status !== 200 || !data || !Array.isArray(data.results)) {
+  if (status !== 200 || !data || typeof data !== 'object') {
+    view.phase = 'failed';
+    renderWorldResults();
+    return;
+  }
+  // The server sends [] for an answer that matched nothing, and null only from
+  // a build that predates that. Both mean "no rows", and neither is a failure:
+  // reading null as a broken answer would turn "nothing matched" into an error.
+  const rows = Array.isArray(data.results) ? data.results : (data.results == null ? [] : null);
+  if (!rows) {
     view.phase = 'failed';
     renderWorldResults();
     return;
   }
   view.exact = data.exact && typeof data.exact === 'object' ? data.exact : null;
-  view.results = data.results.filter((row) => row && typeof row.kind === 'string' &&
+  view.results = rows.filter((row) => row && typeof row.kind === 'string' &&
     Number.isSafeInteger(row.id) && row.id > 0);
   view.hidden = Number(data.hidden) || 0;
   view.phase = 'ready';
@@ -10462,7 +10472,12 @@ function renderWorldResults() {
   if (channels.length) groups.push([t('Channels and groups'), channels]);
   if (people.length) groups.push([t('People'), people]);
   if (!groups.length) {
-    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Nothing matched that name.'))}</div>`;
+    // A name can match only chats with no public username: nothing here can be
+    // opened, and saying "nothing matched" would be false about the search.
+    const message = view.hidden > 0
+      ? t('{n} matched but has no public username, so it cannot be opened here.').replace('{n}', String(view.hidden))
+      : t('Nothing matched that name.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(message)}</div>`;
     return;
   }
   const total = (view.exact ? 1 : 0) + view.results.length;
@@ -10525,11 +10540,20 @@ function worldRow(row) {
 async function openWorldResult(row, button) {
   if (!row.username) return;
   const expected = worldPeerKey(row);
+  // The resolve is a request, and the palette can move on while it is in
+  // flight: a new query, a closed palette, a different account. Anything that
+  // arrives after that must not close a newer palette or navigate in it, so the
+  // state it belongs to is captured here and checked before acting.
+  const view = state.worldSnapshot;
+  const account = signedInAccount();
+  const stillWanted = () => state.searchScope === 'public' && state.worldSnapshot === view &&
+    signedInAccount() === account && !$('#overlay').hidden;
   button.disabled = true;
   try {
     const data = await api('/api/open-link', {
       method: 'POST', body: JSON.stringify({ url: 'https://t.me/' + row.username }),
     });
+    if (!stillWanted()) return;
     if (!data || !data.peer) {
       toast(t('That chat cannot be opened from here.'), true);
       return;
@@ -10543,6 +10567,7 @@ async function openWorldResult(row, button) {
     closeOverlays();
     void openPeer(data.peer, data.post || 0);
   } catch (err) {
+    if (!stillWanted()) return;
     toast(err && err.message ? err.message : t('That chat cannot be opened from here.'), true);
   } finally {
     button.disabled = false;

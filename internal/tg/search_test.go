@@ -2,7 +2,9 @@ package tg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -139,6 +141,25 @@ func TestPublicSearchAnswersAUsernameWithALookup(t *testing.T) {
 	}
 	if len(result.Results) != 0 {
 		t.Fatalf("the exact channel was listed twice: %+v", result.Results)
+	}
+}
+
+// An answer that matched nothing has to serialise as an empty list, not as null:
+// the page reads the array, and null is not an array. This is the shape the
+// integrated patch got wrong, so the test reads the JSON rather than the struct.
+func TestPublicSearchSerialisesAnEmptyList(t *testing.T) {
+	m, _ := publicSearchManager(t)
+	fixture := &publicSearchFixture{found: &tg.ContactsFound{}}
+	result, err := m.searchPublic(context.Background(), fixture, "nothing at all", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"results":[]`) {
+		t.Fatalf("an empty answer serialised as %s", raw)
 	}
 }
 

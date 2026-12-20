@@ -89,7 +89,9 @@ type PublicSearch struct {
 func (m *Manager) SearchPublic(ctx context.Context, query string) (PublicSearch, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
-		return PublicSearch{Query: q}, nil
+		// An empty answer is an empty list, never a null: the page reads the
+		// array, and null is not an array.
+		return PublicSearch{Query: q, Results: []PublicPeer{}}, nil
 	}
 	client, current := m.linkReadSession(ctx)
 	if client == nil {
@@ -133,10 +135,13 @@ func (m *Manager) beginPublicSearch(ctx context.Context) (context.Context, func(
 func (m *Manager) searchPublic(ctx context.Context, rpc publicSearchRPC, query string, current func() bool) (PublicSearch, error) {
 	name := searchName(query)
 	if name == "" {
-		return PublicSearch{Query: query}, nil
+		return PublicSearch{Query: query, Results: []PublicPeer{}}, nil
 	}
 	inChats := m.chatListIndex()
-	out := PublicSearch{Query: query}
+	// Results starts as an empty list rather than nil, so a search that matched
+	// nothing serialises as [] and the page can tell "nothing matched" from a
+	// malformed answer. Hidden is counted either way.
+	out := PublicSearch{Query: query, Results: []PublicPeer{}}
 	if usernameLike(name) {
 		// An exact username is worth one lookup even when the name search also
 		// runs: it is the only way to tell "that username is this channel" from
@@ -162,6 +167,16 @@ func (m *Manager) searchPublic(ctx context.Context, rpc publicSearchRPC, query s
 	})
 	if err != nil {
 		return PublicSearch{}, err
+	}
+	// The directory call is the slow one. By the time it answers, the session
+	// this search belongs to may have been retired - signed out, reconnected,
+	// or the caller gone - and rows from a retired session must not reach the
+	// page as if they were current.
+	if err := ctx.Err(); err != nil {
+		return PublicSearch{}, err
+	}
+	if current != nil && !current() {
+		return PublicSearch{}, errStaleLinkRead
 	}
 	if found == nil {
 		return out, nil

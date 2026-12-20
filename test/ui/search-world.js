@@ -110,6 +110,27 @@ const puppeteer = require('puppeteer-core');
     const empty = await page.$eval('#palette-results', (n) => n.textContent);
     assert.match(empty, /Nothing matched that name/, `an empty directory answer: ${empty}`);
 
+    // 3b. The shape the API actually sends for "nothing openable": an empty
+    // list with a hidden count. That is not "nothing matched", and a null from
+    // an older build is an empty list too rather than a failed search.
+    answer = { status: 200, body: { query: 'hid', results: [], hidden: 3 } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'hid');
+    await page.waitForFunction(() => /no public username/.test($('#palette-results').textContent));
+    const hiddenOnly = await page.$eval('#palette-results', (n) => n.textContent);
+    assert.match(hiddenOnly, /3 matched but has no public username/,
+      `only-unopenable matches are explained: ${hiddenOnly}`);
+    assert.doesNotMatch(hiddenOnly, /Nothing matched that name/,
+      'a name that matched only unopenable chats must not say nothing matched');
+
+    answer = { status: 200, body: { query: 'nul', results: null } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'nul');
+    await page.waitForFunction(() => /Nothing matched that name/.test($('#palette-results').textContent));
+    const nullShape = await page.$eval('#palette-results', (n) => n.textContent);
+    assert.match(nullShape, /Nothing matched that name/,
+      `a null result list is an empty answer, not a failure: ${nullShape}`);
+
     // 4. A rate limit is a wait with Telegram's own number, not a retry loop.
     const before = worldQueries.length;
     answer = { status: 429, body: { error: 'too many attempts', retry_after: 7 } };
@@ -154,6 +175,44 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => $('#overlay').hidden === true);
     const opened = await page.evaluate(() => state.active);
     assert.equal(opened, 'channel:900', `the matching result opens its chat: ${opened}`);
+
+    // 7. A resolve that answers after the reader moved on must do nothing: not
+    // close the newer palette, not navigate in it. The search query changes
+    // while the open-link request is in flight.
+    await page.evaluate(() => { openSearch(); setSearchScope('public'); });
+    answer = {
+      status: 200,
+      body: { query: 'late', results: [{ kind: 'channel', id: 900, title: 'Theirs', username: 'theirs_news', joinable: true }] },
+    };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'late');
+    await page.waitForFunction(() => document.querySelectorAll('#palette-results .palette-row').length === 1);
+    let releaseOpen;
+    const heldOpen = new Promise((resolve) => { releaseOpen = resolve; });
+    page.removeAllListeners('request');
+    page.on('request', async (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/open-link') {
+        await heldOpen; // the reader moves on before the answer arrives
+        req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'telegram', peer: 'channel:900', post: 0 }) });
+        return;
+      }
+      if (url.pathname === '/api/search/public') {
+        req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(answer.body) });
+        return;
+      }
+      req.continue();
+    });
+    const activeBefore = await page.evaluate(() => state.active);
+    await page.click('#palette-results .palette-row');
+    await wait(150);
+    // The reader types a new query and the palette is still open.
+    await page.evaluate(() => { $('#palette-input').value = ''; $('#palette-input').dispatchEvent(new Event('input', { bubbles: true })); });
+    releaseOpen();
+    await wait(600);
+    const late = await page.evaluate(() => ({ active: state.active, overlayHidden: $('#overlay').hidden }));
+    assert.equal(late.active, activeBefore, `a late resolve navigated the palette: ${JSON.stringify(late)}`);
+    assert.equal(late.overlayHidden, false, 'a late resolve closed the palette the reader was using');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +

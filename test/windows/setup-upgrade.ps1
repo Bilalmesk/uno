@@ -169,13 +169,20 @@ function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
         Add-Content -LiteralPath $LogPath -Value 'no audited access to an Uno uninstall key'
         return
     }
+    $written = 0
     foreach ($event in $events) {
         $xml = [xml]$event.ToXml()
         $data = @{}
         foreach ($node in $xml.Event.EventData.Data) { $data[$node.Name] = $node.'#text' }
+        # The message match above is cheap and coarse; the object name is the
+        # exact one. Without this the artifact is every registry access the
+        # system made during the upgrade, which is a hundred thousand lines.
+        if ($data['ObjectName'] -notlike '*\Uninstall\*') { continue }
+        if ($written -ge 400) { Add-Content -LiteralPath $LogPath -Value '... more than 400 audited accesses, truncated'; break }
         $line = '{0} {1} pid={2} object={3} access={4}' -f $event.TimeCreated.ToString('HH:mm:ss.fff'),
             $data['ProcessName'], $data['ProcessId'], $data['ObjectName'], $data['AccessList']
         Add-Content -LiteralPath $LogPath -Value $line
+        $written++
     }
 }
 

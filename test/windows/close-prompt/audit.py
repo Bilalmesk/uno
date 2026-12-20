@@ -157,7 +157,29 @@ FROZEN_JOBS = {
     "publish": "publishes the release",
 }
 
+# Two jobs are not frozen and the release still waits for them: `manifest` and
+# `publish` both list `setup-ui` and `setup-window` in their `needs`. Their
+# content is editable after review - a harness fix has to be able to land - but
+# the edge is not: if either stops being a prerequisite, the release no longer
+# waits for the check that job performs, and the freeze on `manifest` and
+# `publish` would not notice, because the edit happens in a job they merely
+# name. So they are named here as release prerequisites, the edge is asserted
+# against the real graph, and a change to one is reported as what it is.
+RELEASE_PREREQUISITES = {
+    "setup-ui": "compiles the setup window the installers ship",
+    "setup-window": "photographs the setup window and its removal",
+}
+
 JOB_KEY = re.compile(rb"(?m)^  ([A-Za-z0-9_-]+):")
+NEEDS = re.compile(rb"(?m)^    needs:\s*(.+)$")
+
+
+def needs_of(block):
+    """The job's `needs:` list, in either the inline or the block form."""
+    match = NEEDS.search(block)
+    if not match:
+        return []
+    return [item.strip().strip(b"[]").strip().decode() for item in match.group(1).split(b",") if item.strip()]
 
 
 def job_blocks(text):
@@ -225,7 +247,25 @@ for key in sorted(FROZEN_JOBS):
 changed_jobs = [k for k in draft_order if k in base_jobs and base_jobs[k] != draft_jobs[k]]
 added_jobs = [k for k in draft_order if k not in base_jobs]
 removed_jobs = [k for k in base_order if k not in draft_jobs]
+# The release waits for two editable jobs. Their content may change; the edge
+# may not, or the release stops waiting for the check they perform.
+for job in ("manifest", "publish"):
+    if job not in draft_jobs:
+        continue
+    declared = needs_of(draft_jobs[job])
+    for prereq in sorted(RELEASE_PREREQUISITES):
+        assert prereq in declared, (
+            "the release job {j} no longer waits for {p}, which {w}; that job's content is "
+            "editable, its place in the release path is not".format(
+                j=job, p=prereq, w=RELEASE_PREREQUISITES[prereq]))
+print("Release prerequisites that stay editable: " + ", ".join(
+    "{k} ({w})".format(k=k, w=w) for k, w in sorted(RELEASE_PREREQUISITES.items())))
+
 for key in changed_jobs:
+    if key in RELEASE_PREREQUISITES:
+        print("Workflow job {k} changed; it is a release prerequisite ({w}), so the change is "
+              "allowed but the release still waits for it.".format(k=key, w=RELEASE_PREREQUISITES[key]))
+        continue
     print("Workflow job {k} changed; it is not on the release path, so the change is "
           "allowed.".format(k=key))
 for key in added_jobs:

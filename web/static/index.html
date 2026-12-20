@@ -353,6 +353,21 @@
     <footer><span id="members-count"></span><button type="button" id="members-refresh">Refresh</button></footer>
   </dialog>
 
+  <!-- Join requests: the people a channel is holding at the door. Each row
+       carries the one-use handle the core minted for it in this listing, and a
+       decision without one is refused. -->
+  <dialog id="join-requests" class="modal" aria-labelledby="join-requests-title" aria-describedby="join-requests-peer">
+    <header>
+      <div><h2 id="join-requests-title">Join requests</h2><bdi id="join-requests-peer"></bdi></div>
+      <button type="button" id="join-requests-close" class="icon-btn" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p id="join-requests-status" role="status" aria-atomic="true"></p>
+    <ol id="join-requests-list" tabindex="0" aria-labelledby="join-requests-title" hidden></ol>
+    <footer><span id="join-requests-count"></span><button type="button" id="join-requests-refresh">Refresh</button></footer>
+  </dialog>
+
   <!-- Search overlay -->
   <div id="overlay" class="overlay" hidden>
     <div class="palette">

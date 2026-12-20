@@ -438,6 +438,9 @@ run node test/ui/notifications.js
 # admin badges, the account marked, a page shorter than the chat saying so, and a
 # refusal that is said rather than drawn as an empty group.
 run node test/ui/member-list.js
+# Join requests: the people a channel is holding at the door. A decision
+# carries the one-use handle the core minted for that person in that listing.
+run node test/ui/join-requests.js
 # Self-contained: clearing the tab you are reading, and proving an archived
 # chat is out of reach until you stand in Archive.
 run node test/ui/mark-all-read.js

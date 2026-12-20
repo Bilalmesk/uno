@@ -2513,6 +2513,40 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 #members-list .member-badge + .member-badge { margin-inline-start: 0; }
 #members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+/* Join requests borrow the same frame as the roster, and differ where the
+   question differs: every row asks for a decision, so the row is a name, the
+   handle, what the person wrote, when they asked, and two buttons that are the
+   only thing on the row a pointer can do. */
+#join-requests { color: var(--text); padding: 0; max-block-size: 85vh; }
+#join-requests[open] { display: flex; flex-direction: column; }
+#join-requests::backdrop { background: rgb(5 7 11 / 62%); }
+#join-requests header, #join-requests footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
+#join-requests header { border-block-end: 1px solid var(--line); }
+#join-requests header div { min-inline-size: 0; }
+#join-requests h2 { font-size: 18px; margin: 0 0 3px; }
+#join-requests-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#join-requests-peer, #join-requests footer, #join-requests-status { color: var(--text-2); font-size: 13px; }
+#join-requests footer { border-block-start: 1px solid var(--line); padding-block: 10px; }
+#join-requests-refresh { font-weight: 600; background: var(--panel-2); border-radius: 12px; padding: 10px 14px; }
+#join-requests-refresh:hover { background: var(--accent-soft); }
+#join-requests-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
+#join-requests-status { text-align: center; padding: 24px 16px; margin: 0; }
+#join-requests-status:empty { display: none; }
+#join-requests-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
+#join-requests-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; padding-block: 12px; min-inline-size: 0; }
+#join-requests-list li + li { border-block-start: 1px solid var(--line-soft); }
+#join-requests-list .join-request-who { min-inline-size: 0; }
+#join-requests-list strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#join-requests-list .member-username { color: var(--text-2); font-size: 12.5px; margin-inline-start: 6px; }
+#join-requests-list .join-request-about { color: var(--text-2); font-size: 12.5px; margin: 4px 0 0; overflow-wrap: anywhere; }
+#join-requests-list .join-request-when { color: var(--text-2); font-size: 11.5px; margin: 4px 0 0; }
+#join-requests-list .join-request-actions { display: flex; gap: 8px; }
+#join-requests-list .join-request-actions button { font-weight: 600; border-radius: 10px; padding: 8px 12px; background: var(--panel-2); }
+#join-requests-list .join-request-actions .approve { background: var(--accent-soft); color: var(--accent); }
+#join-requests-list .join-request-actions button[aria-disabled] { color: var(--text-2); cursor: progress; }
+#join-requests-list .join-request-note { grid-column: 1 / -1; color: var(--text-2); font-size: 11.5px; }
+#join-requests :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 /* A hover card for a chat row: the facts the list already holds. Positioned by
    script so it never leaves the window, and pointer-events none so resting on
    the card cannot keep it open or steal the row's own hover. */

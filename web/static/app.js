@@ -613,7 +613,7 @@ Object.assign(AR, {
   'Could not read the diagnostics.': 'تعذّرت قراءة التشخيص.', 'Not reported': 'غير مُبلَّغ عنه',
   'unknown': 'غير معروف', '{chats} chats, {peers} peers': '{chats} محادثة، {peers} طرفًا',
   'Cached on this device': 'المخزّن على هذا الجهاز',
-  'The chats in your list whose messages Uno has downloaded and kept.': 'المحادثات في قائمتك التي نزّل Uno رسائلها واحتفظ بها.',
+  'The chats in your list that Uno has a local copy of.': 'المحادثات في قائمتك التي يحتفظ Uno بنسخة محلية منها.',
   'Files Uno fetched for you, and how much room they take on this device.': 'ملفات نزّلها Uno لك، والمساحة التي تشغلها على هذا الجهاز.',
   'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
   'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
@@ -10996,7 +10996,7 @@ async function renderStorageSettings() {
   // the English it starts as, and Settings' older panels are still English in
   // Arabic for exactly that reason.
   const chatsHint = $('#storage-chats-hint');
-  if (chatsHint) chatsHint.textContent = t('The chats in your list whose messages Uno has downloaded and kept.');
+  if (chatsHint) chatsHint.textContent = t('The chats in your list that Uno has a local copy of.');
   const filesHint = $('#storage-files-hint');
   if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
   chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);

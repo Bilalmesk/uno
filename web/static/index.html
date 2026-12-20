@@ -512,7 +512,7 @@
         <section class="settings-card" id="settings-panel-storage" role="tabpanel" aria-labelledby="settings-tab-storage" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-storage">Storage</h4>
           <div class="setting-row">
-            <div><label><strong>Chats cached on this device</strong></label><p id="storage-chats-hint">The chats in your list whose messages Uno has downloaded and kept.</p></div>
+            <div><label><strong>Chats cached on this device</strong></label><p id="storage-chats-hint">The chats in your list that Uno has a local copy of.</p></div>
             <span id="storage-chats" class="settings-readout">…</span>
           </div>
           <div class="setting-row">
@@ -652,8 +652,10 @@
 
         <!-- Advanced is what a person needs in front of them when something
              is wrong and they are about to write it down: the build they are
-             running, what the connection is doing, what is cached, and one
-             button that puts all of it on the clipboard. -->
+             running, what the connection is doing, and what is cached. There is
+             deliberately no copy button here - the support report lives on the
+             Updates and about page, where it can be read before it is copied,
+             and this panel points at it rather than growing a second one. -->
         <section class="settings-card" id="settings-panel-advanced" role="tabpanel" aria-labelledby="settings-tab-advanced" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-advanced">Advanced</h4>
           <div class="setting-row">

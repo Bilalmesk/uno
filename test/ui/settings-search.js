@@ -144,7 +144,9 @@ const puppeteer = require('puppeteer-core');
       `the read-out counts the finished files and their room: ${storage.files}`);
 
     // 8. Advanced is the page for when something is wrong: the build, the
-    // connection, what is cached, and a copy button that says what happened.
+    // connection and what is cached, with the support report left where it can
+    // be read before it is copied. There is no copy button here, and the case
+    // below asserts that the one the panel used to promise is still absent.
     await page.evaluate(() => selectSettingsTab('settings-tab-advanced'));
     await page.waitForFunction(() => {
       const n = document.querySelector('#advanced-build');

@@ -598,6 +598,13 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
+  'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف الشخصي', 'Message font': 'خط الرسائل',
+  'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل الحرف في فقاعات الرسائل على هذا الجهاز فقط. يحتفظ الكود بخطه الثابت العرض.',
+  'Message text size': 'حجم نص الرسائل', 'Chat folder position': 'موضع مجلدات المحادثات',
+  'Show folders above the chat list or in the side rail on this device.': 'إظهار المجلدات أعلى قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
   'A support report is on the Updates and about page, where you read it before copying it.': 'تقرير الدعم في صفحة التحديثات وحول التطبيق، حيث تقرأه قبل نسخه.',
   'Advanced': 'متقدّم', 'Build': 'البنية', 'Connection': 'الاتصال', 'Diagnostics': 'التشخيص',
   'The version, revision and platform you are running.': 'الإصدار والمراجعة والنظام الذي تشغّله.',
@@ -11060,6 +11067,26 @@ async function renderAdvancedSettings() {
   }
 }
 
+// Settings is written as markup, and a sentence written into the markup cannot
+// be translated by a table keyed on the English it starts as. So the captions
+// are walked once when the dialog opens and each one is looked up: an entry
+// makes it Arabic, and no entry leaves it exactly as written, which is why this
+// can land one panel at a time. Dynamic lines - statuses, read-outs, the about
+// block - are skipped by id, because their text belongs to whatever wrote it.
+const SETTINGS_DYNAMIC = /^(update-check-status|storage-|advanced-|support-report-|private-log-|about$)/;
+
+function translateSettingsCaptions(root) {
+  for (const node of root.querySelectorAll('p, strong, label')) {
+    if (node.children.length) continue;
+    if (node.id && SETTINGS_DYNAMIC.test(node.id)) continue;
+    if (node.closest('.about')) continue;
+    const text = node.textContent.trim();
+    if (!text) continue;
+    const translated = t(text);
+    if (translated !== text) node.textContent = translated;
+  }
+}
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
@@ -11068,6 +11095,7 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const search = $('#settings-search');
   if (search && search.value) { search.value = ''; filterSettingsTabs(''); }
   renderSettings();
+  translateSettingsCaptions(dialog);
   selectSettingsTab(tab);
   dialog.showModal();
   selectSettingsTab(tab, tab !== 'settings-tab-appearance');

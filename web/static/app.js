@@ -4450,6 +4450,7 @@ function closeChatHeaderMenu(restore = false) {
   if (!target) return;
   chatHeaderMenuTarget = null;
   $('#chat-header-menu').hidden = true;
+  $('#btn-chat-actions').setAttribute('aria-expanded', 'false');
   $('#chat-header-menu-actions').replaceChildren();
   if (restore && chatHeaderMenuCurrent(target)) {
     const header = $('.chat-head');
@@ -4470,6 +4471,7 @@ function showChatHeaderMenu(trigger, point) {
     trigger: trigger && $('.chat-head').contains(trigger) && trigger.matches('button') ? trigger : null,
   };
   $('#chat-header-menu-title').textContent = model.title;
+  $('#btn-chat-actions').setAttribute('aria-expanded', 'true');
   $('#chat-header-menu-actions').innerHTML = model.actions.map(action => {
     const [label, icon] = chatHeaderMenuItems[action];
     return menuItemMarkup('data-chat-header-action', action, t(label), icon);
@@ -4484,6 +4486,17 @@ function showChatHeaderMenu(trigger, point) {
 function bindChatHeaderMenu() {
   const header = $('.chat-head');
   const menu = $('#chat-header-menu');
+  const more = $('#btn-chat-actions');
+  more.addEventListener('pointerdown', event => {
+    // Keep focus on the open menu until click. Otherwise focusout closes it
+    // and the same click immediately opens it again.
+    if (chatHeaderMenuTarget && event.button === 0) event.preventDefault();
+  });
+  more.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (chatHeaderMenuTarget) closeChatHeaderMenu(true);
+    else showChatHeaderMenu(more, null);
+  });
   header.addEventListener('contextmenu', event => {
     if (!event.isTrusted || window.getSelection()?.isCollapsed === false) return;
     if (event.target.closest('input, textarea, select, a, [contenteditable]:not([contenteditable="false"])')) return;
@@ -4524,7 +4537,7 @@ function bindChatHeaderMenu() {
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));
   document.addEventListener('pointerdown', event => {
-    if (chatHeaderMenuTarget && !menu.contains(event.target)) closeChatHeaderMenu(false);
+    if (chatHeaderMenuTarget && !menu.contains(event.target) && !more.contains(event.target)) closeChatHeaderMenu(false);
   });
   document.addEventListener('contextmenu', event => {
     if (chatHeaderMenuTarget && !menu.contains(event.target) && !header.contains(event.target)) closeChatHeaderMenu(false);

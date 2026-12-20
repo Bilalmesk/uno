@@ -115,6 +115,41 @@ async function testLanguage(context, root, lang, width, height) {
 
   // ---------- chat header ----------
   assert.equal(await page.$eval('#chat-title', el => el.textContent.trim()), 'Bilal Meskine');
+  const more = '#btn-chat-actions';
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-label')), L.chatActions);
+  for (const w of [320, 390, 540, 901, width]) {
+    await page.setViewport({ width: w, height });
+    const clipped = await page.evaluate(() => {
+      const errors = [];
+      const history = document.querySelector('#messages');
+      const bounds = history.getBoundingClientRect();
+      for (const control of history.querySelectorAll('.play.voice, .msg-more, .quote')) {
+        const b = control.getBoundingClientRect();
+        if (b.width && (b.left < bounds.left || b.right > bounds.right)) errors.push(control.className);
+      }
+      if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
+      for (const button of document.querySelectorAll('.chat-head button')) {
+        const b = button.getBoundingClientRect();
+        if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') !== button) errors.push(button.id);
+      }
+      return errors;
+    });
+    assert.deepEqual(clipped, [], lang + ' at ' + w + 'px');
+  }
+  await page.click(more);
+  await visible(HEADER_MENU);
+  assert.equal(await insideViewport(HEADER_MENU), true);
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'true');
+  assert.equal(await page.$eval(headerItem('profile'), el => el.textContent.trim()), L.profile);
+  await page.click(more);
+  await hidden(HEADER_MENU);
+  assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'false');
+  await page.focus(more);
+  await page.keyboard.press('Enter');
+  await visible(HEADER_MENU);
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-chat-actions');
   await writeClipboard('clipboard before');
   await page.click('#btn-peer-profile', { button: 'right' });
   await visible(HEADER_MENU);

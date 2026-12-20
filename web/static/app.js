@@ -2665,6 +2665,37 @@ const listAvatars = new IntersectionObserver(entries => {
 // Taking the DOM out of the list also retires its account-specific snapshot.
 const renderedDialogs = new WeakMap();
 
+function markSelectedChat(snapshot, row) {
+  const old = snapshot.selected;
+  if (old === row) return;
+  old?.classList.remove('active');
+  old?.removeAttribute('aria-current');
+  row?.classList.add('active');
+  row?.setAttribute('aria-current', 'true');
+  snapshot.selected = row;
+}
+
+function markChatTabStop(snapshot, row) {
+  if (snapshot.tab === row) return;
+  if (snapshot.tab) snapshot.tab.tabIndex = -1;
+  row.tabIndex = 0;
+  snapshot.tab = row;
+}
+
+// A click or Enter on an existing row changes only selection. Snapshots,
+// folder changes and programmatic opens still reconcile the full list.
+function selectExistingChat(row) {
+  if (!row || !row.isConnected || accountView.changing) return false;
+  const snapshot = renderedDialogs.get($('#chatlist').firstElementChild);
+  if (!snapshot?.account || snapshot.account !== signedInAccount() || snapshot.scope !== chatMenuScope() ||
+      snapshot.day !== new Date().toDateString() || snapshot.folder !== state.folder ||
+      snapshot.byKey.get(state.active)?.node !== row) return false;
+  markSelectedChat(snapshot, row);
+  markChatTabStop(snapshot, row);
+  state.chatFocus = state.active;
+  return true;
+}
+
 function renderDialogs() {
   const list = $('#chatlist');
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
@@ -2799,23 +2830,12 @@ function renderDialogs() {
       else next = next.nextElementSibling;
     }
   }
-  renderedDialogs.set(list.firstElementChild, { account, scope, folder: state.folder, day, byKey });
-  const active = list.querySelector('[aria-current="true"]');
-  const selected = byKey.get(state.active)?.node;
-  if (active && active !== selected) {
-    active.classList.remove('active');
-    active.removeAttribute('aria-current');
-  }
-  if (selected && selected !== active) {
-    selected.classList.add('active');
-    selected.setAttribute('aria-current', 'true');
-  }
-  const oldTab = list.querySelector('[data-peer][tabindex="0"]');
+  const snapshot = { account, scope, folder: state.folder, day, byKey,
+    selected: previous?.selected, tab: previous?.tab };
+  renderedDialogs.set(list.firstElementChild, snapshot);
+  markSelectedChat(snapshot, byKey.get(state.active)?.node);
   const tab = byKey.get(tabKey).node;
-  if (oldTab !== tab) {
-    if (oldTab) oldTab.tabIndex = -1;
-    tab.tabIndex = 0;
-  }
+  markChatTabStop(snapshot, tab);
   if (focused && !focused.contains(document.activeElement)) tab.focus({ preventScroll: true });
 }
 
@@ -2870,6 +2890,7 @@ function foldForTypeAhead(text) {
 function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
+  const openRow = (row) => openPeer(row.dataset.peer, 0, null, { sourceRow: row });
   // Type-ahead keeps its own little state: the letters so far and when the last
   // one arrived. A pause starts a new search rather than extending the old one.
   const typeAhead = { text: '', at: 0 };
@@ -2884,7 +2905,7 @@ function bindChatList() {
       return;
     }
     const row = rowOf(event.target);
-    if (row) openPeer(row.dataset.peer);
+    if (row) openRow(row);
   });
   // Pointer only: a keyboard user has the row's own name and preview already,
   // and a card that appears without a pointer would cover what they are reading.
@@ -2955,8 +2976,8 @@ function bindChatList() {
     const row = rowOf(event.target);
     if (!row) return;
     state.chatFocus = row.dataset.peer;
-    list.querySelector('[data-peer][tabindex="0"]')?.setAttribute('tabindex', '-1');
-    row.tabIndex = 0;
+    const snapshot = renderedDialogs.get(list.firstElementChild);
+    if (snapshot) markChatTabStop(snapshot, row);
   });
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
@@ -2972,7 +2993,7 @@ function bindChatList() {
     if (event.target.closest('[data-row-archive]')) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (!event.repeat) openPeer(row.dataset.peer);
+      if (!event.repeat) openRow(row);
       return;
     }
     // Type-ahead, the way a desktop chat list has always worked: typing letters
@@ -3000,25 +3021,25 @@ function bindChatList() {
       if (found >= 0) rows[found].focus();
       return;
     }
-    const rows = $$('.row[data-peer]', list);
-    const i = rows.indexOf(row);
-    let next;
-    // A screenful at a time, counted in rows rather than in pixels: one row is
-    // kept on screen so the list does not jump past what the reader was looking
-    // at, which is the same step a page key takes in a text view.
-    const rowHeight = rows[0]?.getBoundingClientRect().height || 72;
-    const step = Math.max(1, Math.floor(list.clientHeight / rowHeight) - 1);
+    let next = row;
     switch (event.key) {
-      case 'ArrowUp': next = Math.max(0, i - 1); break;
-      case 'ArrowDown': next = Math.min(rows.length - 1, i + 1); break;
-      case 'PageUp': next = Math.max(0, i - step); break;
-      case 'PageDown': next = Math.min(rows.length - 1, i + step); break;
-      case 'Home': next = 0; break;
-      case 'End': next = rows.length - 1; break;
+      case 'ArrowUp': next = row.previousElementSibling; break;
+      case 'ArrowDown': next = row.nextElementSibling; break;
+      case 'Home': next = list.firstElementChild; break;
+      case 'End': next = list.lastElementChild; break;
+      case 'PageUp':
+      case 'PageDown': {
+        // Leave one row of overlap. Only page keys need a layout measurement.
+        const height = list.firstElementChild.getBoundingClientRect().height || 72;
+        const step = Math.max(1, Math.floor(list.clientHeight / height) - 1);
+        const direction = event.key === 'PageUp' ? 'previousElementSibling' : 'nextElementSibling';
+        for (let i = 0; i < step && next[direction]; i++) next = next[direction];
+        break;
+      }
       default: return;
     }
     event.preventDefault();
-    rows[next].focus();
+    next?.focus();
   });
 }
 
@@ -8214,7 +8235,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     channelJoin = channelPreview;
     setChannelJoinLock(true); // Block sending before the history response arrives.
   }
-  renderDialogs();
+  if (!selectExistingChat(opts.sourceRow)) renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
   if (focusLatestHistory) box.focus({ preventScroll: true });

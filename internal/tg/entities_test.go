@@ -173,3 +173,125 @@ func TestSaveDraftCarriesEntities(t *testing.T) {
 		t.Fatalf("draft entity = %T, want italic", got[0])
 	}
 }
+
+// entitySegment names one entity and its range, so a test can talk about the
+// wire form rather than about gotd's types.
+func entitySegment(e tg.MessageEntityClass) (kind string, off, length int, ok bool) {
+	switch v := e.(type) {
+	case *tg.MessageEntityBold:
+		return "bold", v.Offset, v.Length, true
+	case *tg.MessageEntityItalic:
+		return "italic", v.Offset, v.Length, true
+	case *tg.MessageEntityUnderline:
+		return "underline", v.Offset, v.Length, true
+	case *tg.MessageEntityStrike:
+		return "strike", v.Offset, v.Length, true
+	case *tg.MessageEntityCode:
+		return "code", v.Offset, v.Length, true
+	case *tg.MessageEntityPre:
+		return "pre", v.Offset, v.Length, true
+	case *tg.MessageEntityBlockquote:
+		return "quote", v.Offset, v.Length, true
+	case *tg.MessageEntitySpoiler:
+		return "spoiler", v.Offset, v.Length, true
+	}
+	return "", 0, 0, false
+}
+
+// Two styles over partially overlapping selections cannot both go on the wire
+// as they stand: an entity is one range, and no pair of ranges can cover a
+// crossing pair. The composer mirror draws that case per segment (#393), so
+// the core has to send the same segments, or what is drawn and what is sent
+// disagree. Dot's case: an emoji, bold over "abc" and italic over "cde". The
+// emoji is two UTF-16 units, so the letters start at unit 2, not 1.
+func TestTextEntitiesSplitACrossingPairIntoSegments(t *testing.T) {
+	text := "🙂abcde"
+	units := MessageTextUnits(text)
+	if units != 7 {
+		t.Fatalf("test text is %d units, not 7", units)
+	}
+	got, err := TextEntities(text, []TextEntity{
+		{Type: "bold", Offset: 2, Length: 3},   // "abc"
+		{Type: "italic", Offset: 4, Length: 3}, // "cde"
+	})
+	if err != nil {
+		t.Fatalf("crossing styles were refused: %v", err)
+	}
+	type seg struct {
+		kind   string
+		off    int
+		length int
+	}
+	segs := make([]seg, 0, len(got))
+	for _, e := range got {
+		kind, off, length, ok := entitySegment(e)
+		if !ok {
+			t.Fatalf("entity %T is not one of the composer's styles", e)
+		}
+		segs = append(segs, seg{kind, off, length})
+	}
+	// "ab" bold, "c" both, "de" italic. The crossing pair becomes four
+	// entities because bold has to stop where italic starts and resume: any
+	// fewer and one of them crosses the other again.
+	want := []seg{{"bold", 2, 2}, {"bold", 4, 1}, {"italic", 4, 1}, {"italic", 5, 2}}
+	if len(segs) != len(want) {
+		t.Fatalf("entities = %v, want %v", segs, want)
+	}
+	for i := range want {
+		if segs[i] != want[i] {
+			t.Fatalf("entities = %v, want %v", segs, want)
+		}
+	}
+	// The property itself, stated as a property: no two entities cross. The
+	// per-unit reading below cannot catch a crossing pair - bold 2..5 with
+	// italic 4..7 reads character for character exactly like the split form -
+	// so the crossing has to be asserted on its own.
+	for i := range segs {
+		for j := range segs {
+			a, b := segs[i], segs[j]
+			if a.off < b.off && b.off < a.off+a.length && a.off+a.length < b.off+b.length {
+				t.Fatalf("%s %d+%d crosses %s %d+%d", a.kind, a.off, a.length, b.kind, b.off, b.length)
+			}
+		}
+	}
+	// What a reader sees, unit by unit: the text is unchanged and every unit
+	// carries exactly the styles that were asked for.
+	style := make([]string, units)
+	for _, s := range segs {
+		if s.off < 0 || s.off+s.length > units {
+			t.Fatalf("%s %d+%d runs past the text", s.kind, s.off, s.length)
+		}
+		for i := s.off; i < s.off+s.length; i++ {
+			if style[i] == "" {
+				style[i] = s.kind
+			} else {
+				style[i] += "+" + s.kind
+			}
+		}
+	}
+	wantStyle := []string{"", "", "bold", "bold", "bold+italic", "italic", "italic"}
+	for i := range wantStyle {
+		if style[i] != wantStyle[i] {
+			t.Fatalf("unit %d is %q, want %q", i, style[i], wantStyle[i])
+		}
+	}
+}
+
+// The same style twice over ranges that overlap is one range: splitting it
+// first would put two identical bold entities on the same characters.
+func TestTextEntitiesMergeSameStyleOverlappingRanges(t *testing.T) {
+	got, err := TextEntities("abcdefghijklmno", []TextEntity{
+		{Type: "bold", Offset: 0, Length: 10},
+		{Type: "bold", Offset: 5, Length: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("entities = %v, want one", got)
+	}
+	kind, off, length, ok := entitySegment(got[0])
+	if !ok || kind != "bold" || off != 0 || length != 15 {
+		t.Fatalf("entity = %s %d+%d, want bold 0+15", kind, off, length)
+	}
+}

@@ -453,7 +453,19 @@ type dialogFolderRPC interface {
 
 // Keep a separate cursor for the archive. A folder summary on the main
 // page is not a dialog, and its top peer is not an archive page.
+//
+// One walk at a time. Every path that refreshes the chat list comes through
+// here - the dialogs request in internal/server/server.go, the manager's
+// startup and reconnect paths, chat invites, folder links and channel joins -
+// and two walks interleaving would leave the main folder's cursor and the
+// archive's cursor from different passes, which is a state neither walk can
+// produce on its own. A mutex rather than a single-flight: each caller keeps
+// its own context, so a caller that cancels cancels only its own walk instead
+// of the shared one, and the worst case is a redundant walk rather than a
+// chat list that empties because someone navigated away mid-sync.
 func (m *Manager) syncDialogFolders(ctx context.Context, api dialogFolderRPC) error {
+	m.dialogSyncMu.Lock()
+	defer m.dialogSyncMu.Unlock()
 	folder := func(id int) dialogquery.QueryFunc {
 		return func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
 			r := &tg.MessagesGetDialogsRequest{

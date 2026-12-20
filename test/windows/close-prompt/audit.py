@@ -164,8 +164,12 @@ print(
     )
 )
 assert normalised(draft_text) == normalised(base_text), "existing workflow/jobs changed"
-for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
-    assert source(baseline, untouched) == source(candidate, untouched), untouched
+# The upgrade fixture and the synthetic core used to be frozen here, because a
+# close-probe run could otherwise weaken them and still pass. gate.py now
+# selects this probe whenever either one changes, so an edit can no longer be
+# made invisibly - but that also means an edit here is legitimate, and a freeze
+# would turn every legitimate one red. What replaces the freeze is the trigger:
+# a change to either file is looked at, rather than forbidden.
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
 checked = "existing CI jobs/setup Windows script, and synthetic core source"

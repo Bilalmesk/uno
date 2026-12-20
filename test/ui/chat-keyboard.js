@@ -195,11 +195,23 @@ const puppeteer = require('puppeteer-core');
       accountView.snapshot = { ...accountView.snapshot, scope: 'second-profile' };
       renderDialogs();
       const isolated = !row.isConnected;
-      return { immediate, scans, retained, stable, selected, tabs, preview, isolated, reads, patch, lazy };
+      // The selection path must refuse a snapshot from the profile we just
+      // left. Click a row that belongs to the old scope: it has to be detached
+      // by the full render, not marked selected where it stands.
+      const staleRow = list.children[55];
+      const staleConnected = staleRow.isConnected;
+      const readsBeforeStale = [...reads];
+      accountView.snapshot = { ...accountView.snapshot, scope: 'first-profile' };
+      staleRow.click();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const staleDetached = staleConnected && !staleRow.isConnected;
+      return { immediate, scans, retained, stable, selected, tabs, preview, isolated, staleDetached,
+        reads: readsBeforeStale, patch, lazy };
     });
     assert.deepEqual(refresh, {
       immediate: true, scans: 0, retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
-      preview: 'New preview', isolated: true, patch: true, lazy: true, reads: ['user:1055', 'user:1056'],
+      preview: 'New preview', isolated: true, staleDetached: true, patch: true, lazy: true,
+      reads: ['user:1055', 'user:1056'],
     });
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');
   } finally {

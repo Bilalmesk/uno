@@ -14,6 +14,7 @@ const puppeteer = require('puppeteer-core');
   await page.setViewport({ width: 1100, height: 820 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Storage counts what the core's download list holds, so the harness serves
   // that list itself: two finished files and one still running, which must not
   // be counted as room taken.
@@ -158,8 +159,68 @@ const puppeteer = require('puppeteer-core');
     assert.equal(advanced.build, '0.1.73 · 6ab387a · windows', `the build line: ${advanced.build}`);
     assert.equal(advanced.connection, 'ready', `the connection line: ${advanced.connection}`);
     assert.equal(advanced.cache, '7 chats, 12 peers', `the cache line: ${advanced.cache}`);
-    assert.match(advanced.hint, /no message text and no phone number/,
-      `the copy button says what it hands over: ${advanced.hint}`);
+    assert.match(advanced.hint, /read it before copying it/,
+      `Advanced points at the reviewed report instead of copying it: ${advanced.hint}`);
+    // There is one copy path, and it is the reviewed one on the Updates page.
+    // A second button here handed over the raw endpoint reply, which a field
+    // added later could ride out on.
+    const copyPaths = await page.evaluate(() => ({
+      advanced: !!document.querySelector('#advanced-copy'),
+      reviewed: !!document.querySelector('#review-support-report') && !!document.querySelector('#copy-support-report'),
+      rawOnScreen: /"schema"|"revision"/.test(document.querySelector('#settings-panel-advanced').textContent),
+    }));
+    assert.equal(copyPaths.advanced, false, 'Advanced grew a second copy path again');
+    assert.equal(copyPaths.reviewed, true, 'the reviewed report flow is missing');
+    assert.equal(copyPaths.rawOnScreen, false, 'Advanced is showing raw report text');
+
+    // A reply that arrives after the reader left Advanced is dropped: the
+    // numbers belong to the panel and the profile that asked for them.
+    let releaseReport;
+    const heldReport = new Promise((resolve) => { releaseReport = resolve; });
+    await page.setRequestInterception(false);
+    await page.setRequestInterception(true);
+    page.removeAllListeners('request');
+    page.on('request', async (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/support-report') {
+        await heldReport;
+        req.respond({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ schema: 1, version: '9.9.9', revision: 'deadbeefcafe', platform: 'plan9', connection: 'ready', counts: { dialogs: 1, peers: 2 } }),
+        });
+        return;
+      }
+      req.continue();
+    });
+    await page.evaluate(() => { selectSettingsTab('settings-tab-appearance'); selectSettingsTab('settings-tab-advanced'); });
+    await wait(120);
+    await page.evaluate(() => selectSettingsTab('settings-tab-appearance'));
+    releaseReport();
+    await wait(500);
+    const lateReport = await page.evaluate(() => ({
+      build: document.querySelector('#advanced-build')?.textContent,
+      panelHidden: document.querySelector('#settings-panel-advanced')?.hidden,
+    }));
+    assert.equal(lateReport.panelHidden, true, 'the reader is still on Advanced');
+    // The fields are cleared on leaving and nothing may redraw them: neither the
+    // late answer nor a failure notice for a panel that is no longer open.
+    assert.equal(lateReport.build, '…',
+      `a reply for a panel the reader left was drawn anyway: ${lateReport.build}`);
+
+    // The reviewed report keeps only the fields it names: a field added to the
+    // endpoint later cannot reach the clipboard by being unlisted.
+    const reviewed = await page.evaluate(() => {
+      const info = {
+        schema: 1, version: '0.1.73', revision: 'x'.repeat(40), build: 'revision', platform: 'windows',
+        connection: 'ready', counts: { dialogs: 3, peers: 4 },
+        operations: { upload: { successes: 1, failures: 0 }, thumbnail: { successes: 2, failures: 1 } },
+        extra_secret: 'SHOULD-NOT-BE-COPIED',
+      };
+      const text = supportReportText(info) || '';
+      return { hasExtra: text.includes('SHOULD-NOT-BE-COPIED'), hasVersion: text.includes('0.1.73') };
+    });
+    assert.equal(reviewed.hasExtra, false, 'an unlisted field reached the reviewed report');
+    assert.equal(reviewed.hasVersion, true, 'the reviewed report lost its own fields');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

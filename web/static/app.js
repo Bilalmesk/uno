@@ -598,13 +598,11 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'A support report is on the Updates and about page, where you read it before copying it.': 'تقرير الدعم في صفحة التحديثات وحول التطبيق، حيث تقرأه قبل نسخه.',
   'Advanced': 'متقدّم', 'Build': 'البنية', 'Connection': 'الاتصال', 'Diagnostics': 'التشخيص',
-  'Copy diagnostics': 'نسخ التشخيص', 'Diagnostics copied.': 'نُسخ التشخيص.',
-  'Could not copy to the clipboard.': 'تعذّر النسخ إلى الحافظة.', 'There is nothing to copy yet.': 'لا يوجد ما يُنسخ بعد.',
   'The version, revision and platform you are running.': 'الإصدار والمراجعة والنظام الذي تشغّله.',
   'What Uno is doing with Telegram right now.': 'ما يفعله Uno مع تيليجرام الآن.',
   'Chats and peers kept in the local database.': 'المحادثات والأطراف المحفوظة في قاعدة البيانات المحلية.',
-  'Copy the typed report, with no message text and no phone number in it.': 'انسخ التقرير المنظّم، دون نصوص رسائل أو رقم هاتف.',
   'Could not read the diagnostics.': 'تعذّرت قراءة التشخيص.', 'Not reported': 'غير مُبلَّغ عنه',
   'unknown': 'غير معروف', '{chats} chats, {peers} peers': '{chats} محادثة، {peers} طرفًا',
   'Cached on this device': 'المخزّن على هذا الجهاز',
@@ -10779,6 +10777,7 @@ function selectSettingsTab(id, focus = false) {
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
   if (id === 'settings-tab-advanced') void renderAdvancedSettings();
+  else clearAdvancedSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
@@ -10873,11 +10872,6 @@ function bindSettingsTabs() {
   setSettingsTabAvailable($('#settings-tab-downloads'), useBridge());
   for (const tab of $$('.settings-tab', $('#settings'))) {
     if (tab.dataset.available === undefined) setSettingsTabAvailable(tab, true);
-  }
-  const copy = $('#advanced-copy');
-  if (copy && !copy.dataset.bound) {
-    copy.dataset.bound = '1';
-    copy.addEventListener('click', () => void copyAdvancedDiagnostics());
   }
   const search = $('#settings-search');
   if (search && !search.dataset.bound) {
@@ -11006,27 +11000,48 @@ async function renderStorageSettings() {
 }
 
 // Advanced is the page a person opens when something is wrong: the build they
-// are running, what the connection is doing, what is cached, and one button that
-// puts the typed diagnostics on the clipboard. The report is the one the support
-// endpoint already produces - typed data with no message text and no phone
-// number - so this adds no new disclosure, only a way to hand it over.
-let advancedReport = null;
+// are running, what the connection is doing, and what is cached.
+//
+// It has no copy button on purpose. A support report is copied from the Updates
+// page, through the review step that shows the allowlisted text before anything
+// reaches the clipboard; a second copy path here would hand over whatever the
+// endpoint returned, including a field nobody reviewed.
+//
+// The numbers are the open panel's, for the open profile: the account and the
+// panel are captured before the request and checked before anything is drawn,
+// so a reply that arrives after the reader moved on is dropped rather than
+// drawn under someone else's name.
+function advancedToken() {
+  return { account: signedInAccount(), scope: accountView.snapshot?.scope || '', panel: '#settings-panel-advanced' };
+}
+
+function advancedCurrent(token) {
+  return token.account && token.account === signedInAccount() &&
+    token.scope === (accountView.snapshot?.scope || '') && !accountView.changing &&
+    $('#settings').open && !$(token.panel).hidden;
+}
+
+function clearAdvancedSettings() {
+  for (const id of ['#advanced-build', '#advanced-connection', '#advanced-cache']) {
+    const node = $(id);
+    if (node) node.textContent = '…';
+  }
+}
 
 async function renderAdvancedSettings() {
   const build = $('#advanced-build');
   const connection = $('#advanced-connection');
   const cache = $('#advanced-cache');
-  const status = $('#advanced-status');
   if (!build || !connection || !cache) return;
   $('#advanced-build-hint').textContent = t('The version, revision and platform you are running.');
   $('#advanced-connection-hint').textContent = t('What Uno is doing with Telegram right now.');
   $('#advanced-cache-hint').textContent = t('Chats and peers kept in the local database.');
-  $('#advanced-copy-hint').textContent = t('Copy the typed report, with no message text and no phone number in it.');
-  $('#advanced-copy').textContent = t('Copy diagnostics');
-  if (status) status.textContent = '';
+  $('#advanced-copy-hint').textContent = t('A support report is on the Updates and about page, where you read it before copying it.');
+  const token = advancedToken();
+  if (!advancedCurrent(token)) return;
   try {
     const data = await api('/api/support-report');
-    advancedReport = data || null;
+    if (!advancedCurrent(token)) return;
     const version = data && data.version ? String(data.version) : t('unknown');
     const revision = data && data.revision ? String(data.revision).slice(0, 7) : t('unknown');
     const platform = data && data.platform ? String(data.platform) : t('unknown');
@@ -11038,24 +11053,10 @@ async function renderAdvancedSettings() {
         .replace('{peers}', String(counts.peers))
       : t('Not reported');
   } catch {
-    advancedReport = null;
+    if (!advancedCurrent(token)) return;
     build.textContent = t('Could not read the diagnostics.');
     connection.textContent = t('Could not read the diagnostics.');
     cache.textContent = t('Could not read the diagnostics.');
-  }
-}
-
-async function copyAdvancedDiagnostics() {
-  const status = $('#advanced-status');
-  const say = (text) => { if (status) status.textContent = text; };
-  if (!advancedReport) { say(t('There is nothing to copy yet.')); return; }
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(advancedReport, null, 2));
-    say(t('Diagnostics copied.'));
-  } catch {
-    // A refused clipboard is not a silent failure: the reader pressed a button
-    // and is owed an answer about what happened.
-    say(t('Could not copy to the clipboard.'));
   }
 }
 

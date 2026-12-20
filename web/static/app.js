@@ -905,11 +905,11 @@ function clipText(value, max) {
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
   let out = '', count = 0;
   for (const piece of (segmenter ? segmenter.segment(text) : Array.from(text))) {
-    if (count >= max) break;
+    if (count >= max) return out + '\u2026';
     out += segmenter ? piece.segment : piece;
     count += 1;
   }
-  return out + '\u2026';
+  return text;
 }
 
 function initials(name) {

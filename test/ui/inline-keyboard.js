@@ -40,16 +40,19 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
     }]);
     assert.equal((await browser.pages()).length, openPages);
 
-    // A normal read update can repaint history while the keyboard reader
-    // is paused on a bot control. Replacement must not send it or lose focus.
+    // A receipt only updates ticks. Also force a whole repaint to exercise
+    // focus restoration when a genuine history change replaces the control.
     await page.focus(first);
     await page.evaluate(() => {
       window.beforeReadButton = document.activeElement;
       __unoEvent('read', {peer_key:'user:1',max_id:450});
     });
+    assert.equal(await page.$eval(first, b => b === window.beforeReadButton && document.activeElement === b), true,
+      'a read receipt rebuilt an unrelated keyboard');
+    await page.evaluate(() => renderMessages());
     assert.equal(await page.$eval(first, b => b !== window.beforeReadButton), true);
     assert.equal(await page.$eval(first, b => document.activeElement === b), true,
-      'an unrelated read receipt lost focus on the same callback button');
+      'a full repaint lost focus on the same callback button');
     assert.equal((await stats()).bot_buttons.length, 1);
 
     // An updated message row also replaces the link node. Re-find only the
@@ -64,7 +67,7 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
       'a row update lost focus on the same link button');
     assert.deepEqual((await stats()).links || [], []);
     await page.focus('#composer');
-    await page.evaluate(() => __unoEvent('read', {peer_key:'user:1',max_id:452}));
+    await page.evaluate(() => { __unoEvent('read', {peer_key:'user:1',max_id:452}); renderMessages(); });
     assert.equal(await page.$eval('#composer', control => document.activeElement === control), true,
       'repainting an inline keyboard must not steal unrelated composer focus');
     await page.click(link);
@@ -111,7 +114,7 @@ const link = '.msg[data-id="408"] .inline-key[data-inline-url]';
     await page.waitForFunction(() => window.heldBotCalls.length === 1);
     assert.ok(await page.$eval(first, b => document.activeElement === b && b.matches(':focus-visible')),
       'starting a callback stole keyboard focus');
-    await page.evaluate(() => __unoEvent('read', {peer_key:'user:1',max_id:451}));
+    await page.evaluate(() => { __unoEvent('read', {peer_key:'user:1',max_id:451}); renderMessages(); });
     assert.equal(await page.$eval(first, b => document.activeElement === b && b.matches(':focus-visible')), true,
       'the pending button lost visible keyboard focus after repaint');
     await page.click(first);

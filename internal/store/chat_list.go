@@ -1,0 +1,55 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// HistoryReadMarkers reads only the opened chat. A linked post can have
+// cached messages before the account has a dialog for that peer.
+func (s *Store) HistoryReadMarkers(ctx context.Context, key string) (inbox, outbox int, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT read_inbox, read_outbox FROM dialogs WHERE peer_key = ?", key).Scan(&inbox, &outbox)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return inbox, outbox, err
+}
+
+// DialogPreviews batches the two lookups previously issued per chat. One
+// backwards seek per dialog on (peer_key, msg_id) finds its newest cached
+// message even if Telegram's top_message isn't in the local window yet.
+func (s *Store) DialogPreviews(ctx context.Context) (map[string]Peer, map[string]*Message, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+peerColumns+" FROM peers WHERE key IN (SELECT peer_key FROM dialogs)")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	peers := make(map[string]Peer)
+	for rows.Next() {
+		p, err := scanPeer(rows)
+		if err != nil {
+			return nil, nil, err
+		}
+		peers[p.Key] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	latest, err := s.db.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE rowid IN (
+		SELECT (SELECT m.rowid FROM messages m WHERE m.peer_key=d.peer_key ORDER BY m.msg_id DESC LIMIT 1)
+		FROM dialogs d)`)
+	if err != nil {
+		return nil, nil, err
+	}
+	messages, err := scanMessages(latest)
+	if err != nil {
+		return nil, nil, err
+	}
+	last := make(map[string]*Message, len(messages))
+	for i := range messages {
+		last[messages[i].PeerKey] = &messages[i]
+	}
+	return peers, last, nil
+}

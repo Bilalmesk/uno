@@ -116,7 +116,14 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
                     (($decisive | ForEach-Object { $_.Line.Trim() }) -join ' | ')
             }
         }
-        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen. Every Uno entry seen: $allSeen.$reason"
+        # Printed, not thrown. A throw goes through the runner's annotation
+        # formatter, which truncates a long single line, and the part it cuts is
+        # the part that says what was actually in the registry. These lines are
+        # the whole diagnosis of a lost registration, so they get their own.
+        Write-Host "FAILED: no stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen"
+        Write-Host "FAILED: every Uno entry seen: $allSeen"
+        if ($reason) { Write-Host "FAILED:$reason" }
+        throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen."
     } finally {
         $waited.Stop()
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)

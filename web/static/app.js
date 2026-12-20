@@ -10421,7 +10421,7 @@ function beginWorldSearch(query) {
   const view = {
     request: ++state.worldRequest, query: String(query || ''),
     phase: String(query || '').trim() ? 'pending' : 'idle',
-    exact: null, results: [], hidden: 0, wait: 0, waitUntil: 0,
+    exact: null, results: [], hidden: 0, wait: 0, waitUntil: 0, error: '',
     // Which account asked. A directory answer belongs to the session that asked
     // for it; without this the guard cannot tell one account from another.
     account: signedInAccount(),
@@ -10472,6 +10472,11 @@ async function runWorldSearch() {
   }
   if (status !== 200 || !data || typeof data !== 'object') {
     view.phase = 'failed';
+    // The server's sentence is the one that says what went wrong - "Telegram is
+    // not connected yet" and a timed-out request are different problems with
+    // different answers, and collapsing them into one line told the reader
+    // nothing they could act on.
+    view.error = (data && typeof data.error === 'string' && data.error) || '';
     renderWorldResults();
     return;
   }
@@ -10523,7 +10528,11 @@ function renderWorldResults() {
     return;
   }
   if (view.phase === 'failed') {
-    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Could not search the public directory. Try again.'))}</div>`;
+    // The server's own sentence when it sent one, ours when it did not: a
+    // connection that is not up yet and a request that timed out need different
+    // answers, and one line for both told the reader nothing.
+    const line = view.error ? t(view.error) : t('Could not search the public directory. Try again.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
     return;
   }
   const groups = [];

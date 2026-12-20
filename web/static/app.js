@@ -214,6 +214,7 @@ const AR = {
   'First unread message': 'أول رسالة غير مقروءة',
   'Could not open the first unread message. Your unread messages are unchanged.': 'تعذّر فتح أول رسالة غير مقروءة. لم تتغيّر رسائلك غير المقروءة.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
+  'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
@@ -11401,9 +11402,17 @@ function handleEvent(name, payload) {
     case 'notice':
       if (payload?.kind === 'catch-up-fallback') {
         // A refresh that worked says nothing: it closed the gaps that made it
-        // necessary. Only one that could not finish is worth a line, and the
-        // line is the page's own so it can be read in the reader's language.
+        // necessary. One that could not finish is worth a line, and the line is
+        // the page's own so it can be read in the reader's language.
+        //
+        // A chat list that came back over history that did not is its own case.
+        // The list is current, so the failure line would be false, and silence
+        // would claim a catch-up that did not finish. It gets one sentence that
+        // says exactly which half is current.
         if (payload.outcome === 'failed') toast(t('Uno couldn’t refresh your chat list.'), true);
+        if (payload.outcome === 'partial') {
+          toast(t('Uno refreshed your chat list, but some older messages may not be there.'), true);
+        }
         break;
       }
       if (payload && payload.text) toast(payload.text, true);

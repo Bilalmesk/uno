@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -86,7 +87,8 @@ func (g *gapRecovery) run(ctx context.Context, reload func(context.Context) erro
 			batch = g.take()
 			if batch == 0 {
 				// Only announce once the burst has drained. The most recent
-				// pass decides whether the dialog-list refresh completed.
+				// pass decides what the reader is told: fully refreshed,
+				// refreshed with history left behind, or failed.
 				report(reasons, outcome)
 			}
 			reasons |= batch
@@ -94,6 +96,10 @@ func (g *gapRecovery) run(ctx context.Context, reload func(context.Context) erro
 	}
 }
 
+// reloadGap runs one pass and says what it reached: "refreshed" when the whole
+// reload landed, "partial" when the chat list did and the history behind it did
+// not, "failed" for anything else. The three are kept apart because the reader
+// is told a different thing for each.
 func reloadGap(ctx context.Context, reload func(context.Context) error) (outcome string) {
 	outcome = "failed"
 	defer func() {
@@ -103,8 +109,16 @@ func reloadGap(ctx context.Context, reload func(context.Context) error) (outcome
 	}()
 	rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	if err := reload(rctx); err == nil && rctx.Err() == nil {
+	err := reload(rctx)
+	switch {
+	case rctx.Err() != nil:
+		// The pass ran out of its own time, so how far it got is unknown.
+		// That is a failure to report, not a partial success to claim.
+		outcome = "failed"
+	case err == nil:
 		outcome = "refreshed"
+	case errors.Is(err, errCatchUpPartial):
+		outcome = "partial"
 	}
 	return outcome
 }

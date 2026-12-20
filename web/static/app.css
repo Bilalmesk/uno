@@ -2674,7 +2674,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* Telegram's own mark on a directory row. It has to read as a warning without
    competing with the title: a small uppercase chip in the danger colour, on the
    same line as the handle it qualifies. */
-.palette-row-warning { color: var(--call-attention); font-size: .78em; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.palette-row-warning { color: var(--call-attention, var(--danger)); font-size: .78em; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 /* Restricted is not the same kind of fact as Scam and Fake: it says the
    content is limited somewhere, not that the channel is dishonest. It
    reads at the same size and in the reader's normal colour. */

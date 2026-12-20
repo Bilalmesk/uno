@@ -169,6 +169,20 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(marked, ['', 'Scam', 'Fake · Restricted'],
       `the marks follow the row they belong to: ${JSON.stringify(marked)}`);
 
+    // 2f-ter. Restricted is its own element, because it is not the same kind of
+    // fact as Scam and Fake: the stylesheet colours it as the reader's ordinary
+    // muted text, and a selector for an element nobody makes is not a rule.
+    const restricted = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('#palette-results .palette-row')]
+        .find((n) => /Restricted/.test(n.textContent));
+      const warn = row && row.querySelector('.palette-row-warning');
+      const limited = row && row.querySelector('.palette-row-warning .palette-row-restricted');
+      if (!warn || !limited) return { found: false };
+      return { found: true, sameColour: getComputedStyle(limited).color === getComputedStyle(warn).color };
+    });
+    assert.equal(restricted.found, true, 'Restricted is drawn in its own element');
+    assert.equal(restricted.sameColour, false, 'Restricted does not wear the dishonesty colour');
+
     // 2f-bis. The mark has to be readable, not just present. It is small text on
     // the row's own surface, and the stylesheet records that the danger colour
     // is 4.2:1 on the light palette's white - below the 4.5:1 the rest of the
@@ -209,14 +223,25 @@ const puppeteer = require('puppeteer-core');
         const bg = surface(el);
         const fg = blend(parse(getComputedStyle(el).color), bg);
         const l1 = lum(fg), l2 = lum(bg);
-        out[theme] = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        const row = el.closest('.palette-row');
+        const title = row && row.querySelector('.palette-row-title');
+        out[theme] = {
+          ratio: Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100,
+          mark: getComputedStyle(el).color,
+          title: title ? getComputedStyle(title).color : '',
+        };
       }
       document.documentElement.dataset.theme = before;
       return out;
     });
     assert.ok(!markContrast.error, markContrast.error || '');
-    for (const [theme, ratio] of Object.entries(markContrast)) {
-      assert.ok(ratio >= 4.5, `the mark clears 4.5:1 in ${theme}: ${ratio}`);
+    for (const [theme, seen] of Object.entries(markContrast)) {
+      assert.ok(seen.ratio >= 4.5, `the mark clears 4.5:1 in ${theme}: ${seen.ratio}`);
+      // Legible is not the same as a warning. A chip that inherits the row's own
+      // text colour clears any contrast floor and says nothing, which is what a
+      // colour variable defined in one palette only does in the other six.
+      assert.notEqual(seen.mark, seen.title,
+        `the mark is its own colour, not the title's, in ${theme}: ${seen.mark}`);
     }
 
     // 2g. A row with no username is disabled, and the walk has to step over it:
@@ -341,6 +366,36 @@ const puppeteer = require('puppeteer-core');
     await wait(600);
     assert.equal(worldQueries.length, before + 1,
       `a rate limit was retried instead of shown: ${JSON.stringify(worldQueries.slice(before))}`);
+
+    // 4b. The wait survives a keystroke. The snapshot is replaced on every
+    // character, so a wait kept on the snapshot was gone by the next one and
+    // the query it was meant to stop went out anyway.
+    await page.type('#palette-input', 'x');
+    await wait(800);
+    assert.equal(worldQueries.length, before + 1,
+      `a keystroke during the wait asked Telegram again: ${JSON.stringify(worldQueries.slice(before))}`);
+    assert.match(await page.$eval('#palette-results', (n) => n.textContent), /wait [0-9]+s/,
+      'the wait is still shown after a keystroke');
+
+    // 4c. A failure says which failure it was, in words the page owns. The
+    // server sends a code and never its raw error, so a deadline or a data
+    // centre address cannot reach the results box, and Arabic is not shown an
+    // English sentence the table has never seen.
+    answer = { status: 502, body: { code: 'search_offline' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'offline');
+    await page.waitForFunction(() => /not connected yet/.test($('#palette-results').textContent));
+    answer = { status: 502, body: { code: 'search_timeout' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'timedout');
+    await page.waitForFunction(() => /took too long/.test($('#palette-results').textContent));
+    answer = { status: 502, body: { code: 'something_new', error: 'context deadline exceeded' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'unknown');
+    await page.waitForFunction(() => /Could not search the public directory/.test($('#palette-results').textContent));
+    const failedText = await page.$eval('#palette-results', (n) => n.textContent);
+    assert.doesNotMatch(failedText, /deadline exceeded/,
+      `the raw error never reaches the reader: ${failedText}`);
 
     // 5. A username that now belongs to another chat is refused, and nothing is
     // opened: the list's identity is not transferred onto a stranger.

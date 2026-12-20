@@ -41,6 +41,11 @@ const state = {
   searchScope: 'local',
   worldRequest: 0,
   worldSnapshot: null,
+  // The flood wait belongs to the account and the scope, not to the answer that
+  // was refused: a new keystroke replaces the snapshot, and a wait stored on the
+  // snapshot went with it. This one outlives the view and the palette.
+  worldWaitUntil: 0,
+  worldWaitTimer: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -613,6 +618,8 @@ Object.assign(AR, {
   'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
   'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
   'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
+  'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
+  'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
   'Nothing matched that name.': 'لا شيء يطابق هذا الاسم.',
   '{n} in the public directory': '{n} في الدليل العام',
@@ -10418,25 +10425,57 @@ function setSearchScope(scope) {
 }
 
 function beginWorldSearch(query) {
+  // A wait that is still running is inherited, not reset: the snapshot is
+  // replaced on every keystroke, and a wait kept only on the snapshot was gone
+  // by the next character, so the query it was meant to stop went out anyway.
+  const waiting = state.worldWaitUntil > Date.now();
   const view = {
     request: ++state.worldRequest, query: String(query || ''),
-    phase: String(query || '').trim() ? 'pending' : 'idle',
-    exact: null, results: [], hidden: 0, wait: 0, waitUntil: 0, error: '',
+    phase: waiting ? 'waiting' : (String(query || '').trim() ? 'pending' : 'idle'),
+    exact: null, results: [], hidden: 0,
+    wait: waiting ? Math.max(1, Math.ceil((state.worldWaitUntil - Date.now()) / 1000)) : 0,
+    waitUntil: waiting ? state.worldWaitUntil : 0, error: '',
     // Which account asked. A directory answer belongs to the session that asked
     // for it; without this the guard cannot tell one account from another.
     account: signedInAccount(),
   };
   state.worldSnapshot = view;
+  // One timer per scope, re-armed rather than stacked, and it reads the current
+  // snapshot when it fires so the query typed during the wait is the one that
+  // runs when the wait ends.
+  if (waiting) armWorldWait(state.worldWaitUntil);
   renderWorldResults();
   return view;
+}
+
+function armWorldWait(until) {
+  if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+  state.worldWaitTimer = null;
+  const remaining = until - Date.now();
+  if (!(remaining > 0)) { state.worldWaitUntil = 0; return; }
+  state.worldWaitUntil = until;
+  state.worldWaitTimer = setTimeout(() => {
+    state.worldWaitTimer = null;
+    state.worldWaitUntil = 0;
+    const current = state.worldSnapshot;
+    if (!current) return;
+    if (current.phase === 'waiting') {
+      current.phase = 'idle';
+      current.wait = 0;
+      current.waitUntil = 0;
+      renderWorldResults();
+    }
+    if (current.query.trim()) void runWorldSearch();
+  }, remaining);
 }
 
 async function runWorldSearch() {
   const view = state.worldSnapshot;
   if (!worldSnapshotCurrent(view) || !view.query.trim()) return;
   // A flood wait has to stop the queries, not just describe them: every extra
-  // request lengthens it, and the account that pays is the reader's.
-  if (view.waitUntil && Date.now() < view.waitUntil) return;
+  // request lengthens it, and the account that pays is the reader's. Read from
+  // the scope, because the view in hand is the one this keystroke just built.
+  if (state.worldWaitUntil && Date.now() < state.worldWaitUntil) return;
   const params = new URLSearchParams({ q: view.query.trim() });
   let status = 0, data = null;
   try {
@@ -10454,29 +10493,20 @@ async function runWorldSearch() {
     const wait = Number(data && data.retry_after) || 0;
     view.phase = 'waiting';
     view.wait = wait;
-    view.waitUntil = Date.now() + wait * 1000;
+    // A second 429 while one is live replaces the wait rather than adding a
+    // second timer to it: the later number is the one Telegram is enforcing.
+    if (wait > 0) armWorldWait(Date.now() + wait * 1000);
+    else state.worldWaitUntil = 0;
+    view.waitUntil = state.worldWaitUntil;
     renderWorldResults();
-    // When the wait expires the field is live again: the next keystroke asks
-    // once, and only if it is a new question.
-    if (wait > 0) {
-      setTimeout(() => {
-        if (!worldSnapshotCurrent(view) || view.phase !== 'waiting') return;
-        view.phase = 'idle';
-        view.wait = 0;
-        view.waitUntil = 0;
-        renderWorldResults();
-        if (view.query.trim()) void runWorldSearch();
-      }, wait * 1000 + 50);
-    }
     return;
   }
   if (status !== 200 || !data || typeof data !== 'object') {
     view.phase = 'failed';
-    // The server's sentence is the one that says what went wrong - "Telegram is
-    // not connected yet" and a timed-out request are different problems with
-    // different answers, and collapsing them into one line told the reader
-    // nothing they could act on.
-    view.error = (data && typeof data.error === 'string' && data.error) || '';
+    // The server names the kind of failure and the page owns the sentence: a
+    // forwarded sentence was English inside the Arabic interface, and the raw
+    // error can carry a deadline or a data centre address.
+    view.error = (data && typeof data.code === 'string' && data.code) || '';
     renderWorldResults();
     return;
   }
@@ -10499,6 +10529,16 @@ async function runWorldSearch() {
   view.truncated = data.truncated === true;
   view.phase = 'ready';
   renderWorldResults();
+}
+
+// Each sentence is a t() literal so the Arabic table can see it. A code the
+// page does not know is a failure it cannot describe, which is the generic line.
+function worldErrorLine(code) {
+  switch (code) {
+    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
+    case 'search_timeout': return t('The directory took too long to answer. Try again.');
+    default: return t('Could not search the public directory. Try again.');
+  }
 }
 
 function worldPeerKey(row) {
@@ -10531,7 +10571,7 @@ function renderWorldResults() {
     // The server's own sentence when it sent one, ours when it did not: a
     // connection that is not up yet and a request that timed out need different
     // answers, and one line for both told the reader nothing.
-    const line = view.error ? t(view.error) : t('Could not search the public directory. Try again.');
+    const line = worldErrorLine(view.error);
     box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
     return;
   }
@@ -10598,14 +10638,23 @@ function worldRow(row) {
   // Telegram's own marks, before the row's state: a directory row is a
   // stranger's channel with a title, a username and a member count, and a
   // channel impersonating a real one looks identical without them.
-  const marks = [];
-  if (row.scam) marks.push(t('Scam'));
-  if (row.fake) marks.push(t('Fake'));
-  if (row.restricted) marks.push(t('Restricted'));
-  if (marks.length) {
+  const dishonest = [];
+  if (row.scam) dishonest.push(t('Scam'));
+  if (row.fake) dishonest.push(t('Fake'));
+  if (dishonest.length || row.restricted) {
     const warn = document.createElement('span');
     warn.className = 'palette-row-warning';
-    warn.textContent = marks.join(' · ');
+    if (dishonest.length) warn.append(document.createTextNode(dishonest.join(' · ')));
+    if (row.restricted) {
+      // Its own element: restricted says the content is limited somewhere, not
+      // that the channel is dishonest, and the stylesheet already colours it
+      // differently. A selector for an element nobody made is not a rule.
+      if (dishonest.length) warn.append(document.createTextNode(' · '));
+      const limited = document.createElement('span');
+      limited.className = 'palette-row-restricted';
+      limited.textContent = t('Restricted');
+      warn.append(limited);
+    }
     button.append(warn);
   }
   const state_ = document.createElement('span');
@@ -10710,6 +10759,11 @@ function closeOverlays() {
   state.searchRequest++;
   state.searchSnapshot = null;
   searchReturn = null;
+  // The wait itself stays - it is the account's, and Telegram is still counting
+  // it down - but the timer that would resume the search does not outlive the
+  // palette. The next search re-arms it from state.worldWaitUntil.
+  if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+  state.worldWaitTimer = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
   const folderReturn = settings.open ? folderSettingsReturn : null;

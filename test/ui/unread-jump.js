@@ -268,18 +268,25 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const channel = await browser.newPage();
     const channelReads = [];
     const missingRequests = [];
+    const heldFinalReads = [];
+    const retryPeers = ['channel:806', 'channel:807'];
     await channel.setRequestInterception(true);
     channel.on('request', (request) => {
       const url = new URL(request.url());
       const key = url.searchParams.get('peer');
       if (url.pathname.startsWith('/api/read') && request.method() === 'POST') {
         const read = JSON.parse(request.postData() || '{}');
-        if (['channel:803', 'channel:804', 'channel:805'].includes(read.peer)) {
+        if (url.pathname === '/api/read' && retryPeers.includes(read.peer)) {
+          channelReads.push(read);
+          heldFinalReads.push(request);
+          return;
+        }
+        if (['channel:803', 'channel:804', 'channel:805', ...retryPeers].includes(read.peer)) {
           channelReads.push(read);
           return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
         }
       }
-      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805'].includes(key)) {
+      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', ...retryPeers].includes(key)) {
         const compact = key === 'channel:803';
         const around = url.searchParams.get('around');
         if (key === 'channel:804') missingRequests.push(around);
@@ -291,7 +298,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
         // requested anchor as well as the initial HTTP 404 path.
         return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
           messages: (key === 'channel:805' ? Array.from({ length: 40 }, (_, i) => 501 + i) :
-            [compact ? 501 : 801]).map((id) => ({
+            retryPeers.includes(key) ? [501, 507] : [compact ? 501 : 801]).map((id) => ({
               peer_key: key, msg_id: id, sender_key: key,
               ts: 1700000000, text: key === 'channel:805' ? ['A post', 'with several', 'lines of', 'history ' + id].join('\n') : 'A channel post', media_kind: '', media_json: '', out: false,
             })),
@@ -303,7 +310,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await channel.goto(TARGET, { waitUntil: 'networkidle2' });
     await channel.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     await channel.evaluate(() => {
-      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40]]) {
+      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2]]) {
         const key = 'channel:' + id;
         const peer = { key, id, kind: 'channel', title: 'Unread channel ' + id, broadcast: true };
         state.peers[key] = peer;
@@ -365,6 +372,83 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(await channelBadge(805), '40', 'a fast jump does not clear or decrement skipped channel messages');
     assert.deepEqual(channelReads, [], 'a fast jump and small nudge after it send no channel receipt');
+    const finalReadRequest = (peer) => channel.waitForRequest((request) => {
+      return new URL(request.url()).pathname === '/api/read' && request.method() === 'POST' &&
+        JSON.parse(request.postData() || '{}').peer === peer;
+    }, { timeout: 8000 });
+    // The real gesture and leap guard are covered above. For these compact
+    // rows, supply one bounded movement deterministically at the scanner.
+    const finalMovement = () => channel.evaluate(() => {
+      const box = document.querySelector('#messages');
+      Object.defineProperty(box, 'scrollTop', { configurable: true, value: 10 });
+      try {
+        unreadJumpView.scrollIntent = { top: 0, until: Date.now() + 1000 };
+        scanVisibleUnread();
+        scanVisibleUnread();
+      } finally {
+        delete box.scrollTop;
+      }
+    });
+    const retryButton = '#retry-channel-read';
+    const contextOpen = () => channel.$eval('#search-context', (el) => !el.hidden);
+    const waitForReadStatus = (message) => channel.waitForFunction((expected) =>
+      document.querySelector('#channel-read-status')?.textContent === expected, { timeout: 8000 }, message);
+    const respondRead = (status) => heldFinalReads.shift().respond({
+      status, contentType: 'application/json', body: status === 200 ? '{"ok":true}' : '{"error":"refused"}',
+    });
+
+    await channel.click('#chatlist .row[data-peer="channel:806"]');
+    await channel.waitForSelector('#messages .msg[data-id="507"]');
+    await Promise.all([finalReadRequest('channel:806'), finalMovement()]);
+    await waitForReadStatus('Confirming read…');
+    assert.equal(await channel.$eval(retryButton, (el) => el.getAttribute('aria-disabled')), 'true');
+    await channel.click(retryButton);
+    assert.equal(channelReads.length, 1, 'Retry cannot send while the first read is pending');
+    assert.equal(await contextOpen(), true, 'pending final read keeps the context');
+    await respondRead(502);
+    await waitForReadStatus('Could not confirm the read.');
+    assert.equal(await channelBadge(806), '2', 'refused read leaves the prior count');
+    await channel.evaluate(() => {
+      const peer_key = 'channel:806';
+      handleEvent('message', { peer_key, message: { peer_key, msg_id: 508, sender_key: peer_key,
+        ts: 1700000040, text: 'Later post', media_kind: '', media_json: '', out: false } });
+    });
+    await channel.waitForSelector('#messages .msg[data-id="508"]');
+    await channel.waitForFunction(() => document.querySelector('#chatlist .row[data-peer="channel:806"] .badge')?.textContent === '3');
+    await finalMovement();
+    assert.deepEqual(channelReads.map((r) => r.max_id), [507], 'further scroll does not retry or increase the pending boundary');
+    await Promise.all([finalReadRequest('channel:806'), channel.click(retryButton)]);
+    await respondRead(200);
+    await waitForReadStatus('Read not yet confirmed.');
+    assert.equal(await contextOpen(), true, 'HTTP success alone does not close the context');
+    assert.equal(await channelBadge(806), '3', 'a possible no-op HTTP success leaves the badge alone');
+    assert.deepEqual(channelReads.map((r) => r.max_id), [507, 507], 'explicit retry uses the original viewed boundary');
+    await channel.evaluate(() => {
+      handleEvent('dialog_meta', { peer_key: 'channel:806', read_provisional: 507, provisional_read: true });
+    });
+    assert.equal(await channel.$eval(retryButton, (el) => el.hidden), false, 'provisional progress is not an acknowledgment');
+    await channel.evaluate(() => {
+      handleEvent('dialog_meta', { peer_key: 'channel:806', read_inbox: 507, unread: 1 });
+    });
+    assert.equal(await channelBadge(806), '1', 'authoritative count leaves the newer post unread');
+    assert.equal(await contextOpen(), true, 'newer post retains the unread reader');
+    await Promise.all([finalReadRequest('channel:806'), finalMovement()]);
+    await channel.evaluate(() => {
+      handleEvent('dialog_meta', { peer_key: 'channel:806', read_through: 508, read_inbox: 508, unread: 0 });
+    });
+    await respondRead(200);
+    assert.equal(await contextOpen(), false, 'confirmed completion closes the context');
+    assert.deepEqual(channelReads.map((r) => r.max_id), [507, 507, 508]);
+
+    await channel.click('#chatlist .row[data-peer="channel:807"]');
+    await channel.waitForSelector('#messages .msg[data-id="507"]');
+    await Promise.all([finalReadRequest('channel:807'), finalMovement()]);
+    await channel.click('#chatlist .row[data-peer="channel:803"]');
+    await channel.waitForSelector('#messages .msg[data-id="501"]');
+    await respondRead(502);
+    await channel.waitForFunction(() => document.querySelector('#channel-read-status').textContent === '');
+    assert.equal(await channel.$eval(retryButton, (el) => el.hidden), true, 'retired visit cannot show retry in the next chat');
+    assert.deepEqual(channelReads.map((r) => r.peer), ['channel:806', 'channel:806', 'channel:806', 'channel:807']);
     await channel.close();
 
     // The fixture pins its clock, so the unread divider always sits directly
@@ -398,7 +482,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     assert.equal(across.idAfterDay, 601, 'the unread divider leads the first unseen message across a day boundary');
     await midnight.close();
 
-    console.log('PASS unread-jump: bounded landing on 601, up/down paging, provisional vs authoritative badge, Back to latest, arrival counts, missing-anchor fallback');
+    console.log('PASS unread-jump: bounded landing on 601, up/down paging, provisional vs authoritative badge, Back to latest, arrival counts, missing-anchor fallback, and explicit final-read retry');
   } finally {
     await browser.close();
   }

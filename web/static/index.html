@@ -175,6 +175,12 @@
         </div>
         <div id="folder-header"><div class="folders" id="folders" role="group" aria-label="Chat folders"></div></div>
       </header>
+      <button type="button" id="open-archive" aria-controls="chatlist" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v12H4z M3 4h18v4H3z M9 12h6"/></svg>
+        <span>Archived chats</span>
+        <bdi id="archive-count"></bdi>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
       <div class="list-banner" id="list-banner" hidden>
         <span id="list-banner-text"></span>
         <button type="button" class="link-btn" id="list-retry">Retry</button>

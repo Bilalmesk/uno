@@ -4486,6 +4486,22 @@ let draftSignOutPending = false;
 // after the clear.
 const serverDraftQueue = new Map();
 
+// Every draft written in a chat moves that chat's generation on. A send records
+// the generation it started under, so its clear can tell whether anything was
+// typed there since - which a text comparison cannot see when the replacement
+// repeats the sent text, and which the composer cannot show once the user has
+// moved to another chat.
+const draftGenerations = new Map();
+
+function draftGeneration(peer) {
+  return draftGenerations.get(peer || '') || 0;
+}
+
+function noteDraftGeneration(peer) {
+  const key = peer || '';
+  draftGenerations.set(key, draftGeneration(key) + 1);
+}
+
 function queueServerDraft(peer, text, allowed) {
   const prior = serverDraftQueue.get(peer) || Promise.resolve();
   const next = prior.catch(() => {})
@@ -4524,6 +4540,9 @@ function flushDraftSave() {
 
 function scheduleDraftSave() {
   cancelDraftSave();
+  // The input event is the moment the draft became newer, not the 250ms
+  // autosave: a send that resolves in between must still see it.
+  noteDraftGeneration(state.active);
   const account = signedInAccount();
   if (!state.active || !account || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
   const draft = { peer: state.active, load: state.chatLoad, account, scope: chatMenuScope(), key: draftKey() };
@@ -4565,11 +4584,18 @@ function storedDraftFor(peer) {
 // already holds a newer draft the user typed while the send was pending. It is
 // ordered behind any save already on the wire, so that save cannot finish after
 // the clear and restore the sent text.
-function clearServerDraft(peer) {
+//
+// `sent` is what the send captured when it started: the account, the scope and
+// the draft generation of that moment. Reading the account again here would
+// hand the clear to whoever signed in while the send was on the wire.
+function clearServerDraft(peer, sent) {
   if (!peer) return;
-  const account = signedInAccount(), scope = chatMenuScope();
+  const account = sent ? sent.account : signedInAccount();
+  const scope = sent ? sent.scope : chatMenuScope();
+  const generation = sent ? sent.generation : draftGeneration(peer);
   if (!account || !scope || accountView.changing || draftSignOutPending) return;
-  const hasNewerDraft = () => peer === state.active ? $('#composer').value.trim() !== '' : storedDraftFor(peer) !== '';
+  const hasNewerDraft = () => draftGeneration(peer) !== generation ||
+    (peer !== state.active && storedDraftFor(peer) !== '');
   if (hasNewerDraft()) return;
   if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
   const allowed = () => !accountView.changing && !draftSignOutPending &&
@@ -4581,6 +4607,9 @@ function saveDraft() {
   cancelDraftSave();
   if (!state.active || state.editing || draftSignOutPending) return;
   const text = $('#composer').value;
+  // An empty save is a navigation, not a draft the user wrote; only real text
+  // counts as newer than a send that is still in flight.
+  if (text.trim()) noteDraftGeneration(state.active);
   try {
     if (text.trim()) localStorage.setItem(draftKey(), text);
     else localStorage.removeItem(draftKey());
@@ -8733,6 +8762,9 @@ async function sendMessage() {
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   const replyTo = state.replyTo || 0;
+  // The clear this send may earn belongs to the account, the scope and the
+  // draft generation it started under. Captured now, carried into the clear.
+  const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   // The pending local autosave belongs to the text being sent. Letting it fire
   // against the emptied composer would save nothing and schedule an empty
   // server draft - a clear, even if the send is refused.
@@ -8771,7 +8803,7 @@ async function sendMessage() {
       method: 'POST',
       body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true }),
     });
-    clearServerDraft(peer);
+    clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
@@ -8819,6 +8851,7 @@ async function retrySend(id) {
   const peer = row.peer_key;
   const current = textSendView(peer);
   if (!current) return;
+  const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   row.failed = false;
   row.pending = true;
   replaceRow(row);
@@ -8827,7 +8860,7 @@ async function retrySend(id) {
       method: 'POST',
       body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true }),
     });
-    clearServerDraft(peer);
+    clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);

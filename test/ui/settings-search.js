@@ -14,6 +14,25 @@ const puppeteer = require('puppeteer-core');
   await page.setViewport({ width: 1100, height: 820 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  // Storage counts what the core's download list holds, so the harness serves
+  // that list itself: two finished files and one still running, which must not
+  // be counted as room taken.
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/downloads') {
+      req.respond({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ downloads: [
+          { id: 1, size: 1024, state: 'done', file_name: 'a.png' },
+          { id: 2, size: 2560, state: 'done', file_name: 'b.png' },
+          { id: 3, size: 999999, state: 'running', file_name: 'c.bin' },
+        ] }),
+      });
+      return;
+    }
+    req.continue();
+  });
   try {
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
     await page.waitForFunction(() => state.status?.state === 'ready');
@@ -90,6 +109,27 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(downloads.available, '0', `the bridge-only section claims to exist here: ${JSON.stringify(downloads)}`);
     assert.equal(downloads.hidden, true, 'the bridge-only section is on screen');
+
+    // 7. Storage states what the device holds, from the chat list the page
+    // already has and the download rows the core keeps. It is a read-out, so
+    // the numbers have to be real rather than a placeholder.
+    await page.evaluate(() => selectSettingsTab('settings-tab-storage'));
+    await page.waitForFunction(() => {
+      const n = document.querySelector('#storage-files');
+      return n && !/Counting/.test(n.textContent);
+    });
+    const storage = await page.evaluate(() => ({
+      chats: document.querySelector('#storage-chats')?.textContent,
+      // The read-out isolates a Latin number inside an Arabic sentence, so the
+      // isolate marks are not part of the value being checked.
+      files: (document.querySelector('#storage-files')?.textContent || '').replace(/[\u2066-\u2069]/g, ''),
+      dialogs: state.dialogs.length,
+      panel: document.querySelector('#settings-panel-storage')?.hidden,
+    }));
+    assert.equal(storage.panel, false, 'the Storage panel is not the one on screen');
+    assert.equal(storage.chats, String(storage.dialogs), `cached chats = ${storage.chats}, list = ${storage.dialogs}`);
+    assert.equal(storage.files, '2 files, 3.5 KB',
+      `the read-out counts the finished files and their room: ${storage.files}`);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

@@ -424,6 +424,7 @@
         </div>
         <div class="settings-nav-list" id="settings-nav-list" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-storage" aria-controls="settings-panel-storage" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▣</span><span>Storage</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-downloads" aria-controls="settings-panel-downloads" aria-selected="false" tabindex="-1" hidden><span class="settings-nav-icon" aria-hidden="true">↓</span><span>Downloads</span></button>
@@ -501,6 +502,21 @@
               <option value="top">Above chats</option>
               <option value="side">Side rail</option>
             </select>
+          </div>
+        </section>
+        <!-- Storage shows what this device is holding, counted from what the
+             page already has and from the download list. No switch here until
+             there is something real to switch: a clear-cache button that only
+             looked like one would be worse than no button. -->
+        <section class="settings-card" id="settings-panel-storage" role="tabpanel" aria-labelledby="settings-tab-storage" tabindex="0" hidden>
+          <h4 class="settings-card-title" id="settings-storage">Storage</h4>
+          <div class="setting-row">
+            <div><label><strong>Chats cached on this device</strong></label><p id="storage-chats-hint">The chats in your list whose messages Uno has downloaded and kept.</p></div>
+            <span id="storage-chats" class="settings-readout">…</span>
+          </div>
+          <div class="setting-row">
+            <div><label><strong>Files downloaded</strong></label><p id="storage-files-hint">Files Uno fetched for you, and how much room they take on this device.</p></div>
+            <span id="storage-files" class="settings-readout">…</span>
           </div>
         </section>
         <section class="settings-card" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0" hidden>

@@ -598,6 +598,12 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'The chats in your list whose messages Uno has downloaded and kept.': 'المحادثات في قائمتك التي نزّل Uno رسائلها واحتفظ بها.',
+  'Files Uno fetched for you, and how much room they take on this device.': 'ملفات نزّلها Uno لك، والمساحة التي تشغلها على هذا الجهاز.',
+  'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
+  'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
+  'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
   'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   'Chat profile': 'ملف المحادثة',
@@ -10761,6 +10767,7 @@ function selectSettingsTab(id, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
+  if (id === 'settings-tab-storage') void renderStorageSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
@@ -10781,6 +10788,27 @@ const SETTINGS_MATCH_FORMS = {
     other: '{n} قسم مطابق',
   },
 };
+
+// The same for the file count, for the same reason: Arabic's dual is not "2
+// ملفات", and a count noun is the first place a two-form table shows.
+const SETTINGS_FILE_FORMS = {
+  en: { one: '1 file, {size}', other: '{n} files, {size}' },
+  ar: {
+    zero: 'لا ملفات، {size}',
+    one: 'ملف واحد، {size}',
+    two: 'ملفان، {size}',
+    few: '{n} ملفات، {size}',
+    many: '{n} ملفًا، {size}',
+    other: '{n} ملف، {size}',
+  },
+};
+
+function settingsFileCountLabel(count, size) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_FILE_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', new Intl.NumberFormat(lang).format(count)).replace('{size}', size);
+}
 
 function settingsMatchLabel(count) {
   const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
@@ -10903,6 +10931,57 @@ function updateShortcutOverflow() {
   const more = list.scrollHeight - list.clientHeight - list.scrollTop > 4;
   scroll.classList.toggle('has-more', more);
   cue.hidden = !more;
+}
+
+// Storage is a read-out of what this device holds, from two places that
+// already exist: the chat list the page is showing, and the download rows the
+// core keeps. Nothing here is estimated and nothing is a switch - a clear-cache
+// button that only looked like one would be worse than no button.
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const number = (value) => new Intl.NumberFormat(lang).format(value);
+  let text;
+  if (n < 1024) {
+    text = t('{n} B').replace('{n}', number(n));
+  } else {
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = n / 1024, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+    const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+    text = t('{n} {unit}').replace('{n}', number(rounded)).replace('{unit}', units[unit]);
+  }
+  // A Latin number and unit inside an Arabic sentence reorder themselves: the
+  // unit can land on the wrong side of the number. The isolate keeps them one
+  // run, in their own direction, inside whatever sentence they sit in.
+  return '\u2066' + text + '\u2069';
+}
+
+async function renderStorageSettings() {
+  const chats = $('#storage-chats');
+  const files = $('#storage-files');
+  if (!chats || !files) return;
+  // The prose around the numbers is translated here rather than in the markup:
+  // a sentence written into the page cannot be translated by a table keyed on
+  // the English it starts as, and Settings' older panels are still English in
+  // Arabic for exactly that reason.
+  const chatsHint = $('#storage-chats-hint');
+  if (chatsHint) chatsHint.textContent = t('The chats in your list whose messages Uno has downloaded and kept.');
+  const filesHint = $('#storage-files-hint');
+  if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
+  chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);
+  files.textContent = t('Counting…');
+  try {
+    const data = await api('/api/downloads');
+    const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
+    const done = rows.filter((row) => row && row.state === 'done');
+    const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
+    files.textContent = done.length ? settingsFileCountLabel(done.length, formatBytes(bytes)) : t('None yet');
+  } catch {
+    // A download list that cannot be read is not a number, and saying so is
+    // better than a zero that reads as "nothing downloaded".
+    files.textContent = t('Could not read the download list.');
+  }
 }
 
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {

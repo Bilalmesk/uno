@@ -2668,3 +2668,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .settings-nav-search { flex: 1 0 100%; order: -1; padding-bottom: 6px; }
   .settings-search-count { min-height: 0; }
 }
+
+/* A read-out, not a control: Storage states what the device holds, so it must
+   not look like something to press. */
+.settings-readout { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }

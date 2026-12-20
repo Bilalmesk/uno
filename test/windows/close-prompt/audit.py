@@ -172,7 +172,8 @@ assert normalised(draft_text) == normalised(base_text), "existing workflow/jobs 
 # a change to either file is looked at, rather than forbidden.
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = "existing CI jobs/setup Windows script, and synthetic core source"
+checked = ("the workflow and its jobs are unchanged against the baseline, and the "
+           "window-close source is present in the candidate")
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

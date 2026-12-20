@@ -552,22 +552,22 @@ class App:
         try:
             code = helper.wait(timeout=26)
             require(code == 0, "external --quit failed to retire an open close dialog")
-            # The helper waits on the running shell's own process handle before
-            # it returns, so the shell is gone by construction - the baseline and
-            # the candidate both do that, and the case's own log says
-            # "app gone: true". Its synthetic core is a separate process that
-            # notices the shell has gone and exits on its own, and the baseline's
-            # core outlives its shell by an unbounded moment. That is the
-            # difference the candidate removes, so this records it with the same
-            # bound exited() uses instead of racing a single observation of
-            # another process's teardown.
+            # Two claims, and they are deliberately two assertions.
+            #
+            # The shell's exit is immediate and stays immediate: the helper waits
+            # on the shell's own process handle before it returns, so a shell
+            # that is still running here is a failure rather than a slow machine.
             require(self.proc.poll() == 0,
                     "external quit reported success while the shell was still running")
-            # No explicit bound: await_ already defaults to TIMEOUT (35.0), and
-            # a second number here would be a timeout that disagrees with the
-            # file's own constant the next time that constant moves.
+            # The core's teardown is a different claim. The synthetic core is a
+            # separate process that notices its shell has gone and exits on its
+            # own, and observing another process's teardown once is a race rather
+            # than an assertion - the baseline's core outlives its shell by an
+            # unbounded moment, which is the difference the candidate removes. So
+            # this one is bounded, inherits TIMEOUT, and is named for what it
+            # measures.
             await_(lambda: not self.win.live(self.core),
-                   "external quit reported success but the synthetic core outlived the shell")
+                   "the core is gone after the shell exits, within TIMEOUT")
         finally:
             if helper.poll() is None:
                 helper.kill()

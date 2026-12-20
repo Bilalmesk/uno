@@ -4,9 +4,8 @@ This table compares Uno with Telegram Desktop. `done` means the described
 behavior has been exercised, `part` means only some of it is available, and
 `missing` means it is not implemented.
 
-**18 December 2026 · main, unreleased since [Windows v0.1.68](../releases/v0.1.68.md).**
-The rows below describe main, which carries work merged after that release and
-not yet tagged. These checks use synthetic conversations and a stub Telegram
+**Main branch · latest published release: [Windows v0.1.69](../releases/v0.1.69.md).**
+The rows below describe main, which may include changes not yet released. These checks use synthetic conversations and a stub Telegram
 client, not a live account.
 
 ## 1. Account and sign-in
@@ -59,7 +58,7 @@ client, not a live account.
 | Select multiple | done | Selection mode with a checkbox per message and a bar offering Forward, Copy and Delete for me / for everyone; `test/ui/message-selection.js` and `test/ui/delete-scope.js` |
 | Message formatting (bold, italic, code, links) | part | Rendered from the server's entities: bold, italic, underline, strike, inline code, pre, quote, spoiler, mentions, links. Writing formatting from the composer is not there yet |
 | Link previews | part | Rendered inside the bubble as a quiet block with the site name and the page title. The preview image is not drawn |
-| Emoji and sticker picker | part | v0.1.68 has a composer emoji picker but no sticker picker. **After v0.1.68:** arrow keys move between emoji, Home/End jump to the first/last one, and Enter or Space inserts it. Escape closes the picker without canceling an edit. |
+| Emoji and sticker picker | part | v0.1.69 has a composer emoji picker but no sticker picker. Arrow keys move between emoji, Home/End jump to the first/last one, and Enter or Space inserts it. Escape closes the picker without canceling an edit. |
 | GIFs | part | Received and played inline, with the animated sticker path sharing it (`test/ui/animations.js`); no picker. A gif in the chat carries pause/play and a speed cycle (1x, 2x, 0.5x) under the picture, with its state kept when you leave the chat and come back; a video sticker is left exactly as it was. See `test/ui/gif-controls.js` |
 | Voice messages | part | Play in the window, drawn as a play control with its waveform shape and its length. Once the note is loaded, the waveform under the player scrubs it: a click or a drag sets the position, the arrow keys move five seconds, PageUp and PageDown ten, Home and End go to either end, and the direction follows the window so a right-to-left window seeks the way it reads. The accent sits on the progress edge, not on the fixed end, in either direction. A cancelled pointer puts the marker back where the audio actually is, and the slider is named for the note it belongs to (its sender when the bubble shows one, otherwise the chat) rather than just "audio". The audio element stays the source of truth for the length and the position, and moving the pointer over the waveform fetches and plays nothing. No recorder. See `test/ui/audio-scrub.js` |
 | Round video messages | part | Received and playable; no recorder |

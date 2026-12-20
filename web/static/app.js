@@ -4965,6 +4965,9 @@ function insertAtCursor(box, text) {
 // is two units on both sides of the wire, which is what keeps a bold word after
 // an emoji bold.
 const COMPOSER_FORMATS = ['bold', 'italic', 'code', 'pre', 'underline', 'strike', 'spoiler', 'quote'];
+// The styles that draw as a box rather than as inline decoration. They are
+// drawn once for a whole run of segments; the rest are inline.
+const BLOCK_FORMATS = ['pre'];
 const draftFormats = new Map();
 let editingFormat = [];
 let composerBefore = '';
@@ -5090,22 +5093,56 @@ function renderComposerMirror() {
   const list = composerFormat()
     .filter((e) => e.o >= 0 && e.l > 0 && e.o + e.l <= text.length)
     .sort((a, b) => a.o - b.o || b.l - a.l);
-  const marks = new Map();
-  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
-  for (const e of list) {
-    at(e.o).open.push('<span class="fmt-' + e.t + '">');
-    at(e.o + e.l).close.push('</span>');
+  // Styles are drawn per segment rather than as open and close tags at the
+  // range edges. Two ranges that overlap partially cannot both be expressed as
+  // a tag pair without crossing, which is how "abc" bold plus "cde" italic used
+  // to draw bold through "de" (#393): every boundary is a segment edge, and a
+  // segment is wrapped in exactly the styles covering it, so nothing crosses.
+  const points = new Set([0, text.length]);
+  for (const e of list) { points.add(e.o); points.add(e.o + e.l); }
+  const edges = Array.from(points).filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
+  const segments = [];
+  for (let i = 0; i < edges.length - 1; i += 1) {
+    const from = edges[i];
+    const to = edges[i + 1];
+    if (to <= from) continue;
+    segments.push({
+      from,
+      to,
+      covering: COMPOSER_FORMATS.filter((type) =>
+        list.some((e) => e.t === type && e.o <= from && e.o + e.l >= to)),
+    });
   }
-  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  // A block style is a box of its own: `pre` has padding, a background and
+  // margins. Drawing it once per segment puts a padded box around every styled
+  // piece inside a code block, so a partly bold code block came out as several
+  // boxes stacked with margins between them. The block is drawn once for the
+  // run of consecutive segments that share it, and the inline styles stay
+  // inside that one container.
   let out = '';
-  let cursor = 0;
-  for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
-    const mark = marks.get(p);
-    out += mark.close.reverse().join('') + mark.open.join('');
-    cursor = p;
+  for (let i = 0; i < segments.length;) {
+    const block = segments[i].covering.filter((type) => BLOCK_FORMATS.includes(type));
+    let end = i + 1;
+    while (block.length && end < segments.length &&
+      BLOCK_FORMATS.every((type) => segments[end].covering.includes(type))) {
+      end += 1;
+    }
+    let inner = '';
+    for (let k = i; k < end; k += 1) {
+      const piece = segments[k];
+      let wrapped = esc(text.slice(piece.from, piece.to));
+      const inline = piece.covering.filter((type) => !block.includes(type));
+      for (let n = inline.length - 1; n >= 0; n -= 1) {
+        wrapped = '<span class="fmt-' + inline[n] + '">' + wrapped + '</span>';
+      }
+      inner += wrapped;
+    }
+    for (let n = block.length - 1; n >= 0; n -= 1) {
+      inner = '<span class="fmt-' + block[n] + '">' + inner + '</span>';
+    }
+    out += inner;
+    i = end;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
   // A trailing newline would collapse in the mirror and leave the last line
   // shorter than the textarea's, so a zero-width space holds the height.
   mirror.innerHTML = text.endsWith('\n') ? out + '\u200b' : out;

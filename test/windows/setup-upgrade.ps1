@@ -254,7 +254,21 @@ try {
     Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
     $registrationWatch = Start-RegistrationWatch $logs
-    Invoke-Bundle $Candidate (Join-Path $logs 'upgrade.log')
+    $upgradeLog = Join-Path $logs 'upgrade.log'
+    Invoke-Bundle $Candidate $upgradeLog
+    # A failed action inside the chain is how this fixture stayed green while
+    # an upgrade registered nothing: the plan ran a step, the step failed, and
+    # the session reported 0x0. Burn writes its own "this failed" as a line
+    # starting e000, so its presence fails the job instead of sitting in a log
+    # nobody reads. Setup's exit code cannot cover this - it is 0 in exactly
+    # the case that matters.
+    if (Test-Path -LiteralPath $upgradeLog) {
+        $failedActions = @(Select-String -LiteralPath $upgradeLog -Pattern 'e000:' -ErrorAction SilentlyContinue)
+        if ($failedActions.Count -gt 0) {
+            foreach ($line in $failedActions) { Write-Host "PLAN FAILURE: $($line.Line.Trim())" }
+            throw "The upgrade plan contained $($failedActions.Count) failed action(s); see the PLAN FAILURE lines above"
+        }
+    }
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()

@@ -1013,12 +1013,14 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
    the styling cannot live inside it. A mirror sits behind it, drawing the same
    text with the same metrics, and the textarea's own glyphs are transparent:
    the formatting is visible while typing, and the caret is still the browser's. */
-.composer-field { position: relative; flex: 1 1 auto; min-inline-size: 0; display: flex; }
-.composer-field > textarea { flex: 1; background: transparent; color: transparent; caret-color: var(--text); position: relative; z-index: 1; }
-.composer-field > textarea::selection { background: rgba(64, 132, 214, .38); }
+/* The textarea keeps its own box, background and placeholder. Its glyphs are
+   transparent and a mirror positioned over that exact box draws the text with
+   the formatting; the caret and the selection stay the browser's. */
+.composer > #composer { color: transparent; caret-color: var(--text); }
+.composer > #composer::selection { background: rgba(64, 132, 214, .38); }
 .composer-mirror {
-  position: absolute; inset: 1px; z-index: 0; pointer-events: none; overflow: hidden;
-  padding: 13px 18px; border-radius: 24px; font-size: 15px; line-height: 21px;
+  position: absolute; z-index: 2; pointer-events: none; overflow: hidden;
+  padding: 13px 18px; border: 1px solid transparent; border-radius: 24px; font-size: 15px; line-height: 21px;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
   unicode-bidi: plaintext; text-align: start;
 }

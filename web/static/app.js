@@ -4994,6 +4994,13 @@ function renderComposerMirror() {
   const box = $('#composer');
   const mirror = $('#composer-mirror');
   if (!box || !mirror) return;
+  // The mirror is a sibling of the textarea, not a wrapper around it, so it is
+  // placed over the box the textarea actually occupies: the same border and
+  // padding, so the glyphs line up to the pixel.
+  mirror.style.left = box.offsetLeft + 'px';
+  mirror.style.top = box.offsetTop + 'px';
+  mirror.style.width = box.offsetWidth + 'px';
+  mirror.style.height = box.offsetHeight + 'px';
   const text = box.value;
   const list = composerFormat()
     .filter((e) => e.o >= 0 && e.l > 0 && e.o + e.l <= text.length)
@@ -13378,6 +13385,22 @@ function bindApp() {
     mirror.scrollTop = composer.scrollTop;
     mirror.scrollLeft = composer.scrollLeft;
   });
+  // The composer moves and resizes with the window, the pane and the textarea's
+  // own growth; the mirror is placed from that box every time it changes.
+  window.addEventListener('resize', () => {
+    // A narrower window wraps the draft onto more lines; the box has to grow
+    // before the mirror is placed on it, or the last line is cut off.
+    if (composer.value) {
+      composer.style.height = 'auto';
+      composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
+    }
+    renderComposerMirror();
+  });
+  // The textarea also grows by itself when a line wraps or the draft gets a
+  // line longer; watching its box covers that, the window and the pane alike.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => renderComposerMirror()).observe(composer);
+  }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
   $('#shortcode-pop').addEventListener('mousedown', (e) => e.preventDefault());

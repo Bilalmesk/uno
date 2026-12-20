@@ -4,7 +4,51 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
+
+// PeersByKeys loads only the identities requested by a history or dialog
+// view. Unknown keys are absent. Chunk the unique keys so large chat lists
+// stay within SQLite's bound parameter limit.
+func (s *Store) PeersByKeys(ctx context.Context, keys []string) (map[string]Peer, error) {
+	const batchSize = 400
+	found := make(map[string]Peer)
+	seen := make(map[string]bool, len(keys))
+	args := make([]any, 0, batchSize)
+	read := func() error {
+		rows, err := s.db.QueryContext(ctx, "SELECT "+peerColumns+" FROM peers WHERE key IN ("+
+			strings.Repeat("?,", len(args)-1)+"?)", args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			p, err := scanPeer(rows)
+			if err != nil {
+				return err
+			}
+			found[p.Key] = p
+		}
+		return rows.Err()
+	}
+	for _, key := range keys {
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		args = append(args, key)
+		if len(args) == batchSize {
+			if err := read(); err != nil {
+				return found, err
+			}
+			args = args[:0]
+		}
+	}
+	if len(args) > 0 {
+		return found, read()
+	}
+	return found, nil
+}
 
 // HistoryReadMarkers reads only the opened chat. A linked post can have
 // cached messages before the account has a dialog for that peer.

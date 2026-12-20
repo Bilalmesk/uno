@@ -388,6 +388,7 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	// row falls back to showing no speaker at all.
 	senders := map[string]dialogSender{}
 	seenSender := map[string]bool{}
+	var missingSenders []string
 	for _, d := range dialogs {
 		peer, found := peers[d.PeerKey]
 		if !found {
@@ -402,16 +403,23 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 			if key := last.SenderKey; group && !last.Out && key != "" && key != d.PeerKey && !seenSender[key] {
 				seenSender[key] = true
 				sender, found := peers[key]
-				if !found {
-					sender, err = s.st.GetPeer(key)
-					found = err == nil
-				}
 				if found {
 					senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
+				} else {
+					missingSenders = append(missingSenders, key)
 				}
 			}
 		}
 		out = append(out, view)
+	}
+	// Names are optional preview hints. Keep the cached list usable if
+	// identity lookup fails, and only expose the same limited sender fields.
+	extra, err := s.st.PeersByKeys(r.Context(), missingSenders)
+	if err != nil {
+		log.Printf("uno: could not read dialog senders: %v", err)
+	}
+	for key, sender := range extra {
+		senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
 	}
 	payload := map[string]any{"dialogs": out, "unresolved_peers": unresolved}
 	if len(senders) > 0 {
@@ -699,20 +707,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		}
 	}
 
-	peers := map[string]store.Peer{}
-	if p, err := s.st.GetPeer(peer); err == nil {
-		peers[peer] = p
-	}
+	keys := make([]string, 0, len(msgs)+1)
+	keys = append(keys, peer)
 	for _, m := range msgs {
-		if m.SenderKey == "" {
-			continue
-		}
-		if _, ok := peers[m.SenderKey]; ok {
-			continue
-		}
-		if p, err := s.st.GetPeer(m.SenderKey); err == nil {
-			peers[m.SenderKey] = p
-		}
+		keys = append(keys, m.SenderKey)
+	}
+	peers, peerErr := s.st.PeersByKeys(r.Context(), keys)
+	if peerErr != nil {
+		log.Printf("uno: could not read history senders: %v", peerErr)
 	}
 	readInbox, readOutbox, err := s.st.HistoryReadMarkers(r.Context(), peer)
 	if err != nil {

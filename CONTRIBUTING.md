@@ -2,6 +2,18 @@
 
 Two things that have cost this repository real time: two people working in one branch without saying so, and a workflow edit that looks harmless and fails for a reason that is not the edit. Both are written down here so they live where a contributor reads, rather than in a thread nobody reopens.
 
+## Coordinate the work before you write it
+
+Three rules, and they are about ordering rather than ownership. Every one of them exists because two changes were written against each other and the merge, not the code, decided which one survived.
+
+**Claim before you start.** The issue or comment that starts a piece of work names the files it will touch, and nobody starts on a file another claim holds. If two claims would overlap, they are sequenced before either starts, not after both are written. Finding out at merge time that two people rewrote the same function costs both of them the work.
+
+**Every pull request lists the files it changes.** A clearance is valid against the `main` it was computed on, and against nothing else. If `main` moves under a cleared head - because something else merged first - the change is read again at the new base rather than waved through on the old one. A cleared merge tree is a fact about one base, and treating it as a fact about the change is how an unreviewed combination ships.
+
+**One active worker per area.** The areas are the composer, the chat list, the Vault, streaming and the installers. A second worker on the same area waits for the first to land rather than racing it. Most conflicts here are not disagreements; they are two people editing the same file at the same time because nothing said not to.
+
+A pull request that does not name its files, or that overlaps an open claim, does not get merged until it is sequenced.
+
 ## Claim a branch before you push to it
 
 Before the first push to a branch, say so in a comment on [#327](https://github.com/Bilalmesk/uno/issues/327): the branch, the pull request number, and the head commit you are starting from. One line is enough.

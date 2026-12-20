@@ -619,6 +619,7 @@ Object.assign(AR, {
   'Showing the first {n} in the public directory': 'أول {n} في الدليل العام، ضيّق البحث لرؤية غيره.',
   '{n} more matched but has no public username, so it cannot be opened here.': '{n} أخرى تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'In your chats': 'في محادثاتك', 'Not joined': 'غير منضم', '{n} members': '{n} عضوًا',
+  'Scam': 'احتيال', 'Fake': 'مزيّف', 'Restricted': 'مقيّد',
   'That chat cannot be opened from here.': 'لا يمكن فتح تلك المحادثة من هنا.',
   'That username now belongs to a different chat. Search again to see it.': 'اسم المستخدم هذا أصبح لمحادثة أخرى. ابحث مرة أخرى لتراه.',
   'Chat profile': 'ملف المحادثة',
@@ -10559,6 +10560,20 @@ function worldRow(row) {
     members.className = 'palette-row-meta';
     members.textContent = t('{n} members').replace('{n}', String(row.members));
     button.append(members);
+  }
+  // Telegram's own marks, before the row's state: a directory row is a
+  // stranger's channel with a title, a username and a member count, and a
+  // channel impersonating a real one looks identical without them.
+  const marks = [];
+  if (row.scam) marks.push(t('Scam'));
+  if (row.fake) marks.push(t('Fake'));
+  if (row.restricted) marks.push(t('Restricted'));
+  if (marks.length) {
+    const warn = document.createElement('span');
+    warn.className = 'palette-row-warning';
+    warn.textContent = marks.join(' · ');
+    button.append(warn);
+    button.dataset.warned = '1';
   }
   const state_ = document.createElement('span');
   state_.className = 'palette-row-state';

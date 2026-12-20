@@ -150,6 +150,21 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'palette-input',
       'ArrowUp from the first row returns to the field');
 
+    // 2f. A directory row carries Telegram's own marks. These are strangers'
+    // channels, and an impersonation of a real one looks identical without them.
+    answer = { status: 200, body: { query: 'marked', results: [
+      { kind: 'channel', id: 921, title: 'Real News', username: 'realnews' },
+      { kind: 'channel', id: 922, title: 'Real News', username: 'realnews_free', scam: true },
+      { kind: 'channel', id: 923, title: 'Fake News', username: 'fakenews', fake: true, restricted: true },
+    ] } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'marked');
+    await page.waitForFunction(() => document.querySelectorAll('#palette-results .palette-row').length === 3);
+    const marked = await page.evaluate(() => [...document.querySelectorAll('#palette-results .palette-row')]
+      .map((n) => n.dataset.warned === '1' ? n.querySelector('.palette-row-warning').textContent : ''));
+    assert.deepEqual(marked, ['', 'Scam', 'Fake · Restricted'],
+      `the marks follow the row they belong to: ${JSON.stringify(marked)}`);
+
     // 2c. The field says what it searches. In the public scope that is the
     // directory, not the cache and not this chat - the directory searches
     // neither of those.

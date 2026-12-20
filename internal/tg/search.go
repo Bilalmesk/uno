@@ -61,6 +61,13 @@ type PublicPeer struct {
 	Joinable bool `json:"joinable"`
 	// JoinRequest says the channel only admits people an admin approves.
 	JoinRequest bool `json:"join_request,omitempty"`
+	// Scam, Fake and Restricted are Telegram's own marks on the peer. A
+	// directory row is a stranger's channel with a title, a username and a
+	// member count, and a channel impersonating a real one looks identical
+	// without them: the marks are the only thing that says otherwise.
+	Scam       bool `json:"scam,omitempty"`
+	Fake       bool `json:"fake,omitempty"`
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // PublicSearch is one answer from the directory, kept in its own group. The page
@@ -299,6 +306,9 @@ func publicPeerFromChat(raw tg.ChatClass, inChats func(string) bool) (PublicPeer
 			InChats:     inChats(peer.Key),
 			Joinable:    chat.Left && !chat.Creator,
 			JoinRequest: chat.JoinRequest,
+			Scam:        chat.Scam,
+			Fake:        chat.Fake,
+			Restricted:  chat.Restricted,
 		}, true
 	case *tg.Chat:
 		if chat == nil || chat.ID == 0 || chat.Deactivated {

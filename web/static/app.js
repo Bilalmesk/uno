@@ -11340,6 +11340,14 @@ function handleEvent(name, payload) {
       break;
     }
     case 'notice':
+      if (payload?.kind === 'catch-up-fallback') {
+        // A refresh that worked says nothing: it closed the gaps that made it
+        // necessary, and the chat list is current afterwards. Only one that
+        // could not finish is worth a line, and the line is the page's own so
+        // it can be read in the reader's language.
+        if (payload.outcome === 'failed') toast(t('Uno couldn’t refresh your chat list.'), true);
+        break;
+      }
       if (payload && payload.text) toast(payload.text, true);
       break;
     case 'peer_deleted':

@@ -224,6 +224,10 @@ const AR = {
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'First unread message': 'أول رسالة غير مقروءة',
+  'Confirming read…': 'جارٍ تأكيد القراءة…',
+  'Retry read confirmation': 'إعادة محاولة تأكيد القراءة',
+  'Could not confirm the read.': 'تعذّر تأكيد القراءة.',
+  'Read not yet confirmed.': 'لم تُؤكّد القراءة بعد.',
   'Could not open the first unread message. Your unread messages are unchanged.': 'تعذّر فتح أول رسالة غير مقروءة. لم تتغيّر رسائلك غير المقروءة.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
@@ -8353,6 +8357,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   $('#search-latest').hidden = linkedPost?.verifyAccess === true;
   // An unread jump keeps its own back-to-latest exit, in the chat's language.
   $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
+  paintChannelFinalRead();
 }
 
 function linkedPostCurrent(view) {
@@ -8365,6 +8370,58 @@ function unreadJumpCurrent(view) {
   return view !== null && view === unreadJumpView && !accountView.changing &&
     signedInAccount() === view.account && chatMenuScope() === view.scope &&
     state.chatLoad === view.load && state.active === view.peer && state.searchTarget === view.post;
+}
+
+function paintChannelFinalRead() {
+  const button = $('#retry-channel-read');
+  if (!button) return;
+  const receipt = unreadJumpView && unreadJumpCurrent(unreadJumpView) ? unreadJumpView.finalRead : null;
+  const pending = receipt?.status === 'pending';
+  const restoreHistoryFocus = !receipt && document.activeElement === button;
+  button.hidden = !receipt;
+  button.setAttribute('aria-disabled', String(pending));
+  if (restoreHistoryFocus) $('#messages').focus({ preventScroll: true });
+  button.textContent = t('Retry read confirmation');
+  const status = $('#channel-read-status');
+  status.textContent = receipt ? t(pending ? 'Confirming read…' :
+    receipt.status === 'failed' ? 'Could not confirm the read.' : 'Read not yet confirmed.') : '';
+}
+
+async function submitChannelFinalRead(view) {
+  if (!view || !unreadJumpCurrent(view) || !$('#app').classList.contains('reading')) return;
+  const receipt = view.finalRead;
+  if (!receipt || receipt.status === 'pending') return;
+  receipt.status = 'pending';
+  paintChannelFinalRead();
+  let failed = false;
+  try {
+    await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: view.peer, max_id: receipt.maxID }) });
+  } catch {
+    failed = true;
+  }
+  if (!unreadJumpCurrent(view) || view.finalRead !== receipt) return;
+  if (receipt.confirmed) view.finalRead = null;
+  else receipt.status = failed ? 'failed' : 'awaiting';
+  paintChannelFinalRead();
+}
+
+function confirmChannelFinalRead(payload, dialog) {
+  const view = unreadJumpView;
+  const receipt = view?.finalRead;
+  const cursor = telegramCursor(payload.read_inbox);
+  if (!receipt || !unreadJumpCurrent(view) || payload.peer_key !== view.peer ||
+      cursor < receipt.maxID || !Number.isInteger(payload.unread) || payload.unread < 0) return;
+  const hasNewer = telegramCursor(dialog.top_message) > cursor ||
+    state.messages.some((m) => m.peer_key === view.peer && !m.deleted && telegramCursor(m.msg_id) > cursor);
+  if (payload.unread === 0 && !hasNewer) {
+    setSearchContext(0);
+    return;
+  }
+  // This boundary was acknowledged, but newer posts remain. Unlock further
+  // progress only after this visit's outstanding request has settled.
+  receipt.confirmed = true;
+  if (receipt.status !== 'pending') view.finalRead = null;
+  paintChannelFinalRead();
 }
 
 // A chat whose boundary message turned out to be missing from the cache: the
@@ -8391,7 +8448,8 @@ function visibleUnreadIDs(box) {
 // counts down instead of dropping in one step.
 function scanVisibleUnread() {
   if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView) || partialReadBusy) return;
-  if (!state.active || state.active !== unreadJumpView.peer || unreadJumpView.unresolved) return;
+  if (!state.active || state.active !== unreadJumpView.peer || unreadJumpView.unresolved ||
+      unreadJumpView.finalRead) return;
   const now = Date.now();
   if (now - partialReadAt < 400) return;
   const box = $('#messages');
@@ -8420,6 +8478,13 @@ function scanVisibleUnread() {
   }
   const top = telegramCursor(state.dialogs.find((d) => d.peer.key === state.active)?.dialog?.top_message);
   if (top && boundary >= top) {
+    if (state.active.startsWith('channel:')) {
+      if (!$('#app').classList.contains('reading')) return;
+      const view = unreadJumpView;
+      view.finalRead = { maxID: boundary };
+      void submitChannelFinalRead(view);
+      return;
+    }
     // The bottom of the chat is on screen: this is a whole-chat read, with
     // ConfirmReadThrough's own guards, exactly as if the chat was opened on
     // the newest message.
@@ -8427,8 +8492,7 @@ function scanVisibleUnread() {
     $('#search-context').hidden = true;
     $('#chat-pane').classList.remove('search-context');
     state.searchTarget = 0;
-    const maxID = state.active.startsWith('channel:') ? boundary :
-      state.messages.reduce((top2, m) => m.peer_key === state.active &&
+    const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
     if (maxID) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: maxID }) }).catch(() => {});
@@ -11802,6 +11866,7 @@ function handleEvent(name, payload) {
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
       // A confirmed cursor is at least as far as provisional viewport progress.
       if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
+      confirmChannelFinalRead(payload, d);
       if (listChanged) renderDialogs();
       break;
     }
@@ -14360,7 +14425,8 @@ function bindApp() {
 
   const noteUnreadScrollIntent = (event) => {
     const view = unreadJumpView;
-    if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved || !unreadJumpCurrent(view)) return;
+    if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved ||
+        view.finalRead || !unreadJumpCurrent(view)) return;
     const box = $('#messages');
     view.scrollIntent = null;
     if (event.type === 'pointerdown') return;
@@ -14416,6 +14482,21 @@ function bindApp() {
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
   });
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
+  const readRetry = document.createElement('button');
+  readRetry.type = 'button';
+  readRetry.id = 'retry-channel-read';
+  readRetry.className = 'link-btn';
+  readRetry.hidden = true;
+  const readStatus = document.createElement('div');
+  readStatus.id = 'channel-read-status';
+  readStatus.setAttribute('role', 'status');
+  const readContext = document.createElement('div');
+  const contextLabel = $('#search-context-label');
+  contextLabel.before(readContext);
+  readContext.append(contextLabel, readStatus, readRetry);
+  readRetry.addEventListener('click', (event) => {
+    if (event.isTrusted) void submitChannelFinalRead(unreadJumpView);
+  });
   $('#search-latest').addEventListener('click', () => {
     if (!state.active || $('#search-latest').hidden) return;
     if (linkedPostView && !linkedPostCurrent(linkedPostView)) return;

@@ -128,6 +128,28 @@ const puppeteer = require('puppeteer-core');
     const wholeCount = await page.$eval('#palette-count', (n) => n.textContent);
     assert.doesNotMatch(wholeCount, /first/, `a complete list is not hedged: ${wholeCount}`);
 
+    // 2e. The directory is walkable from the keyboard, the same way the local
+    // results are: ArrowDown from the field enters the first row, ArrowDown
+    // moves on, ArrowUp from the first returns to the field.
+    answer = { status: 200, body: { query: 'walk', results: [
+      { kind: 'channel', id: 911, title: 'One', username: 'one' },
+      { kind: 'channel', id: 912, title: 'Two', username: 'two' },
+    ] } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'walk');
+    await page.waitForFunction(() => document.querySelectorAll('#palette-results .palette-row').length === 2);
+    await page.focus('#palette-input');
+    await page.keyboard.press('ArrowDown');
+    const firstRow = await page.evaluate(() => document.activeElement.textContent);
+    assert.match(firstRow, /One/, `ArrowDown from the field enters the first directory row: ${firstRow}`);
+    await page.keyboard.press('ArrowDown');
+    const secondRow = await page.evaluate(() => document.activeElement.textContent);
+    assert.match(secondRow, /Two/, `ArrowDown moves to the next directory row: ${secondRow}`);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'palette-input',
+      'ArrowUp from the first row returns to the field');
+
     // 2c. The field says what it searches. In the public scope that is the
     // directory, not the cache and not this chat - the directory searches
     // neither of those.

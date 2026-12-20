@@ -14358,6 +14358,30 @@ function bindApp() {
     input.setSelectionRange(value.length, value.length);
   });
 
+  // One walk for both scopes: the rows differ, the keys do not. Returns true
+  // when it handled the key, so the caller can fall through to its own rules.
+  const walkPaletteRows = (event, rows) => {
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = rows.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return false;
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = Math.min(index + 1, rows.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
+      case 'Home': target = 0; break;
+      case 'End': target = rows.length - 1; break;
+      default: return false;
+    }
+    event.preventDefault();
+    if (target === 'field') { field.focus({ preventScroll: true }); return true; }
+    const row = rows[target];
+    if (!row) return false;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return true;
+  };
+
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
@@ -14382,6 +14406,15 @@ function bindApp() {
      plain result navigation. */
   $('#overlay').addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    // The directory draws different rows, and walking them is the same walk:
+    // ArrowDown from the field enters the first one, Home and End reach the
+    // ends, ArrowUp from the top returns to the field. Without this the public
+    // scope could only be reached with a mouse or with Tab.
+    const world = state.worldSnapshot;
+    if (!state.forwardID && state.searchScope === 'public' && world && world.phase === 'ready') {
+      walkPaletteRows(event, $$('#palette-results .palette-row'));
+      return;
+    }
     const view = state.searchSnapshot;
     if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
     const hits = $$('#palette-results .hit');

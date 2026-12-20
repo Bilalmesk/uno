@@ -116,6 +116,31 @@ func TestPublicSearchKeepsHisChatsApartFromTheDirectory(t *testing.T) {
 	}
 }
 
+func TestPublicSearchRefusesAnAnswerForARetiredSession(t *testing.T) {
+	// The page can be closed, the account switched or the connection replaced
+	// while a directory query is in flight. The answer then belongs to a
+	// session nobody is looking at, and handing it back would let a stale reply
+	// draw rows under a new session. The guard is the `current` callback, and
+	// until now every test passed nil for it - deleting the check changed
+	// nothing any test could see.
+	m, _ := publicSearchManager(t)
+	fixture := &publicSearchFixture{found: &tg.ContactsFound{
+		Chats: []tg.ChatClass{&tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news"}},
+	}}
+	_, err := m.searchPublic(context.Background(), fixture, "theirs", func() bool { return false })
+	if !errors.Is(err, errStaleLinkRead) {
+		t.Fatalf("an answer for a retired session came back as %v, want errStaleLinkRead", err)
+	}
+	// And the same fixture with a live session is the control: the guard is
+	// what refused it, not something else in the path.
+	live := &publicSearchFixture{found: &tg.ContactsFound{
+		Chats: []tg.ChatClass{&tg.Channel{ID: 900, Title: "Theirs", Username: "theirs_news"}},
+	}}
+	if _, err := m.searchPublic(context.Background(), live, "theirs", func() bool { return true }); err != nil {
+		t.Fatalf("a live session was refused: %v", err)
+	}
+}
+
 func TestPublicSearchSaysWhenTheListWasCut(t *testing.T) {
 	// contacts.search has no offset and no total, so a page that fills is the
 	// only evidence that more exist. A count printed as if it were the whole

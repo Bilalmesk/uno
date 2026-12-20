@@ -29,6 +29,8 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
   }));
   const serverDrafts = () => page.evaluate(async () =>
     (await (await fetch('/api/_stats', { cache: 'no-store' })).json()).drafts || []);
+  const waitSendDone = (text) => page.waitForFunction(
+    (t) => window.__net.events.includes('send-done:' + JSON.stringify(t)), { timeout: 8000 }, text);
 
   try {
     await page.goto(TARGET, { waitUntil: 'domcontentloaded' });
@@ -75,7 +77,11 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
             await new Promise((resolve) => { net.releaseSend = resolve; });
             net.events.push('send-released:' + JSON.stringify(body.text));
           }
-          return realFetch(url, init);
+          const res = await realFetch(url, init);
+          // The app's own handler runs after this promise settles, so a row
+          // waits for its own send to be done rather than for a clock.
+          net.events.push('send-done:' + JSON.stringify(body.text));
+          return res;
         }
         return realFetch(url, init);
       };
@@ -102,7 +108,11 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
     await page.click('.msg.failed .retry');
     await page.waitForFunction(() => window.__net.sends.length === 2, { timeout: 6000 });
     await page.waitForFunction(() => !document.querySelector('.msg.failed .retry'), { timeout: 6000 });
-    await sleep(300);
+    // The retry's own clear has to land before the next row types: a clear still
+    // on its way would cancel that row's pending draft save and make the row
+    // wait on a write that is never sent.
+    await page.waitForFunction(() => window.__net.draftPosts.some((d) => d.text === ''), { timeout: 6000 });
+    await sleep(100);
 
     // 1. A refused send must not clear the synced draft: the user's text is
     //    still unsent, so another device should still show it as a draft.
@@ -192,7 +202,7 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
     assert.ok(!state.drafts.slice(beforeDeferred).some((d) => d.text === ''),
       'no clear is posted while the send is still pending: ' + JSON.stringify(state.drafts.slice(beforeDeferred)));
     await page.evaluate(() => window.__releasePendingSend());
-    await page.waitForFunction(() => window.__net.events.some((e) => e.startsWith('send-released:')), { timeout: 6000 });
+    await waitSendDone('first message with a held send');
     await sleep(600);
     state = await net();
     assert.ok(!state.drafts.slice(beforeDeferred).some((d) => d.text === ''),
@@ -205,8 +215,93 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
     assert.equal((await serverDrafts()).at(-1).text, 'new draft typed during the pending send',
       'the Telegram-side draft keeps the newest text');
 
+    // 5. Dot's edge on #372: submit in A, type a replacement in A, move to B,
+    //    then let A's send resolve. A's replacement is a new draft even when it
+    //    repeats the sent text word for word, and even though the composer on
+    //    screen now belongs to B.
+    const sameText = 'the same words, typed again in A';
+    await page.evaluate(() => { document.querySelector('#composer').value = ''; });
+    await page.evaluate(() => { window.__net.sendMode = 'defer'; });
+    const beforeRepeat = (await net()).drafts.length;
+    await page.click('#composer');
+    await page.type('#composer', sameText);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => typeof window.__net.releaseSend === 'function', { timeout: 6000 });
+    await page.type('#composer', sameText);
+    await page.waitForFunction((text) =>
+      window.__net.draftPosts.some((d) => d.peer === 'user:1' && d.text === text), { timeout: 6000 }, sameText);
+    await page.click('#chatlist .row[data-peer="user:2"]');
+    await page.waitForFunction(() =>
+      document.querySelector('#chatlist .row[data-peer="user:2"][aria-current="true"]') !== null, { timeout: 6000 });
+    await page.evaluate(() => window.__releasePendingSend());
+    await waitSendDone(sameText);
+    await sleep(600);
+    state = await net();
+    assert.ok(!state.drafts.slice(beforeRepeat).some((d) => d.peer === 'user:1' && d.text === ''),
+      'a replacement typed in A after the send started suppresses the clear, even when it repeats the sent text: ' +
+      JSON.stringify(state.drafts.slice(beforeRepeat)));
+    assert.equal(state.drafts.filter((d) => d.peer === 'user:1').at(-1).text, sameText,
+      'the synced draft for A stays the replacement, not the sent text');
+
+    // 6. The same suppression for a replacement no text comparison can see: a
+    //    space typed in A after the send started trims to nothing locally, and
+    //    the composer is on B by the time the send resolves. Only the chat's
+    //    draft generation can tell that A was touched.
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForFunction(() =>
+      document.querySelector('#chatlist .row[data-peer="user:1"][aria-current="true"]') !== null, { timeout: 6000 });
+    await page.evaluate(() => { document.querySelector('#composer').value = ''; });
+    const beforeSpace = (await net()).drafts.length;
+    await page.click('#composer');
+    await page.type('#composer', 'a send whose replacement is only a space');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => typeof window.__net.releaseSend === 'function', { timeout: 6000 });
+    await page.keyboard.type(' ');
+    await sleep(400);
+    await page.click('#chatlist .row[data-peer="user:2"]');
+    await page.waitForFunction(() =>
+      document.querySelector('#chatlist .row[data-peer="user:2"][aria-current="true"]') !== null, { timeout: 6000 });
+    await page.evaluate(() => window.__releasePendingSend());
+    await waitSendDone('a send whose replacement is only a space');
+    await sleep(600);
+    state = await net();
+    assert.ok(!state.drafts.slice(beforeSpace).some((d) => d.peer === 'user:1' && d.text === ''),
+      'typing in A after the send started suppresses the clear even when the text trims away: ' +
+      JSON.stringify(state.drafts.slice(beforeSpace)));
+
+    // 7. The same-document sign-out and sign-in boundary: the account signed in
+    //    while the send was on the wire is not the account the send belongs to,
+    //    so that send must not clear a draft under it. The clear carries the
+    //    account and scope captured when the send started.
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForFunction(() =>
+      document.querySelector('#chatlist .row[data-peer="user:1"][aria-current="true"]') !== null, { timeout: 6000 });
+    await page.evaluate(() => { document.querySelector('#composer').value = ''; });
+    await page.click('#composer');
+    await page.type('#composer', 'a send that outlives its own account');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => typeof window.__net.releaseSend === 'function', { timeout: 6000 });
+    await page.evaluate(async () => {
+      await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'need_phone' }) });
+    });
+    await page.waitForFunction(() => document.querySelector('#login') && !document.querySelector('#login').hidden,
+      { timeout: 6000 });
+    await page.evaluate(async () => {
+      await fetch('/test/state', { method: 'POST', body: JSON.stringify({ state: 'ready', self_id: 5012345679 }) });
+    });
+    await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden,
+      { timeout: 6000 });
+    const beforeSignIn = (await net()).drafts.length;
+    await page.evaluate(() => window.__releasePendingSend());
+    await waitSendDone('a send that outlives its own account');
+    await sleep(600);
+    state = await net();
+    assert.ok(!state.drafts.slice(beforeSignIn).some((d) => d.peer === 'user:1' && d.text === ''),
+      'a send that resolves after a sign-out and sign-in posts no clear under the new account: ' +
+      JSON.stringify(state.drafts.slice(beforeSignIn)));
+
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
-    console.log('Draft send order: refused send/retry clear nothing; success clears after the send; a late save cannot restore the sent text; text typed during a pending send is kept.');
+    console.log('Draft send order: refused send/retry clear nothing; success clears after the send; a late save cannot restore the sent text; text typed during a pending send is kept; a replacement in A survives a switch to B and a repeated text; typing in A suppresses the clear even when it trims away; a send that outlives its account clears nothing under the next one.');
   } finally {
     await browser.close();
   }

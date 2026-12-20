@@ -398,6 +398,17 @@
       <div class="palette-filters" id="palette-filters" role="group" aria-label="Filter results by attachment"></div>
       <div class="palette-filters palette-narrow" id="palette-senders" role="group" aria-label="Filter results by sender" hidden></div>
       <div class="palette-filters palette-narrow" id="palette-dates" role="group" aria-label="Filter results by date" hidden></div>
+      <!-- The scopes and their note are painted under the field by `order` and
+           written last, after the filter rows. Both stops matter and they are
+           not the same stop: Tab from the field must enter the first result,
+           and Tab from the last result must reach the filter chips. A scope
+           button written between the results and the chips takes the second
+           stop away, which is what the filter row caught. -->
+      <div class="palette-scopes" id="palette-scopes" role="group" aria-label="What to search">
+        <button type="button" class="palette-scope" data-scope="local" aria-pressed="true">My chats</button>
+        <button type="button" class="palette-scope" data-scope="public" aria-pressed="false">Public Telegram</button>
+      </div>
+      <p class="palette-note" id="palette-note" role="note" hidden></p>
     </div>
   </div>
 

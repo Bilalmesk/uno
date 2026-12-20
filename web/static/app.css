@@ -2651,6 +2651,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .bubble .play.voice .wave i { flex-shrink: 0; }
 }
 
+<<<<<<< HEAD
 /* Settings search: the field sits above the section list and filters it, so the
    list stays the thing you scan rather than a second results page. */
 .settings-nav-search { padding: 0 0 8px; }
@@ -2672,3 +2673,33 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* A read-out, not a control: Storage states what the device holds, so it must
    not look like something to press. */
 .settings-readout { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+=======
+/* The search scopes: which half of the search is in front of the reader. The
+   chosen one is pressed, not just coloured, so it reads as a state to a screen
+   reader as well as to the eye. */
+/* Written after the results so Tab from the field reaches them, painted under
+   the field by order. */
+.palette-scopes { order: 1; display: flex; gap: 6px; padding: 8px 14px 0; }
+.palette-note { order: 1; }
+.palette-scope { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 12px; font: inherit; font-size: .86em; cursor: pointer; }
+.palette-scope[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.palette-note { margin: 6px 14px 0; color: var(--muted); font-size: .84em; }
+.palette-note[hidden] { display: none; }
+/* A public group is a titled block, never a run of rows that could be mistaken
+   for the chats already in the list. */
+.palette-group { padding: 4px 0; }
+.palette-group-title { margin: 8px 14px 2px; color: var(--muted); font-size: .78em; text-transform: uppercase; letter-spacing: .04em; }
+.palette-row { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: start; padding: 6px 14px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.palette-row:hover, .palette-row:focus-visible { background: var(--panel-2); }
+.palette-row-title { font-weight: 600; }
+.palette-row-meta { color: var(--muted); font-size: .84em; }
+.palette-row-state { margin-inline-start: auto; color: var(--muted); font-size: .8em; white-space: nowrap; }
+/* Telegram's own mark on a directory row. It has to read as a warning without
+   competing with the title: a small uppercase chip in the danger colour, on the
+   same line as the handle it qualifies. */
+.palette-row-warning { color: var(--call-attention, var(--danger)); font-size: .78em; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+/* Restricted is not the same kind of fact as Scam and Fake: it says the
+   content is limited somewhere, not that the channel is dishonest. It
+   reads at the same size and in the reader's normal colour. */
+.palette-row-warning .palette-row-restricted { color: var(--muted); font-weight: 600; }
+>>>>>>> origin/main

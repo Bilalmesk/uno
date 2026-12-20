@@ -70,7 +70,7 @@ client, not a live account.
 | Silent messages | done | The composer carries a send-without-sound mode: it shows when it is on, stays on until it is turned off, and every send while it is on asks the core for a silent message, retries included. A message sent with the mode off carries no flag. Telegram's notification behaviour for the other side is not captured here, so this is the request, not the delivered quiet. See `test/ui/silent-send.js` |
 | Message effects | missing | `setEffect` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
-| Pinned message banner | missing | Pinned **chats** exist; a pinned **message** is not captured anywhere, so a pinned post only ever shows as the line "A message was pinned here." |
+| Pinned message banner | done | The chat's pinned message shows as a bar above the history, read from `dialog.pinned_message`, with the message's text or, for media, what kind of media is pinned. Jumping to it pages back to the pin even when it sits outside the loaded window. `internal/tg/pinned.go` and `test/ui/pinned-banner.js`. Unpinning the newest pin clears the banner even when older pins remain |
 | Jump to message / message links | part | Search results and quoted replies jump to the message. Supported public and private `t.me` post links open in Uno when the account has access. See `test/ui/quote-jump.js` and `test/ui/link-navigation.js`. |
 | Unread divider and "new messages" jump | done | A divider above the first unread message, and a jump button back to the newest one (`test/ui/unread-boundary.js`) |
 | Typing indicator | done | `typing`, recording, uploading and sticker updates draw in the chat header and expire |
@@ -96,7 +96,7 @@ client, not a live account.
 | --- | --- | --- |
 | Group chat with sender names | done | Sender resolved from the entity cache |
 | Channel posts | done | Same path as groups, `post` flag respected |
-| Member list | missing | `channels.getParticipants` |
+| Member list | done | The roster opens from the chat header, one page of up to 200 members from `channels.getParticipants`, with the one-page limit documented as a deliberate first cut. `internal/tg/peer_members.go` and `test/ui/member-list.js` |
 | Admin actions (ban, promote, pin) | missing | |
 | Invite links | part | Preview an invite before joining. The card shows the member count and verified, scam or fake flags when supplied. Creating an invite is a separate feature. See `internal/tg/chat_invite_test.go` and `test/ui/link-navigation.js`. |
 | Topics / forums | missing | `forum` flag is stored |

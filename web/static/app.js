@@ -891,6 +891,27 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// clipText shortens display text without splitting a character. A slice at a
+// UTF-16 index can cut an emoji in half, which draws as a replacement glyph,
+// and it counts a family emoji as seven characters. Intl.Segmenter keeps a
+// grapheme cluster whole; Array.from is the fallback where it is missing, and
+// it still cannot split a surrogate pair. The length guard keeps segmentation
+// off the hot path: previews are clipped on every render, and a short string
+// needs no walk.
+function clipText(value, max) {
+  const text = String(value == null ? '' : value);
+  if (!(max > 0) || text.length <= max) return text;
+  const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  let out = '', count = 0;
+  for (const piece of (segmenter ? segmenter.segment(text) : Array.from(text))) {
+    if (count >= max) break;
+    out += segmenter ? piece.segment : piece;
+    count += 1;
+  }
+  return out + '\u2026';
+}
+
 function initials(name) {
   const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
@@ -2219,7 +2240,7 @@ function selectableMessage(m) {
 
 function selectionCheckHTML(m) {
   if (!selectableMessage(m)) return '';
-  const content = (m.text || m.media_kind || '').trim().slice(0, 100);
+  const content = clipText((m.text || m.media_kind || '').trim(), 100);
   const label = content ? `${t('Select message')}: ${content}` : t('Select message');
   return `<button type="button" class="select-check" role="checkbox" aria-label="${esc(label)}"
     aria-checked="${state.selectMode && state.selection.has(m.msg_id)}"
@@ -3679,7 +3700,7 @@ function activePinnedMessage() {
 // recognisable without opening it.
 function pinnedPreview(message) {
   const text = typeof message?.text === 'string' ? message.text.trim() : '';
-  if (text) return text.length > 120 ? text.slice(0, 119) + '…' : text;
+  if (text) return clipText(text, 120);
   const kind = message?.media_kind || '';
   if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
   if (kind) return t('Pinned attachment');
@@ -7022,7 +7043,7 @@ function paintCustomEmoji() {
 }
 
 function quoteText(m) {
-  return (m.text || m.media_kind || '').slice(0, 120);
+  return clipText(m.text || m.media_kind || '', 120);
 }
 
 function quoteHTML(m) {
@@ -7139,7 +7160,7 @@ function startReply(msgID) {
 
 function renderReplyText(target) {
   const who = target.out ? t('you') : peerTitle(peerOf(target.sender_key), t('them'));
-  $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', () => who)}: ${(target.text || target.media_kind || '').slice(0, 80)}`;
+  $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', () => who)}: ${clipText(target.text || target.media_kind || '', 80)}`;
 }
 
 function startForward(msgID) {

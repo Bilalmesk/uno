@@ -56,10 +56,9 @@ Anything that is server-visible and forbidden by API ToS §1.4 (ghost mode, send
 - **Fix:** add `serviceName()` cases in `internal/tg/data.go` and labels in `SERVICE_LABELS` + `SERVICE_ICONS` (icons may be optional). The service bubble (`serviceCardHTML`) does not draw a time; add `.service-time` from `m.ts` for all service cards (AyuGram's "Service message time").
 - **Proof:** extend `test/ui/call-details.js` or new `test/ui/service-labels.js`; Go test for `serviceName`.
 
-### 1.8 Message date/time separators only show date, not "Unread messages" divider styling for the jump; fine. But bubbles in a *channel* show no "views" count
-- **Where:** `tg.Message.Views` is not read by `messageForCache`; no field in `store.Message`. Telegram Desktop shows "👁 1.2K" in the bubble footer for channel posts.
-- **Fix:** add `Views int` (`views` column, `json:"views,omitempty"`), parse `msg.Views`, render next to the time for `peer.kind === 'channel'`.
-- **Proof:** Go test for views parse; harness `test/ui/message-media-drawn.js` or new one.
+### 1.8 Channel view counts — done, no longer a gap
+- **Where it was:** `tg.Message.Views` was not read and no field existed on `store.Message`.
+- **Where it is now:** `views` is parsed into the stored message (`internal/tg/data.go`, `messageForCache`), updated live from `updateChannelMessageViews`, and drawn in the bubble footer for broadcast channels only, so a supergroup draws no counter and an unreported counter draws nothing rather than a zero. `web/static/app.js`, `bubbleCounters`.
 
 ### 1.9 Replies: no "Reply to yourself" name resolution for own messages
 - **Where:** `quoteHTML()` (~5280) uses `peerOf(m.sender_key)` — own messages show "You" only in private; in groups `sender_key` equals own user, `peerTitle` returns "You"? Check; add a test. (Low priority; verify first.)
@@ -253,7 +252,7 @@ Ghost mode extensions (read-on-interact, stories ghost), TTL resurrection, scree
 2. `feat/message-menu-copy-delete` — Copy text / Copy link / Delete in the right-click menu (1.1, 1.2, 1.4) + update `message-context-menu.js`.
 3. `fix/poll-hidden-results` — closes #264 (7.17).
 4. `feat/service-message-labels-time` — new service labels, icons, timestamps on service rows (1.7).
-5. `feat/views-and-replies-meta` — channel views count and comments count under posts (1.8, 2.10 read-only part).
+5. `feat/replies-meta` — comments count under posts (2.10 read-only part). Channel views are done (1.8).
 6. `feat/diff-replace-style` — CSS + harness for `diffreplace` entity (7.13).
 7. `feat/unsupported-kind-names` — name story/giveaway/invoice/game in unsupported card (7.12).
 8. `feat/leave-clears-history` — leaving a channel clears local history (2.2).

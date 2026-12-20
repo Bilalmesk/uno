@@ -4675,7 +4675,7 @@ function scheduleServerDraft(text) {
   cancelServerDraft();
   const account = signedInAccount(), scope = chatMenuScope();
   if (!state.active || !account || !scope || state.editing || state.searchTarget || accountView.changing || draftSignOutPending) return;
-  const item = { peer: state.active, account, scope, text, entities: draftFormatOf(state.active) };
+  const item = { peer: state.active, account, scope, text, entities: draftFormatOf(state.active, text) };
   item.timer = setTimeout(() => { if (pendingServerDraft === item) void flushServerDraft(item); }, 1200);
   pendingServerDraft = item;
 }
@@ -4747,6 +4747,9 @@ function restoreDraft() {
     }
   } catch (e) { /* ignore */ }
   composerBefore = box.value;
+  // The restored text is the one the draft's spans were measured against; any
+  // that no longer fit are dropped here rather than drawn on this draft.
+  setComposerFormat(draftFormatOf(state.active, box.value));
   renderComposerMirror();
 }
 
@@ -4936,11 +4939,59 @@ let editingFormat = [];
 let composerBefore = '';
 
 function composerFormat() {
-  return state.editing ? editingFormat : draftFormatOf(state.active);
+  return state.editing ? editingFormat : draftFormatOf(state.active, $('#composer')?.value || '');
 }
 
-function draftFormatOf(peer) {
-  return draftFormats.get(peer || '') || [];
+// A format list belongs to a profile and a peer, exactly like the draft it
+// describes: two profiles can hold the same peer key, and one profile's bold
+// must never land on the other's draft.
+function draftFormatKey(peer) {
+  return profileKey('uno-fmt:' + (peer || ''));
+}
+
+// Spans are only meaningful for the text they were measured against. Given the
+// text, a span that no longer fits is dropped rather than carried onto a
+// different draft.
+function draftFormatOf(peer, text) {
+  const key = draftFormatKey(peer);
+  const list = draftFormats.get(key) || [];
+  if (typeof text !== 'string') return list;
+  const fits = list.filter((e) => e && e.o >= 0 && e.l > 0 && e.o + e.l <= text.length);
+  if (fits.length !== list.length) {
+    if (fits.length) draftFormats.set(key, fits);
+    else draftFormats.delete(key);
+  }
+  return fits;
+}
+
+// The composer's text is trimmed on the way out, so a span measured against the
+// composer has to be moved onto the text that is actually sent or saved. Only
+// the two ends can move: trimming removes whitespace and nothing else.
+function entitiesForOutgoing(entities, source, outgoing) {
+  const list = Array.isArray(entities) ? entities : [];
+  const raw = String(source == null ? '' : source);
+  const out = String(outgoing == null ? '' : outgoing);
+  if (!list.length || raw === out) return list;
+  const lead = raw.length - raw.replace(/^\s+/, '').length;
+  const tail = raw.length - raw.replace(/\s+$/, '').length;
+  const end = Math.max(lead, raw.length - tail);
+  const moved = [];
+  for (const e of list) {
+    const start = Math.max(e.o, lead);
+    const stop = Math.min(e.o + e.l, end);
+    if (!(stop > start)) continue;
+    moved.push({ t: e.t, o: start - lead, l: stop - start });
+  }
+  return moved;
+}
+
+// Signing out clears this profile's drafts, so it clears the formatting that
+// belonged to them as well.
+function clearProfileFormats() {
+  const marker = profileKey('uno-fmt:');
+  for (const key of [...draftFormats.keys()]) {
+    if (key.startsWith(marker)) draftFormats.delete(key);
+  }
 }
 
 function setComposerFormat(list) {
@@ -4948,9 +4999,9 @@ function setComposerFormat(list) {
   if (state.editing) {
     editingFormat = clean;
   } else if (clean.length) {
-    draftFormats.set(state.active || '', clean);
+    draftFormats.set(draftFormatKey(state.active), clean);
   } else {
-    draftFormats.delete(state.active || '');
+    draftFormats.delete(draftFormatKey(state.active));
   }
   renderComposerMirror();
   return clean;
@@ -5052,8 +5103,8 @@ function composerTextChanged() {
     const list = adjustComposerFormat(composerFormat(), start, endBefore, endAfter - start);
     const clean = list.filter((e) => e.o + e.l <= text.length);
     if (state.editing) editingFormat = clean;
-    else if (clean.length) draftFormats.set(state.active || '', clean);
-    else draftFormats.delete(state.active || '');
+    else if (clean.length) draftFormats.set(draftFormatKey(state.active), clean);
+    else draftFormats.delete(draftFormatKey(state.active));
   }
   renderComposerMirror();
 }
@@ -5087,7 +5138,7 @@ function composerFormatEntities() {
 
 function resetComposerFormat() {
   editingFormat = [];
-  draftFormats.delete(state.active || '');
+  draftFormats.delete(draftFormatKey(state.active));
   composerBefore = $('#composer')?.value || '';
   renderComposerMirror();
 }
@@ -7425,7 +7476,8 @@ function cancelEdit() {
 
 async function saveEdit() {
   const box = $('#composer');
-  const text = box.value.trim();
+  const raw = box.value;
+  const text = raw.trim();
   const id = state.editing;
   const peer = state.active;
   const load = state.chatLoad;
@@ -7444,7 +7496,7 @@ async function saveEdit() {
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   pendingEdits.add(operation);
   try {
-    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text, entities: editingFormat }) });
+    const data = await api('/api/edit', { method: 'POST', body: JSON.stringify({ peer, id, text, entities: entitiesForOutgoing(editingFormat, raw, text) }) });
     if (!current()) return;
     const previous = state.messages.find(m => m.msg_id === id && m.peer_key === peer);
     const edited = data?.message;
@@ -9043,7 +9095,8 @@ function updateComposerCount() {
 
 async function sendMessage() {
   const box = $('#composer');
-  const text = box.value.trim();
+  const raw = box.value;
+  const text = raw.trim();
   const peer = state.active;
   const current = textSendView(peer);
   // Editing is not sending. An empty composer during an edit means the caption
@@ -9058,7 +9111,7 @@ async function sendMessage() {
   const replyTo = state.replyTo || 0;
   // The formatting the composer is showing travels with the message, in the
   // same UTF-16 offsets, so what arrives is what was on screen.
-  const entities = composerFormatEntities();
+  const entities = entitiesForOutgoing(composerFormatEntities(), raw, text);
   // The clear this send may earn belongs to the account, the scope and the
   // draft generation it started under. Captured now, carried into the clear.
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
@@ -13791,6 +13844,7 @@ function bindApp() {
     cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      clearProfileFormats();
       retireNotifications();
       clearTypingPeers();
       state.status = status;

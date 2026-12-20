@@ -152,6 +152,82 @@ const puppeteer = require('puppeteer-core');
     assert.ok(arrived.bubble.includes(withEmoji), `the whole line arrived: ${arrived.bubble}`);
     assert.deepEqual(await formats(), [], 'sending clears the formatting with the text');
 
+    // 6b. The composer trims what it sends. A span measured against the
+    // composer has to move onto the text that goes out, or a bold word after
+    // leading spaces is refused by the server for not fitting.
+    await page.evaluate(() => { $('#composer').value = ''; setComposerFormat([]); });
+    await put('  hi  ');
+    await select(2, 4);
+    await bold();
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 2, l: 2 }], 'the span is measured against the composer text');
+    const padded = await page.evaluate(async () => {
+      const first = await (await fetch('/api/_stats')).json();
+      const base = (first.sent_bodies || []).length;
+      sendMessage();
+      for (let i = 0; i < 60; i += 1) {
+        const stats = await (await fetch('/api/_stats')).json();
+        const bodies = stats.sent_bodies || [];
+        if (bodies.length > base) return bodies[bodies.length - 1];
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    });
+    assert.ok(padded, 'the padded message was sent');
+    assert.equal(padded.text, 'hi', `the trimmed text is what goes out: ${JSON.stringify(padded.text)}`);
+    assert.deepEqual(padded.entities, [{ t: 'bold', o: 0, l: 2 }], `the span moved onto the sent text: ${JSON.stringify(padded.entities)}`);
+
+    // 6c. The same with an emoji inside the trimmed text, where a character
+    // count and a UTF-16 count disagree.
+    await put('   🙂 hi ');
+    // Three leading spaces, the emoji on 3..5, then "hi" on 6..8.
+    await select(6, 8);
+    await bold();
+    const spaced = await page.evaluate(async () => {
+      const first = await (await fetch('/api/_stats')).json();
+      const base = (first.sent_bodies || []).length;
+      sendMessage();
+      for (let i = 0; i < 60; i += 1) {
+        const stats = await (await fetch('/api/_stats')).json();
+        const bodies = stats.sent_bodies || [];
+        if (bodies.length > base) return bodies[bodies.length - 1];
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    });
+    assert.ok(spaced, 'the spaced emoji message was sent');
+    assert.equal(spaced.text, '🙂 hi', `the trimmed text keeps the emoji: ${JSON.stringify(spaced.text)}`);
+    assert.deepEqual(spaced.entities, [{ t: 'bold', o: 3, l: 2 }], `the span lands on "hi" after the emoji: ${JSON.stringify(spaced.entities)}`);
+
+    // 6d. Formatting belongs to a profile as well as a peer: the same peer key
+    // under another profile must not inherit this profile's bold.
+    const profiles = await page.evaluate(() => {
+      const saved = accountView.snapshot;
+      draftFormats.clear();
+      try {
+        accountView.snapshot = { ...(saved || {}), active: 'primary' };
+        draftFormats.set(draftFormatKey('user:1'), [{ t: 'bold', o: 0, l: 5 }]);
+        const mine = draftFormatOf('user:1', 'aaaaa').length;
+        accountView.snapshot = { ...(saved || {}), active: 'second' };
+        const theirs = draftFormatOf('user:1', 'bbbbb').length;
+        // Both profiles hold formatting for the same peer key; signing out of
+        // one must drop that profile's entry and leave the other's alone.
+        draftFormats.set(draftFormatKey('user:1'), [{ t: 'bold', o: 0, l: 5 }]);
+        accountView.snapshot = { ...(saved || {}), active: 'primary' };
+        clearProfileFormats();
+        const primaryGone = draftFormats.has(draftFormatKey('user:1'));
+        accountView.snapshot = { ...(saved || {}), active: 'second' };
+        const secondKept = draftFormats.has(draftFormatKey('user:1'));
+        return { mine, theirs, primaryGone, secondKept };
+      } finally {
+        accountView.snapshot = saved;
+        draftFormats.clear();
+      }
+    });
+    assert.equal(profiles.mine, 1, 'the profile that set the bold keeps it');
+    assert.equal(profiles.theirs, 0, `another profile with the same peer key starts clean: ${profiles.theirs}`);
+    assert.equal(profiles.primaryGone, false, 'signing out of the first profile drops its formatting');
+    assert.equal(profiles.secondKept, true, "the other profile's formatting survives that sign-out");
+
     // 7. A save that waits in the queue carries the spans captured with its
     // text. Reading them from the composer when the queue drains would store
     // the wrong formatting on a draft the user expects back exactly as left.

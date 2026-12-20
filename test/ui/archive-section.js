@@ -88,6 +88,14 @@ const puppeteer = require('puppeteer-core');
       assert.equal(archiveBadge.hidden, false);
       assert.equal(archiveBadge.text, '1');
 
+      // Already archived chats are reachable without scrolling the folder strip.
+      assert.equal(await page.$eval('#open-archive', el => el.hidden), false);
+      assert.equal(await page.$eval('#archive-count', el => el.textContent), new Intl.NumberFormat(lang).format(1));
+      await page.click('#open-archive');
+      await page.waitForSelector(row('user:2'));
+      assert.equal(await page.$eval('#open-archive', el => el.hidden), true);
+      assert.deepEqual(actions, []);
+      await press('#archive-back');
       // Enter the archive: the header names the place and offers a way back.
       await press(chip);
       await page.waitForSelector(row('user:2'));

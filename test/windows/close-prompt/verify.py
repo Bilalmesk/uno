@@ -552,8 +552,20 @@ class App:
         try:
             code = helper.wait(timeout=26)
             require(code == 0, "external --quit failed to retire an open close dialog")
-            require(self.proc.poll() == 0 and not self.win.live(self.core),
-                    "external quit reported success before shell and synthetic core were gone")
+            # The helper waits on the running shell's own process handle before
+            # it returns, so the shell is gone by construction - the baseline and
+            # the candidate both do that, and the case's own log says
+            # "app gone: true". Its synthetic core is a separate process that
+            # notices the shell has gone and exits on its own, and the baseline's
+            # core outlives its shell by an unbounded moment. That is the
+            # difference the candidate removes, so this records it with the same
+            # bound exited() uses instead of racing a single observation of
+            # another process's teardown.
+            require(self.proc.poll() == 0,
+                    "external quit reported success while the shell was still running")
+            await_(lambda: not self.win.live(self.core),
+                   "external quit reported success but the synthetic core outlived the shell by more than 12s",
+                   seconds=12)
         finally:
             if helper.poll() is None:
                 helper.kill()

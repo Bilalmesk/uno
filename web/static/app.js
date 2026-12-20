@@ -202,6 +202,14 @@ const AR = {
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
   'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Archived chats': 'المحادثات المؤرشفة',
+  'Voice call': 'مكالمة صوتية', 'Video call': 'مكالمة فيديو', 'Start call': 'بدء المكالمة',
+  'End call': 'إنهاء المكالمة',
+  'Turn off camera': 'إيقاف الكاميرا', 'Turn on camera': 'تشغيل الكاميرا',
+  'Connecting…': 'جارٍ الاتصال…', 'Calling…': 'جارٍ الاتصال…', 'Preparing devices…': 'جارٍ تجهيز الأجهزة…',
+  'The call could not connect.': 'تعذّر إجراء المكالمة.',
+  'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
+  'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
+  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة.',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -5339,6 +5347,7 @@ function closeChatHeaderMenu(restore = false) {
   const target = chatHeaderMenuTarget;
   if (!target) return;
   chatHeaderMenuTarget = null;
+  $('#btn-chat-actions').setAttribute('aria-expanded', 'false');
   $('#chat-header-menu').hidden = true;
   $('#btn-chat-actions').setAttribute('aria-expanded', 'false');
   $('#chat-header-menu-actions').replaceChildren();
@@ -5360,6 +5369,7 @@ function showChatHeaderMenu(trigger, point) {
     title: model.title, actions: model.actions,
     trigger: trigger && $('.chat-head').contains(trigger) && trigger.matches('button') ? trigger : null,
   };
+  $('#btn-chat-actions').setAttribute('aria-expanded', 'true');
   $('#chat-header-menu-title').textContent = model.title;
   $('#btn-chat-actions').setAttribute('aria-expanded', 'true');
   $('#chat-header-menu-actions').innerHTML = model.actions.map(action => {
@@ -5373,7 +5383,160 @@ function showChatHeaderMenu(trigger, point) {
   return true;
 }
 
+// Capture starts only after a trusted confirmation. The browser talks to
+// the local core over WebRTC, leaving the IPC pipe free for chat actions.
+let outgoingCall = null;
+
+function callablePeer(peer) {
+  return !!peer && peer.kind === 'user' && /^user:[1-9]\d*$/.test(peer.key) &&
+    !peer.bot && !peer.self && !isDeletedPeer(peer) && peer.key !== savedMessagesKey();
+}
+
+function callCurrent(view) {
+  return outgoingCall === view && !!view && $('#outgoing-call').open &&
+    !accountView.changing && signedInAccount() === view.account && chatMenuScope() === view.scope &&
+    state.chatLoad === view.load && state.active === view.peer && callablePeer(peerOf(view.peer));
+}
+
+function endOutgoingCall(view = outgoingCall, notify = true) {
+  if (!view || outgoingCall !== view) return;
+  outgoingCall = null;
+  clearTimeout(view.timer);
+  view.stream?.getTracks().forEach(track => track.stop());
+  view.pc?.close();
+  $('#call-remote').srcObject = $('#call-local').srcObject = null;
+  $('#outgoing-call').close();
+  $('#call-person').textContent = '';
+  if (notify && view.sent && view.account === signedInAccount() && view.scope === chatMenuScope()) {
+    void api('/api/call/end', { method: 'POST', deadlineMs: 5000,
+      body: JSON.stringify({ id: view.id, account: view.account }) }).catch(() => {});
+  }
+}
+
+function callPhase(payload) {
+  const view = outgoingCall;
+  if (!callCurrent(view) || payload?.id !== view.id || !view.sent) return;
+  const label = { ringing: 'Calling…', connecting: 'Connecting…', connected: 'Connected' }[payload.phase];
+  if (label) {
+    if (payload.phase === 'connected') clearTimeout(view.timer);
+    $('#call-status').textContent = t(label);
+    return;
+  }
+  endOutgoingCall(view, false);
+  if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
+  else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
+  else toast(t('Call ended'));
+}
+
+function showOutgoingCall(video) {
+  const peer = peerOf(state.active);
+  if (outgoingCall || !chatHeaderMenuModel() || !callablePeer(peer) ||
+      $('#btn-peer-profile').dataset.peer !== peer.key) return;
+  outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
+  $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
+  $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
+  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.');
+  $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
+  $('#call-start').hidden = false;
+  $('#call-end').textContent = t('Cancel');
+  $('#outgoing-call').showModal();
+}
+
+async function startOutgoingCall(view) {
+  if (!callCurrent(view) || view.started) return;
+  view.started = true;
+  $('#call-start').hidden = true;
+  $('#call-status').textContent = t('Preparing devices…');
+  $('#call-end').textContent = t('End call');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: view.video && { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { max: 24 } },
+    });
+    if (!callCurrent(view)) {
+      stream.getTracks().forEach(t => t.stop());
+      endOutgoingCall(view);
+      return;
+    }
+    view.stream = stream;
+    view.id = crypto.randomUUID();
+    const pc = view.pc = new RTCPeerConnection({ iceServers: [] });
+    const remote = new MediaStream();
+    $('#call-remote').controls = false;
+    $('#call-remote').srcObject = remote;
+    $('#call-stage').hidden = $('#call-camera').hidden = !view.video;
+    if (view.video) $('#call-local').srcObject = stream;
+    $('#call-mute').hidden = false;
+    $('#call-mute').textContent = t('Mute');
+    $('#call-camera').textContent = t('Turn off camera');
+    pc.ontrack = event => {
+      if (!callCurrent(view)) return;
+      remote.addTrack(event.track);
+      $('#call-remote').play().catch(() => {
+        if (!callCurrent(view)) return;
+        $('#call-stage').hidden = false;
+        $('#call-remote').controls = true;
+      });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' && callCurrent(view)) endOutgoingCall(view);
+    };
+    for (const track of stream.getTracks()) {
+      track.onended = () => endOutgoingCall(view);
+      pc.addTrack(track, stream);
+    }
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (!callCurrent(view)) { endOutgoingCall(view); return; }
+    view.sent = true;
+    view.timer = setTimeout(() => {
+      if (callCurrent(view)) toast(t('The call could not connect.'), true);
+      endOutgoingCall(view);
+    }, 75000);
+    $('#call-status').textContent = t('Connecting…');
+    const answer = await api('/api/call', { method: 'POST', deadlineMs: 12000,
+      body: JSON.stringify({ id: view.id, peer: view.peer, account: view.account, video: view.video, offer: offer.sdp }) });
+    if (!callCurrent(view)) { endOutgoingCall(view); return; }
+    if (answer?.id !== view.id || !answer.sdp) throw new Error('missing local media answer');
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+  } catch {
+    if (callCurrent(view)) toast(t(view.stream ? 'The call could not connect.' : 'Check microphone and camera permissions.'), true);
+    endOutgoingCall(view);
+  }
+}
+
+function bindOutgoingCalls() {
+  const dialog = $('#outgoing-call');
+  dialog.addEventListener('cancel', e => { e.preventDefault(); endOutgoingCall(); });
+  dialog.addEventListener('close', () => { if (!dialog.open) endOutgoingCall(); });
+  window.addEventListener('pagehide', () => endOutgoingCall());
+  for (const video of [false, true]) {
+    $(video ? '#btn-video-call' : '#btn-voice-call').addEventListener('click', e => {
+      if (e.isTrusted) showOutgoingCall(video);
+    });
+  }
+  $('#call-end').addEventListener('click', () => endOutgoingCall());
+  $('#call-start').addEventListener('click', e => { if (e.isTrusted) void startOutgoingCall(outgoingCall); });
+  for (const camera of [false, true]) {
+    const button = $(camera ? '#call-camera' : '#call-mute');
+    button.addEventListener('click', e => {
+      if (!e.isTrusted || !callCurrent(outgoingCall)) return;
+      const track = outgoingCall.stream?.getTracks().find(t => t.kind === (camera ? 'video' : 'audio'));
+      if (!track) return;
+      track.enabled = !track.enabled;
+      button.textContent = camera ? t(track.enabled ? 'Turn off camera' : 'Turn on camera') : t(track.enabled ? 'Mute' : 'Unmute');
+    });
+  }
+}
+
 function bindChatHeaderMenu() {
+  bindOutgoingCalls();
+  const more = $('#btn-chat-actions');
+  more.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (chatHeaderMenuTarget) closeChatHeaderMenu(true);
+    else showChatHeaderMenu(more, null);
+  });
   const header = $('.chat-head');
   const menu = $('#chat-header-menu');
   const more = $('#btn-chat-actions');
@@ -6466,6 +6629,9 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
+  const canCall = callablePeer(peer);
+  $('#btn-voice-call').hidden = $('#btn-video-call').hidden = !canCall;
+  if (outgoingCall && (!canCall || outgoingCall.peer !== peer.key)) endOutgoingCall();
   // The header is painted for the chat that is now open, so this is the one
   // place that knows a roster on screen belongs to a chat nobody is reading:
   // every path that changes the chat repaints it, including the ones that do
@@ -10477,6 +10643,7 @@ function chatHistoryFailure() {
 
 function resetConversation() {
   sharedMedia?.close(false);
+  endOutgoingCall();
   cancelDraftSave();
   cancelServerDraft();
   closeJoinRequests();
@@ -10646,6 +10813,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   closeChatHeaderMenu(false);
   closeScheduled();
   if (videoIntent) stopVideoWait(videoIntent);
+  endOutgoingCall();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -14738,6 +14906,9 @@ async function savePremium() {
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
   switch (name) {
+    case 'outgoing_call':
+      callPhase(payload);
+      break;
     case 'sessions_connection': {
       invalidateAccountSessions();
       if ($('#settings').open && $('#settings-tab-account').getAttribute('aria-selected') === 'true') {
@@ -14753,6 +14924,7 @@ function handleEvent(name, payload) {
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
         clearStoriesView();
+        endOutgoingCall();
         invalidateAccountSessions();
         cancelUnknownChatRefresh();
         closeScheduled();
@@ -14903,6 +15075,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      endOutgoingCall();
       cancelUnknownChatRefresh();
       ++linkNavigation;
       closeChannelJoin();
@@ -15071,6 +15244,7 @@ function connectEvents() {
   if (useBridge()) return;
   const src = new EventSource('/api/events');
   for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
+  for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -19068,7 +19242,7 @@ function bindApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if ($('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();

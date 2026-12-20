@@ -4,7 +4,8 @@ const puppeteer = require('puppeteer-core');
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
-    headless: true, args: ['--no-sandbox', '--disable-gpu'],
+    headless: true, args: ['--no-sandbox', '--disable-gpu',
+      '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
     defaultViewport: { width: 1000, height: 760 },
   });
   try {
@@ -48,9 +49,32 @@ const puppeteer = require('puppeteer-core');
     await page.waitForSelector(button);
     assert.equal(await page.$$eval(button,x=>x.length),1);
     assert.deepEqual(await page.evaluate(()=>[window.saves,window.plays]), [[],[]]);
-    assert.equal(await page.$eval(`.video-surface.is-portrait .video-actions ${button}`, el => el.textContent.trim()), 'Download video');
+    const play = '.msg[data-id="12"] .play.video';
+    const surface = '.msg[data-id="12"] .video-surface';
+    const clickDownload = async () => { await page.hover(surface); await page.click(button); };
+    assert.equal(await page.$eval(`.video-surface.is-portrait > ${button}`, el => el.textContent.trim()), 'Download video');
+    assert.equal(await page.$eval(button, el => el.previousElementSibling.matches('.play.video')), true,
+      'download is a sibling after Play, never a button nested inside Play');
+    assert.equal(await page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), true);
     assert.match(await page.$eval('.msg[data-id="12"] .poster-dur', el => el.textContent), /1:01/);
-    await page.focus(button);
+    await page.mouse.move(1, 1);
+    const opacity = () => page.$eval(button, el => getComputedStyle(el).opacity);
+    const posterHeight = () => page.$eval(surface, el => el.getBoundingClientRect().height);
+    const atRest = await posterHeight();
+    assert.equal(await opacity(), '0', 'mouse-first card hides the action at rest');
+    await page.hover(surface);
+    assert.equal(await opacity(), '1', 'hover reveals the action');
+    assert.equal(await posterHeight(), atRest, 'revealing Download reserves no extra row');
+    assert.ok(await page.$eval(button, el => {
+      const r = el.getBoundingClientRect(), poster = el.previousElementSibling.getBoundingClientRect();
+      return r.top >= poster.top && r.bottom <= poster.bottom && r.right <= poster.right && r.left >= poster.left;
+    }), 'download sits on the poster');
+    await page.mouse.move(1, 1);
+    assert.equal(await opacity(), '0');
+    await page.focus(play);
+    await page.keyboard.press('Tab');
+    assert.ok(await page.$eval(button, el => el === document.activeElement));
+    assert.equal(await opacity(), '1', 'tabbing to Download reveals it without a mouse');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.saves.length === 1);
     assert.deepEqual(await page.evaluate(()=>{const r=window.saves[0]; return [r.path,r.method,r.account_scope,r.body,r.picked_video];}),
@@ -64,31 +88,33 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => window.completedVideoSave.shift()({cancelled:true}));
     await page.waitForFunction((selector)=>!document.querySelector(selector).hasAttribute('aria-busy'),{},button);
     assert.equal(await page.evaluate(()=>document.body.textContent.includes('Video saved.')), false);
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===2);
     await open('user:2');
     await page.waitForSelector(`${button}[data-peer="user:2"]`);
     await page.evaluate(()=>window.completedVideoSave.shift()({ok:true}));
     await page.waitForFunction(()=>videoSaves.size===0);
     assert.equal(await page.evaluate(()=>document.body.textContent.includes('Video saved.')), false);
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===3);
     await page.evaluate(()=>window.completedVideoSave.shift()({ok:true}));
     await page.waitForFunction(()=>document.body.textContent.includes('Video saved.'));
-    await page.click(button);
+    await clickDownload();
     await page.waitForFunction(()=>window.saves.length===4);
     await page.evaluate(()=>window.completedVideoSave.shift()({error:'Telegram does not allow saving this video.'}, 403));
     await page.waitForFunction(()=>document.body.textContent.includes('Telegram does not allow saving this video.'));
     assert.equal(await page.evaluate(()=>window.plays.length), 0, 'download denial must not try another media route');
 
-    await page.setViewport({width: 379,height: 700});
+    await page.setViewport({width: 379,height: 700,hasTouch: true});
     await page.goto(new URL('?arabic#peer=user:1',base).href);
     await page.waitForSelector(`.video-surface ${button}`,{visible:true});
     assert.equal(await page.$eval(button,el=>el.textContent.trim()), 'تنزيل الفيديو');
     assert.equal(await page.$eval('html',el=>el.dir), 'rtl');
+    assert.equal(await page.evaluate(() => matchMedia('(any-pointer: coarse)').matches), true);
+    assert.equal(await opacity(), '1', 'touch users can see Download without a hover');
     assert.ok(await page.$eval(button,el=>{
       const r=el.getBoundingClientRect(), card=el.closest('.video-surface').getBoundingClientRect();
-      return r.width > 70 && r.height >= 34 && r.left >= card.left - 1 && r.right <= card.right + 1 &&
+      return r.width > 70 && r.height >= 44 && r.left >= card.left - 1 && r.right <= card.right + 1 &&
         card.left >= 0 && card.right <= innerWidth;
     }), 'download control overflows the Arabic video card');
     const standalone = await browser.newPage();

@@ -272,7 +272,7 @@ function serve() {
       JSON.stringify(lone));
 
     // The page names the picture it is showing, and a revision the message no
-    // longer holds is asked again for the picture the message holds now.
+    // longer holds must fail without accepting unversioned bytes for that target.
     // The page's own memory of the last response is emptied, so the picture is
     // fetched again and the request it makes can be read.
     await page.evaluate(() => closeViewer(false));
@@ -291,13 +291,13 @@ function serve() {
     await page.waitForSelector('#messages .msg[data-id="907"]');
     await sleep(600);
     requests.length = 0;
-    await openMessage(907);
-    await sleep(400);
+    await page.evaluate(() => openViewer(state.messages.find(m => m.msg_id === 907)));
+    await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed');
     const stale = await nav();
     const staleAsks = requests.filter((r) => r.startsWith('907:'));
-    check('a revision the message no longer holds is asked again without it, and the picture shows',
-      staleAsks[0] === '907:stale-rev' && staleAsks[1] === '907:' && staleAsks.length === 2 &&
-      stale.zoomBadgeHidden === true && stale.name === 'replaced',
+    check('a stale stamped revision never falls back to unversioned bytes',
+      staleAsks.length > 0 && staleAsks.every(value => value === '907:stale-rev') &&
+      stale.showing === null && stale.zoomBadgeHidden === true && stale.name === 'replaced',
       JSON.stringify({ staleAsks, stale }));
 
     // In a right-to-left page the buttons swap sides, and the keys follow them:
@@ -353,7 +353,7 @@ function serve() {
     const zoomedBeforeReplace = await nav();
     await page.evaluate(() => {
       const row = state.messages.find((m) => m.msg_id === 900);
-      row.media_json = JSON.stringify({ kind: 'photo', photo_id: 9100, thumb_type: 'm' });
+      // A revision-only replacement must be recognized even if metadata is unchanged.
       row.photo_revision = 'rev-9100';
       row.text = 'first, replaced';
       renderMessages();

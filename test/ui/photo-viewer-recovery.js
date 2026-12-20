@@ -32,11 +32,18 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         const url = new URL(req.url());
         const id = Number(url.searchParams.get('id'));
         if (url.pathname !== '/api/media-b64' || id < 901) return req.continue();
-        if (url.searchParams.has('thumb')) { thumbs.push(id); return req.continue(); }
+        if (url.searchParams.has('thumb')) {
+          thumbs.push(id);
+          if (id === 901) assert.equal(url.searchParams.get('rev'), 'photo-901');
+          if (id === 908 && thumbs.filter(x => x === id).length === 1) return req.respond(json(tiny));
+          return req.continue();
+        }
         assert.equal(req.method(), 'GET');
         assert.equal(url.searchParams.get('peer'), 'user:1');
         full.push(id);
-        if ((id === 901 && full.filter(x => x === id).length === 1) || id === 905) return req.respond(busy);
+        if (id === 901) assert.equal(url.searchParams.get('rev'), 'photo-901');
+        if (id === 905) return req.respond(busy);
+        if (id === 901 && full.filter(x => x === id).length === 1) { held.set(id, req); return; }
         if (id === 903 || id === 906) { held.set(id, req); return; }
         if (id === 904) return req.continue(); // The stock stub returns a different 320px-wide valid PNG.
         return req.respond(json(tiny));
@@ -51,7 +58,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
           sender_key: 'user:1', peer_key: 'user:1', msg_id, ts: 1700000000 + msg_id,
           text, media_kind: 'photo', media_json: '{"w":320,"h":200}', ...extra,
         });
-        state.messages = [message(901, caption), message(903, 'A pending image'),
+        state.messages = [message(901, caption, { photo_revision: 'photo-901' }), message(903, 'A pending image'),
           message(904, 'The second image'), message(905, 'TTL', { ttl: 20 }), message(906, 'Removed image'),
           message(907, 'Closed while queued')];
         state.hasMore = false;
@@ -77,14 +84,26 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.deepEqual(full, [], 'loading thumbnails must not prefetch original photos');
       await page.click(firstPhoto);
       await page.waitForFunction(() => !document.querySelector('#viewer').hidden);
-      // This fails on released Uno: the same 503 leaves the overlay blank, with no way to retry.
+      const thumb = await page.$eval(firstPhoto, el => el.getAttribute('src'));
+      const previewBefore = await page.$eval('#viewer-img', el => ({
+        src: el.getAttribute('src'), hidden: el.hidden, width: el.offsetWidth, height: el.offsetHeight,
+      }));
+      assert.equal(previewBefore.src, thumb, 'the exact visible thumbnail paints before the original');
+      assert.equal(previewBefore.hidden, false);
+      assert.equal(await page.evaluate(() => viewerMenuModel()?.actions.includes('save')), false);
+      const pendingDeadline = Date.now() + 3000;
+      while (!held.has(901) && Date.now() < pendingDeadline) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.ok(held.has(901), 'the original was held at the network');
+      await held.get(901).respond(busy);
+      held.delete(901);
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed')
         .catch(async err => {
           assert.fail(`Full image failure left the viewer blank: ${JSON.stringify({ full,
             status: await page.$eval('#viewer', el => ({ image: el.querySelector('img').getAttribute('src'),
               retry: !!el.querySelector('#viewer-retry'), visible: !el.hidden })) })}; ${err.message}`);
         });
-      assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
+      assert.equal(await page.$eval('#viewer-img', el => !el.hidden && el.getAttribute('src')), thumb);
+      assert.equal(await page.evaluate(() => viewerMenuModel()?.actions.includes('save')), false);
       assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
         ? 'الصورة بالحجم الكامل غير متاحة' : 'Full image unavailable');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), caption);
@@ -117,6 +136,13 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-retry');
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
+      await page.waitForFunction(() => document.querySelector('#viewer-img').naturalWidth === 1);
+      const originalAfter = await page.$eval('#viewer-img', el => ({
+        src: el.getAttribute('src'), width: el.offsetWidth, height: el.offsetHeight,
+      }));
+      assert.equal(originalAfter.src, 'data:image/png;base64,' + tiny.data, 'the decoded original replaces the thumbnail');
+      assert.deepEqual([originalAfter.width, originalAfter.height], [previewBefore.width, previewBefore.height]);
+      assert.equal(await page.evaluate(() => viewerMenuModel()?.actions.includes('save')), true);
       assert.deepEqual(full, [901, 901]);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
       await page.keyboard.press('Escape');
@@ -177,6 +203,19 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       await page.evaluate(() => { mediaRequests = 0; drainMediaQueue(); });
       assert.equal(await page.evaluate(() => ![...mediaCache.keys()].some(p => p.endsWith('&id=907'))), true);
       assert.deepEqual(full, [901, 901, 903, 904, 905, 906], 'a closed viewer does not dispatch queued full image GETs');
+      const isolated = await page.evaluate(async () => {
+        const path = viewerMediaPath('user:1', 908, true, 'rev-908');
+        const previous = accountView.snapshot;
+        const scope = chatMenuScope();
+        const before = await mediaSrc(path, false, null, scope);
+        accountView.snapshot = { ...previous, scope: scope + '-other-photo-fixture' };
+        try {
+          const after = await mediaSrc(path, false, null, chatMenuScope());
+          return Boolean(before && after && before !== after);
+        } finally { accountView.snapshot = previous; }
+      });
+      assert.equal(isolated, true, 'identical paths fetch their own bytes in a different profile scope');
+      assert.equal(thumbs.filter(x => x === 908).length, 2);
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -53,20 +53,24 @@ func TextEntities(text string, list []TextEntity) ([]tg.MessageEntityClass, erro
 			continue
 		}
 		seen[key] = true
-		spans = append(spans, entitySpan{typ: e.Type, off: e.Offset, length: e.Length, class: entityClass(e)})
+		spans = append(spans, entitySpan{typ: e.Type, off: e.Offset, length: e.Length})
 	}
-	out := make([]tg.MessageEntityClass, 0, len(spans))
-	for _, s := range wireSpans(spans) {
-		out = append(out, s.class)
+	wire := wireSpans(spans)
+	out := make([]tg.MessageEntityClass, 0, len(wire))
+	for _, s := range wire {
+		out = append(out, entityClass(s.typ, s.off, s.length))
 	}
 	return out, nil
 }
 
+// entitySpan is one styled range on its way to the wire. It keeps the style's
+// name rather than a built entity, because a range that gets split has to be
+// rebuilt at its new offsets: carrying the original entity through a split is
+// how four segments once arrived as the two ranges they were cut from.
 type entitySpan struct {
 	typ    string
 	off    int
 	length int
-	class  tg.MessageEntityClass
 }
 
 func (s entitySpan) end() int { return s.off + s.length }
@@ -98,7 +102,6 @@ func wireSpans(spans []entitySpan) []entitySpan {
 					typ:    out[i].typ,
 					off:    out[i].off,
 					length: out[j].end() - out[i].off,
-					class:  out[i].class,
 				}
 				rest := make([]entitySpan, 0, len(out)-1)
 				for k := range out {
@@ -174,7 +177,7 @@ func splitAtBoundaries(spans []entitySpan) []entitySpan {
 		}
 		for _, s := range spans {
 			if s.off <= from && s.end() >= to {
-				out = append(out, entitySpan{typ: s.typ, off: from, length: to - from, class: s.class})
+				out = append(out, entitySpan{typ: s.typ, off: from, length: to - from})
 			}
 		}
 	}
@@ -210,24 +213,24 @@ func sortSpans(spans []entitySpan) []entitySpan {
 	return out
 }
 
-func entityClass(e TextEntity) tg.MessageEntityClass {
-	switch e.Type {
+func entityClass(typ string, off, length int) tg.MessageEntityClass {
+	switch typ {
 	case "bold":
-		return &tg.MessageEntityBold{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityBold{Offset: off, Length: length}
 	case "italic":
-		return &tg.MessageEntityItalic{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityItalic{Offset: off, Length: length}
 	case "underline":
-		return &tg.MessageEntityUnderline{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityUnderline{Offset: off, Length: length}
 	case "strike":
-		return &tg.MessageEntityStrike{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityStrike{Offset: off, Length: length}
 	case "code":
-		return &tg.MessageEntityCode{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityCode{Offset: off, Length: length}
 	case "pre":
-		return &tg.MessageEntityPre{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityPre{Offset: off, Length: length}
 	case "quote":
-		return &tg.MessageEntityBlockquote{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntityBlockquote{Offset: off, Length: length}
 	case "spoiler":
-		return &tg.MessageEntitySpoiler{Offset: e.Offset, Length: e.Length}
+		return &tg.MessageEntitySpoiler{Offset: off, Length: length}
 	}
 	return nil
 }

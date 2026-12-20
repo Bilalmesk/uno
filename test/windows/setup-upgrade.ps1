@@ -279,6 +279,21 @@ try {
     if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }
     Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
+    # The session has to survive the upgrade. Moving removal between owners once
+    # made every upgrade clear it - the predecessor's uninstall is a real
+    # uninstall, so the cleanup the MSI guards against during an upgrade ran -
+    # and the fixture noticed only a staging file. Reading the session itself is
+    # the assertion that would have caught it on the day it was introduced.
+    # The two files that are the login itself. Settings are not included: the
+    # app may legitimately rewrite config.json on the way out, and a setting is
+    # not a session.
+    $sessionFiles = @('session.bin', 'session.json')
+    $sessionBefore = @{}
+    foreach ($name in $sessionFiles) {
+        $path = Join-Path $state $name
+        $sessionBefore[$name] = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+    }
+
     $registrationWatch = Start-RegistrationWatch $logs
     $upgradeLog = Join-Path $logs 'upgrade.log'
     Invoke-Bundle $Candidate $upgradeLog
@@ -296,6 +311,13 @@ try {
 
     python $fixture verify $state
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade changed synthetic session, database, settings or downloads' }
+    foreach ($name in $sessionFiles) {
+        $path = Join-Path $state $name
+        $after = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+        if ($after -ne $sessionBefore[$name]) {
+            throw "The upgrade changed or removed $name in the profile; a person would be signed out by an upgrade"
+        }
+    }
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
         $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash

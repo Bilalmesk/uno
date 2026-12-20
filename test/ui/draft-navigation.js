@@ -14,7 +14,7 @@ const puppeteer = require('puppeteer-core');
       const a = {key:'user:11',kind:'user',title:'First draft fixture'};
       const b = {key:'user:22',kind:'user',title:'Second draft fixture'};
       localStorage.setItem('uno-draft:user:22','Existing second draft');
-      const fixture = window.draftTest = {posts:[], timers:new Map(), hold:false};
+      const fixture = window.draftTest = {posts:[], drafts:[], timers:new Map(), hold:false};
       const timer = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
       let count = 0;
       // Hold the regular debounce so the test does not depend on CDP click timing.
@@ -35,6 +35,7 @@ const puppeteer = require('puppeteer-core');
         const req = JSON.parse(raw), url = new URL(req.path, location.href);
         const reply = (body, status=200) => queueMicrotask(() => window.__unoReply(req.id,status,body,req.account_scope));
         if (req.method === 'POST') fixture.posts.push(req.path);
+        if (req.method === 'POST' && url.pathname === '/api/draft') fixture.drafts.push({ ...(req.body || {}), scope: req.account_scope });
         if (url.pathname === '/api/accounts/bootstrap') return reply({active:'primary',scope:'a'.repeat(32),
           profiles:[{id:'primary',label:'Primary fixture'}]});
         if (url.pathname === '/api/auth/logout') { fixture.finishLogout = () => reply({state:'need_phone',configured:true}); return; }
@@ -78,6 +79,28 @@ const puppeteer = require('puppeteer-core');
     await open('user:22',71);
     assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true, 'clicking another chat closes the picker');
     await release();
+    // The typing above owed a server draft for user:11 on the slower debounce.
+    // Wait for it to arrive rather than reading the array and hoping: a row that
+    // asserts `every` over an empty array passes without proving anything, which
+    // is worse than a row that is missing.
+    await page.waitForFunction(() => (window.draftTest.drafts || []).length >= 1, { timeout: 8000 })
+      .catch(() => {});
+    const serverDrafts = await page.evaluate(() => window.draftTest.drafts || []);
+    assert.ok(serverDrafts.length >= 1, 'the typing posted a server draft: ' + JSON.stringify(serverDrafts));
+    assert.ok(serverDrafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11'),
+      'every server draft so far belongs to the primary profile on user:11: ' + JSON.stringify(serverDrafts));
+    // The scope guard, exercised on its own. A flush whose item was typed under
+    // another profile must post nothing: without the guard the text would reach
+    // Telegram under whoever is signed in now, which is a leak the profile-switch
+    // rows below can only observe indirectly.
+    const guardedBefore = serverDrafts.length;
+    await page.evaluate(() => {
+      void flushServerDraft({ peer: 'user:11', account: signedInAccount(), scope: 'b'.repeat(32), text: 'Wrong profile draft' });
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    const guarded = await page.evaluate(() => window.draftTest.drafts || []);
+    assert.equal(guarded.length, guardedBefore, 'a draft typed under another profile posted nothing: ' + JSON.stringify(guarded));
+    assert.ok(!guarded.some(d => /Wrong profile draft/.test(d.text || '')), 'the wrong-profile text never reached the server: ' + JSON.stringify(guarded));
     assert.equal(await composer(),'Existing second draft');
     assert.equal(await stored('uno-draft:user:22'),'Existing second draft');
     await open('user:11',61);
@@ -137,7 +160,18 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => window.draftTest.finishLogout());
     await page.waitForFunction(() => state.status?.state === 'need_phone');
     assert.equal(await stored(aKey),'Existing profile draft','existing persisted draft policy is unchanged');
-    assert.ok(!(await page.evaluate(() => window.draftTest.posts)).some(p => /^\/api\/(draft|send|edit|upload)/.test(p)));
+    // The flow ends signed out, so the claim that belongs here is the negative
+    // one, and it holds whatever the timing was: nothing from a retired profile,
+    // a sign-out or a cleared draft reached the server, and no message was sent
+    // or edited. The positive side - a draft does get posted, under the profile
+    // that typed it - is asserted above at the point it is owed, and proved end
+    // to end by draft-sync.js.
+    const posted = await page.evaluate(() => window.draftTest.posts);
+    assert.ok(!posted.some(p => /^\/api\/(send|edit|upload)/.test(p)), 'no send, edit or upload from draft typing: ' + JSON.stringify(posted));
+    const drafts = await page.evaluate(() => window.draftTest.drafts || []);
+    assert.ok(!drafts.some(d => /Do not (copy|save|start)/.test(d.text || '')), 'a retired, signing-out or cleared draft never reached the server: ' + JSON.stringify(drafts));
+    assert.ok(drafts.every(d => d.scope === 'a'.repeat(32) && d.peer === 'user:11'),
+      'no server draft was ever posted outside the primary profile on user:11: ' + JSON.stringify(drafts));
     assert.deepEqual(errors,[]);
     console.log('Rapid draft navigation, deliberate clearing, same-ID profile isolation and sign-out cancellation passed.');
   } finally { await browser.close(); }

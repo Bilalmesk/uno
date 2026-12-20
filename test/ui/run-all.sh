@@ -168,6 +168,9 @@ run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
+# Draft sync: composer text is stored as the Telegram draft on a slower
+# debounce, send and an emptied composer clear it, a refusal is silent.
+run node test/ui/draft-sync.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1

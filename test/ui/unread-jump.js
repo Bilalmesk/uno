@@ -263,6 +263,110 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     assert.equal(goneErrors.length, 0, 'no page errors after the fallback: ' + goneErrors.join(' | '));
     await gone.close();
 
+
+    // ---- Channels: passive compact landing and an unavailable boundary ----
+    const channel = await browser.newPage();
+    const channelReads = [];
+    const missingRequests = [];
+    await channel.setRequestInterception(true);
+    channel.on('request', (request) => {
+      const url = new URL(request.url());
+      const key = url.searchParams.get('peer');
+      if (url.pathname.startsWith('/api/read') && request.method() === 'POST') {
+        const read = JSON.parse(request.postData() || '{}');
+        if (['channel:803', 'channel:804', 'channel:805'].includes(read.peer)) {
+          channelReads.push(read);
+          return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      }
+      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805'].includes(key)) {
+        const compact = key === 'channel:803';
+        const around = url.searchParams.get('around');
+        if (key === 'channel:804') missingRequests.push(around);
+        if (key === 'channel:804' && around && missingRequests.length === 1) {
+          return request.respond({ status: 404, contentType: 'application/json',
+            body: '{"error":"that message is no longer in the cache"}' });
+        }
+        // On retry, exercise the successful bounded response without the
+        // requested anchor as well as the initial HTTP 404 path.
+        return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          messages: (key === 'channel:805' ? Array.from({ length: 40 }, (_, i) => 501 + i) :
+            [compact ? 501 : 801]).map((id) => ({
+              peer_key: key, msg_id: id, sender_key: key,
+              ts: 1700000000, text: key === 'channel:805' ? ['A post', 'with several', 'lines of', 'history ' + id].join('\n') : 'A channel post', media_kind: '', media_json: '', out: false,
+            })),
+          peers: {}, read_inbox: 500,
+        }) });
+      }
+      return request.continue();
+    });
+    await channel.goto(TARGET, { waitUntil: 'networkidle2' });
+    await channel.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
+    await channel.evaluate(() => {
+      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40]]) {
+        const key = 'channel:' + id;
+        const peer = { key, id, kind: 'channel', title: 'Unread channel ' + id, broadcast: true };
+        state.peers[key] = peer;
+        state.dialogs.unshift({
+          peer,
+          dialog: { peer_key: key, read_inbox: 500, top_message: top, unread,
+            order_ts: Math.floor(Date.now() / 1000), pinned: false, folder: 0 },
+        });
+      }
+      renderDialogs();
+    });
+    const channelBadge = (id) => channel.$eval('#chatlist .row[data-peer="channel:' + id + '"] .badge', (el) => el.textContent);
+    await channel.click('#chatlist .row[data-peer="channel:803"]');
+    await channel.waitForSelector('#messages .msg[data-id="501"]');
+    // A one-row channel places the newest message fully inside the viewport
+    // on open. The passive scroll must never become a receipt.
+    await channel.evaluate(() => document.querySelector('#messages').dispatchEvent(new Event('scroll')));
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(channelReads, [], 'programmatic landing in a compact channel never reports a read');
+    assert.equal(await channelBadge(803), '1');
+
+    await channel.click('#chatlist .row[data-peer="channel:804"]');
+    await channel.waitForSelector('#chat-retry', { visible: true });
+    assert.deepEqual(missingRequests, ['501'], 'a 404 opens a retry instead of falling to latest');
+    assert.equal(await channelBadge(804), '99+');
+    await Promise.all([
+      channel.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.searchParams.get('peer') === 'channel:804' &&
+          url.searchParams.get('around') === '501' && response.status() === 200;
+      }),
+      channel.click('#chat-retry'),
+    ]);
+    await channel.waitForSelector('#chat-retry', { visible: true });
+    assert.deepEqual(missingRequests, ['501', '501'], 'a missing row in a 200 response retains the retry');
+    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), false, 'unread context remains available');
+    assert.deepEqual(channelReads, [], 'unresolved boundary cannot advance a read');
+
+    await channel.click('#search-latest');
+    await channel.waitForSelector('#messages .msg[data-id="801"]');
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(await channelBadge(804), '99+', 'explicit latest navigation still preserves the unread badge');
+    assert.deepEqual(channelReads, [], 'latest navigation alone is not a mark-as-read action');
+
+    await channel.click('#chatlist .row[data-peer="channel:805"]');
+    await channel.waitForSelector('#messages .msg[data-id="501"]');
+    await channel.mouse.move(...await channel.$eval('#messages', (el) => {
+      const rect = el.getBoundingClientRect();
+      return [rect.left + 30, rect.top + 30];
+    }));
+    const initialTop = await channel.$eval('#messages', (el) => el.scrollTop);
+    await channel.mouse.wheel({ deltaY: 900 });
+    await channel.waitForFunction((top) => {
+      const box = document.querySelector('#messages');
+      return box.scrollTop - top > box.clientHeight;
+    }, {}, initialTop);
+    // A follow-up nudge in the skipped-to viewport is not a continuation.
+    await channel.mouse.wheel({ deltaY: 24 });
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(await channelBadge(805), '40', 'a fast jump does not clear or decrement skipped channel messages');
+    assert.deepEqual(channelReads, [], 'a fast jump and small nudge after it send no channel receipt');
+    await channel.close();
+
     // The fixture pins its clock, so the unread divider always sits directly
     // above the first unseen message. A person sees the other case every
     // midnight: the day boundary falls between the last read message and the

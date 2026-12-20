@@ -46,6 +46,80 @@ def normalised(text):
     return VERSION.sub(b"0.1.VERSION", text)
 
 
+# A top-level permissions block sets the token scope for every job at once. It
+# is not an edit to a CI job - it changes what a job is allowed to touch, never
+# what it runs - but it is exactly the kind of change this check exists to see,
+# so it is compared rather than removed. Deleting it from both sides would let a
+# later pull request set contents: write at the top level, or delete the block
+# and fall back to the default scope, and pass.
+#
+# The rule is that the candidate may not be broader than the baseline. Only a
+# column-zero key matches: a job's own permissions block stays part of the job
+# and is compared with it.
+TOP_PERMISSIONS = re.compile(rb"(?m)^permissions:\n(?:[ \t]+.*\n)*\n?")
+ACCESS_RANK = {"none": 0, "read": 1, "write": 2}
+
+
+def top_permissions(text):
+    """The top-level permissions block as a scope map, and its own text.
+
+    Returns (scopes, block_text). No block at all is the GitHub default, which
+    is broader than any block this repository should ever gain, so it is
+    reported as None rather than as an empty map - the two mean different
+    things and the comparison below depends on telling them apart.
+    """
+    found = TOP_PERMISSIONS.search(text)
+    if not found:
+        return None, "none"
+    block = found.group(0)
+    scopes = {}
+    for line in block.splitlines()[1:]:
+        if b":" not in line:
+            continue
+        key, _, value = line.partition(b":")
+        key = key.strip().decode()
+        value = value.split(b"#")[0].strip().decode()
+        if key:
+            scopes[key] = value
+    return scopes, block.decode().strip().replace("\n", "; ")
+
+
+def without_top_permissions(text):
+    """The workflow with the top-level block cut out, blank lines normalised.
+
+    Removing a block leaves the blank lines that surrounded it behind, and how
+    many depends on where the block sat: after a blank line, as #427 wrote it,
+    or straight after `on: push`. Both are the same workflow as far as this
+    comparison is concerned, so the runs of blank lines are collapsed on both
+    sides rather than left to decide the verdict.
+    """
+    return re.sub(rb"\n{3,}", b"\n\n", TOP_PERMISSIONS.sub(b"", text))
+
+
+def permissions_problem(baseline_scopes, candidate_scopes):
+    """None when the candidate is no broader than the baseline, else the reason."""
+    if candidate_scopes is None:
+        if baseline_scopes is None:
+            return None
+        return ("the top-level permissions block was removed, and without it every job "
+                "falls back to the default scope, which is broader than the block granted")
+    if baseline_scopes is None:
+        # A workflow that had no block may gain read-only scopes and nothing
+        # else: that is the whole point of the change, and anything wider is a
+        # different change that needs its own justification.
+        wider = {k: v for k, v in candidate_scopes.items() if v != "read"}
+        if wider:
+            return ("a workflow with no permissions block may only gain read-only scopes; "
+                    "this one adds " + ", ".join(f"{k}: {v}" for k, v in sorted(wider.items())))
+        return None
+    for key, value in sorted(candidate_scopes.items()):
+        if key not in baseline_scopes:
+            return f"the candidate grants {key}: {value}, which the baseline did not grant at all"
+        if ACCESS_RANK.get(value, 99) > ACCESS_RANK.get(baseline_scopes[key], 99):
+            return (f"the candidate widens {key} from {baseline_scopes[key]} to {value}")
+    return None
+
+
 def without_probe_jobs(text):
     """The workflow with the probe jobs cut out, on either side.
 
@@ -65,12 +139,21 @@ def without_probe_jobs(text):
 
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
+base_perms, base_perms_text = top_permissions(base_text)
+draft_perms, draft_perms_text = top_permissions(draft_text)
+base_text, draft_text = without_top_permissions(base_text), without_top_permissions(draft_text)
 base_versions, draft_versions = VERSION.findall(base_text), VERSION.findall(draft_text)
 # Printed before the comparison, not after it: on a failure this line is the
 # first thing anyone needs, and a line printed only on success is missing
 # exactly then. The counts matter too. When the app leaves the 0.1 series the
 # pattern matches nothing, a release push goes red, and this says "0" rather
 # than leaving the next person to work out why.
+# The block itself, not a count: a log that says "1 and 1" looks the same
+# whether the scope stayed read or became write.
+print("Top-level permissions, baseline: {b}".format(b=base_perms_text))
+print("Top-level permissions, candidate: {d}".format(d=draft_perms_text))
+problem = permissions_problem(base_perms, draft_perms)
+assert problem is None, "top-level permissions are broader than the baseline: " + problem
 print(
     "Workflow comparison: normalised {b} version literals on the baseline and "
     "{d} on the candidate ({v}) before comparing, because a release bump is not "

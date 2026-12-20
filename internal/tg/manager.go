@@ -156,6 +156,7 @@ type Manager struct {
 	err   string
 	self  *Self
 
+	outgoing    *outgoingCall       // guarded by mu
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
 
@@ -336,6 +337,9 @@ func (m *Manager) setState(s State, errMsg string) {
 		return
 	}
 	m.state = s
+	if s != StateReady && m.outgoing != nil {
+		m.outgoing.stop()
+	}
 	m.err = errMsg
 	if s != StateNeedPhone {
 		m.logoutCleanup = 0 // Never carry the old cleanup authority into a new login.
@@ -390,6 +394,8 @@ func (m *Manager) Start() {
 	m.dispatcher.OnChannelMessageViews(m.onChannelMessageViews)
 	m.dispatcher.OnUserStatus(m.onUserStatus)
 	m.dispatcher.OnUser(m.onUserInfo)
+	m.dispatcher.OnPhoneCall(m.onPhoneCall)
+	m.dispatcher.OnPhoneCallSignalingData(m.onCallSignal)
 	m.folderUpdateHandlers()
 	m.bindPinnedMessages()
 

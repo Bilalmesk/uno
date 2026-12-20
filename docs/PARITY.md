@@ -107,7 +107,7 @@ client, not a live account.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| One-to-one voice and video calls | missing | gotd exposes `tgcalls`; a big separate milestone |
+| One-to-one voice and video calls | part | Experimental outgoing direct calls from the conversation header. Confirm before capture, mute the microphone, toggle the camera or hang up. Direct calls can reveal your IP address to the other person. No incoming calls or Telegram relay fallback. Local synthetic media tests do not cover a live Telegram call. |
 | Group calls | missing | |
 | Stories | missing | Feed, viewer, posting |
 

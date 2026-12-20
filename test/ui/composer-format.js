@@ -1,0 +1,161 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// Formatting in the composer. The textarea the user types into keeps plain
+// text; a mirror layer under it draws the spans, so what is on screen is what
+// will arrive. Every offset here is UTF-16 code units, which is what Telegram
+// counts: a bold Arabic line has to keep the same offsets the server reads.
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const TARGET = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1100, height: 820 });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  try {
+    await page.goto(TARGET, { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await page.waitForSelector('#composer', { visible: true });
+
+    // Type the way a person does: the text lands in the textarea, then input.
+    // Each step starts from a clean composer, the state after a send or a chat
+    // switch, so one step's formatting cannot leak into the next.
+    const put = async (text) => page.evaluate((t) => {
+      const box = $('#composer');
+      setComposerFormat([]);
+      box.focus();
+      box.value = t;
+      box.setSelectionRange(t.length, t.length);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    }, text);
+    const select = async (a, b) => page.evaluate(([x, y]) => {
+      const box = $('#composer');
+      box.focus();
+      box.setSelectionRange(x, y);
+    }, [a, b]);
+    const bold = async () => {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('b');
+      await page.keyboard.up('Control');
+      await new Promise((r) => setTimeout(r, 60));
+    };
+    const mirror = () => page.evaluate(() => {
+      const m = $('#composer-mirror');
+      return {
+        text: m.textContent,
+        spans: [...m.querySelectorAll('span')].map((s) => ({ cls: s.className, text: s.textContent })),
+      };
+    });
+    const formats = () => page.evaluate(() => composerFormat().map((e) => ({ t: e.t, o: e.o, l: e.l })));
+
+    // 1. An Arabic line with one word bolded by the shortcut. "سعر الطلب " is
+    // ten UTF-16 units, so the number sits at 10..14 and must stay there.
+    const arabic = 'سعر الطلب 1200 درهم';
+    await put(arabic);
+    await select(10, 14);
+    await bold();
+    let m = await mirror();
+    assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: '1200' }], `bold span over the number only: ${JSON.stringify(m.spans)}`);
+    assert.equal(await page.$eval('#composer', (b) => b.value), arabic, 'the textarea still holds the plain text');
+    assert.equal(m.text, arabic, 'the mirror shows exactly the textarea text');
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 10, l: 4 }], 'the entity carries UTF-16 offsets');
+
+    // 1b. An emoji before the bold word. It is two UTF-16 units but one
+    // character, so an offset counted in characters would land a unit short
+    // and bold the space instead of the number.
+    const withEmoji = 'سعر 🙂 1200 درهم';
+    await put(withEmoji);
+    await select(7, 11);
+    await bold();
+    m = await mirror();
+    assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: '1200' }], `the bold word after an emoji: ${JSON.stringify(m.spans)}`);
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 7, l: 4 }], 'the offsets are UTF-16, not characters');
+
+    // 2. Typing inside the bold range keeps the rest of the line bold.
+    await put(arabic);
+    await select(10, 14);
+    await bold();
+    await select(12, 12);
+    await page.keyboard.type('9');
+    await new Promise((r) => setTimeout(r, 60));
+    m = await mirror();
+    assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: '12900' }], `typing inside extends the bold word: ${JSON.stringify(m.spans)}`);
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 10, l: 5 }], 'the entity grew with the text');
+    assert.equal(m.text, await page.$eval('#composer', (b) => b.value), 'mirror and textarea agree after typing');
+
+    // 3. Deleting a selection that starts inside the bold word and runs past its
+    // end trims it, instead of dragging the bold over text that was never bold.
+    await select(13, 16);
+    await page.keyboard.press('Backspace');
+    await new Promise((r) => setTimeout(r, 60));
+    m = await mirror();
+    assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: '129' }], `deleting across the end trims the bold: ${JSON.stringify(m.spans)}`);
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 10, l: 3 }], 'the entity shrank with the text');
+
+    // 4. Selecting all of a bold word and pressing the shortcut again clears it.
+    await put('عادي كلمة عادي');
+    await select(5, 9);
+    await bold();
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 5, l: 4 }], 'the word is bold');
+    await select(5, 9);
+    await bold();
+    assert.deepEqual(await formats(), [], 'the same selection toggles the formatting off');
+    m = await mirror();
+    assert.deepEqual(m.spans, [], `no span is left behind: ${JSON.stringify(m.spans)}`);
+
+    // 5. Bold and italic over the same range are two entities, not nested markup.
+    await put('word');
+    await select(0, 4);
+    await bold();
+    await page.keyboard.down('Control');
+    await page.keyboard.press('i');
+    await page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual((await formats()).sort((a, b) => a.t.localeCompare(b.t)),
+      [{ t: 'bold', o: 0, l: 4 }, { t: 'italic', o: 0, l: 4 }], 'two entities on one range');
+
+    // 6. Send it and look at what arrived, not at what was sent: the request
+    // carries the entities and the delivered bubble draws the bold word. The
+    // line keeps its emoji, so an offset counted in characters rather than
+    // UTF-16 units would be visibly wrong on the way out.
+    await put(withEmoji);
+    await select(7, 11);
+    await bold();
+    const sent = await page.evaluate(async () => {
+      // A body an earlier run of this harness left on the fixture is not this
+      // run's send: count what is there, then wait for one more.
+      const first = await (await fetch('/api/_stats')).json();
+      const base = (first.sent_bodies || []).length;
+      sendMessage();
+      for (let i = 0; i < 60; i += 1) {
+        const stats = await (await fetch('/api/_stats')).json();
+        const bodies = stats.sent_bodies || [];
+        if (bodies.length > base) return bodies[bodies.length - 1];
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    });
+    assert.ok(sent, 'the page sent the message');
+    assert.equal(sent.text, withEmoji, `the Arabic text went out unchanged: ${sent.text}`);
+    assert.deepEqual(sent.entities, [{ t: 'bold', o: 7, l: 4 }], `the send carried the bold span in UTF-16 units: ${JSON.stringify(sent.entities)}`);
+    await page.waitForSelector('.msg b', { visible: true });
+    const arrived = await page.evaluate(() => {
+      const spans = [...document.querySelectorAll('.msg b')];
+      const last = spans[spans.length - 1];
+      return { text: last.textContent, bubble: last.closest('.bubble')?.textContent || '' };
+    });
+    assert.equal(arrived.text, '1200', `the bold word arrived bold: ${arrived.text}`);
+    assert.ok(arrived.bubble.includes(withEmoji), `the whole line arrived: ${arrived.bubble}`);
+    assert.deepEqual(await formats(), [], 'sending clears the formatting with the text');
+
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+    console.log('composer-format: ok');
+  } finally {
+    await page.close();
+    await browser.close();
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

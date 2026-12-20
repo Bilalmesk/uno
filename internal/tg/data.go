@@ -1700,8 +1700,14 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 // SendText sends a message and returns the cached copy. A silent send asks
 // Telegram to deliver the message silently; whether the other side is actually
 // quiet is Telegram's to decide and is not verified here.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool) (store.Message, error) {
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool, entities []TextEntity) (store.Message, error) {
 	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
+	// Refused before anything is sent: a span that does not fit the text would
+	// otherwise put a message on the wire whose formatting points past its end.
+	styled, err := TextEntities(text, entities)
+	if err != nil {
 		return store.Message{}, err
 	}
 	if m.client == nil {
@@ -1712,7 +1718,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 		return store.Message{}, err
 	}
 	randomID := rand.Int63()
-	req := sendTextRequest(ip, text, replyTo, randomID, silent)
+	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1724,18 +1730,30 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	}
 	// Telegram took the message; the update just did not ride along with the
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
-	return m.standInMessage(peerKey, randomID, text, "", "", replyTo), nil
+	// The local copy carries the same spans, so the bubble does not lose its
+	// styling when the server's copy replaces it.
+	sm := m.standInMessage(peerKey, randomID, text, "", "", replyTo)
+	if len(styled) > 0 {
+		sm.Entities = entitiesToJSON(styled)
+		_ = m.st.UpsertMessage(sm)
+	}
+	return sm, nil
 }
 
 // sendTextRequest builds the request SendText puts on the wire. It is separate
 // so the flags that decide how the message lands - the reply it answers and
 // whether it arrives without a sound - can be checked without a Telegram
 // connection.
-func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool) *tg.MessagesSendMessageRequest {
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool, entities []tg.MessageEntityClass) *tg.MessagesSendMessageRequest {
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     peer,
 		Message:  text,
 		RandomID: randomID,
+	}
+	// Styled text travels with the message it belongs to. Telegram measures the
+	// spans in UTF-16 code units, the same unit the page counted them in.
+	if len(entities) > 0 {
+		req.SetEntities(entities)
 	}
 	if replyTo > 0 {
 		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: replyTo})

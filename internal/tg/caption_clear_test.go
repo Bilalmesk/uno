@@ -62,7 +62,7 @@ func captionFixture(t *testing.T) *Manager {
 func TestClearingACaptionSendsTheEmptyFormAndKeepsTheMedia(t *testing.T) {
 	m := captionFixture(t)
 	f := &captionFake{t: t}
-	saved, err := m.editMessage(t.Context(), f, func() bool { return true }, "user:4", 21, "")
+	saved, err := m.editMessage(t.Context(), f, func() bool { return true }, "user:4", 21, "", nil)
 	if err != nil || f.calls != 1 {
 		t.Fatalf("clear: %+v err=%v calls=%d", saved, err, f.calls)
 	}
@@ -86,7 +86,7 @@ func TestClearingIsRefusedOnAMessageWithNoMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"", "   \n\t"} {
-		if _, err := m.EditMessage(t.Context(), "user:4", 22, text); !errors.Is(err, ErrMessageEmpty) {
+		if _, err := m.EditMessage(t.Context(), "user:4", 22, text, nil); !errors.Is(err, ErrMessageEmpty) {
 			t.Fatalf("blank edit of a text message (%q): %v", text, err)
 		}
 	}
@@ -96,10 +96,10 @@ func TestClearingIsRefusedOnAMessageWithNoMedia(t *testing.T) {
 // the next thing it can report is the offline error, not "empty".
 func TestABlankEditOfAMediaMessageIsNotRefusedAsEmpty(t *testing.T) {
 	m := captionFixture(t)
-	if _, err := m.EditMessage(t.Context(), "user:4", 21, ""); errors.Is(err, ErrMessageEmpty) {
+	if _, err := m.EditMessage(t.Context(), "user:4", 21, "", nil); errors.Is(err, ErrMessageEmpty) {
 		t.Fatalf("a caption clear was refused as an empty message: %v", err)
 	}
-	if _, err := m.EditMessage(t.Context(), "user:4", 21, "   "); errors.Is(err, ErrMessageEmpty) {
+	if _, err := m.EditMessage(t.Context(), "user:4", 21, "   ", nil); errors.Is(err, ErrMessageEmpty) {
 		t.Fatalf("a whitespace caption clear was refused as an empty message: %v", err)
 	}
 }
@@ -109,7 +109,7 @@ func TestABlankEditOfAMediaMessageIsNotRefusedAsEmpty(t *testing.T) {
 func TestARefusedClearIsNotReportedAsSuccess(t *testing.T) {
 	m := captionFixture(t)
 	f := &captionFake{t: t, refuse: true}
-	if _, err := m.editMessage(t.Context(), f, func() bool { return true }, "user:4", 21, ""); err == nil {
+	if _, err := m.editMessage(t.Context(), f, func() bool { return true }, "user:4", 21, "", nil); err == nil {
 		t.Fatal("a refused clear was reported as success")
 	}
 	row, err := m.st.GetMessage("user:4", 21)

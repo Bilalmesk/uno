@@ -14,7 +14,7 @@ import (
 // draftSaver is the core surface the draft route uses; a field on Server so a
 // test can drive the status it produces without a Telegram session.
 type draftSaver interface {
-	SaveDraft(ctx context.Context, peerKey, text string) error
+	SaveDraft(ctx context.Context, peerKey, text string, entities []tg.TextEntity) error
 }
 
 // handleDraft stores the composer text as this account's Telegram draft for
@@ -23,8 +23,9 @@ type draftSaver interface {
 // (its local draft is already kept).
 func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Peer string  `json:"peer"`
-		Text *string `json:"text"`
+		Peer     string          `json:"peer"`
+		Text     *string         `json:"text"`
+		Entities []tg.TextEntity `json:"entities"`
 	}
 	// Strict JSON: a body with stray fields, a missing text (which would read as
 	// "clear the draft") or an invalid peer never reaches the core. An explicit
@@ -42,12 +43,12 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.draft.SaveDraft(ctx, req.Peer, *req.Text); err != nil {
+	if err := s.draft.SaveDraft(ctx, req.Peer, *req.Text, req.Entities); err != nil {
 		status := http.StatusBadGateway
 		switch {
 		case errors.Is(err, tg.ErrDraftOffline):
 			status = http.StatusServiceUnavailable
-		case errors.Is(err, tg.ErrMessageTooLong), errors.Is(err, tg.ErrMessageEmpty):
+		case errors.Is(err, tg.ErrMessageTooLong), errors.Is(err, tg.ErrMessageEmpty), errors.Is(err, tg.ErrEntityInvalid):
 			status = http.StatusBadRequest
 		}
 		fail(w, status, err)

@@ -36,7 +36,7 @@ func TestSaveDraftSendsTextAndClearsWithEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &draftFake{}
-	if err := m.saveDraft(t.Context(), f, "user:17", "half written thought"); err != nil {
+	if err := m.saveDraft(t.Context(), f, "user:17", "half written thought", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.requests) != 1 || f.requests[0].Message != "half written thought" {
@@ -50,23 +50,23 @@ func TestSaveDraftSendsTextAndClearsWithEmpty(t *testing.T) {
 	}
 
 	// An empty message is a real call: that is how Telegram clears the draft.
-	if err := m.saveDraft(t.Context(), f, "user:17", ""); err != nil || len(f.requests) != 2 || f.requests[1].Message != "" {
+	if err := m.saveDraft(t.Context(), f, "user:17", "", nil); err != nil || len(f.requests) != 2 || f.requests[1].Message != "" {
 		t.Fatalf("clear draft: %+v err=%v", f.requests, err)
 	}
 	// A channel/supergroup uses its input channel.
-	if err := m.saveDraft(t.Context(), f, "channel:9", "post draft"); err != nil {
+	if err := m.saveDraft(t.Context(), f, "channel:9", "post draft", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c, ok := f.requests[2].Peer.(*tg.InputPeerChannel); !ok || c.ChannelID != 9 || c.AccessHash != 99 {
 		t.Fatalf("channel draft peer: %#v", f.requests[2].Peer)
 	}
 	// An unknown peer is refused before the call.
-	if err := m.saveDraft(t.Context(), f, "user:999", "x"); err == nil || len(f.requests) != 3 {
+	if err := m.saveDraft(t.Context(), f, "user:999", "x", nil); err == nil || len(f.requests) != 3 {
 		t.Fatalf("unknown peer: calls=%d err=%v", len(f.requests), err)
 	}
 	// Telegram refusing is passed back as a failure.
 	f.err = errors.New("DRAFT_TOO_LONG")
-	if err := m.saveDraft(t.Context(), f, "user:17", "x"); err == nil {
+	if err := m.saveDraft(t.Context(), f, "user:17", "x", nil); err == nil {
 		t.Fatal("server refusal reported as success")
 	}
 }
@@ -81,15 +81,15 @@ func TestSaveDraftRefusesOverCeilingTextBeforeCalling(t *testing.T) {
 	}
 	// Over the ceiling is refused by SaveDraft's own validation (before the
 	// connection check): it would fail on the server after the user typed it.
-	if err := m.SaveDraft(t.Context(), "user:17", string(long)); !errors.Is(err, ErrMessageTooLong) {
+	if err := m.SaveDraft(t.Context(), "user:17", string(long), nil); !errors.Is(err, ErrMessageTooLong) {
 		t.Fatalf("over ceiling err = %v", err)
 	}
 	// Invalid UTF-8 is refused.
-	if err := m.SaveDraft(t.Context(), "user:17", string([]byte{0xff, 0xfe})); !errors.Is(err, ErrMessageEmpty) {
+	if err := m.SaveDraft(t.Context(), "user:17", string([]byte{0xff, 0xfe}), nil); !errors.Is(err, ErrMessageEmpty) {
 		t.Fatalf("invalid utf8 err = %v", err)
 	}
 	// Without a client the draft is refused as offline, not panicking.
-	if err := m.SaveDraft(t.Context(), "user:17", "hi"); !errors.Is(err, ErrDraftOffline) {
+	if err := m.SaveDraft(t.Context(), "user:17", "hi", nil); !errors.Is(err, ErrDraftOffline) {
 		t.Fatalf("offline err = %v", err)
 	}
 }

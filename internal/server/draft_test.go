@@ -15,7 +15,7 @@ type fakeDraftSaver struct {
 	err   error
 }
 
-func (f *fakeDraftSaver) SaveDraft(_ context.Context, peer, text string) error {
+func (f *fakeDraftSaver) SaveDraft(_ context.Context, peer, text string, entities []tg.TextEntity) error {
 	f.calls = append(f.calls, struct{ peer, text string }{peer, text})
 	return f.err
 }

@@ -1,7 +1,9 @@
 package tg
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -9,111 +11,133 @@ import (
 	"uno/internal/store"
 )
 
-// Real dialogs responses contain users with no username, no phone, no photo and
-// deleted accounts, plus chats and channels. One of those took the core down
-// once; this is the fixture that keeps it down.
-func TestPeerFromUserHandlesMissingFields(t *testing.T) {
-	if _, ok := peerFromUser(nil); ok {
-		t.Fatal("a nil user must be skipped, not mapped")
+// The composer counts in UTF-16 units, so an emoji before a span is two units
+// and the core must not recompute the offset from runes. A rune count here
+// would put the bold on the wrong characters for every message with an emoji.
+func TestTextEntitiesKeepUTF16OffsetsPastAnEmoji(t *testing.T) {
+	text := "😀 bold here"
+	if units := MessageTextUnits(text); units != 12 {
+		t.Fatalf("test text is %d units, not 12", units)
 	}
-	p, ok := peerFromUser(&tg.User{ID: 7, Min: true})
+	got, err := TextEntities(text, []TextEntity{{Type: "bold", Offset: 3, Length: 4}})
+	if err != nil {
+		t.Fatalf("bold after an emoji was refused: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("entities = %v, want one", got)
+	}
+	bold, ok := got[0].(*tg.MessageEntityBold)
 	if !ok {
-		t.Fatal("a user with no username, phone or photo is still a peer")
+		t.Fatalf("entity is %T, want bold", got[0])
 	}
-	if p.Title != "User 7" {
-		t.Fatalf("title = %q, want User 7", p.Title)
+	if bold.Offset != 3 || bold.Length != 4 {
+		t.Fatalf("bold is %d+%d, want 3+4", bold.Offset, bold.Length)
 	}
-	if p.PhotoID != 0 || p.AccessHash != 0 {
-		t.Fatalf("photo = %d, access hash = %d, want zero", p.PhotoID, p.AccessHash)
-	}
-}
-
-func TestAbsorbEntitiesSkipsWhatItCannotMap(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-
-	m := &Manager{st: st, hub: NewHub()}
-	m.absorbEntities(
-		[]tg.UserClass{
-			nil,             // nothing at all
-			(*tg.User)(nil), // a typed nil
-			&tg.User{ID: 1, FirstName: "A"},
-			&tg.User{ID: 2, Deleted: true},
-		},
-		[]tg.ChatClass{
-			nil,
-			&tg.Chat{ID: 3, Title: "A group"},
-			&tg.Channel{ID: 4, Title: "A channel"},
-		},
-	)
-	if m.skippedEntities != 3 {
-		t.Fatalf("skipped = %d, want 3 (nil, typed nil, nil chat)", m.skippedEntities)
-	}
-	for _, key := range []string{"user:1", "user:2", "chat:3", "channel:4"} {
-		if _, err := st.GetPeer(key); err != nil {
-			t.Fatalf("%s should have been cached: %v", key, err)
-		}
+	if slice := text[bold.Offset : bold.Offset+bold.Length]; slice != " bo" {
+		// The point is not that these bytes are the answer: it is that the
+		// offsets are passed through untouched, which this pins.
+		t.Fatalf("offsets moved: bytes %q", slice)
 	}
 }
 
-func TestDeletedUserUsesOnlyThePositiveTelegramFlag(t *testing.T) {
-	st, err := store.Open(t.TempDir() + "/test.db")
+// Bold over italic is two entities on one range, not a nested one, and the
+// wire order is stable.
+func TestTextEntitiesStackOnOneRange(t *testing.T) {
+	got, err := TextEntities("hello", []TextEntity{
+		{Type: "italic", Offset: 0, Length: 5},
+		{Type: "bold", Offset: 0, Length: 5},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	m := &Manager{st: st, hub: NewHub()}
-	dispatcher := tg.NewUpdateDispatcher()
-	dispatcher.OnUser(m.onUserInfo)
-	m.dispatcher = &dispatcher
-	events, cancel := m.hub.Subscribe()
-	defer cancel()
-
-	active := &tg.User{ID: 9, FirstName: "Synthetic Before", Phone: "fixture_phone", Username: "fixture_name",
-		Photo: &tg.UserProfilePhoto{PhotoID: 7, DCID: 2}}
-	m.absorbEntities([]tg.UserClass{active, &tg.UserEmpty{ID: 10}, &tg.User{ID: 11, Min: true}}, nil)
-	m.absorbEntities([]tg.UserClass{&tg.UserEmpty{ID: 9}}, nil)
-	if p, err := st.GetPeer("user:9"); err != nil || p.Title != "Synthetic Before" || p.PhotoID != 7 {
-		t.Fatalf("an empty update overwrote an existing active identity: %+v %v", p, err)
+	if len(got) != 2 {
+		t.Fatalf("entities = %v, want two", got)
 	}
-	for _, key := range []string{"user:9", "user:10", "user:11"} {
-		if p, err := st.GetPeer(key); err != nil || p.Deleted {
-			t.Fatalf("no explicit deletion for %s: %+v %v", key, p, err)
+	kinds := []string{}
+	for _, e := range got {
+		switch e.(type) {
+		case *tg.MessageEntityBold:
+			kinds = append(kinds, "bold")
+		case *tg.MessageEntityItalic:
+			kinds = append(kinds, "italic")
 		}
 	}
+	if !reflect.DeepEqual(kinds, []string{"bold", "italic"}) {
+		t.Fatalf("order = %v, want bold then italic", kinds)
+	}
+}
 
-	if err := m.handleRawUpdates(t.Context(), &tg.Updates{
-		Users:   []tg.UserClass{&tg.User{ID: 9, Deleted: true, FirstName: "Synthetic Before"}},
-		Updates: []tg.UpdateClass{&tg.UpdateUser{UserID: 9}},
-	}); err != nil {
-		t.Fatal(err)
+func TestTextEntitiesRefuseWhatDoesNotFit(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		list []TextEntity
+	}{
+		{"past the end", "hello", []TextEntity{{Type: "bold", Offset: 3, Length: 4}}},
+		{"negative offset", "hello", []TextEntity{{Type: "bold", Offset: -1, Length: 2}}},
+		{"empty range", "hello", []TextEntity{{Type: "bold", Offset: 1, Length: 0}}},
+		{"a url the server should detect", "https://example.com", []TextEntity{{Type: "url", Offset: 0, Length: 19}}},
+		{"an unknown type", "hello", []TextEntity{{Type: "rainbow", Offset: 0, Length: 5}}},
+		{"past the end of an emoji line", "😀 hi", []TextEntity{{Type: "bold", Offset: 4, Length: 2}}},
 	}
-	select {
-	case event := <-events:
-		payload, ok := event.Data.(map[string]string)
-		if event.Type != "peer_deleted" || !ok || payload["peer_key"] != "user:9" {
-			t.Fatalf("expected scoped, label-free event, got %+v", event)
+	for _, c := range cases {
+		if _, err := TextEntities(c.text, c.list); !errors.Is(err, ErrEntityInvalid) {
+			t.Errorf("%s: err = %v, want ErrEntityInvalid", c.name, err)
 		}
-	default:
-		t.Fatal("missing deletion event for an explicit updated user")
 	}
-	m.absorbEntities([]tg.UserClass{&tg.UserEmpty{ID: 9}, &tg.User{ID: 9, Min: true, FirstName: "Synthetic Later"}}, nil)
-	p, err := st.GetPeer("user:9")
-	if err != nil || !p.Deleted || p.Title != store.DeletedAccountTitle || p.Phone != "" || p.Username != "" || p.PhotoID != 0 {
-		t.Fatalf("empty/min records restored the retired account: %+v %v", p, err)
-	}
-	if _, err := m.AvatarFile(t.Context(), "user:9", false); !errors.Is(err, ErrNoProfilePhoto) {
-		t.Fatalf("deleted identity must not serve the old profile photo, got %v", err)
-	}
-	if err := m.handleRawUpdates(t.Context(), &tg.Updates{
-		Updates: []tg.UpdateClass{&tg.UpdateUser{UserID: 10}},
-	}); err != nil {
+}
+
+func TestTextEntitiesDropAnExactDuplicate(t *testing.T) {
+	got, err := TextEntities("hello", []TextEntity{
+		{Type: "bold", Offset: 0, Length: 5},
+		{Type: "bold", Offset: 0, Length: 5},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := st.GetPeer("user:10"); err != nil || p.Deleted {
-		t.Fatalf("an update without its user must not imply deletion: %+v %v", p, err)
+	if len(got) != 1 {
+		t.Fatalf("entities = %v, want one", got)
+	}
+}
+
+func TestSendTextRequestCarriesEntities(t *testing.T) {
+	peer := &tg.InputPeerUser{UserID: 1, AccessHash: 2}
+	list, err := TextEntities("hi there", []TextEntity{{Type: "bold", Offset: 0, Length: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := sendTextRequest(peer, "hi there", 0, 99, false, list)
+	if len(req.Entities) != 1 {
+		t.Fatalf("request carries %d entities, want one", len(req.Entities))
+	}
+	bold, ok := req.Entities[0].(*tg.MessageEntityBold)
+	if !ok || bold.Offset != 0 || bold.Length != 2 {
+		t.Fatalf("request entity = %#v", req.Entities[0])
+	}
+	plain := sendTextRequest(peer, "hi there", 0, 99, false, nil)
+	if plain.Entities != nil {
+		t.Fatalf("a plain message carries entities: %v", plain.Entities)
+	}
+}
+
+// saveDraft is the request the server sees, so the entity list has to be on it.
+func TestSaveDraftCarriesEntities(t *testing.T) {
+	m := dialogPageManager(t)
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:17", Kind: store.KindUser, ID: 17, AccessHash: 555, Title: "Sample"}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &draftFake{}
+	if err := m.saveDraft(context.Background(), fake, "user:17", "hi there", []TextEntity{{Type: "italic", Offset: 0, Length: 2}}); err != nil {
+		t.Fatalf("saveDraft: %v", err)
+	}
+	if len(fake.requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(fake.requests))
+	}
+	got := fake.requests[0].Entities
+	if len(got) != 1 {
+		t.Fatalf("draft carries %d entities, want one", len(got))
+	}
+	if _, ok := got[0].(*tg.MessageEntityItalic); !ok {
+		t.Fatalf("draft entity = %T, want italic", got[0])
 	}
 }

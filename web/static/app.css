@@ -1008,6 +1008,28 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer > :is(.icon-btn, .send) { flex: none; }
 .composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
+
+/* The textarea stays the source of truth for the caret, selection and IME, so
+   the styling cannot live inside it. A mirror sits behind it, drawing the same
+   text with the same metrics, and the textarea's own glyphs are transparent:
+   the formatting is visible while typing, and the caret is still the browser's. */
+.composer-field { position: relative; flex: 1 1 auto; min-inline-size: 0; display: flex; }
+.composer-field > textarea { flex: 1; background: transparent; color: transparent; caret-color: var(--text); position: relative; z-index: 1; }
+.composer-field > textarea::selection { background: rgba(64, 132, 214, .38); }
+.composer-mirror {
+  position: absolute; inset: 1px; z-index: 0; pointer-events: none; overflow: hidden;
+  padding: 13px 18px; border-radius: 24px; font-size: 15px; line-height: 21px;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
+  unicode-bidi: plaintext; text-align: start;
+}
+.composer-mirror .fmt-bold { font-weight: 700; }
+.composer-mirror .fmt-italic { font-style: italic; }
+.composer-mirror .fmt-underline { text-decoration: underline; }
+.composer-mirror .fmt-strike { text-decoration: line-through; }
+.composer-mirror .fmt-code, .composer-mirror .fmt-pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .95em; background: var(--panel-2); border-radius: 4px; }
+.composer-mirror .fmt-pre { display: block; padding: 6px 8px; margin: 2px 0; white-space: pre-wrap; }
+.composer-mirror .fmt-spoiler { background: var(--panel-2); border-radius: 4px; color: transparent; }
+.composer-mirror .fmt-quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 6px; color: var(--text-2); }
 .composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
 .send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }

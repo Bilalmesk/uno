@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/gotd/td/tg"
 
@@ -320,6 +321,16 @@ func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC,
 	case *tg.InputPeerChannel:
 		if _, err := api.ChannelsLeaveChannel(ctx, &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}); err != nil {
 			return humanError(err)
+		}
+		// Telegram's own clients clear a left channel's history for this
+		// account, the same way leaving a basic group does. The leave has
+		// already happened and is what was asked for, so a refused clear is
+		// logged rather than reported as a failed leave: telling the reader the
+		// leave failed when it did not is worse than a history that stays.
+		if _, err := api.ChannelsDeleteHistory(ctx, &tg.ChannelsDeleteHistoryRequest{
+			Channel: &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash},
+		}); err != nil {
+			log.Printf("uno: left %s but Telegram did not clear its history: %v", key, err)
 		}
 	case *tg.InputPeerUser:
 		if action == DialogLeave {

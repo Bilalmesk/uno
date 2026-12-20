@@ -493,14 +493,19 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if rows, err := m.st.Dialogs(); err != nil || len(rows) != 0 {
 		t.Fatalf("user dialog survived delete: %+v %v", rows, err)
 	}
-	if err := m.st.UpsertDialog(store.Dialog{PeerKey: f.key}); err != nil {
-		t.Fatal(err)
-	}
-	f2 := &dialogActionFake{t: t, key: f.key, state: f.state, failClear: true}
-	if err := m.actOnDialog(t.Context(), f2, f.key, DialogDelete); err == nil {
+	// A refused clear keeps the dialog, and the row checks the call as well as
+	// the error: a fresh fixture, because reusing the store the successful
+	// delete emptied would refuse the action before any RPC and the row would
+	// pass without ever testing the refusal.
+	m2, f2 := actionFixture(t, false)
+	f2.failClear = true
+	if err := m2.actOnDialog(t.Context(), f2, f2.key, DialogDelete); err == nil {
 		t.Fatal("delete reported success after failure")
 	}
-	if rows, _ := m.st.Dialogs(); len(rows) != 1 {
+	if want := []string{"delete history"}; !reflect.DeepEqual(f2.calls, want) {
+		t.Fatalf("a refused delete did not ask Telegram: %v", f2.calls)
+	}
+	if rows, _ := m2.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("failed delete still dropped the dialog: %+v", rows)
 	}
 
@@ -509,21 +514,55 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if err := mc.actOnDialog(t.Context(), fc, fc.key, DialogDelete); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"get channels", "leave channel"}; !reflect.DeepEqual(fc.calls, want) {
+	// The leave is followed by the clear Telegram's own clients issue, so the
+	// account does not keep a left channel's history.
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fc.calls, want) {
 		t.Fatalf("channel delete calls = %v, want %v", fc.calls, want)
 	}
 	if rows, _ := mc.st.Dialogs(); len(rows) != 0 {
 		t.Fatalf("channel dialog survived leave: %+v", rows)
 	}
-	if err := mc.st.UpsertDialog(store.Dialog{PeerKey: fc.key}); err != nil {
-		t.Fatal(err)
-	}
-	fc2 := &dialogActionFake{t: t, key: fc.key, state: fc.state, failLeave: true}
-	if err := mc.actOnDialog(t.Context(), fc2, fc.key, DialogDelete); err == nil {
+	// A failed leave issues no clear and keeps the dialog. A fresh fixture,
+	// because the store and the cached ownership are part of what the first
+	// case left behind.
+	mc2, fc2 := actionFixture(t, true)
+	fc2.failLeave = true
+	if err := mc2.actOnDialog(t.Context(), fc2, fc2.key, DialogDelete); err == nil {
 		t.Fatal("leave reported success after failure")
 	}
-	if rows, _ := mc.st.Dialogs(); len(rows) != 1 {
+	if want := []string{"get channels", "leave channel"}; !reflect.DeepEqual(fc2.calls, want) {
+		t.Fatalf("a failed leave still asked to clear the history: %v", fc2.calls)
+	}
+	if rows, _ := mc2.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("failed leave still dropped the dialog: %+v", rows)
+	}
+
+	// A refused clear comes after the leave has already happened. It must not
+	// turn that leave into a reported failure, and it must not keep the dialog:
+	// the reader asked to leave, and they left.
+	mc3, fc3 := actionFixture(t, true)
+	fc3.failClear = true
+	if err := mc3.actOnDialog(t.Context(), fc3, fc3.key, DialogDelete); err != nil {
+		t.Fatalf("a refused history clear failed the leave: %v", err)
+	}
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fc3.calls, want) {
+		t.Fatalf("channel delete with a refused clear = %v, want %v", fc3.calls, want)
+	}
+	if rows, _ := mc3.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("a refused clear kept the left channel: %+v", rows)
+	}
+
+	// The person clicks Leave, not Delete: the channel calls must be tied to
+	// that visible action and not only to the delete one that shares them.
+	ml, fl := actionFixture(t, true)
+	if err := ml.actOnDialog(t.Context(), fl, fl.key, DialogLeave); err != nil {
+		t.Fatalf("leaving a channel failed: %v", err)
+	}
+	if want := []string{"get channels", "leave channel", "delete channel history"}; !reflect.DeepEqual(fl.calls, want) {
+		t.Fatalf("channel leave calls = %v, want %v", fl.calls, want)
+	}
+	if rows, _ := ml.st.Dialogs(); len(rows) != 0 {
+		t.Fatalf("a left channel survived: %+v", rows)
 	}
 
 	// Basic groups: remove this account with deleteChatUser, then deleteHistory.

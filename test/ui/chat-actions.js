@@ -134,6 +134,27 @@ async function runLanguage(context, width, height, lang) {
   ]);
   const gateMissing = (before, what) => new Error('confirmation gate missing: ' +
     (actions.length > before ? 'request sent without a confirmation' : 'no confirmation appeared') + ' for ' + what);
+  // Dismissing a confirmation must send nothing. The count around the click
+  // proves it: a request that went out behind the prompt would land here.
+  const dismissedConfirm = async (needle, click) => {
+    const before = actions.length;
+    const seen = new Promise(resolve => page.once('dialog', async d => {
+      const text = d.message();
+      await d.dismiss();
+      resolve(text);
+    }));
+    await click();
+    let text;
+    try {
+      text = await within(seen, 3000, needle);
+    } catch (err) {
+      throw gateMissing(before, needle);
+    }
+    assert.match(text, needle);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(actions.length, before, 'dismissing the confirmation sent a request: ' + JSON.stringify(actions.slice(before)));
+    return text;
+  };
   const acceptedConfirm = async (needle, click) => {
     const before = actions.length;
     const seen = new Promise(resolve => page.once('dialog', async d => {
@@ -291,7 +312,17 @@ async function runLanguage(context, width, height, lang) {
   await open('channel:9');
   assert.equal(await label('leave'), L.leaveChannel);
   assert.equal(await page.$eval(item('leave'), el => el.classList.contains('danger')), true);
-  await acceptedConfirm(/News channel/, () => activate('leave'));
+  // Leaving a channel clears its history for this account too, so the
+  // confirmation says so, in the channel's own noun rather than the group's.
+  const channelLeaveText = await acceptedConfirm(/News channel/, () => activate('leave'));
+  if (ar) {
+    assert.doesNotMatch(channelLeaveText, /will try to clear/, 'the Arabic channel confirmation must not be English');
+    assert.match(channelLeaveText, /سيحاول أونو مسح سجل القناة/, 'the Arabic channel confirmation says Uno will try to clear the history');
+  } else {
+    assert.equal(channelLeaveText,
+      "Leave News channel? Uno will try to clear the channel's history and downloaded media from your account.",
+      'the channel leave confirmation must say what it does, and not promise a clear it cannot guarantee');
+  }
   await hidden();
   await toast(L.left);
   assert.deepEqual(actions.at(-1), { peer: 'channel:9', action: 'leave' });
@@ -299,6 +330,17 @@ async function runLanguage(context, width, height, lang) {
 
   await open('channel:8');
   assert.equal(await label('leave'), L.leaveGroup);
+  // A supergroup goes through the same channel calls, so it warns too - with
+  // the group's noun, because that is what the person is in.
+  const superGroupText = await dismissedConfirm(/Project group/, () => activate('leave'));
+  if (ar) {
+    assert.doesNotMatch(superGroupText, /will try to clear/, 'the Arabic supergroup confirmation must not be English');
+    assert.match(superGroupText, /سيحاول أونو مسح سجل المجموعة/, 'the Arabic supergroup confirmation says Uno will try to clear the history');
+  } else {
+    assert.equal(superGroupText,
+      "Leave Project group? Uno will try to clear the group's history and downloaded media from your account.",
+      'the supergroup leave confirmation must say what it does, and not promise a clear it cannot guarantee');
+  }
   await page.keyboard.press('Escape');
   await hidden();
 

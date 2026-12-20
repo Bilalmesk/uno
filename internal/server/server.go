@@ -677,6 +677,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		defer cancel()
 		if fetched, ferr := history.HistoryPage(ctx, peer, before, limit); ferr == nil {
 			msgs, nextBefore = fetched.Messages, &fetched.NextBefore
+		} else if r.Context().Err() != nil {
+			// The reader switched chats. A second cache lookup would be discarded.
+			return
 		} else if verifyLatest {
 			fail(w, http.StatusBadGateway, ferr)
 			return

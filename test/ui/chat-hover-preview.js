@@ -164,6 +164,32 @@ function serve() {
     check('a chat with nothing unread says exactly "No unread"', shown && shown.unread === 'No unread', JSON.stringify(shown && shown.unread));
     check('an unmuted chat says exactly "Not muted"', shown && shown.muted === 'Not muted', JSON.stringify(shown && shown.muted));
 
+    // Crossing the same row's children must not rebuild or dismiss its card.
+    const title = await page.$('#chat-hover .chat-hover-title');
+    const row = '#chatlist .row[data-peer="user:1"]';
+    await page.hover(row + ' .avatar');
+    await page.hover(row + ' .row-preview');
+    check('moving inside one chat keeps the same visible card', title && await title.evaluate(el =>
+      el.isConnected && !el.parentElement.hidden && !!document.querySelector('#chatlist .row-preview:hover')));
+    await title?.dispose();
+
+    const draft = await page.evaluate(() => {
+      const key = profileKey('uno-draft:user:1');
+      localStorage.setItem(key, 'private text');
+      const original = Storage.prototype.key;
+      let enumerated = 0;
+      Storage.prototype.key = function (index) { enumerated++; return original.call(this, index); };
+      try {
+        const html = chatHoverHTML(state.dialogs.find(d => d.peer.key === 'user:1'));
+        return { enumerated, marked: html.includes(t('Draft')), leaked: html.includes('private text') };
+      } finally {
+        Storage.prototype.key = original;
+        localStorage.removeItem(key);
+      }
+    });
+    check('the card checks just its own draft and keeps its text private',
+      draft.marked && !draft.leaked && draft.enumerated === 0, JSON.stringify(draft));
+
     // A chat with nine unread: the count has to be the count, not the word.
     await page.mouse.move(5, 5);
     await sleep(250);

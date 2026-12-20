@@ -172,6 +172,14 @@ const puppeteer = require('puppeteer-core');
       target.click();
       const immediate = state.active === target.dataset.peer && target.getAttribute('aria-current') === 'true';
       await new Promise(resolve => setTimeout(resolve, 0));
+      // The local confirmation and Telegram's echo can carry the same badge.
+      // Advance the cursor, but leave other conversations' previews alone.
+      const beforeReceipt = scans;
+      const receipt = { peer_key: 'user:1001', read_inbox: 1, unread: 0 };
+      handleEvent('dialog_meta', receipt);
+      handleEvent('dialog_meta', receipt);
+      const quietReceipt = scans === beforeReceipt && dialogs[1].dialog.read_inbox === 1 &&
+        dialogs[1].dialog.read_provisional === 1;
       Object.defineProperty(unrelated, 'text', { configurable: true, value: text, writable: true });
       const retained = document.activeElement === target && avatar.isConnected;
       const stable = scroll > 0 && list.scrollTop === scroll;
@@ -205,11 +213,11 @@ const puppeteer = require('puppeteer-core');
       staleRow.click();
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const staleDetached = staleConnected && !staleRow.isConnected;
-      return { immediate, scans, retained, stable, selected, tabs, preview, isolated, staleDetached,
+      return { immediate, scans, quietReceipt, retained, stable, selected, tabs, preview, isolated, staleDetached,
         reads: readsBeforeStale, patch, lazy };
     });
     assert.deepEqual(refresh, {
-      immediate: true, scans: 0, retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
+      immediate: true, scans: 0, quietReceipt: true, retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
       preview: 'New preview', isolated: true, staleDetached: true, patch: true, lazy: true,
       reads: ['user:1055', 'user:1056'],
     });

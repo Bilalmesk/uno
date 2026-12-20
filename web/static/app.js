@@ -2383,8 +2383,7 @@ function refreshRowPreview(key) {
   if (!entry) return;
   const preview = $('.row-preview', row);
   const typing = liveTyping(key);
-  let draft = false;
-  try { draft = !!localStorage.getItem(profileKey('uno-draft:' + key))?.trim(); } catch { /* unavailable */ }
+  const draft = !!storedDraftFor(key).trim();
   const text = previewOf(entry, { draft, typing, chatList: true });
   if (text !== preview.textContent || preview.classList.contains('draft') !== draft ||
       preview.classList.contains('typing') !== !!typing) {
@@ -2856,7 +2855,7 @@ function chatHoverHTML(d) {
   const last = d.last;
   const rows = [
     `<div class="chat-hover-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>`,
-    `<div class="chat-hover-preview">${esc(previewOf(d, { draft: draftPeerKeys().has(d.peer.key), chatList: true }))}</div>`,
+    `<div class="chat-hover-preview">${esc(previewOf(d, { draft: !!storedDraftFor(d.peer.key).trim(), chatList: true }))}</div>`,
   ];
   const facts = [];
   if (last) facts.push(`<span class="chat-hover-time">${esc(rowTime(last.ts))}</span>`);
@@ -2915,12 +2914,13 @@ function bindChatList() {
   });
   // Pointer only: a keyboard user has the row's own name and preview already,
   // and a card that appears without a pointer would cover what they are reading.
+  // Capture also receives enter/leave for every child. Only the row crossing
+  // needs a card and the layout measurements to position it.
   list.addEventListener('pointerenter', (event) => {
-    const row = rowOf(event.target);
-    if (row && event.pointerType !== 'touch') showChatHover(row);
+    if (event.pointerType !== 'touch' && event.target.matches('.row[data-peer]')) showChatHover(event.target);
   }, true);
   list.addEventListener('pointerleave', (event) => {
-    if (rowOf(event.target)) hideChatHover();
+    if (event.target.matches('.row[data-peer]')) hideChatHover();
   }, true);
   list.addEventListener('scroll', hideChatHover, { passive: true });
   // Swipe a chat row to archive it, the way a phone does it. A mouse keeps the
@@ -10953,8 +10953,13 @@ function handleEvent(name, payload) {
       }
       if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
       const readBefore = d.read_inbox || 0;
+      // A cursor advance still retires notifications. Only a change visible
+      // in the list or its filters needs to reconcile the rows.
+      let listChanged = false;
       for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
-        if (Object.hasOwn(payload, name)) d[name] = payload[name];
+        if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
+        d[name] = payload[name];
+        if (name !== 'read_inbox') listChanged = true;
       }
       if (Object.hasOwn(payload, 'pinned_message')) {
         d.pinned_message = payload.pinned_message;
@@ -10965,7 +10970,7 @@ function handleEvent(name, payload) {
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
       // A confirmed cursor is at least as far as provisional viewport progress.
       if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
-      renderDialogs();
+      if (listChanged) renderDialogs();
       break;
     }
     case 'service_added':

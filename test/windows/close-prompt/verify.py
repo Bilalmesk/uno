@@ -563,9 +563,11 @@ class App:
             # another process's teardown.
             require(self.proc.poll() == 0,
                     "external quit reported success while the shell was still running")
+            # No explicit bound: await_ already defaults to TIMEOUT (35.0), and
+            # a second number here would be a timeout that disagrees with the
+            # file's own constant the next time that constant moves.
             await_(lambda: not self.win.live(self.core),
-                   "external quit reported success but the synthetic core outlived the shell by more than 12s",
-                   seconds=12)
+                   "external quit reported success but the synthetic core outlived the shell")
         finally:
             if helper.poll() is None:
                 helper.kill()

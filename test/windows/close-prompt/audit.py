@@ -85,7 +85,15 @@ def top_permissions(text):
 
 
 def without_top_permissions(text):
-    return TOP_PERMISSIONS.sub(b"", text)
+    """The workflow with the top-level block cut out, blank lines normalised.
+
+    Removing a block leaves the blank lines that surrounded it behind, and how
+    many depends on where the block sat: after a blank line, as #427 wrote it,
+    or straight after `on: push`. Both are the same workflow as far as this
+    comparison is concerned, so the runs of blank lines are collapsed on both
+    sides rather than left to decide the verdict.
+    """
+    return re.sub(rb"\n{3,}", b"\n\n", TOP_PERMISSIONS.sub(b"", text))
 
 
 def permissions_problem(baseline_scopes, candidate_scopes):

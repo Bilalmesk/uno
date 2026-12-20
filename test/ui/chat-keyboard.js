@@ -163,7 +163,16 @@ const puppeteer = require('puppeteer-core');
       const avatar = list.children[54].querySelector('.avatar');
       target.focus();
       const scroll = list.scrollTop;
-      await openPeer(target.dataset.peer);
+      // A real activation only changes which row is selected. Detect scans
+      // of unrelated previews without a machine-dependent timing threshold.
+      const unrelated = dialogs[40].last;
+      const text = unrelated.text;
+      let scans = 0;
+      Object.defineProperty(unrelated, 'text', { configurable: true, get() { scans++; return text; } });
+      target.click();
+      const immediate = state.active === target.dataset.peer && target.getAttribute('aria-current') === 'true';
+      await new Promise(resolve => setTimeout(resolve, 0));
+      Object.defineProperty(unrelated, 'text', { configurable: true, value: text, writable: true });
       const retained = document.activeElement === target && avatar.isConnected;
       const stable = scroll > 0 && list.scrollTop === scroll;
       const selected = [...list.querySelectorAll('.active[aria-current="true"]')].map(row => row.dataset.peer);
@@ -186,10 +195,10 @@ const puppeteer = require('puppeteer-core');
       accountView.snapshot = { ...accountView.snapshot, scope: 'second-profile' };
       renderDialogs();
       const isolated = !row.isConnected;
-      return { retained, stable, selected, tabs, preview, isolated, reads, patch, lazy };
+      return { immediate, scans, retained, stable, selected, tabs, preview, isolated, reads, patch, lazy };
     });
     assert.deepEqual(refresh, {
-      retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
+      immediate: true, scans: 0, retained: true, stable: true, selected: ['user:1055'], tabs: ['user:1055'],
       preview: 'New preview', isolated: true, patch: true, lazy: true, reads: ['user:1055', 'user:1056'],
     });
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');

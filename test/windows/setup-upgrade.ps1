@@ -122,6 +122,63 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
     }
 }
+function Start-RegistryAudit {
+    # The watcher can say when an Uno entry disappeared, but not who removed it,
+    # and the candidates have all been wrong so far: the predecessor plans the
+    # new bundle as a Downgrade with execute: None and removes nothing. Windows
+    # will name the process itself if the key is audited. Object access auditing
+    # is off on a fresh runner, and setting a SACL needs SeSecurityPrivilege, so
+    # every step throws rather than quietly auditing nothing - a run with no
+    # events must mean nothing was audited against, not that auditing was never
+    # on.
+    auditpol /set /subcategory:"Registry" /success:enable /failure:enable | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not enable registry auditing; the upgrade audit would see nothing' }
+    $paths = @(
+        @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Default },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Default },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Registry32 }
+    )
+    $keys = @()
+    foreach ($path in $paths) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($path.Hive, $path.View)
+        $key = $base.OpenSubKey($path.Key, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
+        if (-not $key) { throw "Could not open $($path.Key) for auditing" }
+        $acl = $key.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Audit)
+        $rule = New-Object System.Security.AccessControl.RegistryAuditRule(
+            'Everyone',
+            ([System.Security.AccessControl.RegistryRights]'Delete, SetValue'),
+            [System.Security.AccessControl.InheritanceFlags]'ContainerInherit',
+            [System.Security.AccessControl.PropagationFlags]::None,
+            [System.Security.AccessControl.AuditFlags]::Success)
+        $acl.AddAuditRule($rule)
+        $key.SetAccessControl($acl)
+        $keys += $key
+    }
+    # The SACL persists on the key; the handles are closed here so a later run
+    # is not blocked by them.
+    foreach ($key in $keys) { $key.Dispose() }
+}
+
+function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
+    # 4663 is "an attempt was made to access an object", and the event carries
+    # the process image, the pid and the object name. Only the Uno uninstall
+    # keys are printed, so the log stays a list of who touched what.
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $Since } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match 'Uninstall\\\{[0-9A-Fa-f-]{36}\}' })
+    if ($events.Count -eq 0) {
+        Add-Content -LiteralPath $LogPath -Value 'no audited access to an Uno uninstall key'
+        return
+    }
+    foreach ($event in $events) {
+        $xml = [xml]$event.ToXml()
+        $data = @{}
+        foreach ($node in $xml.Event.EventData.Data) { $data[$node.Name] = $node.'#text' }
+        $line = '{0} {1} pid={2} object={3} access={4}' -f $event.TimeCreated.ToString('HH:mm:ss.fff'),
+            $data['ProcessName'], $data['ProcessId'], $data['ObjectName'], $data['AccessList']
+        Add-Content -LiteralPath $LogPath -Value $line
+    }
+}
+
 function Start-RegistrationWatch([string]$Directory) {
     # A lost ARP entry leaves almost no trace: the bundle finishes, logs one
     # error line and exits 0. Sample the Uno entries and the process list while
@@ -254,7 +311,10 @@ try {
     Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
     $registrationWatch = Start-RegistrationWatch $logs
+    $auditStarted = Get-Date
+    Start-RegistryAudit
     Invoke-Bundle $Candidate (Join-Path $logs 'upgrade.log')
+    Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()

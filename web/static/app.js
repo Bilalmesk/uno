@@ -4965,6 +4965,9 @@ function insertAtCursor(box, text) {
 // is two units on both sides of the wire, which is what keeps a bold word after
 // an emoji bold.
 const COMPOSER_FORMATS = ['bold', 'italic', 'code', 'pre', 'underline', 'strike', 'spoiler', 'quote'];
+// The styles that draw as a box rather than as inline decoration. They are
+// drawn once for a whole run of segments; the rest are inline.
+const BLOCK_FORMATS = ['pre'];
 const draftFormats = new Map();
 let editingFormat = [];
 let composerBefore = '';
@@ -5098,19 +5101,47 @@ function renderComposerMirror() {
   const points = new Set([0, text.length]);
   for (const e of list) { points.add(e.o); points.add(e.o + e.l); }
   const edges = Array.from(points).filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
-  let out = '';
+  const segments = [];
   for (let i = 0; i < edges.length - 1; i += 1) {
     const from = edges[i];
     const to = edges[i + 1];
     if (to <= from) continue;
-    const piece = esc(text.slice(from, to));
-    const covering = COMPOSER_FORMATS.filter((type) =>
-      list.some((e) => e.t === type && e.o <= from && e.o + e.l >= to));
-    let wrapped = piece;
-    for (let k = covering.length - 1; k >= 0; k -= 1) {
-      wrapped = '<span class="fmt-' + covering[k] + '">' + wrapped + '</span>';
+    segments.push({
+      from,
+      to,
+      covering: COMPOSER_FORMATS.filter((type) =>
+        list.some((e) => e.t === type && e.o <= from && e.o + e.l >= to)),
+    });
+  }
+  // A block style is a box of its own: `pre` has padding, a background and
+  // margins. Drawing it once per segment puts a padded box around every styled
+  // piece inside a code block, so a partly bold code block came out as several
+  // boxes stacked with margins between them. The block is drawn once for the
+  // run of consecutive segments that share it, and the inline styles stay
+  // inside that one container.
+  let out = '';
+  for (let i = 0; i < segments.length;) {
+    const block = segments[i].covering.filter((type) => BLOCK_FORMATS.includes(type));
+    let end = i + 1;
+    while (block.length && end < segments.length &&
+      BLOCK_FORMATS.every((type) => segments[end].covering.includes(type))) {
+      end += 1;
     }
-    out += wrapped;
+    let inner = '';
+    for (let k = i; k < end; k += 1) {
+      const piece = segments[k];
+      let wrapped = esc(text.slice(piece.from, piece.to));
+      const inline = piece.covering.filter((type) => !block.includes(type));
+      for (let n = inline.length - 1; n >= 0; n -= 1) {
+        wrapped = '<span class="fmt-' + inline[n] + '">' + wrapped + '</span>';
+      }
+      inner += wrapped;
+    }
+    for (let n = block.length - 1; n >= 0; n -= 1) {
+      inner = '<span class="fmt-' + block[n] + '">' + inner + '</span>';
+    }
+    out += inner;
+    i = end;
   }
   // A trailing newline would collapse in the mirror and leave the last line
   // shorter than the textarea's, so a zero-width space holds the height.

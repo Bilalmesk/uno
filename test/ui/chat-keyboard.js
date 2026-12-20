@@ -221,6 +221,30 @@ const puppeteer = require('puppeteer-core');
       preview: 'New preview', isolated: true, staleDetached: true, patch: true, lazy: true,
       reads: ['user:1055', 'user:1056'],
     });
+    const native = await page.evaluate(async () => {
+      const routes = [];
+      window.ipc = { postMessage(raw) {
+        const req = JSON.parse(raw);
+        const url = new URL(req.path, location.href);
+        const params = url.searchParams;
+        const peer = params.get('peer');
+        if (url.pathname === '/api/messages') routes.push([
+          req.account_scope, params.get('open'), params.has('cached'), params.get('around'),
+        ]);
+        const messages = [{ peer_key: peer, msg_id: Number(params.get('around')) || 1, text: 'Cached', ts: 1700000000 }];
+        queueMicrotask(() => window.__unoReply(req.id, 200, { messages }, req.account_scope));
+      } };
+      await openPeer('user:1055');
+      await openPeer('user:1055', 32);
+      const row = state.dialogs.find(d => d.peer.key === 'user:1055');
+      Object.assign(row.dialog, { unread: 2, read_inbox: 20, top_message: 22 });
+      await openPeer('user:1055');
+      return routes;
+    });
+    assert.deepEqual(native, [
+      ['first-profile', '1', true, null], ['first-profile', '1', false, null],
+      ['first-profile', null, false, '32'], ['first-profile', '1', false, '21'],
+    ]);
     console.log('Chat navigation keeps focus, opens only on activation, and leaves the composer alone.');
   } finally {
     await browser.close();

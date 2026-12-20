@@ -8256,6 +8256,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const params = new URLSearchParams({ peer: key, limit: '50' });
   const aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));
+  if (useBridge() && !fromLink && (!aroundID || jumpView)) params.set('open', '1');
   if (linkView) {
     params.set('linked', '1');
     if (linkView.verifyAccess) params.set('verify_access', '1');

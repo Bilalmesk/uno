@@ -4480,6 +4480,27 @@ function draftKey() {
 let pendingDraftSave = null;
 let pendingServerDraft = null;
 let draftSignOutPending = false;
+// Draft writes for one chat go to the server one at a time, in order. A clear
+// waits for any save already on the wire, so a slow save cannot finish after
+// the clear and put the sent text back; a draft typed after the send runs
+// after the clear.
+const serverDraftQueue = new Map();
+
+function queueServerDraft(peer, text, allowed) {
+  const prior = serverDraftQueue.get(peer) || Promise.resolve();
+  const next = prior.catch(() => {})
+    .then(() => {
+      // Checked again when the write actually runs: a request queued behind a
+      // slow save may have waited through an account switch or new typing.
+      if (allowed && !allowed()) return;
+      return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text }) });
+    });
+  serverDraftQueue.set(peer, next);
+  void next.catch(() => {}).then(() => {
+    if (serverDraftQueue.get(peer) === next) serverDraftQueue.delete(peer);
+  });
+  return next;
+}
 
 function cancelDraftSave() {
   if (pendingDraftSave) clearTimeout(pendingDraftSave.timer);
@@ -4526,19 +4547,34 @@ function scheduleServerDraft(text) {
 
 async function flushServerDraft(item) {
   if (pendingServerDraft === item) pendingServerDraft = null;
-  if (accountView.changing || draftSignOutPending || item.account !== signedInAccount() || item.scope !== chatMenuScope()) return;
+  const allowed = () => !accountView.changing && !draftSignOutPending &&
+    item.account === signedInAccount() && item.scope === chatMenuScope();
+  if (!allowed()) return;
   try {
-    await api('/api/draft', { method: 'POST', body: JSON.stringify({ peer: item.peer, text: item.text }) });
+    await queueServerDraft(item.peer, item.text, allowed);
   } catch (e) { /* best effort; the local draft is kept */ }
 }
 
-// A sent message ends the draft on Telegram too: the server copy is cleared by
-// an empty draft for the chat the message went to.
+function storedDraftFor(peer) {
+  try { return localStorage.getItem(profileKey('uno-draft:' + (peer || ''))) || ''; } catch (e) { return ''; }
+}
+
+// A confirmed send ends the draft on Telegram too: the server copy is cleared by
+// an empty draft for the chat the message went to. It runs only once the send
+// has actually gone (a refused send keeps the draft), and never when the chat
+// already holds a newer draft the user typed while the send was pending. It is
+// ordered behind any save already on the wire, so that save cannot finish after
+// the clear and restore the sent text.
 function clearServerDraft(peer) {
-  if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
+  if (!peer) return;
   const account = signedInAccount(), scope = chatMenuScope();
-  if (!peer || !account || !scope || accountView.changing || draftSignOutPending) return;
-  api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text: '' }) }).catch(() => {});
+  if (!account || !scope || accountView.changing || draftSignOutPending) return;
+  const hasNewerDraft = () => peer === state.active ? $('#composer').value.trim() !== '' : storedDraftFor(peer) !== '';
+  if (hasNewerDraft()) return;
+  if (pendingServerDraft && pendingServerDraft.peer === peer) cancelServerDraft();
+  const allowed = () => !accountView.changing && !draftSignOutPending &&
+    account === signedInAccount() && scope === chatMenuScope() && !hasNewerDraft();
+  void queueServerDraft(peer, '', allowed).catch(() => {});
 }
 
 function saveDraft() {
@@ -8697,10 +8733,14 @@ async function sendMessage() {
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
   const replyTo = state.replyTo || 0;
+  // The pending local autosave belongs to the text being sent. Letting it fire
+  // against the emptied composer would save nothing and schedule an empty
+  // server draft - a clear, even if the send is refused.
+  cancelDraftSave();
   box.value = '';
   try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
-  // The message replaces the draft on the server as well as locally.
-  clearServerDraft(peer);
+  // The message replaces the draft on the server as well, but only once the
+  // send has actually gone: a refused send keeps the draft for the retry.
   refreshRowPreview(peer);
   box.style.height = 'auto';
   const pending = {
@@ -8731,6 +8771,7 @@ async function sendMessage() {
       method: 'POST',
       body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true }),
     });
+    clearServerDraft(peer);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(pending.msg_id);
@@ -8786,6 +8827,7 @@ async function retrySend(id) {
       method: 'POST',
       body: JSON.stringify({ peer, text: row.text, reply_to: row.reply_to || 0, silent: row.silent === true }),
     });
+    clearServerDraft(peer);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
     const dropped = dropLastRow(row.msg_id);
@@ -13182,6 +13224,11 @@ function bindApp() {
     if (state.selectMode && !e.target.closest('.msg-actions')) {
       const row = e.target.closest('.msg');
       if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
+    }
+    const retryButton = e.target.closest('.msg .bubble .retry');
+    if (retryButton) {
+      retrySend(parseInt(retryButton.closest('.msg').dataset.id, 10));
+      return;
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {

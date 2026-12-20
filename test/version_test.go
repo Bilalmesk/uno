@@ -91,10 +91,13 @@ func TestTheInterfaceFixturesReportTheCoreVersion(t *testing.T) {
 		t.Errorf("test/ui/diagnostics.js does not report %s; a bumped release leaves the fixture behind", version)
 	}
 	stub := readFile(t, filepath.Join(root, "test", "ui", "stub.py"))
-	if strings.Contains(stub, `"version": "`+version+`"`) {
-		t.Error("test/ui/stub.py hardcodes the version again; it must read it from the core")
-	}
 	if !strings.Contains(stub, "core_version()") {
 		t.Error("test/ui/stub.py no longer reads the version from the core")
+	}
+	// Every version the fixture serves has to be the core's, so any literal in
+	// a version field is a lie waiting to be believed. The chat text the
+	// fixture ships may mention a release and is not this test's business.
+	for _, literal := range regexp.MustCompile(`"version":\s*"([^"]+)"`).FindAllStringSubmatch(stub, -1) {
+		t.Errorf("test/ui/stub.py serves version %q from a literal; it must serve VERSION", literal[1])
 	}
 }

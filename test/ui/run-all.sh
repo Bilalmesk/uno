@@ -340,6 +340,11 @@ run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-font.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
+# Settings search finds a switch by what it says, and every control it
+# lists has to do something: the second reads the page's own source, so a
+# switch that renders and changes nothing is caught here.
+run node test/ui/settings-search.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/settings-controls.js
 run node test/ui/download-preferences.js http://127.0.0.1:8909/
 stop_fixture
 

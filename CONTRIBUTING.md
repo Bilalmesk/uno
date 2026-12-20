@@ -50,5 +50,6 @@ Check the failed step before retrying. The probe checks the candidate commit and
 ## The rest
 
 - Every change arrives as a pull request with its own test or harness row, and a new row must be able to fail: mutate the code it covers and watch the row go red before you trust it.
+- Assert the property, not the value you happen to have. A row that asked whether the interface fixture contained the current version as a literal passed whether the fixture was right or wrong, so a fixture serving `0.1.0` while the core carried `0.1.73` went unnoticed - and the About box showed it to the user. The row that fails on any hard-coded version catches it. Before trusting a row, ask what it does when the thing it guards is wrong, not whether it passes today.
 - New interface strings need Arabic in the same change; `test/ui/arabic-strings.js` enforces that none is missing.
 - Never loosen the immediate-quit assertion in `test/windows/close-prompt/verify.py`.

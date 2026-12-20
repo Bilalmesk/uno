@@ -57,8 +57,12 @@ const puppeteer = require('puppeteer-core');
       await expectTab('appearance');
       await page.focus('#settings-tab-appearance');
       await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
-      await expectTab('account');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-account');
+      // Storage sits between Appearance and Account in the strip, so one step
+      // from Appearance lands on Storage. The order below is the strip's own,
+      // and a section inserted anywhere shows up here as a failing step rather
+      // than as a silent reordering.
+      await expectTab('storage');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-storage');
       // The strip ends on Keyboard shortcuts now, so End lands there and the
       // wrap-around comes back to it.
       await page.keyboard.press('End');
@@ -112,7 +116,12 @@ const puppeteer = require('puppeteer-core');
       await page.waitForFunction(() => {
         const nav = document.querySelector('#settings [role="tablist"]');
         const selected = nav.querySelector('[aria-selected="true"]');
-        const n = nav.getBoundingClientRect(), s = selected.getBoundingClientRect();
+        // Below 540px the tablist is display:contents, so its own box is
+        // zero-sized and the box that actually clips the strip is its parent.
+        // Measure against whichever of the two has a box: comparing a tab with
+        // a zero-sized box fails for every layout, visible or not.
+        const box = nav.getBoundingClientRect().width > 0 ? nav : nav.parentElement;
+        const n = box.getBoundingClientRect(), s = selected.getBoundingClientRect();
         return s.left >= n.left + 3 && s.right <= n.right - 3;
       }, { timeout: 3000 });
       assert.deepEqual(await page.evaluate(() => ({

@@ -13,6 +13,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # One run per pull request at a time. A new push cancels the run it superseded
 # instead of queueing a second full matrix behind it. Only a pull request may be
 # cancelled: two tag pushes close together must both build, because a release

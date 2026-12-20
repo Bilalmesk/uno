@@ -169,6 +169,56 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(marked, ['', 'Scam', 'Fake · Restricted'],
       `the marks follow the row they belong to: ${JSON.stringify(marked)}`);
 
+    // 2f-bis. The mark has to be readable, not just present. It is small text on
+    // the row's own surface, and the stylesheet records that the danger colour
+    // is 4.2:1 on the light palette's white - below the 4.5:1 the rest of the
+    // palette holds itself to. Measured on the two palettes that differ most.
+    const markContrast = await page.evaluate(() => {
+      const parse = (c) => {
+        const m = /rgba?\(([^)]+)\)/.exec(c || '');
+        if (!m) return null;
+        const p = m[1].split(',').map((x) => parseFloat(x));
+        return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+      };
+      const lum = ({ r, g, b }) => {
+        const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const blend = (top, bottom) => ({
+        r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a),
+        b: top.b * top.a + bottom.b * (1 - top.a), a: 1,
+      });
+      const surface = (el) => {
+        const stack = [];
+        for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+          const bg = parse(getComputedStyle(node).backgroundColor);
+          if (!bg || bg.a === 0) continue;
+          stack.push(bg);
+          if (bg.a === 1) break;
+        }
+        let base = { r: 255, g: 255, b: 255, a: 1 };
+        for (let i = stack.length - 1; i >= 0; i--) base = stack[i].a === 1 ? stack[i] : blend(stack[i], base);
+        return base;
+      };
+      const el = document.querySelector('#palette-results .palette-row-warning');
+      if (!el) return { error: 'no marked row on screen' };
+      const before = document.documentElement.dataset.theme;
+      const out = {};
+      for (const theme of ['telegram-light', 'telegram-dark']) {
+        document.documentElement.dataset.theme = theme;
+        const bg = surface(el);
+        const fg = blend(parse(getComputedStyle(el).color), bg);
+        const l1 = lum(fg), l2 = lum(bg);
+        out[theme] = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+      }
+      document.documentElement.dataset.theme = before;
+      return out;
+    });
+    assert.ok(!markContrast.error, markContrast.error || '');
+    for (const [theme, ratio] of Object.entries(markContrast)) {
+      assert.ok(ratio >= 4.5, `the mark clears 4.5:1 in ${theme}: ${ratio}`);
+    }
+
     // 2g. A row with no username is disabled, and the walk has to step over it:
     // focus() on a disabled button does nothing, so walking onto one would leave
     // focus where it was and every later ArrowDown would compute the same target.

@@ -212,9 +212,7 @@ const AR = {
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'First unread message': 'أول رسالة غير مقروءة',
-  'Uno refreshed your chat list, but some updates could not be replayed.': 'حدّث Uno قائمة محادثاتك، لكن تعذرت استعادة بعض التحديثات.',
-  'Uno couldn’t finish refreshing your chat list. Some updates could not be replayed.': 'لم يتمكن Uno من إكمال تحديث قائمة محادثاتك. تعذرت استعادة بعض التحديثات.',
-  'Some updates could not be replayed. Your chat list may be out of date.': 'تعذرت استعادة بعض التحديثات. قد تكون قائمة محادثاتك غير محدّثة.',
+  'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
@@ -11342,15 +11340,6 @@ function handleEvent(name, payload) {
       break;
     }
     case 'notice':
-      if (payload?.kind === 'catch-up-fallback') {
-        const text = payload.outcome === 'refreshed'
-          ? 'Uno refreshed your chat list, but some updates could not be replayed.'
-          : payload.outcome === 'failed'
-            ? 'Uno couldn’t finish refreshing your chat list. Some updates could not be replayed.'
-            : 'Some updates could not be replayed. Your chat list may be out of date.';
-        toast(t(text), true);
-        break;
-      }
       if (payload && payload.text) toast(payload.text, true);
       break;
     case 'peer_deleted':

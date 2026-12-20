@@ -201,6 +201,7 @@ type Manager struct {
 	updater            updateApplier
 	newUpdater         func() updateApplier
 	reloadForGap       func(context.Context) error
+	catchUpBusy        bool
 	client             *telegram.Client
 	sessionsConnection *sessionConnection
 	inlineButtonKey    [32]byte
@@ -609,28 +610,41 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 }
 
 // catchUpFellBack attempts a local chat-list refresh when Telegram cannot
-// replay a gap. Only report a result after the refresh has returned.
+// replay a gap. One refresh at a time: a gap in three channels, or a state that
+// arrives twice while the connection settles, is one reason to resync, not
+// three.
+//
+// A refresh that works is not news. It closes the gaps that made it necessary,
+// and the chat list a person is looking at is current afterwards, so nothing is
+// said. Only a refresh that could not finish is worth a sentence, and then a
+// short one about the chat list rather than a story about replayed updates:
+// which updates were replayed is the client's business, not the reader's.
 func (m *Manager) catchUpFellBack(reason string) {
 	log.Printf("uno: catch-up fell back to a reload: %s", reason)
 	m.mu.Lock()
 	reload, ctx := m.reloadForGap, m.runContext
-	m.mu.Unlock()
-	if reload == nil || ctx == nil || ctx.Err() != nil {
+	if m.catchUpBusy {
+		m.mu.Unlock()
+		log.Printf("uno: a chat-list refresh is already running; %s joins it", reason)
 		return
 	}
+	if reload == nil || ctx == nil || ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	m.catchUpBusy = true
+	m.mu.Unlock()
 	m.background.Add(1)
 	go func() {
 		defer m.background.Done()
-		outcome := "failed"
-		text := "Uno couldn’t finish refreshing your chat list. Some updates could not be replayed."
+		defer func() {
+			m.mu.Lock()
+			m.catchUpBusy = false
+			m.mu.Unlock()
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("uno: panic while reloading after a long gap: %v", r)
-			}
-			if ctx.Err() == nil {
-				m.hub.Publish(Event{Type: "notice", Data: map[string]string{
-					"kind": "catch-up-fallback", "outcome": outcome, "text": text,
-				}})
 			}
 		}()
 		rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -641,12 +655,16 @@ func (m *Manager) catchUpFellBack(reason string) {
 		}
 		if err != nil {
 			log.Printf("uno: reload after a long gap could not finish: %v", err)
+			if ctx.Err() == nil {
+				m.hub.Publish(Event{Type: "notice", Data: map[string]string{
+					"kind":    "catch-up-fallback",
+					"outcome": "failed",
+					"text":    "Uno couldn’t refresh your chat list.",
+				}})
+			}
 			return
 		}
-		// This describes the dialog list, not a complete or proven catch-up
-		// of every message; recent history is still refreshed best-effort.
-		outcome = "refreshed"
-		text = "Uno refreshed your chat list, but some updates could not be replayed."
+		log.Printf("uno: chat list refreshed after a gap; nothing is reported to the reader")
 	}()
 }
 

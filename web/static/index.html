@@ -411,7 +411,18 @@
       <button type="button" class="icon-btn" id="settings-close" aria-label="Close settings" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="settings-layout">
-      <div class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+      <div class="settings-nav">
+        <!-- The search comes first because a settings page that has to be read
+             top to bottom is a settings page nobody finishes. It filters the
+             sections by their own names and by the labels of the controls
+             inside them, so it finds a switch by what it says, not by where it
+             was filed. -->
+        <div class="settings-nav-search">
+          <input dir="auto" id="settings-search" type="search" autocomplete="off"
+                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list" />
+          <p class="settings-search-count" id="settings-search-count" role="status" aria-atomic="true"></p>
+        </div>
+        <div class="settings-nav-list" id="settings-nav-list" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-account" aria-controls="settings-panel-account" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◉</span><span>Account</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">◇</span><span>Privacy</span></button>
@@ -419,6 +430,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-vault" aria-controls="settings-panel-vault" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">▤</span><span>Media Vault</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-updates" aria-controls="settings-panel-updates" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">↻</span><span>Updates and about</span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-shortcuts" aria-controls="settings-panel-shortcuts" aria-selected="false" tabindex="-1"><span class="settings-nav-icon" aria-hidden="true">⌨</span><span>Keyboard shortcuts</span></button>
+        </div>
       </div>
       <div class="modal-body settings-body">
         <section class="settings-card" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0">

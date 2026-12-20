@@ -598,6 +598,8 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Search settings': 'ابحث في الإعدادات', '{n} sections match': '{n} أقسام مطابقة',
+  'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   'Chat profile': 'ملف المحادثة',
   'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
   'Mutual contact': 'جهة اتصال مشتركة', 
@@ -10764,9 +10766,72 @@ function selectSettingsTab(id, focus = false) {
   else invalidateAccountSessions();
 }
 
+// Whether a section exists at all is separate from whether the search is
+// showing it: the Downloads panel only exists in the desktop bridge, and a
+// filter that un-hid it would offer a page that cannot load anything.
+function setSettingsTabAvailable(tab, available) {
+  if (!tab) return;
+  tab.dataset.available = available ? '1' : '0';
+  tab.hidden = !available;
+}
+
+// The search filters sections by their own names and by the labels of the
+// controls inside them, so a switch is found by what it says rather than by
+// where it was filed. The panel text is the index: it is the same words the
+// reader sees, so it cannot drift from them the way a hand-kept list would.
+function filterSettingsTabs(query) {
+  const tabs = $$('.settings-tab', $('#settings'));
+  const q = String(query || '').trim().toLowerCase();
+  let shown = 0;
+  for (const tab of tabs) {
+    const available = tab.dataset.available !== '0';
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    const haystack = (tab.textContent + ' ' + (panel ? panel.textContent : '')).toLowerCase();
+    const match = available && (!q || haystack.includes(q));
+    tab.hidden = !match;
+    if (match) shown += 1;
+  }
+  const count = $('#settings-search-count');
+  if (count) {
+    count.textContent = !q ? '' : (shown ? t('{n} sections match').replace('{n}', String(shown))
+      : t('No settings match that.'));
+  }
+  if (!shown) return 0;
+  // The selected section cannot stay selected while it is filtered out, or the
+  // page would show a panel with no row in the list to explain it.
+  const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+  if (!selected || selected.hidden) {
+    const first = tabs.find(tab => !tab.hidden);
+    if (first) selectSettingsTab(first.id);
+  }
+  return shown;
+}
+
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  $('#settings-tab-downloads').hidden = !useBridge();
+  setSettingsTabAvailable($('#settings-tab-downloads'), useBridge());
+  for (const tab of $$('.settings-tab', $('#settings'))) {
+    if (tab.dataset.available === undefined) setSettingsTabAvailable(tab, true);
+  }
+  const search = $('#settings-search');
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = '1';
+    search.addEventListener('input', () => filterSettingsTabs(search.value));
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && search.value) {
+        // Clear the filter before the dialog's own Escape closes Settings.
+        event.stopPropagation();
+        event.preventDefault();
+        search.value = '';
+        filterSettingsTabs('');
+        return;
+      }
+      if (event.key === 'Enter') {
+        const first = $$('.settings-tab', $('#settings')).find(tab => !tab.hidden);
+        if (first) { event.preventDefault(); selectSettingsTab(first.id, true); }
+      }
+    });
+  }
   const shortcutList = $('#shortcut-list');
   if (shortcutList && !shortcutList.dataset.overflowBound) {
     shortcutList.dataset.overflowBound = '1';
@@ -10821,6 +10886,10 @@ function updateShortcutOverflow() {
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  // Settings opens unfiltered: a filter left from last time would hide the
+  // section the reader was sent to.
+  const search = $('#settings-search');
+  if (search && search.value) { search.value = ''; filterSettingsTabs(''); }
   renderSettings();
   selectSettingsTab(tab);
   dialog.showModal();

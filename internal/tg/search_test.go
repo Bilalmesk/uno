@@ -173,8 +173,9 @@ func TestPublicSearchSaysWhenTheListWasCut(t *testing.T) {
 		t.Fatalf("a short answer claimed to be cut: %+v", whole)
 	}
 
-	// A match with no public username cannot be opened, but it is still a match
-	// the reader is not seeing, so the list is short of the truth by that much.
+	// A match with no public username is counted in Hidden and the page says so
+	// in its own words. It is not a cut: calling it "the first N" would claim a
+	// page that was never full.
 	hidden := &publicSearchFixture{found: &tg.ContactsFound{
 		Chats: []tg.ChatClass{&tg.Channel{ID: 901, Title: "NoName"}},
 	}}
@@ -182,8 +183,8 @@ func TestPublicSearchSaysWhenTheListWasCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !some.Truncated || some.Hidden != 1 {
-		t.Fatalf("a hidden match left the answer looking complete: %+v", some)
+	if some.Truncated || some.Hidden != 1 {
+		t.Fatalf("a hidden match was reported as a cut page: %+v", some)
 	}
 }
 

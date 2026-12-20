@@ -165,7 +165,7 @@ const puppeteer = require('puppeteer-core');
     await page.type('#palette-input', 'marked');
     await page.waitForFunction(() => document.querySelectorAll('#palette-results .palette-row').length === 3);
     const marked = await page.evaluate(() => [...document.querySelectorAll('#palette-results .palette-row')]
-      .map((n) => n.dataset.warned === '1' ? n.querySelector('.palette-row-warning').textContent : ''));
+      .map((n) => n.querySelector('.palette-row-warning')?.textContent || ''));
     assert.deepEqual(marked, ['', 'Scam', 'Fake · Restricted'],
       `the marks follow the row they belong to: ${JSON.stringify(marked)}`);
 

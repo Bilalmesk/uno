@@ -10598,7 +10598,6 @@ function worldRow(row) {
     warn.className = 'palette-row-warning';
     warn.textContent = marks.join(' · ');
     button.append(warn);
-    button.dataset.warned = '1';
   }
   const state_ = document.createElement('span');
   state_.className = 'palette-row-state';

@@ -444,19 +444,59 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 	if client == nil {
 		return errors.New("not connected to Telegram")
 	}
-	return m.syncDialogPages(ctx, dialogquery.NewQueryBuilder(client.API()).GetDialogs())
+	return m.syncDialogFolders(ctx, client.API())
+}
+
+type dialogFolderRPC interface {
+	MessagesGetDialogs(context.Context, *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error)
+}
+
+// Keep a separate cursor for the archive. A folder summary on the main
+// page is not a dialog, and its top peer is not an archive page.
+func (m *Manager) syncDialogFolders(ctx context.Context, api dialogFolderRPC) error {
+	folder := func(id int) dialogquery.QueryFunc {
+		return func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
+			r := &tg.MessagesGetDialogsRequest{
+				OffsetDate: req.OffsetDate, OffsetID: req.OffsetID, OffsetPeer: req.OffsetPeer,
+				Limit: req.Limit, ExcludePinned: req.OffsetID != 0,
+			}
+			r.SetFolderID(id) // Zero must be present on the wire for the main list.
+			page, err := api.MessagesGetDialogs(ctx, r)
+			if err != nil || id == 0 {
+				return page, err
+			}
+			// Some archive pages omit the optional folder on individual rows.
+			for _, item := range pageDialogs(page) {
+				if d, ok := item.(*tg.Dialog); ok {
+					if _, explicit := d.GetFolderID(); !explicit {
+						d.SetFolderID(id)
+					}
+				}
+			}
+			return page, nil
+		}
+	}
+	return m.syncDialogPages(ctx, folder(0), folder(1))
+}
+
+func pageDialogs(page tg.MessagesDialogsClass) []tg.DialogClass {
+	if data, ok := page.(interface{ GetDialogs() []tg.DialogClass }); ok {
+		return data.GetDialogs()
+	}
+	return nil
 }
 
 // dialogPace is the gap between chat-list pages, the same idea as scanPace.
 const dialogPace = 150 * time.Millisecond
 
-func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) error {
-	pages := 0
+func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Query) error {
+	var query dialogquery.Query
+	pages, visiblePages := 0, 0
 	publish := func() { m.hub.Publish(Event{Type: "dialogs", Data: nil}) }
 	defer func() {
 		// Keep the first page usable before the remaining requests finish.
 		// If a later request fails, the already-cached pages still belong on screen.
-		if pages > 1 {
+		if visiblePages > 1 {
 			publish()
 		}
 	}()
@@ -510,17 +550,28 @@ func (m *Manager) syncDialogPages(ctx context.Context, query dialogquery.Query) 
 			return nil, ErrHistoryRefillStale
 		}
 		pages++
-		if pages == 1 {
-			publish()
+		// An empty archive must not trigger a second full list read.
+		for _, item := range pageDialogs(res) {
+			if _, ok := item.(*tg.Dialog); ok {
+				visiblePages++
+				if visiblePages == 1 {
+					publish()
+				}
+				break
+			}
 		}
 		return res, nil
 	})
-	iter := dialogquery.NewIterator(cachePage, 100)
-	for iter.Next(ctx) {
-		// The query wrapper caches each raw page (including forbidden/empty
-		// peers). The iterator is responsible only for Telegram's offsets.
+	for _, query = range queries {
+		iter := dialogquery.NewIterator(cachePage, 100)
+		for iter.Next(ctx) {
+			// The query wrapper caches the raw page, including empty peers.
+		}
+		if err := iter.Err(); err != nil {
+			return err
+		}
 	}
-	return iter.Err()
+	return nil
 }
 
 func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {

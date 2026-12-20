@@ -253,7 +253,10 @@ func usernameLike(q string) bool {
 func publicPeerFromChat(raw tg.ChatClass, inChats func(string) bool) (PublicPeer, bool) {
 	switch chat := raw.(type) {
 	case *tg.Channel:
-		if chat == nil || chat.Min || chat.ID == 0 || chat.Deactivated {
+		// A channel carries Min and Left but no Deactivated flag; a basic group
+		// carries Deactivated but no Min. Each case checks what its own type
+		// has, which is what the compiler caught on the first build of this.
+		if chat == nil || chat.Min || chat.ID == 0 {
 			return PublicPeer{}, false
 		}
 		peer := peerFromChannel(chat)
@@ -273,7 +276,7 @@ func publicPeerFromChat(raw tg.ChatClass, inChats func(string) bool) (PublicPeer
 			JoinRequest: chat.JoinRequest,
 		}, true
 	case *tg.Chat:
-		if chat == nil || chat.Min || chat.ID == 0 || chat.Deactivated {
+		if chat == nil || chat.ID == 0 || chat.Deactivated {
 			return PublicPeer{}, false
 		}
 		peer := peerFromChat(chat)

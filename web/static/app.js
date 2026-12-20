@@ -6626,11 +6626,11 @@ function bubbleContent(m) {
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
+        ${save}
         <div class="video-feedback">
           <span class="video-status" role="status"></span>
           <button type="button" class="video-wait-cancel" hidden>${esc(t('Stop waiting'))}</button>
         </div>
-        ${save ? `<div class="video-actions">${save}</div>` : ''}
       </div>`;
     }
   } else if (m.media_kind === 'service') {

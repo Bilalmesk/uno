@@ -2324,6 +2324,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .video-surface :is(.video-download,.video-playback-toggle,.video-wait-cancel):focus-visible {
   outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px;
 }
+/* Keep the poster in flow while the first frame decodes behind it. */
+.bubble .play.video[data-kind="video"] .poster { max-block-size: min(50vh, 320px); }
+.video-surface > .video-decoder { position: absolute; inset-block-start: 0; inset-inline: 0; inline-size: 100%; aspect-ratio: var(--video-frame); max-block-size: min(50vh, 320px); opacity: 0; pointer-events: none; }
 .video-message video.player { inline-size: 100%; aspect-ratio: var(--video-frame); max-block-size: min(50vh, 320px); object-fit: contain; background: #121a24; }
 /* The transport of a round video message: a strip over the bottom edge of the
    picture, a marker that grows while dragged, and the clock shown only while

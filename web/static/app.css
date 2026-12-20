@@ -2244,8 +2244,8 @@ html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px;
 .bubble .audio-status { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .bubble .audio-status:not(:empty) { padding: 4px; }
 
-/* Each video has one preview, one feedback strip, and one optional
-   download action. None of that chrome obscures native player controls. */
+/* The optional download action rides the top edge of the video frame.
+   Feedback remains below it, clear of the native player controls. */
 .bubble.video-message { padding: 0; inline-size: 360px; max-inline-size: 100%; min-inline-size: 0; }
 .bubble.video-message:has(> .video-surface.is-portrait) { inline-size: 246px; }
 .video-message > :is(.sender, .deleted-mark, .quote, .superseded, .reactions, .inline-keyboard) { margin-inline: 10px; }
@@ -2282,15 +2282,32 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .video-feedback:not(:has(.video-status:not(:empty), button:not([hidden]))) { display: none; }
 .video-feedback .video-status { flex: 1 1 110px; min-inline-size: 0; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .video-feedback .video-status:empty { display: none; }
-.video-actions { padding: 5px 7px; border-block-start: 1px solid var(--line); }
 .video-download, .video-playback-toggle, .video-wait-cancel {
   min-block-size: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px;
   color: var(--text); background: var(--panel-2); font: inherit; font-size: 12px; cursor: pointer;
 }
-.video-download { display: inline-flex; gap: 6px; align-items: center; text-align: start; font-weight: 600; max-inline-size: 100%; }
+.video-download {
+  position: absolute; inset-block-start: 8px; inset-inline-end: 8px; z-index: 1;
+  display: inline-flex; gap: 6px; align-items: center; text-align: start;
+  font-weight: 600; max-inline-size: calc(100% - 64px);
+  color: #fff; background: rgb(12 16 23 / .9); border-color: rgb(255 255 255 / .5);
+}
+.video-download span { overflow-wrap: anywhere; }
+/* Keep the same button focusable so tabbing to it can reveal it. Only hide
+   it on mouse-first devices; a touch-capable device keeps a visible target. */
+@media (hover: hover) and (pointer: fine) {
+  .video-surface:not(:hover, :focus-within) > .video-download:not([aria-busy="true"]) {
+    opacity: 0; pointer-events: none;
+  }
+}
+@media (any-pointer: coarse) {
+  .video-surface > .video-download, .video-surface:not(:hover, :focus-within) > .video-download:not([aria-busy="true"]) {
+    opacity: 1; pointer-events: auto; min-block-size: 44px;
+  }
+}
 .video-download svg { inline-size: 16px; block-size: 16px; flex: none; }
 .video-download[aria-busy="true"] { cursor: wait; }
-.video-download:is(:hover, :focus-visible):not([aria-busy="true"]) { background: var(--fill-2); }
+.video-download:is(:hover, :focus-visible):not([aria-busy="true"]) { background: #101721; }
 .video-surface :is(.video-download,.video-playback-toggle,.video-wait-cancel):focus-visible {
   outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px;
 }

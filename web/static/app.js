@@ -5668,8 +5668,9 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
   const cancel = $('.video-wait-cancel', ui);
   const status = $('.video-status', ui);
   if (status.textContent !== intent.status) status.textContent = intent.status;
-  cancel.hidden = intent.phase !== 'prepare';
-  if (intent.phase === 'prepare') btn?.setAttribute('aria-disabled', 'true');
+  const waiting = intent.phase === 'prepare' || intent.phase === 'decode';
+  cancel.hidden = !waiting;
+  if (waiting) btn?.setAttribute('aria-disabled', 'true');
   else btn?.removeAttribute('aria-disabled');
 }
 
@@ -5677,6 +5678,15 @@ function stopVideoWait(intent, status = '') {
   if (videoIntent !== intent) return;
   videoIntent = null;
   clearTimeout(intent.slowTimer);
+  clearTimeout(intent.decoderTimer);
+  const decoder = intent.decoder;
+  intent.decoder = null;
+  if (decoder) {
+    decoder.pause();
+    decoder.removeAttribute('src');
+    decoder.load();
+    decoder.remove();
+  }
   const ui = videoSurface(intent);
   const cancel = ui && $('.video-wait-cancel', ui);
   const restoreFocus = cancel === document.activeElement;
@@ -5886,18 +5896,20 @@ async function playVideo(btn) {
   if (videoIntent !== intent) return;
   const ui = videoSurface(intent);
   const opener = ui && $('.play.video', ui);
-  stopVideoWait(intent);
-  if (!opener) return;
+  if (!opener) { stopVideoWait(intent); return; }
 
-  const round = btn.dataset.kind === 'round';
+  const round = opener.dataset.kind === 'round';
+  if (round) stopVideoWait(intent);
+  else clearTimeout(intent.slowTimer);
   const player = document.createElement('video');
-  player.className = 'player';
+  player.className = round ? 'player' : 'video-decoder';
   // A round video message has no browser control bar: its strip carries the
   // position, so two timelines would only fight each other.
-  player.controls = !round;
+  player.controls = false;
   player.preload = 'auto';
   player.playsInline = true;
-  player.tabIndex = 0;
+  player.tabIndex = round ? 0 : -1;
+  if (!round) player.setAttribute('aria-hidden', 'true');
   player.setAttribute('aria-label', t('Video player'));
   const status = $('.video-status', ui);
   const toggle = document.createElement('button');
@@ -5905,9 +5917,36 @@ async function playVideo(btn) {
   toggle.type = 'button';
   toggle.hidden = true;
   toggle.textContent = t('Play video');
-  status.before(toggle);
+  let promoted = false;
   const setStatus = (text) => { status.textContent = text; };
-  const visible = () => player.isConnected && videoSurface(intent) === ui;
+  const visible = () => promoted && player.isConnected && videoSurface(intent) === ui;
+  const promote = () => {
+    if (promoted) return true;
+    if (!round && (videoIntent !== intent || intent.decoder !== player ||
+        !opener.isConnected || !player.isConnected || videoSurface(intent) !== ui ||
+        player.readyState < player.HAVE_CURRENT_DATA || !player.videoWidth || !player.videoHeight)) return false;
+    const hadFocus = document.activeElement === opener || document.activeElement === $('.video-wait-cancel', ui);
+    // Playback takes ownership only once a frame is available. Cancellation
+    // would dismantle the decoder, so detach it from the wait state first.
+    intent.decoder = null;
+    if (!round) stopVideoWait(intent);
+    promoted = true;
+    player.className = 'player';
+    player.tabIndex = 0;
+    player.removeAttribute('aria-hidden');
+    player.controls = !round;
+    status.before(toggle);
+    opener.replaceWith(player);
+    if (hadFocus) player.focus({ preventScroll: true });
+    if (round) {
+      ui.classList.add('is-round');
+      attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+    } else {
+      toggle.hidden = false;
+      setStatus(t('Video ready. Press Play in the player.'));
+    }
+    return true;
+  };
   toggle.addEventListener('click', () => {
     if (!visible()) return;
     if (player.paused) player.play().catch(() => setStatus(t('Video could not be played. Try again.')));
@@ -5916,6 +5955,7 @@ async function playVideo(btn) {
   const updateToggle = () => { toggle.textContent = t(player.paused ? 'Play video' : 'Pause video'); };
   const failed = (text) => {
     clearTimeout(openTimer);
+    if (!promoted) { stopVideoWait(intent, text); return; }
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
     player.pause();
@@ -5927,6 +5967,7 @@ async function playVideo(btn) {
     if (hadFocus) opener.focus({ preventScroll: true });
   };
   const openTimer = setTimeout(() => failed(t('Video could not be played. Try again.')), VIDEO_OPEN_TIMEOUT_MS);
+  if (!round) intent.decoderTimer = openTimer;
   player.addEventListener('error', () => {
     const kind = player.error?.code;
     failed(t(kind === 3 || kind === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
@@ -5936,22 +5977,25 @@ async function playVideo(btn) {
   player.addEventListener('ended', updateToggle);
   player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
   player.addEventListener('playing', () => { if (visible()) setStatus(''); });
+  player.addEventListener('loadeddata', () => { if (!round) promote(); }, { once: true });
   player.addEventListener('canplay', () => {
+    if (!promote() || !visible()) return;
     clearTimeout(openTimer);
-    if (!visible()) return;
     toggle.hidden = false;
     setStatus(t('Video ready. Press Play in the player.'));
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }
   }, { once: true });
-  setStatus(t('Opening video player…'));
-  const hadFocus = document.activeElement === opener;
-  opener.replaceWith(player);
-  if (hadFocus) player.focus({ preventScroll: true });
   if (round) {
-    ui.classList.add('is-round');
-    attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+    setStatus(t('Opening video player…'));
+    promote();
+  } else {
+    intent.phase = 'decode';
+    intent.status = t('Opening video player…');
+    intent.decoder = player;
+    paintVideoWait(intent, ui);
+    opener.after(player);
   }
   player.src = source;
 }
@@ -8343,6 +8387,7 @@ function resetConversation() {
   $('#palette-input').value = '';
   $('#palette-results').replaceChildren();
   setSearchContext(0);
+  if (videoIntent) stopVideoWait(videoIntent);
   state.chatLoad++;
   state.pendingHistory = null;
   state.historyBefore = null;
@@ -8485,6 +8530,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // Close it with the chat it belongs to, as the viewer and the profile are.
   closeChatHeaderMenu(false);
   closeScheduled();
+  if (videoIntent) stopVideoWait(videoIntent);
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -13439,7 +13485,10 @@ function bindApp() {
     // A receipt or newly cached message may redraw a row while Telegram is
     // preparing its video. Repaint the state on the current row, not the old DOM.
     new MutationObserver(() => {
-      if (videoIntent) paintVideoWait(videoIntent);
+      if (!videoIntent) return;
+      const ui = videoSurface(videoIntent);
+      if (!ui || (videoIntent.decoder && !ui.contains(videoIntent.decoder))) stopVideoWait(videoIntent);
+      else paintVideoWait(videoIntent, ui);
     }).observe(playBox, { childList: true });
     playBox.addEventListener('click', (ev) => {
       const cancel = ev.target.closest('.video-wait-cancel');
@@ -14203,6 +14252,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    if (videoIntent) stopVideoWait(videoIntent);
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();

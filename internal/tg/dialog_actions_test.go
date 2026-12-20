@@ -493,14 +493,19 @@ func TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs(t *testin
 	if rows, err := m.st.Dialogs(); err != nil || len(rows) != 0 {
 		t.Fatalf("user dialog survived delete: %+v %v", rows, err)
 	}
-	if err := m.st.UpsertDialog(store.Dialog{PeerKey: f.key}); err != nil {
-		t.Fatal(err)
-	}
-	f2 := &dialogActionFake{t: t, key: f.key, state: f.state, failClear: true}
-	if err := m.actOnDialog(t.Context(), f2, f.key, DialogDelete); err == nil {
+	// A refused clear keeps the dialog, and the row checks the call as well as
+	// the error: a fresh fixture, because reusing the store the successful
+	// delete emptied would refuse the action before any RPC and the row would
+	// pass without ever testing the refusal.
+	m2, f2 := actionFixture(t, false)
+	f2.failClear = true
+	if err := m2.actOnDialog(t.Context(), f2, f2.key, DialogDelete); err == nil {
 		t.Fatal("delete reported success after failure")
 	}
-	if rows, _ := m.st.Dialogs(); len(rows) != 1 {
+	if want := []string{"delete history"}; !reflect.DeepEqual(f2.calls, want) {
+		t.Fatalf("a refused delete did not ask Telegram: %v", f2.calls)
+	}
+	if rows, _ := m2.st.Dialogs(); len(rows) != 1 {
 		t.Fatalf("failed delete still dropped the dialog: %+v", rows)
 	}
 

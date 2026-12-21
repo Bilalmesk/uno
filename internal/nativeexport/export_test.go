@@ -8,6 +8,31 @@ import (
 	"testing"
 )
 
+func TestRootedPathGuardMatchesBothPlatformRoots(t *testing.T) {
+	for _, path := range []string{"/videos/movie.mp4", `C:\Videos\movie.mp4`, "C:/Videos/movie.mp4", `\\server\share\movie.mp4`} {
+		if !rootedPath.MatchString(path) {
+			t.Fatalf("rootedPath refused %q", path)
+		}
+	}
+	for _, path := range []string{"", "movie.mp4", "../movie.mp4", "C:movie.mp4", "file:/tmp/movie.mp4"} {
+		if rootedPath.MatchString(path) {
+			t.Fatalf("rootedPath accepted %q", path)
+		}
+	}
+}
+
+func TestWriteVideoRejectsUnsupportedDestinations(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{"relative.mp4", filepath.Join("..", "movie.mp4"), filepath.Join(dir, "notes.txt"), dir} {
+		if err := WriteVideo(t.Context(), path, 4, func(context.Context, *os.File) error {
+			t.Fatal("invalid destination reached transfer")
+			return nil
+		}); err == nil {
+			t.Fatalf("WriteVideo accepted %q", path)
+		}
+	}
+}
+
 func TestVideoExportPublishesOnlyCompleteUncanceledOriginal(t *testing.T) {
 	for _, variant := range []string{"success", "short", "canceled", "collision", "failure", "occupied"} {
 		t.Run(variant, func(t *testing.T) {

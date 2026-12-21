@@ -13,6 +13,10 @@ if [ "$#" -eq 0 ]; then
   # not harnesses: two capture pictures for the site, and one is a function the
   # page-side harnesses load.
   for candidate in test/ui/*.js; do
+    # The fixture runner copies this script into a scratch directory that has no
+    # harnesses beside it, and runs it there with no arguments. An unmatched glob
+    # is the literal pattern, which is not a harness and is not an omission.
+    [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
       shoot-docs.js|site-screenshots.js|unread-boundary.js) continue ;;

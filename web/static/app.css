@@ -2234,6 +2234,11 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .msg .bubble.media:has(.shot.shaped) { width: min(384px, 100%); }
 .shot.shaped { aspect-ratio: var(--shot-ratio, 4 / 3); inline-size: 100%; }
 .shot.shaped img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+/* The opener is the box the picture is drawn in, so it has to fill it: a button
+   shrink-fits its content by default, which left the photo at its own width
+   inside a bubble that was already the column's - edge to edge is what the
+   photo is supposed to be. */
+.shot.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
 /* Every state of a shaped photo fills the same box: the picture is on its way,
    it failed, or it is gone. A card of another size in place of the picture is
    what made the bubble jump in the first place. */

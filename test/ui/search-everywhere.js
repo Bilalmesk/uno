@@ -1,0 +1,298 @@
+// The third search scope asks Telegram for the text of messages, which makes it
+// the only one that can spend the account's search rate limit. Two rules follow
+// and neither can be seen in the markup: typing never sends a request, and a
+// flood wait stops the queries instead of being retried under it.
+//
+//   node test/ui/search-everywhere.js
+//
+// Self-contained: it serves web/static itself, so no Python stub and no fixed
+// port. The answers come from this file, one per case, so each row is the case
+// being tested rather than whatever a fixture happened to return.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const PEER = {
+  key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi',
+  username: 'karimel', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: 0, status: 'online', status_at: 0,
+};
+const MESSAGES = [{
+  peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000701,
+  text: 'the chat as it loads', media_kind: '', media_json: '', entities: '',
+  out: false, reply_to: 0, edit_ts: 0, reactions: '',
+}];
+
+// Two rows from two different kinds of chat, which is the point of the scope:
+// messages.search with an empty peer would never return the channel one.
+const HITS = [
+  { peer_key: 'channel:700', msg_id: 90, sender_key: '', ts: 1700000900, title: 'Uno releases',
+    text: 'the release notes', media_kind: '', entities: '', out: false, reply_to: 0, edit_ts: 0 },
+  { peer_key: 'user:1', msg_id: 91, sender_key: 'user:1', ts: 1700000901, title: 'Karim El Yaagoubi',
+    text: 'see the notes', media_kind: '', entities: '', out: false, reply_to: 0, edit_ts: 0 },
+];
+
+const QUERY = 'notes';
+const TRUNCATED_QUERY = 'everything';
+const WAIT_QUERY = 'wait please';
+const HIDDEN_QUERY = 'no text';
+const FAILED_QUERY = 'offline please';
+
+function serve() {
+  const seen = { everywhere: [], around: [] };
+  const json = (res, obj, status = 200) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'Bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, {
+        dialogs: [{
+          peer: PEER,
+          dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 701, read_outbox: 701, read_inbox: 701, folder: 0, order_ts: 1700000701 },
+          last: MESSAGES[0],
+        }],
+      });
+    }
+    if (p === '/api/messages') {
+      const around = url.searchParams.get('around');
+      if (around) seen.around.push({ peer: url.searchParams.get('peer'), around });
+      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 701, read_inbox: 701 });
+    }
+    // The local scope answers nothing: this file is about the other one, and an
+    // empty answer keeps a cached row from being mistaken for a remote one.
+    if (p === '/api/search') return json(res, { hits: [] });
+    if (p === '/api/search/everywhere') {
+      const q = url.searchParams.get('q');
+      seen.everywhere.push(q);
+      if (q === WAIT_QUERY) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ retry_after: 30 }));
+      }
+      if (q === FAILED_QUERY) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'search_offline' }));
+      }
+      if (q === HIDDEN_QUERY) return json(res, { query: q, hits: [], hidden: 2 });
+      if (q === TRUNCATED_QUERY) {
+        return json(res, { query: q, hits: HITS.map((h, i) => ({ ...h, msg_id: h.msg_id + i })), truncated: true });
+      }
+      return json(res, { query: q, hits: HITS });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      return;
+    }
+    if (req.method === 'POST') {
+      req.on('data', () => {});
+      req.on('end', () => json(res, { ok: true }));
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404);
+      return res.end();
+    }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return { server, seen };
+}
+
+const snapshot = (page) => page.evaluate(() => ({
+  rows: [...document.querySelectorAll('#palette-results .hit')].map((h) => ({
+    peer: h.dataset.peer, message: h.dataset.message,
+    title: h.querySelector('.hit-title')?.textContent || '',
+    text: h.querySelector('.hit-text')?.textContent || '',
+  })),
+  count: document.querySelector('#palette-count').textContent,
+  empty: document.querySelector('#palette-results .hit-empty')?.textContent || '',
+  note: document.querySelector('#palette-note').hidden ? '' : document.querySelector('#palette-note').textContent,
+  noteHidden: document.querySelector('#palette-note').hidden,
+  filtersHidden: document.querySelector('#palette-filters').hidden,
+  scopes: [...document.querySelectorAll('#palette-scopes .palette-scope')].map((b) => ({
+    scope: b.dataset.scope, label: b.textContent.trim(), pressed: b.getAttribute('aria-pressed'),
+  })),
+  placeholder: document.querySelector('#palette-input').placeholder,
+  activePeer: document.querySelector('#palette-results .hit:focus')?.dataset.peer || '',
+}));
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900'],
+    defaultViewport: { width: 1440, height: 900 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+    // The 429 and the 502 below are answers this file asks for on purpose, and
+    // the browser logs every non-200 as a console error. The uncaught errors are
+    // what this row is about, so those are what it counts.
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/avatar|404|429|502|Failed to load resource/.test(m.text())) errors.push(m.text());
+    });
+    await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForSelector('.msg', { timeout: 8000 });
+    await sleep(300);
+
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+
+    // 1. The scope is offered, with its own words, and it is not the default.
+    const opened = await snapshot(page);
+    check('the palette offers a message search of Telegram',
+      opened.scopes.map((s) => s.scope).join(',') === 'local,public,everywhere' &&
+      opened.scopes.find((s) => s.scope === 'everywhere').label === 'Messages on Telegram',
+      opened.scopes.map((s) => s.scope + '=' + s.label).join(' | '));
+    check('it is not the scope the palette opens on',
+      opened.scopes.find((s) => s.scope === 'everywhere').pressed === 'false',
+      JSON.stringify(opened.scopes));
+
+    // 2. Typing in the local scope asks Telegram nothing.
+    await page.type('#palette-input', QUERY);
+    await sleep(400);
+    check('typing in the local scope asks Telegram nothing', app.seen.everywhere.length === 0,
+      app.seen.everywhere.join(','));
+
+    // 3. Choosing the scope says what it does, and still asks nothing.
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(200);
+    const scoped = await snapshot(page);
+    check('the scope explains that it asks Telegram and runs on Enter',
+      /Enter/.test(scoped.note) && !scoped.noteHidden, scoped.note);
+    check('the field says what it searches', /every chat, group and channel/.test(scoped.placeholder), scoped.placeholder);
+    check('the cached-message filters leave, because there are none here', scoped.filtersHidden, String(scoped.filtersHidden));
+    check('choosing the scope on its own asks Telegram nothing', app.seen.everywhere.length === 0,
+      app.seen.everywhere.join(','));
+
+    // 4. Typing alone still asks nothing: this is the rule the scope exists for.
+    await page.click('#palette-input');
+    await page.keyboard.press('End');
+    await page.type('#palette-input', ' more');
+    await sleep(500);
+    check('typing in the message scope asks Telegram nothing', app.seen.everywhere.length === 0,
+      app.seen.everywhere.join(','));
+
+    // 5. Enter asks once, and draws what came back.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#palette-results .hit', { timeout: 6000 });
+    await sleep(200);
+    const drawn = await snapshot(page);
+    check('Enter asks Telegram once, for the text in the field',
+      app.seen.everywhere.length === 1 && app.seen.everywhere[0] === QUERY, app.seen.everywhere.join(','));
+    check('a channel result is drawn with its chat and its text',
+      drawn.rows.length === 2 && drawn.rows[0].peer === 'channel:700' &&
+      drawn.rows[0].title === 'Uno releases' && drawn.rows[0].text === 'the release notes',
+      JSON.stringify(drawn.rows));
+    check('the count says how many are on the page', /2/.test(drawn.count) && /Telegram/.test(drawn.count), drawn.count);
+
+    // 6. A full page says it is a page rather than a total.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', TRUNCATED_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /first/.test(document.querySelector('#palette-count').textContent), { timeout: 6000 });
+    const truncated = await snapshot(page);
+    check('a full page is reported as the first N, not as everything',
+      /first 2/.test(truncated.count), truncated.count);
+
+    // 7. A flood wait stops the queries instead of being retried under it.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', WAIT_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /wait/.test(document.querySelector('#palette-results').textContent), { timeout: 6000 });
+    const before = app.seen.everywhere.length;
+    const waited = await snapshot(page);
+    check('a flood wait is shown as a wait', /wait 30s/.test(waited.empty), waited.empty);
+    await page.keyboard.press('Enter');
+    await sleep(400);
+    check('Enter during the wait asks Telegram nothing', app.seen.everywhere.length === before,
+      `${before} -> ${app.seen.everywhere.length}`);
+
+    // 8. A match with no text to show is counted rather than drawn as an empty
+    // row or called "nothing matched".
+    await page.evaluate(() => { state.everywhereWaitUntil = 0; });
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', HIDDEN_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /no text/.test(document.querySelector('#palette-results').textContent), { timeout: 6000 });
+    const hidden = await snapshot(page);
+    check('matches with nothing to draw are counted, not called a miss',
+      /2 matched but has no text/.test(hidden.empty), hidden.empty);
+
+    // 9. A failure names the kind of failure rather than the transport's words.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', FAILED_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /not connected/.test(document.querySelector('#palette-results').textContent), { timeout: 6000 });
+    const failed = await snapshot(page);
+    check('a failure is the page\'s own sentence, in its own words',
+      /not connected yet/.test(failed.empty), failed.empty);
+
+    // 10. A row opens the chat at the message it names.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#palette-results .hit', { timeout: 6000 });
+    await page.click('#palette-results .hit[data-peer="channel:700"]');
+    await sleep(400);
+    const openedRow = app.seen.around.filter((r) => r.around === '90');
+    check('a result opens the chat at that message',
+      openedRow.length === 1 && openedRow[0].peer === 'channel:700',
+      JSON.stringify(app.seen.around));
+
+    // 11. Leaving the scope clears what it drew, so a cached search is never
+    // drawn under a remote scope's rows or the other way round.
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await sleep(200);
+    const reopened = await snapshot(page);
+    check('reopening the palette starts in the local scope again',
+      reopened.scopes.find((s) => s.scope === 'local').pressed === 'true' &&
+      reopened.scopes.find((s) => s.scope === 'everywhere').pressed === 'false',
+      JSON.stringify(reopened.scopes));
+    check('the note that belongs to the message scope is gone', reopened.noteHidden, String(reopened.noteHidden));
+
+    check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    await page.close();
+  } finally {
+    await browser.close();
+    app.server.close();
+  }
+
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})().catch((err) => { console.error(err); process.exitCode = 1; });

@@ -197,11 +197,11 @@ func searchTitles(users []tg.UserClass, chats []tg.ChatClass) map[string]string 
 		switch c := raw.(type) {
 		case *tg.Channel:
 			if c != nil {
-				titles["channel:"+strconv.Itoa(c.ID)] = c.Title
+				titles["channel:"+strconv.FormatInt(c.ID, 10)] = c.Title
 			}
 		case *tg.Chat:
 			if c != nil {
-				titles["chat:"+strconv.Itoa(c.ID)] = c.Title
+				titles["chat:"+strconv.FormatInt(c.ID, 10)] = c.Title
 			}
 		}
 	}
@@ -211,7 +211,7 @@ func searchTitles(users []tg.UserClass, chats []tg.ChatClass) map[string]string 
 			if name == "" {
 				name = u.Username
 			}
-			titles["user:"+strconv.Itoa(u.ID)] = name
+			titles["user:"+strconv.FormatInt(u.ID, 10)] = name
 		}
 	}
 	return titles

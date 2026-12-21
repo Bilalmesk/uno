@@ -8,6 +8,25 @@ const puppeteer = require('puppeteer-core');
     args: ['--no-sandbox', '--disable-gpu'],
   });
   const page = await b.newPage();
+  // The server sends only the marked summary. Keep this EN/AR fixture shaped
+  // like the grouped at-a-glance block, with literal untrusted markup in it.
+  const summaryNotes = [
+    '## This build at a glance',
+    '',
+    '### Chats and folders',
+    '- Faster chat search',
+    '- الصور تظهر بشكل أوضح',
+    '',
+    '### الوسائط والتنزيلات',
+    '- <img src=example> A download says when it is waiting.',
+    '- <script>window.notesExecuted = true</script>',
+    '- [Unsafe](https://example.invalid/)',
+  ].join('\n');
+  const headingTitles = ['This build at a glance', 'Chats and folders', 'الوسائط والتنزيلات'];
+  const bulletTexts = [
+    'Faster chat search', 'الصور تظهر بشكل أوضح', '<img src=example> A download says when it is waiting.',
+    '<script>window.notesExecuted = true</script>', '[Unsafe](https://example.invalid/)',
+  ];
   let current = '0.1.50';
   let holdNextLatest = false;
   let heldLatest = null;
@@ -24,11 +43,11 @@ const puppeteer = require('puppeteer-core');
           holdNextLatest = false;
           body = await new Promise(resolve => { heldLatest = resolve; });
         } else body = current === '0.1.50'
-          ? { current, available: { version: '0.1.51', notes: '<img src=example> New layout', url: 'https://example.invalid/' } }
+          ? { current, available: { version: '0.1.51', notes: summaryNotes, url: 'https://example.invalid/' } }
           : { current };
       } else if (p === '/api/updates/current') {
         requested.push('installed');
-        body = { version: current, notes: 'Installed release changelog' };
+        body = { version: current, notes: summaryNotes };
       } else return request.continue();
       await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -41,8 +60,14 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'no automatic opening of the browser');
     await page.click('#update-notice-open');
     await page.waitForSelector('#update-details[open]');
-    assert.equal(await page.$eval('#update-details-notes', el => el.textContent), '<img src=example> New layout');
-    assert.equal(await page.$('#update-details-notes img'), null);
+    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
+    assert.equal(await page.$('#update-details-notes img, #update-details-notes script, #update-details-notes a'), null);
+    assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
+    for (const outside of ['Install Uno', 'Uno-Setup-', 'Full changes', '<!--']) {
+      assert.equal(await page.$eval('#update-details-notes', (el, text) => el.textContent.includes(text), outside), false,
+        `${outside} must stay out of the in-app summary`);
+    }
     await page.click('#update-release-page');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.51');
     await page.keyboard.press('Escape');
@@ -56,7 +81,17 @@ const puppeteer = require('puppeteer-core');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForFunction(() => document.querySelector('#update-notice-title').textContent.includes('Uno was updated'));
     await page.click('#update-notice-open');
-    await page.waitForFunction(() => document.querySelector('#update-details-notes').textContent === 'Installed release changelog');
+    await page.waitForSelector('#update-details-notes h4');
+    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
+    assert.equal(await page.$('#update-details-notes a, #update-details-notes script, #update-details-notes img'), null);
+    assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
+    assert.equal(await page.$eval('#update-details-notes', el => el.querySelectorAll('details, summary').length), 0);
+    assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
+    assert.equal(await page.$$eval('#update-details-notes h4', els => getComputedStyle(els[2]).direction), 'rtl');
+    await page.setViewport({ width: 360, height: 480 });
+    assert.ok(await page.$eval('#update-details', el => el.scrollWidth <= el.clientWidth));
+    await page.setViewport({ width: 800, height: 600 });
     await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
@@ -86,13 +121,13 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelector('#update-check').disabled);
     };
-    const answerCheck = async (version) => {
+    const answerCheck = async (version, notes = 'Synthetic update available') => {
       // Browser interception runs in Node, not inside the page.
       for (let i = 0; !heldLatest && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(typeof heldLatest, 'function', 'manual check reached the mocked network');
       const reply = heldLatest;
       heldLatest = null;
-      reply({ current, available: { version, notes: 'Synthetic update available' } });
+      reply({ current, available: { version, notes } });
       await page.waitForFunction(() => !document.querySelector('#update-check').disabled);
     };
     const focused = () => page.evaluate(() => document.activeElement.id);
@@ -164,6 +199,16 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(await focused(), 'update-auto', 'a newer focus decision wins over dialog return');
     assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'late or manual results never launch a browser');
-    console.log('Update notices: safe release links, changelog, saved preference, retired Settings requests and keyboard return focus passed.');
+    // With no inline notes (for example a malformed marked body), the dialog
+    // says where the notes are and keeps the exact-version GitHub button.
+    await beginCheck();
+    await answerCheck('0.1.56', '');
+    await page.waitForSelector('#update-details[open]');
+    assert.equal(await page.$eval('#update-details-notes', el => el.textContent.trim()), 'Read the release notes on GitHub.');
+    await page.click('#update-release-page');
+    assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.56');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement.id === 'update-check');
+    console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests and keyboard return focus passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

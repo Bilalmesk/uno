@@ -1,0 +1,274 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// A video opens in the player, not in the chat row: the click puts the player on
+// screen with the poster the card was already showing, and nothing is ever said
+// in words where the picture belongs. These checks hold that shape: no status
+// text at any moment, the poster until the first decoded frame, a transport that
+// drives the element it belongs to, keyboard and RTL, and a close that stops the
+// video and puts focus back where it came from.
+const row = '.msg[data-id="412"]';
+const card = `${row} .play.video`;
+const dialog = '#player';
+const video = '#player-video';
+const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i;
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1100, height: 720 });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector(card, { visible: true });
+
+    let plays = 0;
+    let held = null;
+    let failNext = '';
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path !== '/api/play') return request.continue();
+      plays += 1;
+      if (failNext === 'nourl') {
+        failNext = '';
+        return request.respond({ status: 200, contentType: 'application/json', body: '{}' });
+      }
+      if (failNext === 'badurl') {
+        failNext = '';
+        return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: 'http://127.0.0.1:1/gone.mp4' }) });
+      }
+      if (plays === 1) { held = request; return; }
+      return request.continue();
+    });
+
+    // Nothing in the page may say what it is doing while the picture is missing.
+    const seen = [];
+    await page.exposeFunction('noteStatus', (text) => { if (STATUS_WORDS.test(text)) seen.push(text); });
+    await page.evaluate(() => {
+      const watch = () => {
+        const text = document.body.innerText || '';
+        const hit = text.match(/Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i);
+        if (hit) window.noteStatus(hit[0]);
+      };
+      new MutationObserver(watch).observe(document.body, { subtree: true, childList: true, characterData: true });
+      watch();
+    });
+
+    const state = () => page.evaluate((sel) => {
+      const box = document.querySelector(sel);
+      const v = document.querySelector('#player-video');
+      return {
+        open: box.open,
+        state: box.dataset.state,
+        poster: !document.querySelector('#player-poster').hidden,
+        time: document.querySelector('#player-time').textContent,
+        paused: v.paused,
+        muted: v.muted,
+        volume: v.volume,
+        rate: v.playbackRate,
+        current: v.currentTime,
+        duration: v.duration,
+        ready: v.readyState,
+        hasSrc: !!v.getAttribute('src'),
+        barHidden: document.querySelector('#player-bar').classList.contains('is-hidden'),
+        focused: document.activeElement ? document.activeElement.id || document.activeElement.className : '',
+      };
+    }, dialog);
+
+    // 1. The click opens the player at once, with the poster, while the core is
+    //    still being asked: the request is held here until the check says so.
+    const before = await page.evaluate((sel) => document.querySelector(sel).outerHTML.length, row);
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    const opening = await state();
+    assert.equal(opening.open, true, 'the player opens on the click');
+    assert.equal(opening.poster, true, 'the card poster is the first thing drawn');
+    assert.equal(opening.hasSrc, false, 'nothing is played before the core answers');
+    assert.equal(await page.evaluate(() => document.body.innerText.includes('Preparing video')), false, 'no preparation text');
+    const chatNode = await page.evaluateHandle(() => document.querySelector('#messages'));
+    assert.ok(held, 'the play request is in flight');
+    await held.continue();
+
+    // 2. The reply plays the video, and the poster leaves only once a frame is
+    //    decoded rather than when the reply arrives.
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2 && !v.paused;
+    }, { polling: 50, timeout: 12000 });
+    const playing = await state();
+    assert.equal(playing.state, 'playing');
+    assert.equal(playing.poster, false, 'the poster leaves for the first decoded frame');
+    assert.ok(playing.duration > 0, 'the element knows its duration');
+
+    // 3. The chat is not rebuilt while the video plays: same node, same markup.
+    assert.equal(await page.evaluate((node) => node === document.querySelector('#messages'), chatNode), true, 'the chat list is the same node');
+    assert.equal(await page.evaluate((sel) => document.querySelector(sel).outerHTML.length, row), before, 'the message row is untouched');
+
+    // 4. The transport drives the element it belongs to. The clip is two
+    //    seconds long, so it is paused before the rest is measured: seeking a
+    //    playing clip would race its own end.
+    await page.click('#player-toggle');
+    await page.waitForFunction(() => {
+      const box = document.querySelector('#player');
+      return document.querySelector('#player-video').paused && box.dataset.state === 'paused';
+    }, { timeout: 4000 });
+    assert.equal(await page.$eval('#player-big', (b) => !b.hidden), true, 'a paused video offers the big play button');
+
+    await page.$eval('#player-seek', (el) => { el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime > 0.5, { timeout: 4000 });
+    const sought = await state();
+    assert.ok(sought.current > 0.5, 'the seek bar moves the element');
+    assert.match(sought.time, /^\d:\d\d \/ \d:\d\d$/, 'the clock reads elapsed and total');
+
+    // From the start of the clip: Back cannot move forward and Forward must. A
+    // two-second clip cannot show a ten-second step, but it does show a sign.
+    await page.$eval('#player-seek', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3);
+    await page.click('#player-back');
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3, { timeout: 4000 });
+    await page.click('#player-forward');
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v.currentTime >= v.duration - 0.15;
+    }, { timeout: 4000 });
+
+    await page.click('#player-mute');
+    const muted = await state();
+    assert.equal(muted.muted, true, 'mute silences the element');
+    await page.click('#player-mute');
+    assert.equal((await state()).muted, false, 'unmute restores it');
+
+    await page.select('#player-speed', '1.5');
+    assert.equal((await state()).rate, 1.5, 'the speed menu sets the playback rate');
+
+    // 4b. Fullscreen asks the stage, because a dialog element refuses to be the
+    //     fullscreen element outright - which is how this button once did
+    //     nothing at all while looking wired.
+    await page.click('#player-fullscreen');
+    assert.equal(await page.waitForFunction(() => !!document.fullscreenElement, { timeout: 6000 }).then(() => true, () => false),
+      true, 'the fullscreen button fills the screen');
+    assert.equal(await page.evaluate(() => document.fullscreenElement.id), 'player-stage', 'the stage is the fullscreen element');
+    await page.waitForFunction(() => document.querySelector('#player-fullscreen').getAttribute('aria-label') === 'Exit fullscreen', { timeout: 6000 });
+    await page.click('#player-fullscreen');
+    await page.waitForFunction(() => !document.fullscreenElement, { timeout: 6000 });
+    await page.waitForFunction(() => document.querySelector('#player-fullscreen').getAttribute('aria-label') === 'Fullscreen', { timeout: 6000 });
+
+    // 5. Keyboard: space plays and pauses, arrows seek, m mutes, Escape closes.
+    await page.focus('#player-stage');
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => !document.querySelector('#player-video').paused, { timeout: 4000 });
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.querySelector('#player-video').paused, { timeout: 4000 });
+    await page.$eval('#player-seek', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3, { timeout: 4000 });
+    // The fixture clip is two seconds long, so a ten-second step forward lands
+    // on the end: the check is that the key steps at all and clamps, not the
+    // size of the step, which a two-second clip cannot measure.
+    const dur = (await state()).duration;
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction((end) => document.querySelector('#player-video').currentTime >= end - 0.15, { timeout: 4000 }, dur);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime <= 0.15, { timeout: 4000 });
+    await page.keyboard.press('KeyM');
+    assert.equal((await state()).muted, true, 'the m key mutes');
+    await page.keyboard.press('KeyM');
+
+    // 6. Closing stops it, forgets the source, and returns focus to the card.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+    const closed = await state();
+    assert.equal(closed.hasSrc, false, 'closing drops the source');
+    assert.equal(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), card), true, 'focus goes back to the card');
+
+    // 7. A player closed while the core is still answering never starts playing.
+    plays = 0;
+    held = null;
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    await page.click('#player-close');
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+    assert.ok(held, 'the second play request is held');
+    await held.continue();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal((await state()).hasSrc, false, 'a closed player never takes the late reply');
+
+    // 8. A reply that cannot be played says so, in one sentence, and offers the
+    //    retry that is the only thing a person can do about it. Both ways it can
+    //    fail are checked: the core answering without a playable address, and an
+    //    address the element cannot load, which is the same sentence the round
+    //    video already uses for a source it cannot decode.
+    const failWith = async (mode, sentence) => {
+      failNext = mode;
+      await page.click(card);
+      await page.waitForSelector(dialog, { visible: true });
+      await page.waitForFunction(() => !document.querySelector('#player-error').hidden, { timeout: 12000 });
+      assert.equal(await page.$eval('#player-error-text', (el) => el.textContent.trim()), sentence);
+      assert.equal(await page.$eval('#player-retry', (el) => !el.hidden), true, 'the failure offers a retry');
+      assert.equal(await page.$eval('#player-bar', (el) => getComputedStyle(el).display), 'none', 'a video that cannot play shows no transport');
+      await page.click('#player-close');
+      await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+    };
+    await failWith('nourl', 'Video could not be played. Try again.');
+    await failWith('badurl', 'This video format cannot be played in Uno.');
+
+    // 9. Arabic: the transport mirrors, and the timeline does not. A right-to-left
+    //    reader must still see the start of the video at the left-hand edge.
+    await page.evaluate(() => { document.documentElement.dir = 'rtl'; });
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    const mirrored = await page.evaluate(() => {
+      const box = document.querySelector('#player');
+      const close = document.querySelector('#player-close').getBoundingClientRect();
+      const bar = document.querySelector('#player-bar').getBoundingClientRect();
+      const seek = getComputedStyle(document.querySelector('#player-seek')).direction;
+      return { closeLeft: close.left < window.innerWidth / 2, barWidth: Math.round(bar.width), seek };
+    });
+    assert.equal(mirrored.closeLeft, true, 'the close button moves to the reading-start corner');
+    assert.equal(mirrored.seek, 'ltr', 'time runs left to right in both languages');
+    // The labels say Back and Forward, so the arithmetic has to as well: a row
+    // that mirrors the buttons must not mirror what they do.
+    await page.$eval('#player-seek', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3);
+    await page.click('#player-back');
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3, { timeout: 4000 });
+    await page.click('#player-forward');
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v.currentTime >= v.duration - 0.15;
+    }, { timeout: 4000 });
+    await page.click('#player-close');
+    await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
+
+    // 10. A paused video whose message loses its media closes the window. This
+    //     is the case a stale player would linger in: nothing is ticking, so the
+    //     guard cannot depend on playback events alone.
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2;
+    }, { timeout: 12000 });
+    await page.click('#player-toggle');
+    await page.waitForFunction(() => document.querySelector('#player-video').paused);
+    assert.equal((await state()).open, true, 'the window is open on a paused clip');
+    await page.evaluate(() => {
+      const row = state.messages.find((m) => m.msg_id === 412);
+      window.__unoEvent('message', { peer_key: state.active, message: { ...row, text: 'Attachment replaced', media_kind: '', media_json: '' } });
+    });
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => !!document.querySelector('#player-video').getAttribute('src')), false,
+      'a paused video whose message loses its media closes the window and drops the source');
+
+    assert.deepEqual(seen, [], 'no status sentence was ever shown: ' + seen.join(', '));
+    assert.deepEqual(errors, [], 'no page errors: ' + errors.join(', '));
+    console.log('Video player: opens on the click with the poster, plays with no status text, transport, keyboard, RTL, close and failure recovery passed.');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

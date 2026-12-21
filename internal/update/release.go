@@ -139,13 +139,53 @@ func (c *Client) get(ctx context.Context, path string) (Release, build, error) {
 	if !ok || !strings.HasPrefix(raw.Tag, "v") || raw.Draft || raw.Prerelease {
 		return Release{}, build{}, errors.New("GitHub did not return a published stable Uno release")
 	}
-	notes := []rune(strings.TrimSpace(raw.Body))
-	if len(notes) > 12000 {
-		notes = append(notes[:12000], '…')
-	}
+	notes := releaseNotes(raw.Body)
 	return Release{
 		Version: strings.TrimPrefix(raw.Tag, "v"),
 		URL:     releaseRoot + raw.Tag,
-		Notes:   string(notes),
+		Notes:   notes,
 	}, rev, nil
+}
+
+const (
+	notesLimit   = 12000
+	summaryStart = "<!-- uno-whats-new:start -->"
+	summaryEnd   = "<!-- uno-whats-new:end -->"
+)
+
+// releaseNotes returns what Uno shows inline. A body without markers keeps the
+// whole trimmed body, capped as before. A body with markers contributes only
+// one ordered, nonempty summary between standalone marker lines; malformed,
+// repeated or oversized markers return no inline notes so the exact-version
+// GitHub link remains the way to read the release. Markers are checked on the
+// whole byte-bounded body before the display limit is applied.
+func releaseNotes(body string) string {
+	if !strings.Contains(body, summaryStart) && !strings.Contains(body, summaryEnd) {
+		notes := []rune(strings.TrimSpace(body))
+		if len(notes) > notesLimit {
+			notes = append(notes[:notesLimit], '…')
+		}
+		return string(notes)
+	}
+	if strings.Count(body, summaryStart) != 1 || strings.Count(body, summaryEnd) != 1 {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	start, end := -1, -1
+	for i, line := range lines {
+		switch strings.TrimSpace(line) {
+		case summaryStart:
+			start = i
+		case summaryEnd:
+			end = i
+		}
+	}
+	if start < 0 || end < 0 || start >= end {
+		return ""
+	}
+	summary := strings.TrimSpace(strings.Join(lines[start+1:end], "\n"))
+	if summary == "" || len([]rune(summary)) > notesLimit {
+		return ""
+	}
+	return summary
 }

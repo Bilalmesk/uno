@@ -4,13 +4,15 @@
 
 **Chats and media, at home on Windows.** Uno is an unofficial Telegram desktop client with cached chat search, attachment review, English and Arabic interfaces, and a Vault for organizing a channel’s media.
 
-[Download for Windows](https://github.com/Bilalmesk/uno/releases/latest) · [Product walkthrough](https://bilalmesk.github.io/uno/) · [Feature status](docs/PARITY.md)
+[Download for Windows](https://github.com/Bilalmesk/uno/releases/latest) · [What shipped](https://github.com/Bilalmesk/uno/releases) · [Product walkthrough](https://bilalmesk.github.io/uno/) · [Feature status](docs/PARITY.md)
 
 ![Uno’s actual chat interface with fictional sample conversations involving Bilal, Karim, Hamza, and Youssef](docs/assets/demo-chat.webp)
 
 *The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault and Arabic layout. The illustrated profile pictures are only part of the demo.*
 
 ## Start here
+
+The [latest release](https://github.com/Bilalmesk/uno/releases/latest) is the installable build. This README follows the source on `main`, so some features described below may arrive in a later installer.
 
 1. Download **Uno-Setup** from the [latest Windows release](https://github.com/Bilalmesk/uno/releases/latest).
 2. Create your own Telegram API ID and hash at [my.telegram.org/apps](https://my.telegram.org/apps).
@@ -28,7 +30,7 @@ Uno uses the Telegram API and is not affiliated with or endorsed by Telegram. **
 
 ## What it is
 
-Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (tao + wry) that owns the window, the icon, the Start Menu entry and the tray, and serves the interface from inside its own binary. `uno.exe` is the core: it speaks MTProto 2.0 through [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a local SQLite database, and talks to the shell over a pipe, one JSON message per line. There is no browser and no listening port in the packaged app. The interface is hand-written CSS and vanilla JavaScript, with no framework and no build step. Your API credentials and session are encrypted with Windows DPAPI, tied to your Windows account.
+Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (tao + wry) that owns the window, the icon, the Start Menu entry and the tray, and serves the interface from inside its own binary. `uno.exe` is the core: it speaks MTProto 2.0 through [gotd/td](https://github.com/gotd/td), caches chats, messages and media in a local SQLite database, and talks to the shell over a pipe, one JSON message per line. The packaged interface does not open a separate browser or listen on a public port. Media playback uses a private loopback listener. The interface is hand-written CSS and vanilla JavaScript, with no framework and no build step. Your API credentials and session are encrypted with Windows DPAPI, tied to your Windows account.
 
 ## Sending attachments
 
@@ -95,7 +97,7 @@ In **Settings → Exact read time**, you can ask Telegram to apply your Last See
 
 ## Updates
 
-Uno checks the official GitHub release repository after sign-in, at most once a day after a successful check, and Settings has a switch that stops the daily check (the button still checks on demand). **Settings → Check for updates** also checks on demand. A newer stable release shows a notice with its release notes and a link to the official download. After a later version starts, **What’s new** links to that installed version’s notes. Checks use no Telegram credentials and notes are shown as plain text. This does not download and execute installers automatically; use the official setup to update.
+Uno checks the official GitHub release repository after sign-in, at most once a day after a successful check, and Settings has a switch that stops the daily check (the button still checks on demand). **Settings → Check for updates** also checks on demand. A newer stable release shows a notice with its release notes and a link to the official download. After a later version starts, Uno shows a **What’s new** banner once for that upgrade. Open it to read the installed version’s notes, grouped into sections where the release provides them. Checks use no Telegram credentials. Notes cannot run scripts or open links; **Open release on GitHub** opens Uno’s official page for that version. Uno does not download or run installers automatically. Use the official Setup EXE to update.
 
 ## Message width
 
@@ -119,7 +121,7 @@ bash test/ui/run-all.sh
 1. The version in all six places: `internal/server/server.go`, `internal/tg/manager.go`, `shell/Cargo.toml`, `shell/Cargo.lock` (the `uno-shell` package only), `packaging/uno.wxs` and `packaging/bundle.wxs`, including its `MsiPackage` source name.
 2. The artifact names in `.github/workflows/build.yml`, which are written out seven times (`dist/uno-<version>-x64.msi` and `dist/Uno-Setup-<version>.exe`). The bundle looks for the MSI under its versioned name, so a bumped `.wxs` with unbumped workflow names fails on a missing source.
 3. `docs/PARITY.md`'s header, which names the release it describes and links to its notes. A stale header is a stale claim in the one file whose purpose is to be accurate.
-4. `releases/v<version>.md`, the notes the update notice links to.
+4. `releases/v<version>.md`, using the [release-note template](releases/TEMPLATE.md). These notes appear on GitHub and in **What’s new**.
 
 Pushing a version tag such as `v0.1.75` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
 
@@ -141,15 +143,15 @@ A handoff should include the PR head, the base or merge-candidate SHA, the job l
 
 The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the Windows composer uses Uno’s private pipe, with `/api/upload-b64` for small attachments and bounded staging requests for large ones. Large uploads do not pass through the multipart parser.
 
-## What is proven, and what is not
+## How Uno is tested
 
 This section matters more than any badge.
 
-**Proven by the gates.** The Go and Rust code compiles on Windows. The interface is driven end to end against a stub core: messages, replies, edits, forwards, deletes, links, the send path (a bubble appears before the server answers and settles in place), photos, video and voice playback through a real player, the series panel, keyboard navigation and cached search. The installed app is started on a clean Windows runner and must open a window, answer its core, play a clip and seek in it, and write the log lines the gates read. The installer installs, launches, and uninstalls without leaving a session behind.
+**Checks run on every change.** The Go and Rust code compiles on Windows. The interface is driven end to end against a stub core: messages, replies, edits, forwards, deletes, links, the send path (a bubble appears before the server answers and settles in place), photos, video and voice playback through a real player, the series panel, keyboard navigation, cached search, the story shelf and viewer including the ghost path, and the message search that asks Telegram. The installed app is started on a clean Windows runner and must open a window, answer its core, play a clip and seek in it, and write the log lines the gates read. The installer installs, launches, upgrades over a pinned older public release and a separate fixture with the session and the registration preserved, refuses a downgrade, and uninstalls without leaving a session behind.
 
-**Not proven, because it needs a real account.** No Telegram account has ever been signed in from the machine that builds this. So a real sign-in, real sends, a real channel scan and a real file download are unproven by the gates: their logic is covered by tests, and the first person to use them is the first real evidence. If something misbehaves there, the log says which part.
+**Manual testing with two accounts.** Uno’s maintainer manually tests each release with two Telegram accounts. That practice is separate from the automated evidence in this repository, which does not certify a manual run; see each release’s notes for what was checked for that build. If something misbehaves with a real account, the log says which part.
 
-**Not proven, because it needs a real desktop.** The taskbar icon goes both ways on identical code, which is documented rather than hidden. Anything about how the app feels on a specific machine, its speed on a large channel, or how Windows itself renders it, comes from people running it, not from this repository.
+**On a specific machine.** The taskbar icon goes both ways on identical code, which is documented rather than hidden. How the app feels on a specific machine, its speed on a large channel, or how Windows itself renders it comes from people running it, and the diagnostics name which part did what.
 
 ## Where your data lives
 

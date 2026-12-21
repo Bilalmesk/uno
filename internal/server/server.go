@@ -1608,35 +1608,46 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	result, err := s.mgr.SearchPublic(ctx, q)
+	if err != nil && tg.PublicSearchRetryable(firstCode(err)) && ctx.Err() == nil {
+		// Telegram's own network failed between data centres. That class
+		// usually answers the second time, and it is the only class worth a
+		// second attempt: a refusal, a flood wait or an offline session does
+		// not improve by asking again, and asking again during a flood makes
+		// the wait longer.
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		result, err = s.mgr.SearchPublic(ctx, q)
+	}
 	if err != nil {
-		// A flood wait is a status the page can act on: it counts down and
-		// stops firing queries, which is the only thing that lets the wait
-		// expire. Answering 502 for it made the countdown unreachable and let
-		// every keystroke lengthen the wait.
-		var wait *tg.WaitError
-		if errors.As(err, &wait) {
+		code, detail := tg.PublicSearchFailure(err)
+		if ctx.Err() != nil {
+			code, detail = tg.SearchTimeout, ""
+		}
+		// The raw error goes to the core's own log, which the diagnostics
+		// screen serves, so the next occurrence can be read afterwards. The
+		// page gets the code and the short detail and nothing else: raw text
+		// here can carry a deadline or a data centre address, and cannot be
+		// translated.
+		log.Printf("uno: public directory search failed: query=%q code=%s detail=%q err=%v", q, code, detail, err)
+		// A flood wait is a status the page acts on: it counts down and stops
+		// firing queries, which is the only thing that lets the wait expire.
+		if code == tg.SearchFlood {
 			fail(w, http.StatusTooManyRequests, err)
 			return
 		}
-		// A code, not the error's own words. humanError passes anything that is
-		// not a Telegram error straight through, so the raw text here can be
-		// "context deadline exceeded" or a dialer message carrying the data
-		// centre's address - neither belongs in the results box, and neither can
-		// be translated. The page maps these three codes to sentences it owns.
-		code := "search_failed"
-		switch {
-		case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
-			// The handler's own deadline, or one the transport reported: either
-			// way the reader gets the sentence for a slow answer, not the
-			// transport's words.
-			code = "search_timeout"
-		case errors.Is(err, tg.ErrPublicSearchOffline):
-			code = "search_offline"
-		}
-		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code, "detail": detail})
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// firstCode is the state a failed directory search ended in, before the retry
+// decides whether a second attempt is worth making.
+func firstCode(err error) string {
+	code, _ := tg.PublicSearchFailure(err)
+	return code
 }
 
 // everywhereSearchManager is the search that asks Telegram for messages across

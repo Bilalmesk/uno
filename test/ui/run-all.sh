@@ -454,6 +454,11 @@ stop_fixture
 # Saved Messages is a chat in the list before the chat itself exists: the row is
 # drawn from the account's own self peer, and must not double when the real
 # dialog arrives (#418).
+# Every custom folder is drawn with something, the icon a person picks is local
+# and tied to that folder, and nothing here writes to the Telegram filter (#415).
+start_fixture 8947 || exit 1
+run node test/ui/folder-icons.js http://127.0.0.1:8947/
+stop_fixture
 start_fixture 8949 app-saved || exit 1
 run node test/ui/saved-messages.js http://127.0.0.1:8949/#peer=user:1
 stop_fixture

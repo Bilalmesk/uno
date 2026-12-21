@@ -2014,9 +2014,21 @@ function folderTitle(title) {
   return clean;
 }
 
+// Which shape the rail takes. Three are drawn; one ships. The choice is read
+// once, so the rail can be photographed in each without a rebuild, and an
+// unknown value falls back to the one that ships.
+const RAIL_STYLES = ['native', 'editorial', 'compact'];
+function railStyle() {
+  let stored = '';
+  try { stored = localStorage.getItem('uno-rail-style') || ''; } catch (_) { /* private mode */ }
+  return RAIL_STYLES.includes(stored) ? stored : 'native';
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
+  const rail = $('#folder-rail');
+  if (rail) rail.dataset.railStyle = railStyle();
   // Telegram may place All Chats after a custom folder. Preserve that order.
   const synced = state.chatFolders.filters;
   let tabs;

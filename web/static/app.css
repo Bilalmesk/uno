@@ -3137,3 +3137,79 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
   .player-time { font-size: 11px; }
 }
+
+/* Three shapes for the folder rail, one of them shipping. The rail carries
+   data-rail-style, so the same markup is drawn three ways and the chosen one
+   ships rather than being redrawn. Nothing here applies unless it matches. */
+
+/* 1. Native: icon over label, stacked, the active one a filled pill. Closest to
+   what Telegram's own folder tabs do, so it is the one that reads as familiar. */
+#folder-rail[data-rail-style="native"] .folders { gap: 6px; }
+#folder-rail[data-rail-style="native"] .chip {
+  flex-direction: column;
+  gap: 3px;
+  justify-content: center;
+  min-block-size: 54px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  font-size: 11px;
+}
+#folder-rail[data-rail-style="native"] .chip > .folder-label { flex: none; inline-size: 100%; text-align: center; }
+#folder-rail[data-rail-style="native"] .chip > .folder-icon { inline-size: 18px; block-size: 18px; }
+#folder-rail[data-rail-style="native"] .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+#folder-rail[data-rail-style="native"] .chip.active { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+#folder-rail[data-rail-style="native"] .chip.active::before { content: none; }
+
+/* 2. Editorial: a rounded card per row with its own tint, a larger icon, the
+   name at full weight, the applied card lifted with a shadow and a hairline
+   accent. Warmer, and the risk is that it reads as busy. */
+#folder-rail[data-rail-style="editorial"] .folders { gap: 8px; }
+#folder-rail[data-rail-style="editorial"] .chip {
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--fill-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+#folder-rail[data-rail-style="editorial"] .chip:nth-child(3n+2) { background: color-mix(in srgb, var(--accent) 4%, var(--fill-1)); }
+#folder-rail[data-rail-style="editorial"] .chip:nth-child(3n) { background: color-mix(in srgb, var(--accent) 10%, var(--fill-1)); }
+#folder-rail[data-rail-style="editorial"] .chip > .folder-label { font-weight: 600; }
+#folder-rail[data-rail-style="editorial"] .chip > .folder-icon { inline-size: 20px; block-size: 20px; }
+#folder-rail[data-rail-style="editorial"] .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+#folder-rail[data-rail-style="editorial"] .chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .3), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+#folder-rail[data-rail-style="editorial"] .chip.active::before { content: none; }
+
+/* 3. Compact: icons only at full size; the applied row opens to show its name
+   and the rest open on hover or keyboard focus. The boldest, and the risk is
+   that a name nobody hovers is a name nobody finds. The width change is
+   instant rather than animated, because a rail that reflows on hover is jank. */
+#folder-rail[data-rail-style="compact"] .folders { gap: 6px; align-items: center; }
+#folder-rail[data-rail-style="compact"] .chip {
+  inline-size: 40px;
+  min-block-size: 40px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border-radius: 12px;
+  transition: none;
+}
+#folder-rail[data-rail-style="compact"] .chip > .folder-label { display: none; }
+#folder-rail[data-rail-style="compact"] .chip > .folder-icon { inline-size: 20px; block-size: 20px; }
+#folder-rail[data-rail-style="compact"] .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+#folder-rail[data-rail-style="compact"] .chip.active,
+#folder-rail[data-rail-style="compact"] .chip:hover,
+#folder-rail[data-rail-style="compact"] .chip:focus-visible {
+  inline-size: 100%;
+  padding-inline: 10px;
+  gap: 8px;
+  justify-content: flex-start;
+  background: var(--fill-2);
+}
+#folder-rail[data-rail-style="compact"] .chip.active > .folder-label,
+#folder-rail[data-rail-style="compact"] .chip:hover > .folder-label,
+#folder-rail[data-rail-style="compact"] .chip:focus-visible > .folder-label { display: block; }
+#folder-rail[data-rail-style="compact"] .chip.active::before { content: none; }

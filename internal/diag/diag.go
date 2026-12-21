@@ -7,6 +7,7 @@ package diag
 
 import (
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -200,4 +201,23 @@ func Reset() {
 	ring = nil
 	failures = map[string]Failure{}
 	level = LevelWarn
+}
+
+// LogError writes one line about a failure: what step it was, the error's type,
+// and the error's own text only when debug was asked for.
+//
+// An error is the one value in a program that can echo a parameter straight
+// back - a query, a file name, a caption - which is why it is the field the log
+// rule refuses by default. A support log still needs to say a step failed and
+// what kind of failure it was, so the type is always written and the text is
+// kept for the case where somebody has already chosen to read everything.
+func LogError(what string, err error) {
+	if err == nil {
+		return
+	}
+	if Enabled(LevelDebug) {
+		log.Printf("%s: %v", what, err)
+		return
+	}
+	log.Printf("%s (%T)", what, err)
 }

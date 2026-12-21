@@ -12,6 +12,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tgerr"
 
+	"uno/internal/diag"
 	"uno/internal/nativeexport"
 	"uno/internal/store"
 )
@@ -43,7 +44,7 @@ func NewQueue(m *Manager) *Queue {
 	// any more. Put it back in the queue before the loop starts, or it stays
 	// "running" for ever and is never picked up again.
 	if _, err := m.st.RequeueRunning(); err != nil {
-		log.Printf("uno: could not requeue interrupted downloads: %v", err)
+		diag.LogError("uno: could not requeue interrupted downloads", err)
 	}
 	// One pause for every bulk request, put back if the app closed mid-throttle.
 	if raw, ok := m.st.GetKV(floodKey); ok {
@@ -77,7 +78,7 @@ func (q *Queue) Run(ctx context.Context) {
 		}
 		dl, ok, err := q.m.st.ClaimNextDownload(time.Now().Unix())
 		if err != nil {
-			log.Printf("uno: could not read the download queue: %v", err)
+			diag.LogError("uno: could not read the download queue", err)
 			continue
 		}
 		if !ok {
@@ -164,7 +165,7 @@ func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultD
 func (q *Queue) failDownload(dl store.Download, reason string, retryAt int64) {
 	changed, err := q.m.st.FinishDownloadRun(dl, store.DownloadFailed, reason, retryAt, nil)
 	if err != nil {
-		log.Printf("uno: could not record the download outcome: %v", err)
+		diag.LogError("uno: could not record the download outcome", err)
 	}
 	if changed {
 		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{

@@ -63,6 +63,18 @@ jobs:
 """
 
 
+UPGRADE_FIXTURE = """# a setup upgrade fixture, the way the repository has one
+throw "Setup exited with $($p.ExitCode); see installer logs"
+throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))"
+throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
+throw "The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))"
+throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count)"
+throw 'Legacy Setup does not match the pinned release checksum'
+throw 'The predecessor Setup does not match the pinned helper source and build manifest'
+throw 'The exact helper-capable prior installation was not registered'
+"""
+
+
 def bare_workflow():
     """The fixture workflow with the probe block cut out."""
     start = WORKFLOW.index("  # Isolated proof")
@@ -89,7 +101,7 @@ class AuditNormalisation(unittest.TestCase):
         # audit.py also asserts the untouched files and the close assets, so the
         # fixture carries them the way the repository does.
         for rel, text in (
-            ("test/windows/setup-upgrade.ps1", "# setup upgrade script\n"),
+            ("test/windows/setup-upgrade.ps1", UPGRADE_FIXTURE),
             ("test/pipe/stub/main.go", "package main\n"),
             ("web/static/window-close.js", "// renderer\n"),
             ("web/static/window-close.css", "/* panel */\n"),
@@ -107,6 +119,9 @@ class AuditNormalisation(unittest.TestCase):
             ["git", "-C", str(self.repo), *args],
             check=True, capture_output=True, text=True,
         ).stdout.strip()
+
+    def write_fixture(self, text):
+        (self.repo / "test/windows/setup-upgrade.ps1").write_text(text, encoding="utf-8")
 
     def write(self, text):
         path = self.repo / ".github" / "workflows" / "build.yml"
@@ -203,6 +218,27 @@ class AuditNormalisation(unittest.TestCase):
         result = self.audit(self.first, dropped)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("no longer waits for setup-window", result.stderr)
+
+    def test_the_upgrade_fixture_may_be_rearranged(self):
+        # The fixture is where a harness fix lands, so its shape is not frozen.
+        # What is held is that it still asserts the properties it asserted.
+        self.write_fixture("\n".join(reversed(UPGRADE_FIXTURE.split("\n"))) + "\n# a new line\n")
+        rearranged = self.commit("rearrange the upgrade fixture")
+        result = self.audit(self.first, rearranged)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Upgrade fixture properties that must survive a harness fix", result.stdout)
+
+    def test_the_upgrade_fixture_may_not_drop_an_assertion(self):
+        # Nothing else compares this file to a baseline: the close probe never
+        # runs it. Deleting an assertion has to be caught here or nowhere.
+        dropped = [line for line in UPGRADE_FIXTURE.split("\n")
+                   if "did not handle and complete the installer quit request" not in line]
+        self.write_fixture("\n".join(dropped))
+        edited = self.commit("drop the quit-request assertion")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no longer asserts that the previous shell completed the installer's quit request",
+                      result.stderr)
 
     def test_the_dependency_gate_may_not_be_edited(self):
         # The release now waits on the advisory gate, so a job that decides

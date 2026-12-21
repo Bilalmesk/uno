@@ -181,6 +181,34 @@ RELEASE_PREREQUISITES = {
     "setup-window": "photographs the setup window and its removal",
 }
 
+# The upgrade fixture is not frozen, and that is deliberate: it is where a
+# Windows harness fix lands, and a freeze on it turned every legitimate fix red.
+# But nothing else compares it to a baseline either - the close probe never runs
+# it, it is invoked by the upgrade fixture jobs - so without something here its
+# own assertions could be deleted and the jobs would still go green. So the
+# properties it checks are named, each with the text that only exists while that
+# assertion does, and every one of them has to still be there. A harness fix may
+# rearrange the file and add assertions; it may not drop a property. Rewording
+# one is a coordinated change, and this is where that gets said.
+FIXTURE_ASSERTIONS = {
+    "a setup run that failed is not read as success":
+        'throw "Setup exited with $($p.ExitCode); see installer logs"',
+    "the previous shell has exited":
+        'throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))"',
+    "the previous shell completed the installer's quit request":
+        'throw "The previous shell did not handle and complete the installer quit request',
+    "the legacy shell exercised WiX's force-close fallback":
+        "throw \"The legacy shell did not exercise WiX's force-close fallback",
+    "exactly one stable bundle registration survives the upgrade":
+        'throw "Expected a single stable Uno bundle entry at',
+    "the legacy setup matches the pinned release checksum":
+        "throw 'Legacy Setup does not match the pinned release checksum'",
+    "the predecessor setup matches its build manifest":
+        "throw 'The predecessor Setup does not match the pinned helper source and build manifest'",
+    "the exact prior installation was registered":
+        "throw 'The exact helper-capable prior installation was not registered'",
+}
+
 JOB_KEY = re.compile(rb"(?m)^  ([A-Za-z0-9_-]+):")
 NEEDS = re.compile(rb"(?m)^    needs:\s*(.+)$")
 
@@ -292,11 +320,19 @@ assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
 # made invisibly - but that also means an edit here is legitimate, and a freeze
 # would turn every legitimate one red. What replaces the freeze is the trigger:
 # a change to either file is looked at, rather than forbidden.
+fixture = source(candidate, "test/windows/setup-upgrade.ps1").decode("utf-8", "replace")
+for property_name, marker in sorted(FIXTURE_ASSERTIONS.items()):
+    assert marker in fixture, (
+        "the upgrade fixture no longer asserts that {p}: the text that assertion fails with is "
+        "gone from the file. A harness fix may move it or add to it; dropping a property the "
+        "release relies on is not a harness fix.".format(p=property_name))
+print("Upgrade fixture properties that must survive a harness fix: " + "; ".join(
+    sorted(FIXTURE_ASSERTIONS)))
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = ("the release path is frozen job by job, the upgrade fixture and the synthetic core "
-           "are watched by gate.py's trigger rather than frozen, and the window-close source is "
-           "present in the candidate")
+checked = ("the release path is frozen job by job, the upgrade fixture still asserts the "
+           "properties the release relies on, and the window-close source is present in the "
+           "candidate")
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

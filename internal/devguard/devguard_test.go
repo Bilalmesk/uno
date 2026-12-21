@@ -1,6 +1,7 @@
 package devguard
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,6 +37,27 @@ func handoff(t *testing.T, g *Guard, base string) string {
 		t.Fatalf("the printed address does not parse: %v", err)
 	}
 	return u.Query().Get("t")
+}
+
+// The session cookie is Secure only when the request itself arrived over TLS.
+func TestSessionCookieIsSecureOnlyOverTLS(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		g := New("tok", "127.0.0.1:8787")
+		req := httptest.NewRequest("GET", "/?t="+handoff(t, g, "http://127.0.0.1:8787"), nil)
+		req.Host = "127.0.0.1:8787"
+		if secure {
+			req.TLS = &tls.ConnectionState{}
+		}
+		rec := httptest.NewRecorder()
+		g.Wrap(okHandler()).ServeHTTP(rec, req)
+		cookies := rec.Result().Cookies()
+		if rec.Code != http.StatusOK || len(cookies) != 1 {
+			t.Fatalf("tls=%v: answered %d with cookies %v", secure, rec.Code, cookies)
+		}
+		if cookies[0].Secure != secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+			t.Fatalf("tls=%v: cookie %+v", secure, cookies[0])
+		}
+	}
 }
 
 // The printed address is served, and it leaves a cookie so the page's own

@@ -178,6 +178,30 @@ func TestSwitchCancelsOldRequestsAndNeverReusesScope(t *testing.T) {
 	}
 }
 
+func TestProfileIDsAreOnlyPrimaryOrGeneratedHex(t *testing.T) {
+	root := t.TempDir()
+	invalid := []string{
+		"", ".", "..", "../primary", "primary/../x", "Primary",
+		strings.Repeat("a", 31), strings.Repeat("a", 33),
+		strings.Repeat("A", 32), strings.Repeat("g", 32),
+		strings.Repeat("a", 32) + "\n",
+	}
+	for _, id := range invalid {
+		if _, err := ProfilePaths(root, id); err == nil {
+			t.Fatalf("ProfilePaths accepted %q", id)
+		}
+	}
+	if err := (Registry{Active: Primary, Profiles: []Profile{{ID: Primary}, {ID: strings.Repeat("A", 32)}}}).validate(); err == nil {
+		t.Fatal("registry accepted an uppercase profile ID")
+	}
+	generated := strings.Repeat("a", 32)
+	for _, id := range []string{Primary, generated} {
+		if _, err := ProfilePaths(root, id); err != nil {
+			t.Fatalf("ProfilePaths refused %q: %v", id, err)
+		}
+	}
+}
+
 func TestRegistryRejectsBrokenIndexAndRedirectedProfile(t *testing.T) {
 	root := t.TempDir()
 	if _, err := ProfilePaths(root, "../primary"); err == nil {

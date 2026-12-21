@@ -10,11 +10,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
 const Primary = "primary"
 
 const indexFile = "accounts.v1.json"
+
+// profileID is the only definition of a local profile ID: the original
+// "primary" profile, or one Uno-generated lowercase hex identifier.
+var profileID = regexp.MustCompile(`^(primary|[0-9a-f]{32})$`)
 
 type Profile struct {
 	ID    string `json:"id"`
@@ -24,21 +29,6 @@ type Profile struct {
 type Registry struct {
 	Active   string    `json:"active"`
 	Profiles []Profile `json:"profiles"`
-}
-
-func validID(id string) bool {
-	if id == Primary {
-		return true
-	}
-	if len(id) != 32 {
-		return false
-	}
-	for _, ch := range id {
-		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func RandomID() (string, error) {
@@ -64,7 +54,7 @@ func (r Registry) validate() error {
 		return errors.New("the account list is empty")
 	}
 	for _, p := range r.Profiles {
-		if !validID(p.ID) || ids[p.ID] {
+		if !profileID.MatchString(p.ID) || ids[p.ID] {
 			return errors.New("the account list contains an invalid profile")
 		}
 		ids[p.ID] = true
@@ -134,7 +124,7 @@ type Paths struct {
 // ProfilePaths accepts only Uno-generated IDs. Reject redirected account
 // directories: a profile must not accidentally use a different profile's DB.
 func ProfilePaths(root, id string) (Paths, error) {
-	if !validID(id) {
+	if !profileID.MatchString(id) {
 		return Paths{}, errors.New("invalid local account ID")
 	}
 	if id == Primary {

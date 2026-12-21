@@ -56,6 +56,9 @@ func writeAutomaticVideo(ctx context.Context, directory, filename string, size i
 			return ErrDownloadFolder
 		}
 	}
+	if !rootedPath.MatchString(directory) {
+		return ErrDownloadFolder
+	}
 	release, err := lockDownloadDir(directory)
 	if err != nil {
 		return ErrDownloadFolder

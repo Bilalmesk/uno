@@ -56,6 +56,7 @@ type Server struct {
 	peerActions  peerActionManager
 	draft        draftSaver
 	stories      storyManager
+	everywhere   everywhereSearchManager
 	hub          *tg.Hub
 	stream       *stream.Server
 	updates      *update.Client
@@ -67,7 +68,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, draft: mgr, stories: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -156,6 +157,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/avatar-b64", s.handleAvatarBase64)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/search/public", s.handlePublicSearch)
+	s.mux.HandleFunc("GET /api/search/everywhere", s.handleEverywhereSearch)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/about", s.handleAbout)
 	s.mux.HandleFunc("GET /api/updates/latest", s.handleLatestUpdate)
@@ -1610,6 +1612,50 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 			// The handler's own deadline, or one the transport reported: either
 			// way the reader gets the sentence for a slow answer, not the
 			// transport's words.
+			code = "search_timeout"
+		case errors.Is(err, tg.ErrPublicSearchOffline):
+			code = "search_offline"
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// everywhereSearchManager is the search that asks Telegram for messages across
+// the account's chats. A field rather than a direct call on mgr, so the route's
+// status contract can be driven by a fake.
+type everywhereSearchManager interface {
+	SearchEverywhere(ctx context.Context, query string) (tg.GlobalSearch, error)
+}
+
+// handleEverywhereSearch answers the third group of the search: Telegram's own
+// index of the messages in this account's chats, groups and channels. It has
+// its own route for the same reason the directory does - typing in the local
+// search must never reach Telegram by accident - and it is the only route that
+// can spend the search rate limit, so a flood wait is answered as one.
+func (s *Server) handleEverywhereSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, tg.GlobalSearch{Query: q, Hits: []store.SearchHit{}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	result, err := s.everywhere.SearchEverywhere(ctx, q)
+	if err != nil {
+		// The wait is a status the page acts on: it counts down and stops
+		// firing queries, which is the only thing that lets the wait expire.
+		var wait *tg.WaitError
+		if errors.As(err, &wait) {
+			fail(w, http.StatusTooManyRequests, err)
+			return
+		}
+		// A code, not the error's words: humanError passes a transport error
+		// through, and its text can carry a deadline or a data centre address.
+		code := "search_failed"
+		switch {
+		case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
 			code = "search_timeout"
 		case errors.Is(err, tg.ErrPublicSearchOffline):
 			code = "search_offline"

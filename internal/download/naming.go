@@ -25,7 +25,10 @@ import (
 func EpisodeName(series string, season, episode int, ext string) string {
 	name := strings.TrimSpace(series)
 	if name == "" {
-		name = "Episode"
+		// No series name means no name: an invented "Episode" would look like
+		// a real one and hide that the scan found nothing. The caller keeps the
+		// name the file arrived with instead.
+		return ""
 	}
 	if season < 0 {
 		season = 0
@@ -40,7 +43,10 @@ func EpisodeName(series string, season, episode int, ext string) string {
 func MovieName(title, ext string) string {
 	name := strings.TrimSpace(title)
 	if name == "" {
-		name = "Movie"
+		// A file called "Movie.mp4" is the app inventing a name for a film it
+		// could not identify. An empty result tells the caller to keep the name
+		// the file arrived with, which is a real answer.
+		return ""
 	}
 	return SafeFile(name, ext)
 }
@@ -64,11 +70,12 @@ func PlainName(fileName, mediaID, ext string) string {
 
 // SeriesDir is the series' own folder inside the download folder.
 func SeriesDir(root, series string) string {
-	name := SafeFile(strings.TrimSpace(series), "")
-	if name == "" {
-		name = "Series"
+	if strings.TrimSpace(series) == "" {
+		// An unknown series gets no folder of its own rather than one called
+		// "Series", which would collect unrelated films in one place.
+		return root
 	}
-	return filepath.Join(root, name)
+	return filepath.Join(root, SafeFile(strings.TrimSpace(series), ""))
 }
 
 // MovieDir is the download folder itself: a film gets no folder of its own.

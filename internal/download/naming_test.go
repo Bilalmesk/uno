@@ -59,6 +59,29 @@ func TestMovieLandsInTheDownloadFolderWithNoFolderOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestAnUnknownTitleIsNotGivenAnInventedName(t *testing.T) {
+	// A film the scan could not name must not become "Movie.mp4", and an
+	// unknown series must not become a folder called "Series": both hide that
+	// nothing was found. The empty result is what tells the caller to keep the
+	// name the file arrived with.
+	if got := MovieName("", ".mp4"); got != "" {
+		t.Fatalf("MovieName(\"\") = %q, want an empty name", got)
+	}
+	if got := MovieName("   ", ".mp4"); got != "" {
+		t.Fatalf("MovieName(\"   \") = %q, want an empty name", got)
+	}
+	if got := EpisodeName("", 1, 2, ".mp4"); got != "" {
+		t.Fatalf("EpisodeName with no series = %q, want an empty name", got)
+	}
+	if got := SeriesDir("/downloads", ""); got != "/downloads" {
+		t.Fatalf("SeriesDir with no series = %q, want the download folder itself", got)
+	}
+	// The same rule reaches a name that would land on a Windows device name.
+	if got := MovieName("Nul", ".mp4"); got != "_Nul.mp4" {
+		t.Fatalf("MovieName(\"Nul\") = %q, want it prefixed so Windows accepts it", got)
+	}
+}
+
 func TestPlainDownloadKeepsItsOwnNameAndIsNeverCalledVideo(t *testing.T) {
 	root := "/home/bilal/Downloads/Telegram"
 	if got := filepath.Join(root, PlainName("clip.mp4", "user:1/42", ".mp4")); got != filepath.Join(root, "clip.mp4") {

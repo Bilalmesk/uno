@@ -2203,14 +2203,30 @@ function renderFolderIconPicker() {
   const target = folderIconTarget;
   const grid = $('#folder-icon-grid');
   const chosen = target ? folderIconChoice(target.id, target.title) : '';
-  grid.innerHTML = FOLDER_ICON_CHOICES.map((name) => `
-    <button type="button" class="folder-icon-choice" data-icon="${esc(name)}"
-      aria-label="${esc(t(FOLDER_ICON_LABELS[name]))}" aria-pressed="${String(name === chosen)}"
-      title="${esc(t(FOLDER_ICON_LABELS[name]))}">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${folderIconPaths[name]}"/></svg>
-    </button>`).join('');
-  $('#folder-icon-telegram').disabled = !chosen;
-  $('#folder-icon-reset').disabled = !folderIconsChosen();
+  // Retain the actual buttons when the selection changes: recreating the
+  // focused button drops keyboard focus out of the modal.
+  if (!grid.firstElementChild) {
+    grid.innerHTML = FOLDER_ICON_CHOICES.map((name) => `
+      <button type="button" class="folder-icon-choice" data-icon="${esc(name)}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${folderIconPaths[name]}"/></svg>
+      </button>`).join('');
+  }
+  const choices = $$('[data-icon]', grid);
+  for (const button of choices) {
+    const name = button.dataset.icon;
+    const label = t(FOLDER_ICON_LABELS[name]);
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(name === chosen));
+  }
+  const useTelegram = $('#folder-icon-telegram');
+  const reset = $('#folder-icon-reset');
+  const focused = document.activeElement;
+  useTelegram.disabled = !chosen;
+  reset.disabled = !folderIconsChosen();
+  if ((focused === useTelegram && useTelegram.disabled) || (focused === reset && reset.disabled)) {
+    (choices[0] || $('#folder-icon-close')).focus();
+  }
 }
 
 // Every folder icon this profile has set, so Reset can say what it does and

@@ -9858,6 +9858,14 @@ function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
 }
 
+// A locally picked file is previewed through a browser-generated blob: URL.
+// Blob URLs never contain HTML metacharacters, so removing them changes
+// nothing at runtime and keeps the value from being read as markup when it is
+// assigned to a media element's src.
+function attachmentObjectURL(file) {
+  return URL.createObjectURL(file).replace(/[<>"']/g, '');
+}
+
 // Read the track length locally before upload so the audio attribute Telegram
 // receives carries a real duration. A file that cannot report one still sends.
 function audioDuration(file) {
@@ -9879,7 +9887,7 @@ function audioDuration(file) {
     audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
     audio.addEventListener('error', () => finish(0), { once: true });
     try {
-      url = URL.createObjectURL(file);
+      url = attachmentObjectURL(file);
       audio.src = url;
     } catch (_) { finish(0); }
   });
@@ -9952,7 +9960,7 @@ function renderAttachmentFile(file) {
     media.muted = true;
     media.playsInline = true;
   }
-  const url = URL.createObjectURL(file);
+  const url = attachmentObjectURL(file);
   attachmentPreviewURL = url;
   media.addEventListener('error', () => {
     if (attachmentPreviewURL !== url) return;
@@ -14839,14 +14847,21 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    // A link that carries download is a save, not a navigation. The browser
+    // writes the file itself; routing it to the core would cancel that and
+    // report a link that cannot be opened instead - which is what saving a
+    // photo from the viewer used to do.
+    if (a.hasAttribute('download')) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
       openLink(internal, a);
       return;
     }
-    const href = a.getAttribute('href') || '';
-    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    // Only in-page fragments keep the browser's default action. Every other
+    // link, including any non-web scheme, is intercepted here and goes through
+    // the core and openExternal's allowlist instead of being followed directly.
+    if ((a.getAttribute('href') || '').startsWith('#')) return;
     e.preventDefault();
     openLink(a.href, a);
   });

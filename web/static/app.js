@@ -759,6 +759,8 @@ Object.assign(AR, {
   'View this story as a ghost?': 'هل تريد عرض هذه القصة كشبح؟',
   'In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.':
     'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. لا يزال أونو ينزّل القصة من تيليجرام لعرضها. إذا تفاعلت مع القصة أو ردّدت عليها، فقد يظل تيليجرام قادرًا على اعتبارها مشاهدة.',
+  "This goes against Telegram's API terms: Telegram can limit or ban an account that hides read status, and the risk is yours.":
+    'هذا يخالف شروط واجهة تيليجرام: قد يقيّد تيليجرام الحساب أو يحظره إذا أخفى حالة القراءة، والخطورة عليك.',
   'View normally': 'عرض عادي', 'View as ghost': 'العرض كشبح',
   'Close story': 'إغلاق القصة', 'Previous story': 'القصة السابقة', 'Next story': 'القصة التالية',
   'Loading story…': 'جارٍ تحميل القصة…', 'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',

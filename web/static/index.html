@@ -1016,11 +1016,19 @@
       </div>
     </div>
     <p id="story-ghost-note">In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.</p>
+    <!-- The same risk the Privacy extras state, in the place the choice is made.
+         A ghost choice offered without it would contradict what the extras
+         section already promises the user. -->
+    <p id="story-ghost-risk">This goes against Telegram's API terms: Telegram can limit or ban an account that hides read status, and the risk is yours.</p>
     <p id="story-ghost-error" class="story-ghost-error" role="status" hidden></p>
     <div class="story-ghost-actions">
       <button type="button" class="ghost" id="story-ghost-cancel">Cancel</button>
-      <button type="button" class="ghost" id="story-ghost-normal">View normally</button>
-      <button type="button" class="primary" id="story-ghost-yes">View as ghost</button>
+      <button type="button" class="primary" id="story-ghost-normal">View normally</button>
+      <!-- Which of these two is primary is one line, and it is Bilal's call:
+           swap class="primary" and class="ghost" between this button and the
+           one above to make the ghost view the default. Not decided yet, so the
+           ordinary view is primary. -->
+      <button type="button" class="ghost" id="story-ghost-yes">View as ghost</button>
     </div>
   </dialog>
   <dialog id="story-viewer" class="story-viewer" aria-labelledby="story-viewer-name" aria-modal="true" tabindex="-1">

@@ -123,6 +123,23 @@ const (
 	storyMaxMediaBytes = 48 << 20
 )
 
+// errStoryTooLarge stops a download at the cap instead of after it.
+var errStoryTooLarge = errors.New("story media is larger than the cap")
+
+// cappedBuffer collects bytes and refuses the write that would pass the cap, so
+// the stream ends there rather than being read to the end and then discarded.
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.buf.Len()+len(p) > c.max {
+		return 0, errStoryTooLarge
+	}
+	return c.buf.Write(p)
+}
+
 // clearStories drops the active story list and every in-memory media
 // descriptor. Signing out calls this so the next account starts clean.
 func (m *Manager) clearStories() {
@@ -654,19 +671,14 @@ func (m *Manager) markStoryViewed(ctx context.Context, api storiesRPC, current f
 		if !current() || ctx.Err() != nil {
 			return StoryViewResult{}, ErrStoriesStale
 		}
-		ok, err := api.StoriesIncrementStoryViews(ctx, &tg.StoriesIncrementStoryViewsRequest{Peer: ip, ID: []int{storyID}})
-		if err != nil {
+		// The boolean says whether the view was counted. It does not change what
+		// this machine shows: the story was displayed either way, so the read
+		// marker below may advance. Some posters do not count views at all.
+		if _, err := api.StoriesIncrementStoryViews(ctx, &tg.StoriesIncrementStoryViewsRequest{Peer: ip, ID: []int{storyID}}); err != nil {
 			return StoryViewResult{}, humanError(err)
 		}
 		if !current() || ctx.Err() != nil {
 			return StoryViewResult{}, ErrStoriesStale
-		}
-		if !ok {
-			// Not counted (for example the poster does not count views). The
-			// story is still displayed, so the read marker may advance.
-			if _, own := ip.(*tg.InputPeerSelf); !own {
-				// continue to read logic below
-			}
 		}
 	}
 	// Record the displayed story and compute the highest contiguous read
@@ -718,11 +730,19 @@ func (m *Manager) markStoryViewed(ctx context.Context, api storiesRPC, current f
 		if !current() || ctx.Err() != nil {
 			return StoryViewResult{}, ErrStoriesStale
 		}
-		if _, err := api.StoriesReadStories(ctx, &tg.StoriesReadStoriesRequest{Peer: ip, MaxID: candidate}); err != nil {
-			return StoryViewResult{}, humanError(err)
-		}
-		if !current() || ctx.Err() != nil {
-			return StoryViewResult{}, ErrStoriesStale
+		// Hide read receipts covers stories as well as chats. A person who asked
+		// Uno not to tell Telegram a chat was read has not asked it to tell
+		// Telegram a story was read, and the same switch has to hold on both
+		// paths - not only on the one where they picked ghost for this story.
+		// The marker still advances here, so the ring on this machine matches
+		// what was watched; Telegram is simply not told.
+		if !m.Ghost().HideRead {
+			if _, err := api.StoriesReadStories(ctx, &tg.StoriesReadStoriesRequest{Peer: ip, MaxID: candidate}); err != nil {
+				return StoryViewResult{}, humanError(err)
+			}
+			if !current() || ctx.Err() != nil {
+				return StoryViewResult{}, ErrStoriesStale
+			}
 		}
 		m.storiesMu.Lock()
 		if m.storySource.account == account && m.storySource.loaded {
@@ -827,15 +847,18 @@ func (m *Manager) storyMedia(ctx context.Context, current func() bool, account i
 	if err != nil {
 		return nil, "", humanError(err)
 	}
-	var buf bytes.Buffer
-	if _, err := builder.Stream(ctx, &buf); err != nil {
+	// The cap has to hold while the bytes are arriving, not after they have all
+	// arrived: a story that advertises half a gigabyte would be downloaded in
+	// full and only then refused, which is the cost the cap exists to avoid.
+	body := &cappedBuffer{max: storyMaxMediaBytes}
+	if _, err := builder.Stream(ctx, body); err != nil {
+		if errors.Is(err, errStoryTooLarge) {
+			return nil, "", ErrStoriesUnavailable
+		}
 		return nil, "", humanError(err)
 	}
-	if buf.Len() == 0 {
+	if body.buf.Len() == 0 {
 		return nil, "", ErrStoriesUnconfirmed
-	}
-	if buf.Len() > storyMaxMediaBytes {
-		return nil, "", ErrStoriesUnavailable
 	}
 	// Re-check after the download: the story may have expired, been deleted or
 	// arrived for another account while bytes were in flight.
@@ -852,7 +875,7 @@ func (m *Manager) storyMedia(ctx context.Context, current func() bool, account i
 	if !story.usable {
 		return nil, "", ErrStoriesNoMedia
 	}
-	data := buf.Bytes()
+	data := body.buf.Bytes()
 	return data, storyMime(info, thumb, data), nil
 }
 

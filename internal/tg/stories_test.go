@@ -378,6 +378,56 @@ func TestMarkStoryViewedNormalGhostOrderAndDedupe(t *testing.T) {
 	}
 }
 
+func TestMarkStoryViewedHonoursHideReadOnTheNormalPath(t *testing.T) {
+	m := storiesManager(t)
+	now := int64(1_900_000_000)
+	clock := func() int64 { return now }
+	f := &storyRPCFake{
+		allReply: func(req *tg.StoriesGetAllStoriesRequest, _ int) (tg.StoriesAllStoriesClass, error) {
+			return &tg.StoriesAllStories{
+				State: "s1",
+				PeerStories: []tg.PeerStories{{
+					Peer:    &tg.PeerChannel{ChannelID: 9},
+					Stories: []tg.StoryItemClass{storyPhoto(10, 100, int(now)+3600, "ten")},
+				}},
+				Chats: []tg.ChatClass{&tg.Channel{ID: 9, AccessHash: 99, Title: "Daily News"}},
+			}, nil
+		},
+	}
+	if _, err := m.fetchStories(t.Context(), f, func() bool { return true }, 2, clock); err != nil {
+		t.Fatalf("fetchStories: %v", err)
+	}
+	if err := m.SetGhost(t.Context(), GhostSettings{HideRead: true}); err != nil {
+		t.Fatalf("SetGhost: %v", err)
+	}
+
+	// Hide read is on and this is an ordinary view, not a ghost one. The view
+	// itself was watched, so the increment goes; the read receipt must not,
+	// because the person already told Uno not to send read receipts anywhere.
+	res, err := m.markStoryViewed(t.Context(), f, func() bool { return true }, 2, "channel:9", 10, false, clock)
+	if err != nil || res.Ghost || !res.Viewed {
+		t.Fatalf("normal view with hide read = %+v err=%v", res, err)
+	}
+	if len(f.incCalls) != 1 {
+		t.Fatalf("the view was not counted: inc=%d", len(f.incCalls))
+	}
+	if len(f.readCalls) != 0 {
+		t.Fatalf("hide read was on and a read receipt was still sent: %+v", f.readCalls)
+	}
+	// The marker still advances here, so the ring on this machine matches what
+	// was watched. Only Telegram is left uninformed.
+	if res.ReadMaxID != 10 {
+		t.Fatalf("local read marker = %d, want 10", res.ReadMaxID)
+	}
+	m.storiesMu.Lock()
+	read := m.storySource.peers[0].stories[0].view.Read
+	maxRead := m.storySource.peers[0].maxReadID
+	m.storiesMu.Unlock()
+	if !read || maxRead != 10 {
+		t.Fatalf("local state after a hidden read: story read=%v maxRead=%d", read, maxRead)
+	}
+}
+
 func TestMarkStoryViewedFailureStaysRetryableAndStaleAnswerIsDropped(t *testing.T) {
 	m := storiesManager(t)
 	now := int64(1_900_000_000)

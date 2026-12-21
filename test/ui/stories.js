@@ -219,6 +219,7 @@ function serve() {
         cancel: ar ? 'إلغاء' : 'Cancel',
         ghostNote: ar ? 'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة' : 'In ghost mode, Uno will not send a view receipt or count a view for this story',
         ghostStatus: ar ? 'لم يرسل أونو إشعار مشاهدة.' : 'Uno did not send a view receipt.',
+        ghostRisk: ar ? 'هذا يخالف شروط واجهة تيليجرام' : "This goes against Telegram's API terms",
         pause: ar ? 'إيقاف مؤقت' : 'Pause', resume: ar ? 'استئناف' : 'Resume',
         unmute: ar ? 'إلغاء كتم الصوت' : 'Unmute', mute: ar ? 'كتم الصوت' : 'Mute',
         loading: ar ? 'جارٍ تحميل القصة…' : 'Loading story…',
@@ -257,6 +258,12 @@ function serve() {
       });
       check('the Ghost choice is centered over the app', promptPos.open && Math.abs(promptPos.cx - promptPos.vw / 2) < 2 && Math.abs(promptPos.cy - promptPos.vh / 2) < 2, JSON.stringify(promptPos));
       check('the prompt title and explanation are shown', (await text('#story-ghost-title')) === T.title && (await text('#story-ghost-note')).startsWith(T.ghostNote), `${await text('#story-ghost-title')} | ${await text('#story-ghost-note')}`);
+      // The risk the Privacy extras state has to be here too, or the ghost
+      // choice contradicts a promise the product already makes.
+      check('the prompt carries the same risk the Privacy extras state', (await text('#story-ghost-risk')).startsWith(T.ghostRisk), await text('#story-ghost-risk'));
+      check('the ordinary view is the primary choice until it is decided otherwise',
+        (await page.$eval('#story-ghost-normal', (el) => el.classList.contains('primary'))) &&
+        !(await page.$eval('#story-ghost-yes', (el) => el.classList.contains('primary'))), 'primary classes');
       check('the prompt names the story author and offers the three choices', (await text('#story-ghost-who')) === 'Sara Amrani' &&
         (await text('#story-ghost-normal')) === T.normal && (await text('#story-ghost-yes')) === T.ghost && (await text('#story-ghost-cancel')) === T.cancel);
       check('nothing opens or is marked seen while the prompt is up', !(await visible('#story-viewer')) && (await stats()).views.length === 0);

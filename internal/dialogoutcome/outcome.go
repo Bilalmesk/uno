@@ -69,11 +69,17 @@ func (e *Error) Unwrap() error {
 
 // Refusal wraps a failure Telegram answered with, keeping the reason when the
 // name is one this build knows.
-func Refusal(cause error) error {
-	if cause == nil {
+//
+// The sentence and the cause are separate arguments because they are usually
+// separate values: the caller has already turned Telegram's error into words a
+// person can read, and that sentence no longer carries the name the reason is
+// taken from. Reading the reason off the sentence would have found nothing and
+// reported a named refusal with no reason at all.
+func Refusal(sentence, cause error) error {
+	if sentence == nil {
 		return nil
 	}
-	return &Error{Outcome: Refused, Reason: ReasonFor(cause), err: cause}
+	return &Error{Outcome: Refused, Reason: ReasonFor(cause), err: sentence}
 }
 
 // Uncertain wraps a failure where the request may have been applied.

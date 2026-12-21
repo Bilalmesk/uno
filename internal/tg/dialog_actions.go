@@ -149,7 +149,7 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 		}
 		// Telegram answered with an error and nothing changed: a refusal, and
 		// the reason is what tells a person whether trying again can work.
-		return dialogoutcome.Refusal(humanError(mutationErr))
+		return dialogoutcome.Refusal(humanError(mutationErr), mutationErr)
 	}
 	after := before
 	if changed {

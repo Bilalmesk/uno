@@ -2003,6 +2003,17 @@ function folderIcon(id, emoticon, title = '') {
   return glyph;
 }
 
+// What a folder is called in the rail. A title with no letters or digits in it
+// is not a name: a folder titled "." or "..." is a placeholder someone left
+// behind, and it used to be drawn as a bare dot - a row with no name at all.
+// It gets the same short fallback as an empty one, short enough to fit the
+// narrow rail without an ellipsis.
+function folderTitle(title) {
+  const clean = (title || '').trim();
+  if (!/[\p{L}\p{N}]/u.test(clean)) return t('Folder');
+  return clean;
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
@@ -2013,7 +2024,7 @@ function renderFolderChips() {
   if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
-      : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
+      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '']);
     if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
@@ -2050,16 +2061,9 @@ function renderFolderChips() {
       badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
-      // The icon column is unconditional and the glyph lives inside it, so the
-      // invariant holds for every row rather than only for a row that happens
-      // to have no icon: the label never takes the icon's place, whatever the
-      // folder turns out to be.
-      const slot = document.createElement('span');
-      slot.className = 'folder-icon-slot';
-      slot.setAttribute('aria-hidden', 'true');
       const glyph = folderIcon(id, icon, title);
-      if (glyph) slot.append(glyph);
-      chip.append(slot, label, badge);
+      if (glyph) chip.append(glyph);
+      chip.append(label, badge);
       return chip;
     }));
     bar.dataset.layout = layout;

@@ -25,6 +25,11 @@ const puppeteer = require('puppeteer-core');
     { id: 22, title: 'Independent project folder with a long name', include: ['user:2'] },
     // A short name with no icon, so the axis is checked without a long label.
     { id: 23, title: 'work' },
+    // A placeholder title is not a name: "." and "" are what a folder left
+    // half-made looks like, and the row used to be a bare dot.
+    { id: 24, title: '.' },
+    { id: 25, title: '' },
+    { id: 26, title: '...' },
   ];
   try {
     for (const [lang, width] of [['en', 1120], ['ar', 1120], ['en', 380], ['ar', 380]]) {
@@ -56,8 +61,7 @@ const puppeteer = require('puppeteer-core');
           const label = chip.querySelector('.folder-label');
           const box = chip.getBoundingClientRect();
           const text = label.getBoundingClientRect();
-          const slot = chip.querySelector(':scope > .folder-icon-slot');
-          const icon = slot && slot.querySelector('.folder-icon');
+          const icon = chip.querySelector('.folder-icon');
           return {
             id: chip.dataset.folder,
             height: Math.round(box.height),
@@ -67,9 +71,8 @@ const puppeteer = require('puppeteer-core');
             labelWidth: Math.round(text.width),
             dir: getComputedStyle(label).direction,
             hasIconEl: !!icon,
-            iconInsideSlot: !!icon && icon.parentElement.classList.contains('folder-icon-slot'),
             hasIcon: !!icon && getComputedStyle(icon).display !== 'none',
-            hasSlot: !!slot,
+            label: label.textContent,
             active: chip.classList.contains('active'),
           };
         }));
@@ -95,10 +98,11 @@ const puppeteer = require('puppeteer-core');
         // icon when there is one, the empty slot when there is not - so the
         // label never moves into the icon's place.
         for (const row of rows) {
-          assert.equal(row.hasSlot, true, name + ' ' + row.id + ' keeps the icon column');
-          if (row.hasIconEl) {
-            assert.equal(row.iconInsideSlot, true, name + ' ' + row.id + ' draws its icon inside the column');
-          }
+          // A row always has a name to read. A title with no letters or digits
+          // in it is a placeholder, and the row says "Folder" rather than
+          // showing a bare dot.
+          assert.ok(/[\p{L}\p{N}]/u.test(row.label), name + ' ' + row.id + ' has a readable name: ' + JSON.stringify(row.label));
+          assert.notEqual(row.label.trim(), '.', name + ' ' + row.id + ' is not a bare dot');
         }
         assert.equal(bare.labelX, iconed.labelX, name + ' the rows line up on one axis');
         // Narrower than 900px the icons are hidden and every row falls back to

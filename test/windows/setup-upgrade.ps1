@@ -182,12 +182,20 @@ function Start-RegistryAudit {
     New-Item -Path $probeKey -Force | Out-Null
     Set-ItemProperty -Path $probeKey -Name 'probe' -Value 'probe'
     Remove-Item -Path $probeKey -Recurse -Force
+    # Three tries a second apart. A Security event can lag the access that
+    # caused it on a loaded runner, and a proof that sometimes fails for its own
+    # reasons stops being a gate: people learn to re-run it until it passes. One
+    # lookback with no retry is exactly that.
     $probeEvents = @()
-    try {
-        $probeEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $probeStarted } -ErrorAction Stop |
-            Where-Object { $_.Message -match 'UnoAuditProbe' })
-    } catch {
-        $probeEvents = @()
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $probeEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $probeStarted } -ErrorAction Stop |
+                Where-Object { $_.Message -match 'UnoAuditProbe' })
+        } catch {
+            $probeEvents = @()
+        }
+        if ($probeEvents.Count -gt 0) { break }
+        if ($attempt -lt 3) { Start-Sleep -Seconds 1 }
     }
     if ($probeEvents.Count -eq 0) {
         throw 'Registry auditing did not see the fixture''s own access to an audited key; the upgrade audit would report an empty log for a log it could not read'

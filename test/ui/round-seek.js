@@ -189,10 +189,30 @@ const sel = (id) => ({
       const opened = await state(601);
 
       check('the round video plays without the browser control bar', opened.controls === false, `controls=${opened.controls}`);
-      await open(602);
-      const plain = await state(602);
-      check('an ordinary video keeps the browser control bar', plain.controls === true, `controls=${plain.controls}`);
-      check('an ordinary video gets no strip of its own', !plain.exists, `exists=${plain.exists}`);
+      // An ordinary video is watched in the player window now, not in its row:
+      // the row keeps no video element, and the window brings its own transport
+      // instead of the browser's control bar, so neither surface gets a strip.
+      await page.click(sel(602).play);
+      await page.waitForSelector('#player[open]', { timeout: 15000 });
+      await page.waitForFunction(() => {
+        const v = document.querySelector('#player-video');
+        return v && Number.isFinite(v.duration) && v.duration > 1.5;
+      }, { timeout: 20000 });
+      const plain = await page.evaluate((s) => ({
+        rowVideo: !!document.querySelector(s.player),
+        rowStrip: !!document.querySelector(s.strip),
+        controls: document.querySelector('#player-video').controls,
+        duration: document.querySelector('#player-video').duration,
+        transport: !!document.querySelector('#player-seek'),
+      }), sel(602));
+      check('an ordinary video opens in the player window', plain.duration > 1.5, `duration=${plain.duration}`);
+      check('an ordinary video leaves no video element in its row', !plain.rowVideo, `rowVideo=${plain.rowVideo}`);
+      check('the player brings its own transport, not the browser control bar',
+        plain.controls === false && plain.transport, JSON.stringify(plain));
+      check('an ordinary video gets no strip of its own', !plain.rowStrip, `rowStrip=${plain.rowStrip}`);
+      await page.click('#player-close');
+      await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 10000 });
+      await sleep(200);
 
       check('the strip is a slider', opened.role === 'slider' && opened.min === '0', JSON.stringify({ role: opened.role, min: opened.min }));
       check('the strip takes its length from the clip', Math.round(opened.max) === Math.round(opened.duration), `max=${opened.max} duration=${opened.duration}`);

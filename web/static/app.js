@@ -625,6 +625,8 @@ const AR = {
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Seek in the video': 'التقدّم داخل الفيديو',
+  'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
+  'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
@@ -6286,10 +6288,367 @@ function attachRoundSeek(player, surface, key) {
   return strip;
 }
 
-async function playVideo(btn) {
+/* ---- The video player -----------------------------------------------------
+   A video opens over the conversation in a dialog, the way a photo opens in
+   the viewer: it is something you watch, not something you inspect in a chat
+   row. The card underneath keeps its poster and its Download action, and the
+   player adds what a streaming site has.
+
+   Two rules shape everything below. The player is on screen from the click,
+   with the poster the card was already showing, so the person never reads a
+   status line where the picture belongs. And the chat is never touched while
+   it plays: the position, the buffered range and the size all come from the
+   video element and live in the dialog, not in the message row. */
+
+const PLAYER_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const PLAYER_HIDE_MS = 2600;
+
+const playerView = {
+  opener: null, intent: null, hideTimer: 0, lastVolume: 1, dragging: false, painted: '',
+};
+
+const PLAYER_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M16 8l5 8M21 8l-5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/></svg>',
+  shrink: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 20v-5h5M15 4v5h5M9 20v-5H4"/></svg>',
+};
+
+function playerNode(id) { return document.getElementById(id); }
+
+/* The player reads its direction from itself, so an Arabic chat gets the
+   mirrored arrows the rest of the app has without a second switch. */
+function playerRTL() {
+  const dialog = playerNode('player');
+  return !!dialog && getComputedStyle(dialog).direction === 'rtl';
+}
+
+function playerTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/* The buffered range the transport draws. A seekable stream reports several
+   ranges; the one under the playhead is the one worth showing. */
+function playerBufferedEnd(video, at) {
+  try {
+    const ranges = video.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (at >= ranges.start(i) - 0.25 && at <= ranges.end(i) + 0.25) return ranges.end(i);
+    }
+    if (ranges.length) return ranges.end(ranges.length - 1);
+  } catch (_) { /* No ranges yet is not an error. */ }
+  return 0;
+}
+
+/* One place that draws the transport, so the seek bar, the clock and the
+   buffered range can never disagree with the element they describe. */
+function paintPlayer() {
+  const dialog = playerNode('player');
+  const video = playerNode('player-video');
+  if (!dialog || !video || !dialog.open) return;
+  // The row the player was opened from is the source of truth: when it is
+  // rebuilt because that message changed - its media replaced or removed - the
+  // window closes instead of playing a picture the conversation no longer has.
+  // An unrelated edit patches its own row and leaves this one connected.
+  if (playerView.opener && !playerView.opener.isConnected) { closeVideoPlayer(); return; }
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  const at = video.currentTime || 0;
+  const seek = playerNode('player-seek');
+  if (!playerView.dragging) {
+    seek.max = String(duration || 0);
+    seek.value = String(Math.min(at, duration || 0));
+    seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    seek.style.setProperty('--buffered', `${duration ? (playerBufferedEnd(video, at) / duration) * 100 : 0}%`);
+  }
+  playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(duration)}`;
+  const paused = video.paused;
+  const toggle = playerNode('player-toggle');
+  if (playerView.painted !== (paused ? 'paused' : 'playing')) {
+    playerView.painted = paused ? 'paused' : 'playing';
+    toggle.innerHTML = paused ? PLAYER_ICONS.play : PLAYER_ICONS.pause;
+    toggle.setAttribute('aria-label', t(paused ? 'Play' : 'Pause'));
+    playerNode('player-big').hidden = !paused;
+    dialog.dataset.state = paused ? 'paused' : 'playing';
+  }
+  const muted = video.muted || !video.volume;
+  const mute = playerNode('player-mute');
+  mute.innerHTML = muted ? PLAYER_ICONS.muted : PLAYER_ICONS.sound;
+  mute.setAttribute('aria-label', t(muted ? 'Unmute' : 'Mute'));
+  playerNode('player-volume').value = String(muted ? 0 : video.volume);
+}
+
+function playerShowChrome(show = true) {
+  const bar = playerNode('player-bar');
+  const dialog = playerNode('player');
+  if (!bar || !dialog) return;
+  clearTimeout(playerView.hideTimer);
+  bar.classList.toggle('is-hidden', !show);
+  dialog.classList.toggle('is-idle', !show);
+  if (show && !playerNode('player-video').paused) {
+    playerView.hideTimer = setTimeout(() => playerShowChrome(false), PLAYER_HIDE_MS);
+  }
+}
+
+function playerSetVolume(value) {
+  const video = playerNode('player-video');
+  const next = Math.max(0, Math.min(1, value));
+  video.volume = next;
+  video.muted = next === 0;
+  if (next > 0) playerView.lastVolume = next;
+  paintPlayer();
+}
+
+function playerToggle() {
+  const video = playerNode('player-video');
+  if (video.paused) video.play().catch(() => { /* The transport stays usable. */ });
+  else video.pause();
+}
+
+function playerStep(seconds) {
+  const video = playerNode('player-video');
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  if (!duration) return;
+  video.currentTime = Math.max(0, Math.min(duration, (video.currentTime || 0) + seconds));
+  paintPlayer();
+  playerShowChrome(true);
+}
+
+function playerFullscreen() {
+  const dialog = playerNode('player');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (dialog.requestFullscreen) dialog.requestFullscreen().catch(() => {});
+}
+
+function playerFail(text) {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open) return;
+  const video = playerNode('player-video');
+  video.pause();
+  playerNode('player-error-text').textContent = text;
+  playerNode('player-error').hidden = false;
+  // A transport over a video that cannot play is a row of buttons that do
+  // nothing; the sentence, the retry and the close are the whole surface.
+  dialog.classList.add('is-failed');
+  playerShowChrome(false);
+}
+
+function closeVideoPlayer() {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open) return;
+  const video = playerNode('player-video');
+  const opener = playerView.opener;
+  clearTimeout(playerView.hideTimer);
+  playerView.intent = null;
+  playerView.opener = null;
+  playerView.painted = '';
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  playerNode('player-poster').removeAttribute('src');
+  playerNode('player-poster').hidden = true;
+  playerNode('player-backdrop').style.removeProperty('background-image');
+  playerNode('player-backdrop').classList.remove('is-on');
+  playerNode('player-error').hidden = true;
+  playerNode('player-stage').removeAttribute('style');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  dialog.close();
+  dialog.hidden = true;
+  if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+}
+
+/* Opening is synchronous on purpose: the dialog and the poster are on screen
+   before the core is asked for anything, so the click never lands on an empty
+   box and no status line is ever shown where the picture belongs. */
+function openVideoPlayer(btn) {
   const { peer, id } = btn.dataset;
+  const dialog = playerNode('player');
+  if (!dialog || dialog.open) return;
   const scope = chatMenuScope();
   if (state.active !== peer || state.selectMode || accountView.changing) return;
+  const video = playerNode('player-video');
+  const stage = playerNode('player-stage');
+  const poster = playerNode('player-poster');
+  const surface = btn.closest('.video-surface') || btn;
+  const thumb = $('.poster img', surface);
+  const key = JSON.stringify([scope, peer, id]);
+  const intent = { peer, id, scope, key, load: state.chatLoad, started: performance.now() };
+  playerView.opener = btn;
+  playerView.intent = intent;
+  playerView.painted = '';
+  playerView.dragging = false;
+  const backdrop = playerNode('player-backdrop');
+  if (thumb && thumb.complete && thumb.naturalWidth) {
+    const source = thumb.currentSrc || thumb.src;
+    poster.src = source;
+    poster.hidden = false;
+    backdrop.style.backgroundImage = `url("${source}")`;
+    backdrop.classList.add('is-on');
+  } else {
+    poster.removeAttribute('src');
+    poster.hidden = true;
+    backdrop.style.removeProperty('background-image');
+    backdrop.classList.remove('is-on');
+  }
+  // The picture is contained inside the stage box and the poster fills that
+  // same box, so the window cannot change shape between the click and the
+  // first frame: there is one frame and both of them are drawn in it.
+  playerNode('player-error').hidden = true;
+  dialog.classList.remove('is-failed');
+  const download = playerNode('player-download');
+  download.dataset.peer = peer;
+  download.dataset.msgId = id;
+  download.dataset.format = btn.dataset.format || '';
+  download.hidden = !(useBridge() && videoSaveEligible(state.messages.find((m) => m.peer_key === peer && m.msg_id === Number(id))));
+  playerNode('player-speed').value = String(video.playbackRate || 1);
+  dialog.dataset.state = 'paused';
+  dialog.hidden = false;
+  dialog.showModal();
+  stage.focus({ preventScroll: true });
+  playerShowChrome(true);
+  paintPlayer();
+  // The same predicate the card's own wait used: the conversation is still the
+  // one this player was opened from, by the same rules the rest of the page
+  // uses, so a player left open across a chat change cannot start a video.
+  const sameChat = () => state.active === peer && state.chatLoad === intent.load &&
+    chatMenuScope() === scope && !accountView.changing;
+  const live = () => playerView.intent === intent && dialog.open;
+  let job = videoRequests.get(key);
+  if (!job) {
+    job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+      .finally(() => videoRequests.delete(key));
+    videoRequests.set(key, job);
+  }
+  job.then((result) => {
+    if (!live()) return;
+    if (!sameChat()) return closeVideoPlayer();
+    const src = playbackURL(result?.url);
+    if (!src) return playerFail(t('Video could not be played. Try again.'));
+    video.src = src;
+    // The click is the intent to watch, so playback starts on its own when the
+    // window still has focus. A blocked autoplay leaves the poster and the
+    // transport exactly as they are, with nothing said about it.
+    if (document.hasFocus()) video.play().catch(() => {});
+  }).catch(() => { if (live()) playerFail(t('Video could not be played. Try again.')); });
+}
+
+function bindVideoPlayer() {
+  const dialog = playerNode('player');
+  if (!dialog || dialog.dataset.bound) return;
+  dialog.dataset.bound = '1';
+  const video = playerNode('player-video');
+  const seek = playerNode('player-seek');
+  const speed = playerNode('player-speed');
+  for (const rate of PLAYER_SPEEDS) {
+    const option = document.createElement('option');
+    option.value = String(rate);
+    option.textContent = `${rate}x`;
+    speed.append(option);
+  }
+  speed.value = '1';
+  playerNode('player-toggle').addEventListener('click', playerToggle);
+  playerNode('player-big').addEventListener('click', playerToggle);
+  playerNode('player-back').addEventListener('click', () => playerStep(playerRTL() ? 10 : -10));
+  playerNode('player-forward').addEventListener('click', () => playerStep(playerRTL() ? -10 : 10));
+  playerNode('player-mute').addEventListener('click', () => {
+    const muted = video.muted || !video.volume;
+    playerSetVolume(muted ? (playerView.lastVolume || 1) : 0);
+  });
+  playerNode('player-volume').addEventListener('input', (event) => playerSetVolume(Number(event.target.value)));
+  speed.addEventListener('change', () => {
+    const rate = Number(speed.value) || 1;
+    video.playbackRate = rate;
+    playerShowChrome(true);
+  });
+  playerNode('player-fullscreen').addEventListener('click', playerFullscreen);
+  playerNode('player-close').addEventListener('click', closeVideoPlayer);
+  playerNode('player-retry').addEventListener('click', () => {
+    const opener = playerView.opener;
+    const intent = playerView.intent;
+    closeVideoPlayer();
+    if (opener && opener.isConnected && intent) openVideoPlayer(opener);
+  });
+  playerNode('player-download').addEventListener('click', (event) => saveVideo(event.currentTarget));
+  seek.addEventListener('input', () => {
+    playerView.dragging = true;
+    const at = Number(seek.value) || 0;
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(video.duration || 0)}`;
+  });
+  const commitSeek = () => {
+    if (!playerView.dragging) return;
+    playerView.dragging = false;
+    video.currentTime = Number(seek.value) || 0;
+    paintPlayer();
+    playerShowChrome(true);
+  };
+  seek.addEventListener('change', commitSeek);
+  seek.addEventListener('pointerup', commitSeek);
+  video.addEventListener('loadeddata', () => {
+    if (!dialog.open) return;
+    playerNode('player-poster').hidden = true;
+  });
+  for (const name of ['timeupdate', 'progress', 'durationchange', 'seeked', 'loadedmetadata']) {
+    video.addEventListener(name, () => { if (dialog.open) paintPlayer(); });
+  }
+  for (const name of ['play', 'pause', 'playing', 'ended', 'waiting']) {
+    video.addEventListener(name, () => { if (dialog.open) { paintPlayer(); playerShowChrome(true); } });
+  }
+  video.addEventListener('error', () => {
+    if (!dialog.open || !video.getAttribute('src')) return;
+    const code = video.error?.code;
+    playerFail(t(code === 3 || code === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
+  });
+  video.addEventListener('click', playerToggle);
+  video.addEventListener('dblclick', playerFullscreen);
+  dialog.addEventListener('pointermove', () => playerShowChrome(true));
+  dialog.addEventListener('focusin', () => playerShowChrome(true));
+  // A click on the backdrop is the dialog itself, not the stage inside it: that
+  // is the gesture a person makes to put the player away.
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) closeVideoPlayer(); });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeVideoPlayer(); });
+  dialog.addEventListener('keydown', (event) => {
+    const target = event.target;
+    if (target && target.matches && target.matches('select, input[type="range"]') &&
+        !['Escape', ' ', 'Spacebar'].includes(event.key)) return;
+    const forward = playerRTL() ? 'ArrowLeft' : 'ArrowRight';
+    const back = playerRTL() ? 'ArrowRight' : 'ArrowLeft';
+    switch (event.key) {
+      case ' ': case 'Spacebar': case 'k': case 'K':
+        event.preventDefault(); playerToggle(); break;
+      case forward: event.preventDefault(); playerStep(5); break;
+      case back: event.preventDefault(); playerStep(-5); break;
+      case 'l': case 'L': event.preventDefault(); playerStep(10); break;
+      case 'j': case 'J': event.preventDefault(); playerStep(-10); break;
+      case 'ArrowUp': event.preventDefault(); playerSetVolume(video.volume + 0.1); playerShowChrome(true); break;
+      case 'ArrowDown': event.preventDefault(); playerSetVolume(video.volume - 0.1); playerShowChrome(true); break;
+      case 'm': case 'M': event.preventDefault(); playerNode('player-mute').click(); break;
+      case 'f': case 'F': event.preventDefault(); playerFullscreen(); break;
+      case 'Escape': event.preventDefault(); closeVideoPlayer(); break;
+      default: break;
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const full = document.fullscreenElement === dialog;
+    const button = playerNode('player-fullscreen');
+    button.innerHTML = full ? PLAYER_ICONS.shrink : PLAYER_ICONS.expand;
+    button.setAttribute('aria-label', t(full ? 'Exit fullscreen' : 'Fullscreen'));
+  });
+}
+
+async function playVideo(btn) {
+  const { peer, id, kind } = btn.dataset;
+  const scope = chatMenuScope();
+  if (state.active !== peer || state.selectMode || accountView.changing) return;
+  // A video opens in the player; a round video is watched where it sits and
+  // keeps the strip below. Two surfaces, because they are two different things:
+  // one is a clip you watch, the other is a note in a conversation.
+  if (kind !== 'round') { openVideoPlayer(btn); return; }
   const key = JSON.stringify([scope, peer, id]);
   if (videoIntent?.key === key && videoIntent.load === state.chatLoad) return;
   if (videoIntent) stopVideoWait(videoIntent);
@@ -16720,6 +17079,7 @@ async function boot() {
   bindJoinRequests();
         bindLinks();
         bindAccounts();
+        bindVideoPlayer();
         bound = true;
       }
       state.status = await withTimeout(api('/api/state'), 8000,

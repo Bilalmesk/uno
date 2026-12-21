@@ -135,6 +135,18 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     await page.select('#player-speed', '1.5');
     assert.equal((await state()).rate, 1.5, 'the speed menu sets the playback rate');
 
+    // 4b. Fullscreen asks the stage, because a dialog element refuses to be the
+    //     fullscreen element outright - which is how this button once did
+    //     nothing at all while looking wired.
+    await page.click('#player-fullscreen');
+    assert.equal(await page.waitForFunction(() => !!document.fullscreenElement, { timeout: 6000 }).then(() => true, () => false),
+      true, 'the fullscreen button fills the screen');
+    assert.equal(await page.evaluate(() => document.fullscreenElement.id), 'player-stage', 'the stage is the fullscreen element');
+    await page.waitForFunction(() => document.querySelector('#player-fullscreen').getAttribute('aria-label') === 'Exit fullscreen', { timeout: 6000 });
+    await page.click('#player-fullscreen');
+    await page.waitForFunction(() => !document.fullscreenElement, { timeout: 6000 });
+    await page.waitForFunction(() => document.querySelector('#player-fullscreen').getAttribute('aria-label') === 'Fullscreen', { timeout: 6000 });
+
     // 5. Keyboard: space plays and pauses, arrows seek, m mutes, Escape closes.
     await page.focus('#player-stage');
     await page.keyboard.press('Space');

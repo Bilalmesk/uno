@@ -6418,10 +6418,13 @@ function playerStep(seconds) {
   playerShowChrome(true);
 }
 
+/* The stage asks for the screen, not the dialog: a dialog element refuses
+   requestFullscreen outright ("Dialog elements are invalid"), which is how this
+   button once did nothing at all. */
 function playerFullscreen() {
-  const dialog = playerNode('player');
+  const stage = playerNode('player-stage');
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else if (dialog.requestFullscreen) dialog.requestFullscreen().catch(() => {});
+  else if (stage && stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
 }
 
 function playerFail(text) {
@@ -6634,7 +6637,7 @@ function bindVideoPlayer() {
     }
   });
   document.addEventListener('fullscreenchange', () => {
-    const full = document.fullscreenElement === dialog;
+    const full = document.fullscreenElement === playerNode('player-stage');
     const button = playerNode('player-fullscreen');
     button.innerHTML = full ? PLAYER_ICONS.shrink : PLAYER_ICONS.expand;
     button.setAttribute('aria-label', t(full ? 'Exit fullscreen' : 'Fullscreen'));

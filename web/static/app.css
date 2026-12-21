@@ -3087,12 +3087,13 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .player-error button:hover { filter: brightness(1.08); }
 .player-error button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
-/* Fullscreen: the picture fills the window and the bar keeps its shape. */
-.player-box:fullscreen { padding: 0; background: #000; }
-.player-box:fullscreen .player-stage > #player-video,
-.player-box:fullscreen .player-stage > #player-poster { border-radius: 0; box-shadow: none; }
-.player-box:fullscreen .player-close { inset-block-start: 10px; inset-inline-end: 10px; }
-.player-box:fullscreen .player-bar { border-radius: 0; }
+/* Fullscreen: the picture fills the screen and the bar keeps its shape. The
+   stage is the fullscreen element, because a dialog refuses to be one. */
+.player-stage:fullscreen { background: #000; }
+.player-stage:fullscreen > #player-video,
+.player-stage:fullscreen > #player-poster { border-radius: 0; box-shadow: none; }
+.player-stage:fullscreen .player-close { inset-block-start: 10px; inset-inline-end: 10px; }
+.player-stage:fullscreen .player-bar { border-radius: 0; }
 
 @media (max-inline-size: 480px) {
   .player-box { padding: 0; }

@@ -655,6 +655,10 @@ Object.assign(AR, {
   'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
   'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
   'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
+  'Telegram did not answer the directory request. Try again in a moment.': 'لم يجب تيليجرام على طلب الدليل. حاول بعد قليل.',
+  'Telegram refused the directory search.': 'رفض تيليجرام البحث في الدليل.',
+  'Telegram could not look up that username.': 'تعذّر على تيليجرام البحث عن اسم المستخدم هذا.',
+  'The directory search failed.': 'فشل البحث في الدليل.',
   'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
   'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
@@ -10863,6 +10867,12 @@ async function runWorldSearch() {
     // forwarded sentence was English inside the Arabic interface, and the raw
     // error can carry a deadline or a data centre address.
     view.error = (data && typeof data.code === 'string' && data.code) || '';
+    // The short technical detail the core sends beside the code - a Telegram
+    // error type or an RPC number - so a screenshot of the line names the
+    // cause. Only a short token is accepted here: anything longer, or carrying
+    // a space and a path, is not a code and is not shown.
+    const detail = data && typeof data.detail === 'string' ? data.detail.trim() : '';
+    view.detail = /^(RPC )?[A-Z0-9_-]{2,40}$/.test(detail) ? detail : '';
     renderWorldResults();
     return;
   }
@@ -10889,11 +10899,17 @@ async function runWorldSearch() {
 
 // Each sentence is a t() literal so the Arabic table can see it. A code the
 // page does not know is a failure it cannot describe, which is the generic line.
-function worldErrorLine(code) {
+function worldErrorLine(code, detail) {
+  // The plain sentence first, the technical token after it in brackets, so the
+  // line still reads as English and still names the cause in a screenshot.
+  const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
   switch (code) {
     case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
     case 'search_timeout': return t('The directory took too long to answer. Try again.');
-    default: return t('Could not search the public directory. Try again.');
+    case 'search_no_answer': return withDetail(t('Telegram did not answer the directory request. Try again in a moment.'));
+    case 'search_refused': return withDetail(t('Telegram refused the directory search.'));
+    case 'search_username': return withDetail(t('Telegram could not look up that username.'));
+    default: return withDetail(t('The directory search failed.'));
   }
 }
 
@@ -10927,7 +10943,7 @@ function renderWorldResults() {
     // The server's own sentence when it sent one, ours when it did not: a
     // connection that is not up yet and a request that timed out need different
     // answers, and one line for both told the reader nothing.
-    const line = worldErrorLine(view.error);
+    const line = worldErrorLine(view.error, view.detail);
     box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
     return;
   }

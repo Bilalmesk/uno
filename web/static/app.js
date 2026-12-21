@@ -759,6 +759,8 @@ Object.assign(AR, {
   'View this story as a ghost?': 'هل تريد عرض هذه القصة كشبح؟',
   'In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.':
     'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. لا يزال أونو ينزّل القصة من تيليجرام لعرضها. إذا تفاعلت مع القصة أو ردّدت عليها، فقد يظل تيليجرام قادرًا على اعتبارها مشاهدة.',
+  'Read receipts are already hidden in Privacy extras, so neither choice sends one. The difference here is only whether this view is counted.':
+    'إشعارات القراءة مخفية بالفعل في الإضافات، لذا لن يرسل أي من الخيارين إشعارًا. الفرق هنا فقط في احتساب هذه المشاهدة من عدمه.',
   "This goes against Telegram's API terms: Telegram can limit or ban an account that hides read status, and the risk is yours.":
     'هذا يخالف شروط واجهة تيليجرام: قد يقيّد تيليجرام الحساب أو يحظره إذا أخفى حالة القراءة، والخطورة عليك.',
   'View normally': 'عرض عادي', 'View as ghost': 'العرض كشبح',
@@ -14473,6 +14475,9 @@ function openStoryPrompt(peerKey, storyID, launcherKey) {
   error.hidden = true;
   error.textContent = '';
   for (const id of ['#story-ghost-cancel', '#story-ghost-normal', '#story-ghost-yes']) $(id).disabled = false;
+  // Hide read receipts is on: both buttons then send no receipt, so the only
+  // difference left is the view count, and the prompt has to say that.
+  $('#story-ghost-hideread').hidden = !$('#ghost-read').checked;
   if (dialog.open) dialog.close();
   dialog.showModal();
   $('#story-ghost-cancel').focus({ preventScroll: true });

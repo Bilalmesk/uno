@@ -267,6 +267,16 @@ function serve() {
       check('the prompt names the story author and offers the three choices', (await text('#story-ghost-who')) === 'Sara Amrani' &&
         (await text('#story-ghost-normal')) === T.normal && (await text('#story-ghost-yes')) === T.ghost && (await text('#story-ghost-cancel')) === T.cancel);
       check('nothing opens or is marked seen while the prompt is up', !(await visible('#story-viewer')) && (await stats()).views.length === 0);
+      // With hide read receipts on, both buttons send no receipt, so the only
+      // difference left is the view count. The prompt has to say that, or the
+      // two choices read as if they differed in something they do not.
+      check('with hide read off, the prompt does not claim a difference it does not have', await page.$eval('#story-ghost-hideread', (el) => el.hidden));
+      await page.evaluate(() => { document.querySelector('#ghost-read').checked = true; });
+      await page.click('#story-ghost-cancel');
+      await page.click('#story-shelf [data-story-peer="user:17"]');
+      await page.waitForSelector('#story-ghost-confirm[open]');
+      check('with hide read on, the prompt says only the view count differs', !(await page.$eval('#story-ghost-hideread', (el) => el.hidden)));
+      await page.evaluate(() => { document.querySelector('#ghost-read').checked = false; });
       await page.click('#story-ghost-cancel');
       await page.waitForFunction(() => !document.querySelector('#story-ghost-confirm').open);
       check('Cancel closes the prompt without opening a story or sending a receipt',

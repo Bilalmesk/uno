@@ -2,12 +2,24 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func releaseResponse(t *testing.T, tag, body string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"tag_name": tag, "body": body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 func testClient(t *testing.T, body string) *Client {
 	t.Helper()
@@ -59,5 +71,133 @@ func TestNotesMustMatchTheInstalledVersion(t *testing.T) {
 	c = testClient(t, strings.Repeat("x", 1<<20+1))
 	if _, err := c.Check(context.Background(), "0.1.0"); err == nil {
 		t.Fatal("oversized response accepted")
+	}
+}
+
+func TestReleaseNotesUseOnlyTheSingleMarkedSummary(t *testing.T) {
+	summary := "## This build at a glance\n\n### Chats and folders\n- Faster chat search\n- الصور تظهر بشكل أوضح"
+	body := "<p>Product line</p>\n\n## Install Uno\n\n" +
+		"- [Windows Setup](https://example.invalid/setup.exe)\n\n" +
+		summaryStart + "\n" + summary + "\n" + summaryEnd + "\n\n" +
+		"<details>\n<summary>Full changes, known limits and tests</summary>\n# Uno 0.1.51\nDetails stay on GitHub.\n</details>"
+	for name, input := range map[string]string{"LF": body, "CRLF": strings.ReplaceAll(body, "\n", "\r\n")} {
+		c := testClient(t, releaseResponse(t, "v0.1.51", input))
+		checked, err := c.Check(context.Background(), "0.1.50")
+		if err != nil || checked.Available == nil || checked.Available.Notes != summary {
+			t.Fatalf("%s latest path: %+v, %v", name, checked, err)
+		}
+		installed, err := c.Notes(context.Background(), "0.1.51")
+		if err != nil || installed.Notes != summary {
+			t.Fatalf("%s current path: %+v, %v", name, installed, err)
+		}
+	}
+}
+
+func TestReleaseNotesMarkedSummarySurvivesTextOutsideTheMarkers(t *testing.T) {
+	summary := "## This build at a glance\n\n### Media and downloads\n- A download says when it is waiting."
+	body := strings.Repeat("intro ", 2500) + "\n" +
+		summaryStart + "\n" + summary + "\n" + summaryEnd + "\n" +
+		strings.Repeat("appendix ", 2500) + "\n"
+	c := testClient(t, releaseResponse(t, "v0.1.51", body))
+	checked, err := c.Check(context.Background(), "0.1.50")
+	if err != nil || checked.Available == nil || checked.Available.Notes != summary {
+		t.Fatalf("latest path: %+v, %v", checked, err)
+	}
+	installed, err := c.Notes(context.Background(), "0.1.51")
+	if err != nil || installed.Notes != summary {
+		t.Fatalf("current path: %+v, %v", installed, err)
+	}
+}
+
+func TestReleaseNotesRejectMalformedRepeatedOrOversizedMarkers(t *testing.T) {
+	summary := "## This build at a glance\n\n### Chats and folders\n- Faster chat search"
+	valid := summaryStart + "\n" + summary + "\n" + summaryEnd
+	for name, body := range map[string]string{
+		"start without end":                 "Before\n" + summaryStart + "\n" + summary,
+		"end without start":                 "Before\n" + summary + "\n" + summaryEnd + "\nAfter",
+		"closer before opener":              summaryEnd + "\n" + summary + "\n" + summaryStart,
+		"markers not standalone":            "Before " + summaryStart + "\n" + summary + "\n" + summaryEnd + " after",
+		"both markers on one line":          summaryStart + summaryEnd,
+		"two starts":                        summaryStart + "\n" + summaryStart + "\n" + summary + "\n" + summaryEnd,
+		"two ends":                          summaryStart + "\n" + summary + "\n" + summaryEnd + "\n" + summaryEnd,
+		"two pairs":                         valid + "\n" + valid,
+		"duplicate marker after limit":      valid + "\n" + strings.Repeat("x", notesLimit+100) + "\n" + valid,
+		"empty summary":                     summaryStart + "\n\n" + summaryEnd,
+		"summary over display limit":        summaryStart + "\n" + strings.Repeat("x", notesLimit+1) + "\n" + summaryEnd,
+		"over limit alone but valid closer": summaryStart + "\n" + strings.Repeat("y", notesLimit+1) + "\nMore\n" + summaryEnd,
+	} {
+		c := testClient(t, releaseResponse(t, "v0.1.51", body))
+		checked, err := c.Check(context.Background(), "0.1.50")
+		if err != nil || checked.Available == nil || checked.Available.Notes != "" {
+			t.Fatalf("%s: latest path kept inline notes: %+v, %v", name, checked, err)
+		}
+		installed, err := c.Notes(context.Background(), "0.1.51")
+		if err != nil || installed.Notes != "" {
+			t.Fatalf("%s: current path kept inline notes: %+v, %v", name, installed, err)
+		}
+	}
+}
+
+func TestReleaseNotesWithoutMarkersKeepLegacyBehaviour(t *testing.T) {
+	c := testClient(t, releaseResponse(t, "v0.1.51", "  Legacy notes\n- <script>stays text</script>  "))
+	checked, err := c.Check(context.Background(), "0.1.50")
+	if err != nil || checked.Available == nil || checked.Available.Notes != "Legacy notes\n- <script>stays text</script>" {
+		t.Fatalf("latest path: %+v, %v", checked, err)
+	}
+	installed, err := c.Notes(context.Background(), "0.1.51")
+	if err != nil || installed.Notes != "Legacy notes\n- <script>stays text</script>" {
+		t.Fatalf("current path: %+v, %v", installed, err)
+	}
+	long := strings.Repeat("a", notesLimit+5)
+	c = testClient(t, releaseResponse(t, "v0.1.51", long))
+	checked, err = c.Check(context.Background(), "0.1.50")
+	if err != nil || checked.Available == nil || checked.Available.Notes != strings.Repeat("a", notesLimit)+"…" {
+		t.Fatalf("legacy cap changed: %d, %v", len(checked.Available.Notes), err)
+	}
+}
+
+func TestReleaseTemplateCarriesOneMarkedSummary(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "releases", "TEMPLATE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := releaseNotes(string(raw))
+	if !strings.HasPrefix(notes, "## This build at a glance\n") {
+		t.Fatalf("template summary missing: %q", notes)
+	}
+	for _, leaked := range []string{"Install Uno", "Uno-Setup-", "<details>", "Full changes", summaryStart, summaryEnd, "Windows Setup"} {
+		if strings.Contains(notes, leaked) {
+			t.Fatalf("template summary leaked %q: %q", leaked, notes)
+		}
+	}
+	if !strings.Contains(notes, "\n### ") || !strings.Contains(notes, "\n- ") {
+		t.Fatalf("template summary does not show grouped bullets: %q", notes)
+	}
+}
+
+// The README promises every release note says the real-account statement, so
+// the template has to carry that statement word for word, not just a nudge.
+func TestReleaseTemplateRequiresTheRealAccountStatement(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join("..", "..", "releases", "TEMPLATE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sentence := range []string{
+		"No Telegram account is signed in on the machine that builds Uno, so a real sign-in, real sends, a real channel scan and a real file download are not proven by the gates: their logic is covered by tests.",
+		"Uno’s maintainer manually tests each release with two Telegram accounts; that practice is separate from the automated evidence in this repository, which does not certify a manual run.",
+		"If something misbehaves with a real account, the log says which part.",
+	} {
+		flatTemplate := strings.Join(strings.Fields(string(template)), " ")
+		flatReadme := strings.Join(strings.Fields(string(readme)), " ")
+		if !strings.Contains(flatTemplate, sentence) {
+			t.Fatalf("releases/TEMPLATE.md dropped the promised statement: %q", sentence)
+		}
+		if !strings.Contains(flatReadme, sentence) {
+			t.Fatalf("README.md no longer states what template promises: %q", sentence)
+		}
 	}
 }

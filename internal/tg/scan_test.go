@@ -132,12 +132,22 @@ func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
 	m := &Manager{st: st}
 	peer := &tg.PeerChat{ChatID: 9}
 	first := make([]tg.MessageClass, 0, scanPageSize)
-	for id := scanPageSize + 5; id > 7; id-- {
+	for id := 2*scanPageSize + 5; id > scanPageSize+7; id-- {
 		msg := videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id))
 		msg.PeerID = peer
 		first = append(first, msg)
 	}
-	first = append(first, &tg.MessageService{ID: 7, PeerID: peer}, &tg.MessageEmpty{ID: 6})
+	first = append(first, &tg.MessageService{ID: scanPageSize + 7, PeerID: peer}, &tg.MessageEmpty{ID: scanPageSize + 6})
+	// This entire intermediate page is unavailable or service-only. It
+	// must advance the raw cursor without counting as an indexed file.
+	middle := make([]tg.MessageClass, 0, scanPageSize)
+	for id := scanPageSize + 5; id >= 6; id-- {
+		if id%2 == 0 {
+			middle = append(middle, &tg.MessageEmpty{ID: id})
+		} else {
+			middle = append(middle, &tg.MessageService{ID: id, PeerID: peer})
+		}
+	}
 	last := videoMessage(5, "مسلسل الهيبة الحلقة 5")
 	last.PeerID = peer
 	var offsets []int
@@ -147,6 +157,8 @@ func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
 		switch offsetID {
 		case 0:
 			raw = first
+		case scanPageSize + 6:
+			raw = middle
 		case 6:
 			raw = []tg.MessageClass{last}
 		default:
@@ -161,7 +173,7 @@ func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
 	for _, item := range items {
 		found = found || item.MsgID == last.ID
 	}
-	if err != nil || readErr != nil || count != scanPageSize-1 || !found || len(offsets) != 2 {
+	if err != nil || readErr != nil || count != scanPageSize-1 || !found || len(offsets) != 3 {
 		t.Fatalf("older indexed post was skipped: offsets=%v count=%d older=%v scan=%v db=%v", offsets, count, found, err, readErr)
 	}
 }

@@ -96,6 +96,52 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: '129' }], `deleting across the end trims the bold: ${JSON.stringify(m.spans)}`);
     assert.deepEqual(await formats(), [{ t: 'bold', o: 10, l: 3 }], 'the entity shrank with the text');
 
+    // 3b. Deleting a character in front of the bold word moves the bold, it
+    // does not drop it (#397). The textarea shortens before the spans are
+    // remapped, so validating them against the shorter text threw away a span
+    // the deletion had not touched: "abcde" with "de" bold lost its bold when
+    // the leading "a" went.
+    await put('abcde');
+    await select(3, 5);
+    await bold();
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 3, l: 2 }], 'the last two letters are bold');
+    await select(0, 0);
+    await page.keyboard.press('Delete');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(await page.$eval('#composer', (b) => b.value), 'bcde', 'only the leading letter went');
+    assert.deepEqual(await formats(), [{ t: 'bold', o: 2, l: 2 }],
+      `the bold follows the deleted prefix: ${JSON.stringify(await formats())}`);
+    m = await mirror();
+    assert.deepEqual(m.spans, [{ cls: 'fmt-bold', text: 'de' }], `the bold is still drawn on "de": ${JSON.stringify(m.spans)}`);
+    assert.equal(m.text, 'bcde', 'mirror and textarea agree after the deletion');
+
+    // 3c. What goes out after that deletion carries the moved span, and it
+    // arrives bold: the offset is the one the send actually used.
+    const afterPrefix = await page.evaluate(async () => {
+      const first = await (await fetch('/api/_stats')).json();
+      const base = (first.sent_bodies || []).length;
+      sendMessage();
+      for (let i = 0; i < 60; i += 1) {
+        const stats = await (await fetch('/api/_stats')).json();
+        const bodies = stats.sent_bodies || [];
+        if (bodies.length > base) return bodies[bodies.length - 1];
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    });
+    assert.ok(afterPrefix, 'the message after the deletion was sent');
+    assert.equal(afterPrefix.text, 'bcde', `the text without the prefix went out: ${afterPrefix.text}`);
+    assert.deepEqual(afterPrefix.entities, [{ t: 'bold', o: 2, l: 2 }],
+      `the send carried the moved span: ${JSON.stringify(afterPrefix.entities)}`);
+    const arrivedAfterPrefix = await page.evaluate(() => {
+      const spans = [...document.querySelectorAll('.msg b')];
+      const last = spans[spans.length - 1];
+      return last ? { text: last.textContent, bubble: last.closest('.bubble')?.textContent || '' } : null;
+    });
+    assert.ok(arrivedAfterPrefix, 'the bubble with the moved bold is on screen');
+    assert.equal(arrivedAfterPrefix.text, 'de', `the bold word arrived bold: ${JSON.stringify(arrivedAfterPrefix)}`);
+    assert.ok(arrivedAfterPrefix.bubble.includes('bcde'), `the whole line arrived: ${arrivedAfterPrefix.bubble}`);
+
     // 4. Selecting all of a bold word and pressing the shortcut again clears it.
     await put('عادي كلمة عادي');
     await select(5, 9);

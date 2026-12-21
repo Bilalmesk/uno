@@ -51,6 +51,14 @@ function wav(seconds) {
         });
         await page.goto(process.argv[2] || 'http://127.0.0.1:8902/#peer=user:1', { waitUntil: 'networkidle2' });
         await page.waitForSelector('#btn-audio', { visible: true });
+        await page.evaluate(() => {
+          window.durationHelperCalls = 0;
+          const original = window.attachmentObjectURL;
+          window.attachmentObjectURL = (file) => {
+            window.durationHelperCalls += 1;
+            return original(file);
+          };
+        });
         await page.type('#composer', 'Keep my draft');
 
         assert.equal(await page.$eval('#btn-audio', el => el.getAttribute('aria-label')), L.sendAudio);
@@ -91,6 +99,7 @@ function wav(seconds) {
         assert.equal(await page.$eval('#attachment-caption', el => el.value), 'Keep my draft');
         assert.equal(await sendDisabled(), false);
         assert.ok(await page.$('#attachment-preview svg'), 'audio files keep the safe file tile');
+        assert.ok(await page.evaluate(() => window.durationHelperCalls) >= 1, 'the duration probe gets its URL through the sanitizing helper');
         assert.equal(await page.evaluate(() => pendingAttachment?.duration), 1, 'the local track duration was read');
 
         // Cancelling preserves the draft and never uploads.

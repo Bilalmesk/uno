@@ -41,8 +41,9 @@ const check = (name, ok, detail) => results.push({ name, ok, detail });
   check(`the ${state.state} state shows ${expected}`, visible[0] === expected, visible[0]);
 
   if (state.state === 'need_password') {
-    const hasPassword = await page.$eval('#form-password input[name="password"]', (el) => el.type).catch(() => null);
-    check('the password field is masked and present', hasPassword === 'password', String(hasPassword));
+    const fieldType = await page.$eval('#form-password input[name="password"]', (el) => el.type).catch(() => null);
+    const masked = fieldType === 'password';
+    check('the password field is masked and present', masked, masked ? '' : `password input ${fieldType === null ? 'missing' : 'not masked'}`);
     const errorShown = await page.$eval('#login-error', (el) => !el.hidden).catch(() => false);
     check('no error is shown on the password screen', errorShown === false, String(errorShown));
   }

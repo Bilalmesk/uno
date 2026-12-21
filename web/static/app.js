@@ -6721,12 +6721,11 @@ function inlineImage(m, kind) {
   const photo = kind === 'photo';
   const info = mediaInfoOf(m);
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
-  // The message's own dimensions, when Telegram sent them, give the picture its
-  // footprint before a byte of it arrives: the box is the shape of the photo, so
-  // it never collapses to a card and never jumps when the file lands.
-  const w = Number(info.w) || 0;
-  const h = Number(info.h) || 0;
-  const shaped = photo && w > 0 && h > 0;
+  // When metadata is missing or invalid, keep the bounded CSS ratio for
+  // the life of this row. A decoded image fits inside it without cropping.
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   // A photo whose file is gone is still a photo: the same shape, with what the
   // reader needs to know inside it, rather than a card of a different size that
   // replaces the picture the message used to be.
@@ -6736,7 +6735,7 @@ function inlineImage(m, kind) {
   // after a script has looked at it: a row drawn by any path - a live message, a
   // re-render, a restored cache - says why it is empty, and the retry is offered
   // without waiting for a loader that has nothing to load.
-  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}${shaped ? ' shaped' : ''}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -9924,6 +9923,14 @@ function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
 }
 
+// A locally picked file is previewed through a browser-generated blob: URL.
+// Blob URLs never contain HTML metacharacters, so removing them changes
+// nothing at runtime and keeps the value from being read as markup when it is
+// assigned to a media element's src.
+function attachmentObjectURL(file) {
+  return URL.createObjectURL(file).replace(/[<>"']/g, '');
+}
+
 // Read the track length locally before upload so the audio attribute Telegram
 // receives carries a real duration. A file that cannot report one still sends.
 function audioDuration(file) {
@@ -9945,7 +9952,7 @@ function audioDuration(file) {
     audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
     audio.addEventListener('error', () => finish(0), { once: true });
     try {
-      url = URL.createObjectURL(file);
+      url = attachmentObjectURL(file);
       audio.src = url;
     } catch (_) { finish(0); }
   });
@@ -10018,7 +10025,7 @@ function renderAttachmentFile(file) {
     media.muted = true;
     media.playsInline = true;
   }
-  const url = URL.createObjectURL(file);
+  const url = attachmentObjectURL(file);
   attachmentPreviewURL = url;
   media.addEventListener('error', () => {
     if (attachmentPreviewURL !== url) return;
@@ -14905,14 +14912,21 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    // A link that carries download is a save, not a navigation. The browser
+    // writes the file itself; routing it to the core would cancel that and
+    // report a link that cannot be opened instead - which is what saving a
+    // photo from the viewer used to do.
+    if (a.hasAttribute('download')) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
       openLink(internal, a);
       return;
     }
-    const href = a.getAttribute('href') || '';
-    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    // Only in-page fragments keep the browser's default action. Every other
+    // link, including any non-web scheme, is intercepted here and goes through
+    // the core and openExternal's allowlist instead of being followed directly.
+    if ((a.getAttribute('href') || '').startsWith('#')) return;
     e.preventDefault();
     openLink(a.href, a);
   });

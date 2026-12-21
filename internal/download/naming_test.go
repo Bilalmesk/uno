@@ -117,3 +117,27 @@ func TestSeriesFolderIsSanitisedToo(t *testing.T) {
 		t.Fatalf("series dir = %q, want %q", got, want)
 	}
 }
+
+// The naming rules above are new; the identity path the Vault already uses is
+// not. These pin what it produces today, literally, so a change to a sanitiser
+// or a separator shows up here as a moved path rather than as downloads landing
+// somewhere nobody expected after a release.
+func TestExistingDownloadPathsDoNotMove(t *testing.T) {
+	dir := "/home/bilal/Downloads/Telegram"
+	cases := []struct {
+		mediaID  string
+		fileID   int64
+		name     string
+		variant  string
+		wantPath string
+	}{
+		{"chat:9|101", 555, "الحلقة 1", "1080p", filepath.Join(dir, "doc-555", "الحلقة 1.1080p.part")},
+		{"chat:9|101", 0, "The Gift", "720p", filepath.Join(dir, "media-5fba732db8ffb460", "The Gift.720p.part")},
+		{"user:1/42", 999, "The Gift: Part 2?", "", filepath.Join(dir, "doc-999", "The Gift- Part 2-.part")},
+	}
+	for _, c := range cases {
+		if got := Path(dir, c.mediaID, c.fileID, c.name, c.variant); got != c.wantPath {
+			t.Fatalf("Path(%q, %d, %q, %q) = %q, want %q - an existing download moved", c.mediaID, c.fileID, c.name, c.variant, got, c.wantPath)
+		}
+	}
+}

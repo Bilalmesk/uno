@@ -87,7 +87,7 @@ var noiseWords = []string{
 	"webrip", "web-dl", "webdl", "bluray", "blu-ray", "brrip", "hdtv", "dvdrip",
 	"remux", "x264", "x265", "h264", "h265", "hevc", "aac", "ac3", "dts",
 	"1080p", "720p", "2160p", "480p", "360p", "240p", "4k", "8k", "uhd", "fhd",
-	"hdr", "hdr10", "dv", "arabic", "english", "sub", "subs", "multi",
+	"hdr", "hdr10", "dv", "sub", "subs", "multi",
 	"mkv", "mp4", "avi", "mov", "m4v", "srt", "ass", "vtt", "rar", "zip",
 	"001", "002", "group", "proper", "repack", "dubbed", "hardsub", "softsub",
 }
@@ -227,8 +227,70 @@ func seasonNumber(raw string) (int, bool) {
 
 // titleOf is the part of the line that names the thing: the words that are not
 // a marker, a quality token, a year or punctuation.
+// cutAtMarker keeps the part of a caption before the first token that says the
+// title has ended: a year, a resolution, a source, a codec, a channel handle, a
+// link, or a bare number. Without it a caption's plot line, its channel name and
+// its release group are all dragged into the film's name - "The Gift" became
+// "The Gift YTS", "The Gift @chan" and "The Gift قصة مشوق" - which is the defect
+// this function exists for.
+func cutAtMarker(text string) string {
+	words := strings.Fields(text)
+	for i, word := range words {
+		trimmed := strings.ToLower(strings.Trim(word, "[](){}«»-–—:،,."))
+		if trimmed == "" {
+			continue
+		}
+		if markerToken(trimmed) && i > 0 {
+			return strings.Join(words[:i], " ")
+		}
+	}
+	return text
+}
+
+func markerToken(word string) bool {
+	if yearRE.MatchString(word) || resolutionRE.MatchString(word) ||
+		sourceRE.MatchString(word) || hdrRE.MatchString(word) {
+		return true
+	}
+	if strings.HasPrefix(word, "@") || strings.Contains(word, "t.me/") || strings.HasPrefix(word, "http") {
+		return true
+	}
+	if _, err := strconv.Atoi(word); err == nil {
+		return true
+	}
+	for _, prefix := range []string{
+		"x264", "x265", "h264", "h265", "hevc", "avc", "10bit", "8bit",
+		"imdb", "ddp", "aac", "ac3", "yts", "webrip", "hdtv", "dvdrip",
+		"bluray", "brrip", "remux", "web-dl",
+	} {
+		if strings.HasPrefix(word, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropLeadingLabel removes a word that labels the message rather than naming
+// the film: "Movie: The Gift" and "فيلم الهدية" both name The Gift.
+func dropLeadingLabel(words []string) []string {
+	for len(words) > 0 {
+		first := strings.ToLower(strings.Trim(words[0], "[](){}«»-–—:،,."))
+		if first == "movie" || first == "film" || first == "فيلم" || first == "مسلسل" || first == "series" {
+			words = words[1:]
+			continue
+		}
+		break
+	}
+	return words
+}
+
 func titleOf(text string) string {
-	cleaned := bracketRE.ReplaceAllString(text, " ")
+	// A caption writes its numbers in either script, and the marker cut needs
+	// to see a year before it can stop at it.
+	cleaned := normalizeDigits(text)
+	cleaned = bracketRE.ReplaceAllString(cleaned, " ")
+	cleaned = separatorRE.ReplaceAllString(cleaned, " ")
+	cleaned = cutAtMarker(cleaned)
 	cleaned = separatorRE.ReplaceAllString(cleaned, " ")
 	cleaned = latinPairRE.ReplaceAllString(cleaned, " ")
 	cleaned = latinXRE.ReplaceAllString(cleaned, " ")
@@ -255,12 +317,16 @@ func titleOf(text string) string {
 		}
 		kept = append(kept, strings.Trim(w, "-–—:،,."))
 	}
+	kept = dropLeadingLabel(kept)
+	kept = dropTrailingLanguage(kept)
 	// Long captions carry a description after the title; the title is at the
 	// front, so a run of more than eight words is cut there.
 	if len(kept) > 8 {
 		kept = kept[:8]
 	}
-	return strings.Join(kept, " ")
+	// A hashtag names the film as well as a bare word does: "#Dune 2024" is
+	// Dune, not "#Dune".
+	return strings.TrimSpace(strings.TrimLeft(strings.Join(kept, " "), "#"))
 }
 
 func isNoise(word string) bool {
@@ -305,4 +371,31 @@ func normalizeDigits(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// dropTrailingLanguage removes the words that say what language or subtitles a
+// file carries. They sit after the title and are not part of it, but they are
+// only noise at the end: "The English Patient" keeps its English.
+func dropTrailingLanguage(words []string) []string {
+	language := map[string]bool{
+		"arabic": true, "english": true, "french": true, "spanish": true,
+		"sub": true, "subs": true, "subtitle": true, "subtitles": true, "multi": true,
+		"مترجم": true, "مترجمة": true, "مدبلج": true, "مدبلجة": true, "عربي": true,
+		"انجليزي": true, "إنجليزي": true, "فرنسي": true,
+	}
+	for len(words) > 1 {
+		raw := strings.Trim(words[len(words)-1], "[](){}«»-–—:،,.")
+		lower := strings.ToLower(raw)
+		if !language[lower] {
+			break
+		}
+		// A tag is written the way a tag is written - "arabic", "subs". A title
+		// word keeps its capital: "Johnny English" is a film, and cutting its
+		// second word leaves a name that matches nothing.
+		if raw != lower {
+			break
+		}
+		words = words[:len(words)-1]
+	}
+	return words
 }

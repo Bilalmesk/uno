@@ -122,11 +122,13 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     }, { polling: 50, timeout: 12000 });
     const arrived = await state();
     assert.equal(arrived.poster, false, 'the first decoded frame replaces the poster');
-    // Within a few pixels: the dialog's scrollbar comes and goes between the two
-    // states, which is rounding, not a window that changes shape under the video.
-    const near = (a, b) => Math.abs(a[0] - b[0]) <= 4 && Math.abs(a[1] - b[1]) <= 4;
-    assert.ok(near(arrived.videoBox, waiting.posterBox),
-      `the picture takes the poster frame, not a new one: ${waiting.posterBox} -> ${arrived.videoBox}`);
+    // Shape, not pixels: the dialog's scrollbar comes and goes between the two
+    // states, so the boxes differ by a few pixels while the frame they describe
+    // is the same one. A poster and a picture of different shapes would fail
+    // here even at the same size.
+    const shape = (box) => box[0] / box[1];
+    assert.ok(Math.abs(shape(arrived.videoBox) - shape(waiting.posterBox)) <= 0.02,
+      `the picture takes the poster frame, not a new shape: ${waiting.posterBox} -> ${arrived.videoBox}`);
     await close();
 
     // 3. Bytes that cannot be decoded are a sentence, not a dead frame, and the

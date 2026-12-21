@@ -268,6 +268,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const channel = await browser.newPage();
     const channelReads = [];
     const refillAsked = [];
+    let timeoutWindowRequests = 0;
     const missingRequests = [];
     const heldFinalReads = [];
     // A jump held open while the account's own read cursor moves. The cursor
@@ -325,15 +326,15 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
               media_kind: '', media_json: '', out: false,
             })), peers: {}, read_inbox: 500 }) });
         }
-        // Telegram did not answer with the window. That is not the unread being
-        // lost, and the page has to say so rather than showing the failure screen.
+        // The first boundary request times out. Only an explicit retry can
+        // receive the boundary; an unexpected newest request gets a distinct row.
         if (key === 'channel:809') {
-          if (around) {
+          if (around && ++timeoutWindowRequests === 1) {
             return request.respond({ status: 502, contentType: 'application/json',
               body: '{"code":"jump_unavailable","error":"Telegram did not answer with the unread window."}' });
           }
           return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
-            messages: [509, 510, 511, 512].map((id) => ({
+            messages: (around ? [501, 509, 510, 511, 512] : [512]).map((id) => ({
               peer_key: key, msg_id: id, sender_key: key, ts: 1700000000, text: 'A channel post ' + id,
               media_kind: '', media_json: '', out: false,
             })), peers: {}, read_inbox: 500 }) });
@@ -402,17 +403,21 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     assert.equal(await channelBadge(804), '99+', 'explicit latest navigation still preserves the unread badge');
     assert.deepEqual(channelReads, [], 'latest navigation alone is not a mark-as-read action');
 
-    // Telegram not answering is not the unread being lost. The chat opens at the
-    // newest messages and says what happened. Deleting the jump_unavailable arm
-    // leaves the generic "Showing cached messages" toast, and this row fails.
-    await channel.evaluate(() => document.querySelector('#toasts').replaceChildren());
+    // A timed-out unread window stays unresolved until the reader retries.
     await channel.click('#chatlist .row[data-peer="channel:809"]');
-    await channel.waitForSelector('#messages .msg[data-id="512"]', { visible: true });
-    const unanswered = await channel.$eval('#toasts .toast', (el) => el.textContent);
-    assert.equal(unanswered, 'Telegram did not answer with the unread messages. Opened the newest ones instead.',
-      `an unanswered fetch says what happened: ${unanswered}`);
-    assert.equal(await channel.$('#chat-retry'), null, 'an unanswered fetch is not the failure screen');
-    assert.equal(await channelBadge(809), '5', 'an unanswered fetch does not clear the unread count');
+    const timeoutState = await channel.waitForFunction(() =>
+      document.querySelector('#chat-retry') ? 'retry' :
+        document.querySelector('#messages .msg[data-id="512"]') ? 'newest' : false);
+    assert.equal(await timeoutState.jsonValue(), 'retry', 'a channel timeout offers Retry instead of opening newest');
+    const timeoutRequests = () => refillAsked.filter((r) => r.key === 'channel:809').map(({ around, refill }) => [around, refill]);
+    assert.deepEqual(timeoutRequests(), [['501', '1']], 'a timeout cannot fetch the newest page');
+    assert.equal(await channelBadge(809), '5', 'a timeout does not clear the unread count');
+    assert.deepEqual(channelReads, [], 'a timeout sends no read request');
+    await channel.click('#chat-retry');
+    await channel.waitForSelector('#messages .msg[data-id="501"]', { visible: true });
+    assert.deepEqual(timeoutRequests(), [['501', '1'], ['501', '1']], 'Retry refills the same boundary');
+    assert.equal(await channelBadge(809), '5', 'programmatic retry landing preserves the count');
+    assert.deepEqual(channelReads, [], 'programmatic retry landing sends no read request');
 
     // The read-floor guard, reached the way a live account reaches it: the jump
     // is held open, the account's own read cursor moves by the dialog_meta the

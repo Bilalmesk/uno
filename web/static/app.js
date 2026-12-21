@@ -9015,6 +9015,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       return true;
     }
     if (err.code === 'jump_unavailable' && jumpView) {
+      // For a channel, a failed refill must keep Retry at the unread boundary.
+      // Only the reader can choose to leave that boundary for the newest post.
+      if (channelHistory && !linkView) return showUnresolvedUnread();
       // Telegram did not answer with the window. That is not the unread being
       // lost, and it is not something "Try again" alone can describe: the chat
       // opens at the newest messages and says what happened.

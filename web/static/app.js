@@ -241,7 +241,8 @@ const AR = {
   'Telegram did not answer with the unread messages. Opened the newest ones instead.': 'لم يجب تيليجرام بالرسائل غير المقروءة. فُتحت أحدث الرسائل بدلاً منها.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
-  'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
+  'Photo': 'صورة',
+  'This photo is not on this device.': 'هذه الصورة غير موجودة على هذا الجهاز.', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
   'Uno cannot show this kind of message yet.': 'لا يستطيع أونو عرض هذا النوع من الرسائل بعد.',
@@ -6646,14 +6647,18 @@ function inlineImage(m, kind) {
   // replaces the picture the message used to be.
   const missing = info.missing === true;
   const label = t(photo ? 'Photo' : 'Sticker');
-  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}${shaped ? ' shaped' : ''}${missing ? ' missing' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  // A photo that is not on this device is in that state from the markup, not
+  // after a script has looked at it: a row drawn by any path - a live message, a
+  // re-render, a restored cache - says why it is empty, and the retry is offered
+  // without waiting for a loader that has nothing to load.
+  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}${shaped ? ' shaped' : ''}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>
-      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+      <button type="button" data-retry-media${missing ? '' : ' hidden'}>${esc(t('Retry preview'))}</button>
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
   </div>`;

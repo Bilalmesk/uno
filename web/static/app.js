@@ -234,6 +234,7 @@ const AR = {
   'Could not confirm the read.': 'تعذّر تأكيد القراءة.',
   'Read not yet confirmed.': 'لم تُؤكّد القراءة بعد.',
   'Could not open the first unread message. Your unread messages are unchanged.': 'تعذّر فتح أول رسالة غير مقروءة. لم تتغيّر رسائلك غير المقروءة.',
+  'Telegram did not answer with the unread messages. Opened the newest ones instead.': 'لم يجب تيليجرام بالرسائل غير المقروءة. فُتحت أحدث الرسائل بدلاً منها.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
   'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
@@ -8876,6 +8877,11 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const params = new URLSearchParams({ peer: key, limit: '50' });
   const aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));
+  // A jump aims at a message that arrived while the chat was closed, so it is
+  // usually not in the cache: the route has to fetch the window from Telegram,
+  // the same way a linked post does. Without this every channel with unread
+  // opened on "Could not open the first unread message".
+  if (jumpView && jumpView.post > 0) params.set('refill', '1');
   if (useBridge() && !fromLink && (!aroundID || jumpView)) params.set('open', '1');
   if (linkView) {
     params.set('linked', '1');
@@ -8992,7 +8998,14 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     await preview;
     if (!current()) return false;
     if (jumpView && !linkView && err.status === 404) {
-      if (channelHistory) return showUnresolvedUnread();
+      // The boundary may be gone because it has already been read elsewhere or
+      // deleted. That is not a failure of the jump, and it is the same answer for
+      // a channel as for a chat: open the chat normally. Only a boundary that is
+      // still ahead of the read cursor and still missing is unresolved.
+      const floor = telegramCursor(rowAtOpen.read_inbox);
+      if (!(floor >= jumpView.post)) {
+        if (channelHistory) return showUnresolvedUnread();
+      }
       // The unread boundary is not in the cache (the core answers 404 when a
       // message is gone). The missing-row fallback only ran after a successful
       // reply; a thrown 404 must open from the bottom exactly once instead of
@@ -9002,6 +9015,17 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       setSearchContext(0, null, null);
       state.hasMore = true;
       void openPeer(key);
+      return true;
+    }
+    if (err.code === 'jump_unavailable' && jumpView) {
+      // Telegram did not answer with the window. That is not the unread being
+      // lost, and it is not something "Try again" alone can describe: the chat
+      // opens at the newest messages and says what happened.
+      unreadJumpView = null;
+      setSearchContext(0, null, null);
+      state.hasMore = true;
+      toast(t('Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
+      void openPeer(key, 0, { latest: true });
       return true;
     }
     if (state.messages.length) {

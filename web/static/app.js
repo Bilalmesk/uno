@@ -6318,12 +6318,11 @@ const PLAYER_ICONS = {
 
 function playerNode(id) { return document.getElementById(id); }
 
-/* The player reads its direction from itself, so an Arabic chat gets the
-   mirrored arrows the rest of the app has without a second switch. */
-function playerRTL() {
-  const dialog = playerNode('player');
-  return !!dialog && getComputedStyle(dialog).direction === 'rtl';
-}
+/* Time runs left to right in both languages, so the step controls mean the same
+   thing in both: Back is earlier in the clip and Forward is later, whatever the
+   row's order or the arrow art does. A mirrored row moves the buttons, never the
+   arithmetic - a control labelled "Back 10 seconds" that adds ten is a lie in
+   Arabic only, which is the worst kind. */
 
 function playerTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
@@ -6555,8 +6554,8 @@ function bindVideoPlayer() {
   speed.value = '1';
   playerNode('player-toggle').addEventListener('click', playerToggle);
   playerNode('player-big').addEventListener('click', playerToggle);
-  playerNode('player-back').addEventListener('click', () => playerStep(playerRTL() ? 10 : -10));
-  playerNode('player-forward').addEventListener('click', () => playerStep(playerRTL() ? -10 : 10));
+  playerNode('player-back').addEventListener('click', () => playerStep(-10));
+  playerNode('player-forward').addEventListener('click', () => playerStep(10));
   playerNode('player-mute').addEventListener('click', () => {
     const muted = video.muted || !video.volume;
     playerSetVolume(muted ? (playerView.lastVolume || 1) : 0);
@@ -6619,8 +6618,9 @@ function bindVideoPlayer() {
     const target = event.target;
     if (target && target.matches && target.matches('select, input[type="range"]') &&
         !['Escape', ' ', 'Spacebar'].includes(event.key)) return;
-    const forward = playerRTL() ? 'ArrowLeft' : 'ArrowRight';
-    const back = playerRTL() ? 'ArrowRight' : 'ArrowLeft';
+    // The timeline is not mirrored, so neither are the keys that walk it.
+    const forward = 'ArrowRight';
+    const back = 'ArrowLeft';
     switch (event.key) {
       case ' ': case 'Spacebar': case 'k': case 'K':
         event.preventDefault(); playerToggle(); break;

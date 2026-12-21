@@ -126,6 +126,18 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     assert.ok(sought.current > 0.5, 'the seek bar moves the element');
     assert.match(sought.time, /^\d:\d\d \/ \d:\d\d$/, 'the clock reads elapsed and total');
 
+    // From the start of the clip: Back cannot move forward and Forward must. A
+    // two-second clip cannot show a ten-second step, but it does show a sign.
+    await page.$eval('#player-seek', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3);
+    await page.click('#player-back');
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3, { timeout: 4000 });
+    await page.click('#player-forward');
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v.currentTime >= v.duration - 0.15;
+    }, { timeout: 4000 });
+
     await page.click('#player-mute');
     const muted = await state();
     assert.equal(muted.muted, true, 'mute silences the element');
@@ -219,6 +231,17 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     });
     assert.equal(mirrored.closeLeft, true, 'the close button moves to the reading-start corner');
     assert.equal(mirrored.seek, 'ltr', 'time runs left to right in both languages');
+    // The labels say Back and Forward, so the arithmetic has to as well: a row
+    // that mirrors the buttons must not mirror what they do.
+    await page.$eval('#player-seek', (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3);
+    await page.click('#player-back');
+    await page.waitForFunction(() => document.querySelector('#player-video').currentTime < 0.3, { timeout: 4000 });
+    await page.click('#player-forward');
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v.currentTime >= v.duration - 0.15;
+    }, { timeout: 4000 });
     await page.click('#player-close');
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
 

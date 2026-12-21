@@ -7,6 +7,21 @@ cd "$(dirname "$0")/../.." || exit 1
 # The public command always checks its fixture launcher before starting a browser.
 # Only the test's stripped scratch copy may run as a child without recursing.
 if [ "$#" -eq 0 ]; then
+  # A new harness is not done until this file names it. Two landed and were never
+  # run - #438's and the message search's - and both looked green for the only
+  # reason that matters: nothing executed them. The three files skipped here are
+  # not harnesses: two capture pictures for the site, and one is a function the
+  # page-side harnesses load.
+  for candidate in test/ui/*.js; do
+    name=$(basename "$candidate")
+    case "$name" in
+      shoot-docs.js|site-screenshots.js|unread-boundary.js) continue ;;
+    esac
+    if ! grep -q "test/ui/$name" "$0"; then
+      echo "test/ui/$name is a harness this script never runs" >&2
+      exit 1
+    fi
+  done
   python3 test/ui/test_fixture_runner.py || exit 1
 elif [ "$#" -ne 1 ] || [ "$1" != "--fixture-runner-child" ] ||
      [ -e test/ui/test_fixture_runner.py ] || [ -L test/ui/test_fixture_runner.py ]; then
@@ -448,6 +463,10 @@ run node test/ui/message-actions-keyboard.js
 # taking the offered row instead of sending.
 run node test/ui/emoji-shortcodes.js
 run node test/ui/search-filters.js
+# Self-contained: the third palette scope, which asks Telegram for the text of
+# messages. Typing asks nothing, Enter asks once, a flood wait stops the queries,
+# and a full page is reported as the first N.
+run node test/ui/search-everywhere.js
 # Self-contained and sourceless: the Arabic table is read out of app.js itself, so
 # a string the page asks for with no entry - answered in English, silently - fails
 # here rather than being noticed one word at a time.

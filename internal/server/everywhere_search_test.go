@@ -88,6 +88,36 @@ func TestEverywhereSearchRouteNeverAsksForAnEmptyQuery(t *testing.T) {
 	}
 }
 
+// The three search routes put other people's message text in a response, so
+// none of them may be kept by a cache. writeJSON sets the header for every JSON
+// answer, which is why this is a test rather than a line added to each handler:
+// the guarantee is one writer's, and the check is that the routes go through it.
+func TestSearchRoutesAreNeverCached(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	local := &Server{st: st}
+	localRec := httptest.NewRecorder()
+	local.handleSearch(localRec, httptest.NewRequest(http.MethodGet, "/api/search?q=amber", nil))
+	if got := localRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("the cached-message route sent Cache-Control %q", got)
+	}
+	remoteRec := httptest.NewRecorder()
+	everywhereServer(&everywhereFake{result: tg.GlobalSearch{Query: "amber", Hits: []store.SearchHit{}}}).
+		handleEverywhereSearch(remoteRec, httptest.NewRequest(http.MethodGet, "/api/search/everywhere?q=amber", nil))
+	if got := remoteRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("the message-search route sent Cache-Control %q", got)
+	}
+	emptyRec := httptest.NewRecorder()
+	everywhereServer(&everywhereFake{}).
+		handleEverywhereSearch(emptyRec, httptest.NewRequest(http.MethodGet, "/api/search/everywhere", nil))
+	if got := emptyRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("the empty-query answer sent Cache-Control %q", got)
+	}
+}
+
 func TestEverywhereSearchRouteAnswersAFloodWaitAsAWait(t *testing.T) {
 	fake := &everywhereFake{err: &tg.WaitError{}}
 	rec := httptest.NewRecorder()

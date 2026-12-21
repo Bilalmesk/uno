@@ -384,12 +384,19 @@ for key in added_jobs:
     print("Workflow job {k} is new; a job that did not exist cannot weaken one that "
           "did.".format(k=key))
 assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
-# The upgrade fixture and the synthetic core used to be frozen here, because a
-# close-probe run could otherwise weaken them and still pass. gate.py now
-# selects this probe whenever either one changes, so an edit can no longer be
-# made invisibly - but that also means an edit here is legitimate, and a freeze
-# would turn every legitimate one red. What replaces the freeze is the trigger:
-# a change to either file is looked at, rather than forbidden.
+# Neither of these files is frozen. They are not the same case, though, and the
+# difference decides what holds each one.
+#
+# The synthetic core is built and run by the close probe itself, so gate.py
+# selecting the probe when it changes really does exercise the change; an edit
+# cannot be made invisibly, and a freeze would only turn legitimate ones red.
+#
+# The upgrade fixture is not run by the close probe at all. It is invoked once,
+# at build.yml:773, by the upgrade fixture jobs, so a trigger that selects the
+# probe looks at a file the probe never touches. What holds it is the property
+# list below: the assertions it makes are named, with their text, and have to
+# still be there. The frozen jobs keep the command that runs it from changing;
+# the properties keep the fixture from quietly stopping checking.
 fixture = source(candidate, "test/windows/setup-upgrade.ps1").decode("utf-8", "replace")
 for property_name, markers in sorted(FIXTURE_ASSERTIONS.items()):
     for marker in markers:

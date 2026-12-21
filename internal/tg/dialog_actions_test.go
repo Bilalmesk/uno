@@ -708,7 +708,7 @@ func TestDialogLeaveRefusesAGroupTheAccountOwns(t *testing.T) {
 func TestPinWithALostReplyIsUncertainNotRefused(t *testing.T) {
 	m, f := actionFixture(t, false)
 	f.pinLost = errors.New("read tcp 127.0.0.1: connection reset by peer")
-	err := m.ActOnDialog(context.Background(), f.key, DialogUnpin)
+	err := m.actOnDialog(t.Context(), f, f.key, DialogUnpin)
 	outcome, ok := dialogoutcome.Of(err)
 	if !ok {
 		t.Fatalf("a lost reply carried no outcome: %v", err)
@@ -731,7 +731,7 @@ func TestPinWithALostReplyIsUncertainNotRefused(t *testing.T) {
 func TestPinRefusedByTelegramKeepsItsReason(t *testing.T) {
 	m, f := actionFixture(t, false)
 	f.pinLost = tgerr.New(400, "PINNED_DIALOGS_TOO_MUCH")
-	err := m.ActOnDialog(context.Background(), f.key, DialogUnpin)
+	err := m.actOnDialog(t.Context(), f, f.key, DialogUnpin)
 	outcome, ok := dialogoutcome.Of(err)
 	if !ok || outcome.Outcome != dialogoutcome.Refused {
 		t.Fatalf("outcome = %v (%v), want %q", outcome, ok, dialogoutcome.Refused)

@@ -53,6 +53,20 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(last, SELF_KEY, `it sits after the chats that have a Telegram order: ${last}`);
 
+    // 1a. The list is not empty, so it does not say it is: with nothing but
+    // this row, the empty label must not be there beside it.
+    const lonely = await page.evaluate(() => {
+      const dialogs = state.dialogs;
+      state.dialogs = [];
+      try {
+        renderDialogs();
+        return { empty: document.querySelector('#chatlist .hit-empty')?.textContent || '',
+          rows: document.querySelectorAll('#chatlist .row[data-peer]').length };
+      } finally { state.dialogs = dialogs; renderDialogs(); }
+    });
+    assert.equal(lonely.empty, '', `no empty label beside the one row: ${lonely.empty}`);
+    assert.equal(lonely.rows, 1, `and it is the only row: ${lonely.rows}`);
+
     // 1b. The row is drawn from a verified signed-in account and nothing else:
     // signed out there is no self peer, so there is no row.
     const signedOut = await page.evaluate((k) => {

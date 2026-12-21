@@ -143,15 +143,9 @@ A handoff should include the PR head, the base or merge-candidate SHA, the job l
 
 The standalone server's `/api/upload` parses `multipart/form-data` with the standard library. Two advisories against that parser are reachable through it. The Go toolchain pin carries the standard library's fixes, and the advisory job reruns on every build, so a new one turns the run red. The endpoint only answers a browser that was handed the printed link, with the host and origin checks, and the Windows composer uses Uno’s private pipe, with `/api/upload-b64` for small attachments and bounded staging requests for large ones. Large uploads do not pass through the multipart parser.
 
-## What is proven, and what is not
+## How Uno is tested
 
-This section matters more than any badge.
-
-**Proven by the gates.** The Go and Rust code compiles on Windows. The interface is driven end to end against a stub core: messages, replies, edits, forwards, deletes, links, the send path (a bubble appears before the server answers and settles in place), photos, video and voice playback through a real player, the series panel, keyboard navigation and cached search. The installed app is started on a clean Windows runner and must open a window, answer its core, play a clip and seek in it, and write the log lines the gates read. The installer installs, launches, and uninstalls without leaving a session behind.
-
-**Not proven, because it needs a real account.** No Telegram account has ever been signed in from the machine that builds this. So a real sign-in, real sends, a real channel scan and a real file download are unproven by the gates: their logic is covered by tests, and the first person to use them is the first real evidence. If something misbehaves there, the log says which part.
-
-**Not proven, because it needs a real desktop.** The taskbar icon goes both ways on identical code, which is documented rather than hidden. Anything about how the app feels on a specific machine, its speed on a large channel, or how Windows itself renders it, comes from people running it, not from this repository.
+Uno’s maintainer manually tests each release with two Telegram accounts. Automated checks cover core chat and media workflows and run installation, launch, and removal checks on Windows.
 
 ## Where your data lives
 

@@ -2785,3 +2785,122 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 @media (prefers-reduced-motion: reduce) {
   .story-shelf-rail { scroll-behavior: auto; }
 }
+
+/* The Appearance preview: two bubbles carrying the same class and the same
+   theme tokens the conversation uses, so a theme, a message size or a message
+   font chosen here is shown before it is applied to a chat. */
+/* The chat's own background, not the panel's: on a light palette a white
+   bubble on a white panel is told apart by its border alone, and the preview
+   should show the conversation rather than a card of cards. */
+.appearance-preview { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--chat-bg); }
+.appearance-preview figcaption { margin-bottom: 8px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.appearance-preview-body { display: grid; gap: 6px; pointer-events: none; user-select: none; }
+.appearance-preview .ap-row { display: flex; }
+.appearance-preview .ap-row.ap-out { justify-content: flex-end; }
+.appearance-preview .bubble { max-inline-size: min(320px, 84%); }
+.appearance-preview .ap-name { display: block; margin-bottom: 2px; font-size: .92em; color: var(--accent); }
+.appearance-preview .ap-time { float: inline-end; margin-inline-start: 8px; font-size: 11px; line-height: 1.4; color: var(--bubble-in-time); }
+.appearance-preview .ap-out .bubble { background: var(--bubble-out); border-color: transparent; color: var(--bubble-out-text, #fff); }
+.appearance-preview .ap-out .bubble .ap-time { color: var(--bubble-out-time, rgba(255, 255, 255, .8)); }
+/* Two palettes from the Appearance list: a true-black one for OLED screens,
+   where the panel should stop emitting light rather than go dark grey, and a
+   warm light one for daylight use that is not the cool blue of Telegram Light.
+   Both name every state the shared rules read, for the reason the other themes
+   do: a fixed white or black alpha that reads well on one palette goes flat on
+   another. */
+[data-theme="oled"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-2: #000000;
+  --panel: #0a0a0a;
+  --panel-2: #141414;
+  --line: #1c1c1c;
+  --line-soft: #161616;
+  --text: #ffffff;
+  --text-2: #b0b0b0;
+  --muted: #808080;
+  --accent: #8f7cf0;
+  --accent-2: #766ac8;
+  --accent-soft: rgba(143, 124, 240, 0.18);
+  --danger: #ff6b6b;
+  --ok: #00c73e;
+  --bubble-in: #0d0d0d;
+  --chat-bg: #000000;
+  --bubble-out: #6a5fbd;
+  --bubble-out-text: #ffffff;
+  --bubble-out-meta: rgba(255, 255, 255, 0.66);
+  --quote-text: #b9b9b9;
+  --quote-out-text: rgba(255, 255, 255, 0.82);
+  --bubble-in-time: #b9b9b9;
+  --bubble-out-time: #ffffff;
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --popup-bg: #141414;
+  --popup-border: rgba(255, 255, 255, 0.12);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.10);
+  --fill-3: rgba(255, 255, 255, 0.14);
+  --code-surface: rgba(255, 255, 255, 0.07);
+  --text-dim: var(--text-2);
+  --error-fg: #ffb3b3;
+  --error-bg: rgba(255, 107, 107, 0.12);
+  --error-border: rgba(255, 107, 107, 0.32);
+  --reaction-mine-fg: #cfe3ff;
+  --reaction-mine-bg: rgba(90, 160, 255, 0.22);
+  --reaction-mine-border: rgba(90, 160, 255, 0.48);
+  --deleted-foreground: #f0a24a;
+  --deleted-background: rgba(240, 162, 74, 0.12);
+  --deleted-border: rgba(240, 162, 74, 0.50);
+}
+
+[data-theme="warm-light"] {
+  color-scheme: light;
+  --bg: #fbf7f2;
+  --bg-2: #f4eee7;
+  --panel: #fffdfa;
+  --panel-2: #f6f0e9;
+  --line: #e0d5c8;
+  --line-soft: #ece4da;
+  --text: #1f1a16;
+  --text-2: #665c52;
+  --muted: #8f857a;
+  --control-text: #55493f;
+  --control-focus: #8a5a1e;
+  --composer-send: linear-gradient(135deg, #d08a3c, #a8621c);
+  --accent: #a8621c;
+  --accent-2: #8a4f13;
+  --accent-soft: rgba(168, 98, 28, 0.12);
+  --danger: #b3352a;
+  --ok: #2f7f42;
+  --bubble-in: #fffdfa;
+  --chat-bg: #f3ece3;
+  --bubble-out: #fbe3c6;
+  --bubble-out-text: #241a10;
+  --bubble-out-meta: #7d4f14;
+  --quote-text: #6f6355;
+  --quote-out-text: #6b4413;
+  --bubble-in-time: #5c5045;
+  --bubble-out-time: #63430f;
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(60, 40, 20, 0.12);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --popup-bg: #fffdfa;
+  --popup-border: rgba(60, 40, 20, 0.12);
+  --popup-shadow: 0 8px 24px rgba(60, 40, 20, 0.16);
+  --fill-1: rgba(60, 40, 20, 0.05);
+  --fill-2: rgba(60, 40, 20, 0.08);
+  --fill-3: rgba(60, 40, 20, 0.12);
+  --code-surface: rgba(102, 92, 82, 0.10);
+  --text-dim: var(--text-2);
+  --error-fg: #8c2a1e;
+  --error-bg: rgba(179, 53, 42, 0.10);
+  --error-border: rgba(179, 53, 42, 0.30);
+  --reaction-mine-fg: #124a7a;
+  --reaction-mine-bg: rgba(20, 90, 150, 0.12);
+  --reaction-mine-border: rgba(20, 90, 150, 0.38);
+  --deleted-foreground: #8a4a00;
+  --deleted-background: rgba(240, 162, 74, 0.14);
+  --deleted-border: rgba(138, 74, 0, 0.40);
+}

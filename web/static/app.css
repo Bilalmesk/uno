@@ -1840,6 +1840,26 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 }
 .folder-preview-count { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .folder-preview-count:empty { display: none; }
+
+/* Folder icon picker. A fixed palette in a small grid: the control is the icon
+   itself, so each button is square, carries its name as its label, and shows
+   the current choice with aria-pressed rather than colour alone. */
+.folder-icon-modal { inline-size: min(360px, 92vw); }
+.folder-icon-modal #folder-icon-folder { display: block; margin-block-start: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#folder-icon-grid {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  margin: 14px 0; padding: 0;
+}
+.folder-icon-choice {
+  display: grid; place-items: center; aspect-ratio: 1; padding: 0;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  color: var(--text-2); cursor: pointer; transition: background .14s, border-color .14s;
+}
+.folder-icon-choice svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.folder-icon-choice:hover { background: var(--bg-2); }
+.folder-icon-choice[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.folder-icon-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .folder-preview-list { flex: 1; min-block-size: 0; overflow-y: auto; margin-block-start: 10px; }
 .folder-preview-row {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center;

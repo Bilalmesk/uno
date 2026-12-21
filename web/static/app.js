@@ -5070,6 +5070,26 @@ function composerFormat() {
   return state.editing ? editingFormat : draftFormatOf(state.active, $('#composer')?.value || '');
 }
 
+// The spans as they are stored, before anything measures them against the
+// composer's current text. A deletion shortens the text first and remaps the
+// spans afterwards, so reading them through composerFormat() at that moment
+// measures the old ranges against the new, shorter text and throws away every
+// span the deletion had not yet reached: deleting the leading "a" of "abcde"
+// with "de" bold dropped the bold instead of moving it to 2..4 (#397). The
+// spans were measured against the text before the change, so that is the text
+// they are checked against here; the remapped result is checked against the new
+// text once it is known.
+function composerFormatMeasured(before, after) {
+  const list = state.editing ? editingFormat : (draftFormats.get(draftFormatKey(state.active)) || []);
+  // A draft restored after a switch can carry spans that fit the text now in
+  // the box while the composer's memory of the previous text is empty, so the
+  // longer of the two is what they are checked against. The remap below still
+  // runs on every span, and a span that does not fit the new text afterwards is
+  // dropped there.
+  const room = Math.max(String(before || '').length, String(after || '').length);
+  return list.filter((e) => e && e.o >= 0 && e.l > 0 && e.o + e.l <= room);
+}
+
 // A format list belongs to a profile and a peer, exactly like the draft it
 // describes: two profiles can hold the same peer key, and one profile's bold
 // must never land on the other's draft.
@@ -5262,7 +5282,7 @@ function composerTextChanged() {
       endBefore -= 1;
       endAfter -= 1;
     }
-    const list = adjustComposerFormat(composerFormat(), start, endBefore, endAfter - start);
+    const list = adjustComposerFormat(composerFormatMeasured(before, text), start, endBefore, endAfter - start);
     const clean = list.filter((e) => e.o + e.l <= text.length);
     if (state.editing) editingFormat = clean;
     else if (clean.length) draftFormats.set(draftFormatKey(state.active), clean);

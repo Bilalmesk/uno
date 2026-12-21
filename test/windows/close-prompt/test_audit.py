@@ -58,6 +58,7 @@ jobs:
     name: The release is published with both installers
     runs-on: ubuntu-latest
     needs: [windows, setup-ui, setup-window, manifest]
+    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Publish, unless this tag already has a release
         run: |
@@ -409,6 +410,33 @@ class AuditNormalisation(unittest.TestCase):
         result = self.audit(self.first, edited)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("both installers and the manifest are attached", result.stderr)
+
+    def test_the_publish_job_may_not_be_switched_off(self):
+        # Every property can be present in a job that never runs. `if: false` is
+        # the obvious spelling; the check names the one condition allowed, so the
+        # next spelling - `${{ false }}`, or a condition that evaluates false -
+        # fails the same way.
+        self.write(WORKFLOW.replace("    if: startsWith(github.ref, 'refs/tags/v')",
+                                    "    if: false", 1))
+        edited = self.commit("switch the publish job off")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the job runs on every version tag", result.stderr)
+
+    def test_the_publish_job_may_not_draft_or_overwrite_the_release(self):
+        for flag, reason in (("--draft", "a release is published, not drafted"),
+                             ("--prerelease", "a release is published, not marked a prerelease"),
+                             ("--clobber", "an existing release is never overwritten")):
+            with self.subTest(flag=flag):
+                self.write(WORKFLOW.replace('args=(--title "Uno ${tag#v}" --verify-tag)',
+                                            'args=(--title "Uno ${tag#v}" --verify-tag ' + flag + ')', 1))
+                edited = self.commit("add " + flag)
+                result = self.audit(self.first, edited)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(reason, result.stderr)
+                # back to the clean fixture for the next flag
+                self.write(WORKFLOW)
+                self.commit("restore the workflow")
 
     def test_the_audit_base_may_not_fall_back_to_the_previous_commit(self):
         # The comparison is against the branch the change lands on. A fallback to

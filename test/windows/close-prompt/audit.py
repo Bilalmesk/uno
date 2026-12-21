@@ -212,6 +212,12 @@ PUBLISH_PROPERTIES = {
     "both installers and the manifest are attached": (
         'dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt',
     ),
+    # A job that keeps every property and never runs is the freeze problem in
+    # miniature, so the condition is named too, and it is the only one allowed:
+    # a tag, and nothing narrower.
+    "the job runs on every version tag": (
+        "if: startsWith(github.ref, 'refs/tags/v')",
+    ),
 }
 
 # Text that must not appear in the workflow at all, because it is a fallback
@@ -223,6 +229,11 @@ PUBLISH_PROPERTIES = {
 FORBIDDEN_WORKFLOW_TEXT = {
     "the audit base never falls back to the previous commit": 'git rev-parse "$head^"',
     "a release is never published with generated notes": 'args+=(--generate-notes)',
+    # The command-line equivalents of not publishing a release at all: a draft,
+    # a prerelease, or a release that overwrites the one already there.
+    "a release is published, not drafted": '--draft',
+    "a release is published, not marked a prerelease": '--prerelease',
+    "an existing release is never overwritten": '--clobber',
 }
 
 RELEASE_PREREQUISITES = {
@@ -458,6 +469,12 @@ if "publish" in draft_jobs:
                 "the publish job no longer ensures that {p}: {t!r} is gone from it. The job may be "
                 "edited - that is why it is not byte-frozen - but the release it produces has to "
                 "keep this property.".format(p=property_name, t=marker))
+    conditions = [line.strip() for line in publish_text.splitlines()
+                  if line.startswith("    if:")]
+    assert conditions == ["if: startsWith(github.ref, 'refs/tags/v')"], (
+        "the publish job has {n} condition(s) ({c}); it may run on every version tag and nothing "
+        "narrower, because a job that carries every property and never runs publishes nothing."
+        .format(n=len(conditions), c="; ".join(conditions) or "none"))
     print("Publish job properties that must survive an edit: " + "; ".join(sorted(PUBLISH_PROPERTIES)))
 for reason, forbidden in sorted(FORBIDDEN_WORKFLOW_TEXT.items()):
     assert forbidden not in raw_candidate, (

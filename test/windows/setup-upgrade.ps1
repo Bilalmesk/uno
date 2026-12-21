@@ -28,6 +28,13 @@ function Quote-Argument([string]$Value) { '"{0}"' -f $Value }
 function Invoke-Bundle([string]$Setup, [string]$Log) {
     Invoke-Setup $Setup @('/quiet', '/norestart', '/log', (Quote-Argument $Log))
 }
+function Invoke-BundleExpectingRefusal([string]$Setup, [string]$Log) {
+    # The opposite of Invoke-Bundle: this run has to fail. A success code here
+    # means an older Setup installed over the newer one, which is the downgrade
+    # the guard exists to stop.
+    $p = Start-Process -FilePath $Setup -ArgumentList @('/quiet', '/norestart', '/log', (Quote-Argument $Log)) -Wait -PassThru
+    return $p.ExitCode
+}
 function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace, [string]$Mode) {
     if (-not $Previous.HasExited) { throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))" }
     if ($Remaining.Count -ne 0) {
@@ -129,6 +136,70 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
     }
 }
+function Start-RegistryAudit {
+    # The watcher can say when an Uno entry disappeared, but not who removed it,
+    # and the candidates have all been wrong so far: the predecessor plans the
+    # new bundle as a Downgrade with execute: None and removes nothing. Windows
+    # will name the process itself if the key is audited. Object access auditing
+    # is off on a fresh runner, and setting a SACL needs SeSecurityPrivilege, so
+    # every step throws rather than quietly auditing nothing - a run with no
+    # events must mean nothing was audited against, not that auditing was never
+    # on.
+    auditpol /set /subcategory:"Registry" /success:enable /failure:enable | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not enable registry auditing; the upgrade audit would see nothing' }
+    $paths = @(
+        @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Default },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Default },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; Key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'; View = [Microsoft.Win32.RegistryView]::Registry32 }
+    )
+    $keys = @()
+    foreach ($path in $paths) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($path.Hive, $path.View)
+        $key = $base.OpenSubKey($path.Key, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
+        if (-not $key) { throw "Could not open $($path.Key) for auditing" }
+        $acl = $key.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Audit)
+        $rule = New-Object System.Security.AccessControl.RegistryAuditRule(
+            'Everyone',
+            ([System.Security.AccessControl.RegistryRights]'Delete, SetValue'),
+            [System.Security.AccessControl.InheritanceFlags]'ContainerInherit',
+            [System.Security.AccessControl.PropagationFlags]::None,
+            [System.Security.AccessControl.AuditFlags]::Success)
+        $acl.AddAuditRule($rule)
+        $key.SetAccessControl($acl)
+        $keys += $key
+    }
+    # The SACL persists on the key; the handles are closed here so a later run
+    # is not blocked by them.
+    foreach ($key in $keys) { $key.Dispose() }
+}
+
+function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
+    # 4663 is "an attempt was made to access an object", and the event carries
+    # the process image, the pid and the object name. Only the Uno uninstall
+    # keys are printed, so the log stays a list of who touched what.
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $Since } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match 'Uninstall\\\{[0-9A-Fa-f-]{36}\}' })
+    if ($events.Count -eq 0) {
+        Add-Content -LiteralPath $LogPath -Value 'no audited access to an Uno uninstall key'
+        return
+    }
+    $written = 0
+    foreach ($event in $events) {
+        $xml = [xml]$event.ToXml()
+        $data = @{}
+        foreach ($node in $xml.Event.EventData.Data) { $data[$node.Name] = $node.'#text' }
+        # The message match above is cheap and coarse; the object name is the
+        # exact one. Without this the artifact is every registry access the
+        # system made during the upgrade, which is a hundred thousand lines.
+        if ($data['ObjectName'] -notlike '*\Uninstall\*') { continue }
+        if ($written -ge 400) { Add-Content -LiteralPath $LogPath -Value '... more than 400 audited accesses, truncated'; break }
+        $line = '{0} {1} pid={2} object={3} access={4}' -f $event.TimeCreated.ToString('HH:mm:ss.fff'),
+            $data['ProcessName'], $data['ProcessId'], $data['ObjectName'], $data['AccessList']
+        Add-Content -LiteralPath $LogPath -Value $line
+        $written++
+    }
+}
+
 function Start-RegistrationWatch([string]$Directory) {
     # A lost ARP entry leaves almost no trace: the bundle finishes, logs one
     # error line and exits 0. Sample the Uno entries and the process list while
@@ -272,8 +343,43 @@ try {
     if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }
     Write-Host "The previous $Mode shell (PID $($running.Id)) and core (PID $($ownedCore.Id)) are running"
 
+    # The session has to survive the upgrade. Moving removal between owners once
+    # made every upgrade clear it - the predecessor's uninstall is a real
+    # uninstall, so the cleanup the MSI guards against during an upgrade ran -
+    # and the fixture noticed only a staging file. Reading the session itself is
+    # the assertion that would have caught it on the day it was introduced.
+    # Every file that is the login itself: the two at the profile root and
+    # everything under account-sessions, where an account's own session lives.
+    # Listed by walking the directory rather than by naming files, so a new file
+    # in there is covered without anyone remembering to add it. Settings are not
+    # included: the app may legitimately rewrite config.json on the way out, and
+    # a setting is not a session.
+    $sessionFiles = @('session.bin', 'session.json')
+    $accountSessions = Join-Path $state 'account-sessions'
+    if (Test-Path -LiteralPath $accountSessions) {
+        $sessionFiles += @(Get-ChildItem -LiteralPath $accountSessions -File -Recurse |
+            ForEach-Object { $_.FullName.Substring($state.Length).TrimStart([char]'\', [char]'/') })
+    }
+    $sessionBefore = @{}
+    foreach ($name in $sessionFiles) {
+        $path = Join-Path $state $name
+        $sessionBefore[$name] = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+    }
+    # A file that was never there cannot be shown to survive: with both hashes
+    # empty this whole assertion would pass while proving nothing.
+    if (-not $sessionBefore['session.bin'] -or -not $sessionBefore['session.json']) {
+        throw 'The fixture seeded no session for the upgrade to preserve; the session assertion would pass without proving anything'
+    }
+
     $registrationWatch = Start-RegistrationWatch $logs
-    Invoke-Bundle $Candidate (Join-Path $logs 'upgrade.log')
+    $auditStarted = Get-Date
+    Start-RegistryAudit
+    # The log path is named once and used by both the upgrade and the audit's
+    # window, so the registry events read afterwards cover exactly the run that
+    # produced that log.
+    $upgradeLog = Join-Path $logs 'upgrade.log'
+    Invoke-Bundle $Candidate $upgradeLog
+    Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()
@@ -288,6 +394,21 @@ try {
 
     python $fixture verify $state
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade changed synthetic session, database, settings or downloads' }
+    $sessionAfter = @{}
+    foreach ($name in $sessionFiles) {
+        $path = Join-Path $state $name
+        $sessionAfter[$name] = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+        if ($sessionAfter[$name] -ne $sessionBefore[$name]) {
+            throw "The upgrade changed or removed $name in the profile; a person would be signed out by an upgrade"
+        }
+    }
+    # Printed, not only asserted, and printed from the two readings rather than
+    # from one: a line that filled both sides of the arrow from the same variable
+    # would read as evidence while proving nothing, because it could not differ
+    # from its own premise. These are the before and the after, read separately.
+    Write-Host ("Session survived the upgrade: {0} file(s); session.bin {1}.. -> {2}.., session.json {3}.. -> {4}.." -f
+        $sessionFiles.Count, $sessionBefore['session.bin'].Substring(0, 8), $sessionAfter['session.bin'].Substring(0, 8),
+        $sessionBefore['session.json'].Substring(0, 8), $sessionAfter['session.json'].Substring(0, 8))
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
         $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash
@@ -300,7 +421,45 @@ try {
         if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }
     }
     Wait-UnoBundleEntry $candidateVersion
-    Write-Host "$Mode upgrade proved shell shutdown and preserved synthetic session, databases, settings and download bytes"
+    # And it has to still be there when the session is over. The failing run's
+    # entry existed from the first sample of the watch and was gone thirty-three
+    # seconds later, while Setup still exited 0 - so a check that passes at first
+    # sighting is exactly the check that missed it. This one is read after
+    # everything else has run, and it is the assertion the fixture was missing.
+    $finalEntries = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent })
+    $finalMatch = @($finalEntries | Where-Object { [string]$_.DisplayVersion -eq [string]$candidateVersion })
+    if ($finalMatch.Count -ne 1) {
+        $everything = @(Get-UnoEntries)
+        $allSeen = if ($everything.Count -eq 0) {
+            'no Uno uninstall entry at all'
+        } else {
+            ($everything | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath); SystemComponent=$($_.SystemComponent)" }) -join ' | '
+        }
+        throw "After the upgrade finished, the $candidateVersion bundle entry was not there exactly once (found $($finalMatch.Count) of $($finalEntries.Count) candidate entries). Every Uno entry seen: $allSeen"
+    }
+    # The refusal, proved rather than assumed. The older Setup is run over the
+    # current install and has to fail; a success is a downgrade, and it is the
+    # exact trade this change would otherwise make - a double removal swapped
+    # for a silent one. The current registration has to survive the attempt.
+    $older = if ($Mode -eq 'legacy') { $old } else { $Predecessor }
+    if ($older) {
+        $refusalLog = Join-Path $logs 'downgrade.log'
+        $refusalExit = Invoke-BundleExpectingRefusal $older $refusalLog
+        if ($refusalExit -in 0, 3010, 1641) {
+            throw "The older Setup installed over the current version instead of refusing (exit $refusalExit); see $refusalLog"
+        }
+        $survived = @(Get-UnoEntries | Where-Object { $_.BundleCachePath -and -not $_.SystemComponent } |
+            Where-Object { [string]$_.DisplayVersion -eq [string]$candidateVersion })
+        if ($survived.Count -ne 1) {
+            $all = @(Get-UnoEntries)
+            $allSeen = if ($all.Count -eq 0) { 'no Uno uninstall entry at all' } else {
+                ($all | ForEach-Object { "DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath)" }) -join ' | '
+            }
+            throw "A refused downgrade still disturbed the current registration (found $($survived.Count) $candidateVersion entries). Every Uno entry seen: $allSeen"
+        }
+        Write-Host "The older Setup refused to install over $candidateVersion (exit $refusalExit) and the current registration survived"
+    }
+    Write-Host "$Mode upgrade proved shell shutdown, a surviving registration, a refused downgrade and preserved synthetic session, databases, settings and download bytes"
 } finally {
     # Keep diagnostics and clean up by retained process handle only. Nothing
     # that could make a failing shutdown assertion pass runs before that check.

@@ -646,15 +646,24 @@ CLIP_SIZE = os.path.getsize(CLIP)
 
 
 
-def _make_png(w=320, h=200):
+def _make_png(w=320, h=200, detail=False):
     """A real image, generated here, so <img> loads something and the viewer
-    has a photo to open."""
+    has a photo to open.
+
+    `detail` adds hard edges on a coarse grid. A smooth gradient cannot show
+    whether a picture is drawn soft or sharp: the two look the same. With the
+    grid, a blurred preview and the sharp file are different pictures, which is
+    what the loading state has to be held to.
+    """
     import struct, zlib
     rows = bytearray()
     for y in range(h):
         rows.append(0)  # filter: none
         for x in range(w):
-            rows.extend(((x * 255) // w, (y * 255) // h, 180))
+            r, g, b = (x * 255) // w, (y * 255) // h, 180
+            if detail and ((x * 8) // w + (y * 8) // h) % 2 == 0:
+                r, g, b = r // 5, g // 5, b // 5
+            rows.extend((r, g, b))
     rows = bytes(rows)
     def chunk(tag, data):
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
@@ -997,7 +1006,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                         w = int(info.get("w") or 320)
                         h = int(info.get("h") or 200)
                         break
-            png = _make_png(w, h)
+            png = _make_png(w, h, detail=MODE == 'app-shape')
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return
         if p == '/api/vault':

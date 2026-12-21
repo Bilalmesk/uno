@@ -202,5 +202,100 @@ class HarnessSafety(unittest.TestCase):
             spawn.assert_not_called()
 
 
+class ExternalQuitWaits(unittest.TestCase):
+    """The two shells answer "is it gone" differently, so the check must too.
+
+    Main's helper waits on the shell's own process handle, so its exit is already
+    done when it returns and an immediate poll is the assertion. The pinned
+    baseline's helper waits on the single-instance mutex, which is signalled while
+    the process is still tearing down, so an immediate poll there is a race: it
+    passed every run until it failed one at the release gate.
+    """
+
+    class Helper:
+        def __init__(self, code=0):
+            self.code, self.killed = code, False
+
+        def wait(self, timeout=None):
+            return self.code
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            self.killed = True
+
+    def app(self, baseline, exits, helper_code=0):
+        from pathlib import Path
+
+        app = m.App.__new__(m.App)
+        app.baseline, app.core = baseline, None
+        app.exe, app.fixture, app.env = Path("uno-shell.exe"), Path("."), {}
+        remaining = list(exits)
+
+        class Proc:
+            def poll(_self):
+                return remaining.pop(0) if len(remaining) > 1 else remaining[0]
+
+        class Win:
+            def live(_self, core):
+                return False
+
+        app.proc, app.win = Proc(), Win()
+        self.helper = self.Helper(helper_code)
+        return app
+
+    def quit(self, app, wait=0.2):
+        with patch.object(m.subprocess, "Popen", return_value=self.helper), \
+                patch.object(m, "BASELINE_EXIT_WAIT", wait):
+            app.external_quit()
+
+    def test_the_candidate_must_be_gone_when_the_helper_returns(self):
+        app = self.app(baseline=False, exits=[None])
+        with self.assertRaisesRegex(AssertionError, "still running"):
+            self.quit(app)
+
+    def test_the_baseline_may_be_gone_a_moment_later(self):
+        # The failure that reached the release gate: the helper returned 0 and the
+        # shell was still tearing down.
+        self.quit(self.app(baseline=True, exits=[None, None, 0]))
+
+    def test_the_baseline_must_still_exit_cleanly(self):
+        app = self.app(baseline=True, exits=[1])
+        with self.assertRaisesRegex(AssertionError, "non-zero"):
+            self.quit(app)
+
+    def test_the_baseline_is_not_waited_for_forever(self):
+        app = self.app(baseline=True, exits=[None])
+        with self.assertRaisesRegex(TimeoutError, "did not exit"):
+            self.quit(app)
+
+    def test_a_helper_that_reports_failure_is_not_an_exit(self):
+        app = self.app(baseline=True, exits=[None], helper_code=1)
+        with self.assertRaisesRegex(AssertionError, "failed to retire"):
+            self.quit(app)
+
+
+class ColdTargetWait(unittest.TestCase):
+    """A cold profile is slow; a dead shell is not slow, it is over."""
+
+    def test_a_target_ends_the_wait(self):
+        self.assertEqual(m.await_target(lambda: "page", lambda: True), "page")
+
+    def test_a_dead_shell_ends_the_wait_early(self):
+        import time
+
+        began = time.monotonic()
+        self.assertIsNone(m.await_target(lambda: None, lambda: False, seconds=30))
+        self.assertLess(time.monotonic() - began, 5, "a dead shell was waited out to the deadline")
+
+    def test_a_live_shell_is_waited_for_but_not_forever(self):
+        import time
+
+        began = time.monotonic()
+        self.assertIsNone(m.await_target(lambda: None, lambda: True, seconds=0.2))
+        self.assertLess(time.monotonic() - began, 5)
+
+
 if __name__ == "__main__":
     unittest.main()

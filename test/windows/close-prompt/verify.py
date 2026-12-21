@@ -22,6 +22,14 @@ from urllib.request import ProxyHandler, build_opener
 from preflight import check as preflight_check
 
 TIMEOUT = 35.0
+# The first target of a cold WebView2 profile is slower than every later
+# one; the wait still ends early when the shell is gone.
+TARGET_TIMEOUT = 75.0
+# How long the pinned baseline's shell may take to be gone after its helper
+# returns. Its helper waits on the single-instance mutex rather than the process,
+# so the exit lands a moment later; main's helper waits on the process handle and
+# is checked immediately.
+BASELINE_EXIT_WAIT = TIMEOUT
 BUILD = re.compile(r"^[0-9a-f]{40}$")
 CDP_PATH = re.compile(r"^/devtools/page/[A-Za-z0-9_-]+$")
 SELECTORS = {"#tb-close", "#window-close-keep", "#window-close-quit"}
@@ -41,6 +49,26 @@ def await_(read, label, seconds=TIMEOUT):
             return value
         time.sleep(0.09)
     raise TimeoutError(label)
+
+
+def await_target(find, alive, seconds=TARGET_TIMEOUT):
+    """The first WebView2 target of a cold profile, bounded by the shell's life.
+
+    Two different faults, and the wait answers them differently. A profile that
+    is still being built needs more time than a warm one, so the bound is wider
+    than the rest of the probe uses. A shell that has exited will never open the
+    port, so waiting the rest of the bound would turn a dead app into a slow one
+    and print the wrong sentence.
+    """
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        page = find()
+        if page:
+            return page
+        if not alive():
+            return None
+        time.sleep(0.09)
+    return None
 
 
 def is_fixture_page(raw):
@@ -351,7 +379,7 @@ class LoopbackWebSocket:
 
 
 class Cdp:
-    def __init__(self, port, shell_pid):
+    def __init__(self, port, shell_pid, alive):
         # The three ways this can fail are different faults with different fixes,
         # and one sentence for all of them is not a diagnosis. Keep the last state
         # seen and put it in the timeout message.
@@ -377,14 +405,22 @@ class Cdp:
             )
             return None
 
-        try:
-            p = await_(find, "real WebView2 CDP fixture target did not start")
-        except TimeoutError:
+        # A cold first launch builds the WebView2 profile before the runtime
+        # opens its debug port, and on a loaded runner that outlasts the window
+        # the rest of the probe needs: a full 35-second wait saw no listener at
+        # all on a first case, with the shell alive and its webview children
+        # already running. So the bound is wider and the wait ends the moment the
+        # shell itself is gone, which is a different fault with a different
+        # sentence rather than more patience.
+        p = await_target(find, alive)
+        if p is None:
             # Printed, not raised: the case handler scrubs exception text that
             # carries a URL, and the whole point here is to name the spelling the
             # runtime used. The query is stripped, so no IPC token is printed.
             print("cdp state: " + state["seen"], flush=True)
-            raise
+            if not alive():
+                print("cdp state: the shell had already exited, so no target could appear", flush=True)
+            raise TimeoutError("real WebView2 CDP fixture target did not start")
         # Fail closed before opening a socket if another desktop owns the listener
         # or the platform does not honor the requested loopback binding.
         check = (
@@ -444,8 +480,11 @@ class Cdp:
 
 
 class App:
-    def __init__(self, win, fixture, shell_source, stub, *, preference=None):
+    def __init__(self, win, fixture, shell_source, stub, *, preference=None, baseline=False):
         self.win, self.fixture = win, fixture
+        # Which shell this fixture runs decides what an immediate exit means; see
+        # external_quit.
+        self.baseline = baseline
         self.exe, self.stub = fixture / "uno-shell.exe", fixture / "uno.exe"
         self.proc = self.cdp = self.core = None
         fixture.mkdir()
@@ -485,7 +524,7 @@ class App:
         self.hwnd = await_(lambda: self.win.windows(self.proc.pid, "Uno"), "main Uno window absent")
         if web:
             report_webview2(self.proc.pid)
-            self.cdp = Cdp(self.port, self.proc.pid)
+            self.cdp = Cdp(self.port, self.proc.pid, lambda: self.proc.poll() is None)
             await_(lambda: self.cdp.js("document.readyState === 'complete' && !!document.querySelector('#tb-close')"),
                    "fixture document is not interactive")
         return self
@@ -554,11 +593,29 @@ class App:
             require(code == 0, "external --quit failed to retire an open close dialog")
             # Two claims, and they are deliberately two assertions.
             #
-            # The shell's exit is immediate and stays immediate: the helper waits
-            # on the shell's own process handle before it returns, so a shell
-            # that is still running here is a failure rather than a slow machine.
-            require(self.proc.poll() == 0,
-                    "external quit reported success while the shell was still running")
+            # The shell's exit is a claim about the helper as much as about the
+            # shell, and the two shells answer it differently. Main's helper waits
+            # on the shell's own process handle, so its exit is already done when
+            # it returns and a shell still running here is a failure rather than a
+            # slow machine. The pinned baseline's helper waits on the
+            # single-instance mutex instead, which is signalled while the process
+            # is still tearing down, so an immediate poll is a race that passes
+            # most of the time and failed this case once. The assertion is the
+            # same - the shell is gone, and gone with a clean exit - and only the
+            # wait for the baseline is bounded. How long it took is printed, so a
+            # slow runner is visible rather than inferred.
+            if self.baseline:
+                began = time.monotonic()
+                await_(lambda: self.proc.poll() is not None,
+                       "the baseline shell did not exit after its external quit",
+                       seconds=BASELINE_EXIT_WAIT)
+                print("baseline shell exit seen %.2f s after the helper returned"
+                      % (time.monotonic() - began), flush=True)
+                require(self.proc.poll() == 0,
+                        "the baseline shell exited non-zero after an external quit")
+            else:
+                require(self.proc.poll() == 0,
+                        "external quit reported success while the shell was still running")
             # The core's teardown is a different claim. The synthetic core is a
             # separate process that notices its shell has gone and exits on its
             # own, and observing another process's teardown once is a race rather
@@ -718,7 +775,7 @@ def main():
         results["synthetic_core_sha256"] = sha(stub)
 
         def case(label, binary, callback, pref=None):
-            app = App(win, work / label, binary, stub, preference=pref)
+            app = App(win, work / label, binary, stub, preference=pref, baseline=binary == base)
             try:
                 app.start()
                 callback(app)

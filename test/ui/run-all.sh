@@ -309,6 +309,7 @@ stop_fixture
 
 start_fixture 8907 || exit 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/appearance-preview.js http://127.0.0.1:8907/
 run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js

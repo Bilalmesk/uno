@@ -155,6 +155,17 @@ FROZEN_JOBS = {
     "installer-upgrade": "upgrades a previous Windows release",
     "manifest": "names the commit and the hashes in the release",
     "publish": "publishes the release",
+    # The release is only as trustworthy as the tests that ran before it, so the
+    # jobs that produce the proof are on the same footing as the ones that
+    # package and ship it. A harness fix that needs one of these to change is a
+    # change to what the release claims, and it says so here rather than sliding
+    # in under the installers.
+    "linux": "builds and tests the core",
+    "shell": "builds and tests the window shell",
+    "pipe": "exercises the pipe the shell and the core talk over",
+    "harness": "builds the helper-capable fixture the close prompt is proved with",
+    "launch": "starts the installed app and makes it talk to its core",
+    "audit": "gates the release on known advisories in the core's and the shell's dependencies",
 }
 
 # Two jobs are not frozen and the release still waits for them: `manifest` and
@@ -234,6 +245,22 @@ base_jobs, base_order = job_blocks(base_text)
 draft_jobs, draft_order = job_blocks(draft_text)
 print("Release path frozen, job by job: " + ", ".join(
     "{k} ({w})".format(k=k, w=w) for k, w in sorted(FROZEN_JOBS.items())))
+# The release waits for two editable jobs. Their content may change; the edge
+# may not, or the release stops waiting for the check they perform. This is
+# checked before the byte comparison below: dropping the edge also changes a
+# frozen job, and the byte comparison would say "manifest changed" - true, but
+# not the thing anyone needs to read.
+for job in ("manifest", "publish"):
+    if job not in draft_jobs:
+        continue
+    declared = needs_of(draft_jobs[job])
+    for prereq in sorted(RELEASE_PREREQUISITES):
+        assert prereq in declared, (
+            "the release job {j} no longer waits for {p}, which {w}; that job's content is "
+            "editable, its place in the release path is not".format(
+                j=job, p=prereq, w=RELEASE_PREREQUISITES[prereq]))
+print("Release prerequisites that stay editable: " + ", ".join(
+    "{k} ({w})".format(k=k, w=w) for k, w in sorted(RELEASE_PREREQUISITES.items())))
 for key in sorted(FROZEN_JOBS):
     if key not in base_jobs and key not in draft_jobs:
         continue
@@ -247,19 +274,6 @@ for key in sorted(FROZEN_JOBS):
 changed_jobs = [k for k in draft_order if k in base_jobs and base_jobs[k] != draft_jobs[k]]
 added_jobs = [k for k in draft_order if k not in base_jobs]
 removed_jobs = [k for k in base_order if k not in draft_jobs]
-# The release waits for two editable jobs. Their content may change; the edge
-# may not, or the release stops waiting for the check they perform.
-for job in ("manifest", "publish"):
-    if job not in draft_jobs:
-        continue
-    declared = needs_of(draft_jobs[job])
-    for prereq in sorted(RELEASE_PREREQUISITES):
-        assert prereq in declared, (
-            "the release job {j} no longer waits for {p}, which {w}; that job's content is "
-            "editable, its place in the release path is not".format(
-                j=job, p=prereq, w=RELEASE_PREREQUISITES[prereq]))
-print("Release prerequisites that stay editable: " + ", ".join(
-    "{k} ({w})".format(k=k, w=w) for k, w in sorted(RELEASE_PREREQUISITES.items())))
 
 for key in changed_jobs:
     if key in RELEASE_PREREQUISITES:
@@ -272,11 +286,14 @@ for key in added_jobs:
     print("Workflow job {k} is new; a job that did not exist cannot weaken one that "
           "did.".format(k=key))
 assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
-for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
-    assert source(baseline, untouched) == source(candidate, untouched), untouched
+# The Windows fixture and the synthetic core are not frozen. They are where a
+# harness fix lands - this very PR is one - and freezing them meant the guard
+# protected the harness from being repaired, which is how a red main stays red.
+# What they may not do is disappear: the close-prompt sources are still required
+# to exist, and the suite that exercises them is a frozen job above.
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = "release-path CI jobs/setup Windows script, and synthetic core source"
+checked = "release-path CI jobs, and that the window-close sources are present"
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

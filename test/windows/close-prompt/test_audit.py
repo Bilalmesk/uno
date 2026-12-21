@@ -11,8 +11,11 @@ on:
   push:
     branches: [main]
 jobs:
-  advisories:
+  audit:
     name: Dependency advisories
+    runs-on: ubuntu-latest
+  format:
+    name: Formatting is checked
     runs-on: ubuntu-latest
   # Isolated proof for this draft only. Never starts an installer.
   close-confirmation-native:
@@ -26,6 +29,23 @@ jobs:
   windows:
     name: Windows core and installer
     runs-on: windows-latest
+  linux:
+    name: Linux core
+    runs-on: ubuntu-latest
+  shell:
+    name: Rust shell
+    runs-on: windows-latest
+  pipe:
+    name: The shell's own picture path is exercised
+    runs-on: windows-latest
+    needs: shell
+  harness:
+    name: The interface is exercised, not just compiled
+    runs-on: ubuntu-latest
+  launch:
+    name: The installed app starts and talks to its core
+    runs-on: windows-latest
+    needs: windows
   # Editable, but the release waits for it.
   setup-window:
     name: The setup window is photographed
@@ -142,12 +162,11 @@ class AuditNormalisation(unittest.TestCase):
         # may be fixed, and the log has to say which job changed and why that is
         # allowed - a silent pass would be the same as no guard at all.
         self.write(WORKFLOW.replace(
-            "name: Dependency advisories", "name: Dependency advisories (fixed)"
-        ))
+            "name: Formatting is checked", "name: Formatting is checked (fixed)"))
         edited = self.commit("fix an off-path job")
         result = self.audit(self.first, edited)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Workflow job advisories changed", result.stdout)
+        self.assertIn("Workflow job format changed", result.stdout)
         self.assertIn("not on the release path", result.stdout)
         self.assertIn("Release path frozen, job by job", result.stdout)
 
@@ -173,14 +192,48 @@ class AuditNormalisation(unittest.TestCase):
         self.assertIn("it is a release prerequisite", result.stdout)
 
     def test_the_release_may_not_stop_waiting_for_a_prerequisite(self):
-        # The edit happens in a frozen job here, so this is the frozen comparison
-        # failing first; the dependency assertion is what names why it matters.
+        # Dropping the edge also edits a frozen job, and either guard would stop
+        # it. The edge is checked first so the log says what was actually given
+        # up - "no longer waits for" - rather than only that a job changed. This
+        # row fails if that assertion goes, because the frozen comparison's
+        # message does not say it.
         self.write(WORKFLOW.replace(
             "    needs: [windows, setup-ui, setup-window]\n", "    needs: [windows, setup-ui]\n"))
         dropped = self.commit("stop waiting for the setup window")
         result = self.audit(self.first, dropped)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("release-path job manifest", result.stderr)
+        self.assertIn("no longer waits for setup-window", result.stderr)
+
+    def test_the_dependency_gate_may_not_be_edited(self):
+        # The release now waits on the advisory gate, so a job that decides
+        # whether a known advisory ships is on the same footing as the ones that
+        # build and publish.
+        self.write(WORKFLOW.replace(
+            "name: Dependency advisories", "name: Dependency advisories (allowed to pass)"))
+        edited = self.commit("soften the advisory gate")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("release-path job audit", result.stderr)
+        self.assertIn("known advisories", result.stderr)
+
+    def test_the_jobs_that_produce_the_proof_are_frozen_too(self):
+        # The installers are only as trustworthy as the tests that ran before
+        # them, so a change to the core's own test job is a change to what the
+        # release claims.
+        for job, name in (
+            ("linux", "Linux core"),
+            ("shell", "Rust shell"),
+            ("pipe", "The shell's own picture path is exercised"),
+            ("harness", "The interface is exercised, not just compiled"),
+            ("launch", "The installed app starts and talks to its core"),
+        ):
+            with self.subTest(job=job):
+                self.write(WORKFLOW.replace(
+                    "name: " + name + "\n", "name: " + name + " (edited)\n", 1))
+                edited = self.commit("edit the " + job + " job")
+                result = self.audit(self.first, edited)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("release-path job " + job, result.stderr)
 
     def test_a_release_path_job_may_not_be_removed(self):
         self.write(WORKFLOW.replace("""  windows:
@@ -196,9 +249,12 @@ class AuditNormalisation(unittest.TestCase):
         # A block inserted directly under a non-blank line changed the old
         # comparison without changing a job. The gap between two jobs is part of
         # neither, so it cannot decide the verdict.
-        self.write(WORKFLOW.replace("""  setup-ui:
+        # The blank line goes directly above a job key with nothing between it
+        # and the previous job's last line, which is the only place the strip
+        # has anything to strip.
+        self.write(WORKFLOW.replace("""  linux:
 """, """
-  setup-ui:
+  linux:
 """))
         spaced = self.commit("blank line between jobs")
         result = self.audit(self.first, spaced)

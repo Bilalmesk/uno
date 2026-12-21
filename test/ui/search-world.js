@@ -389,12 +389,31 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => { $('#palette-input').value = ''; });
     await page.type('#palette-input', 'timedout');
     await page.waitForFunction(() => /took too long/.test($('#palette-results').textContent));
-    answer = { status: 502, body: { code: 'something_new', error: 'context deadline exceeded' } };
+    // Each state the core can name gets its own sentence, and the short
+    // technical token rides along in brackets so a screenshot names the cause.
+    // One line for all of them is what he photographed and could not act on.
+    answer = { status: 502, body: { code: 'search_no_answer', detail: 'RPC -503' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'noanswer');
+    await page.waitForFunction(() => /did not answer the directory request/.test($('#palette-results').textContent));
+    const noAnswerText = await page.$eval('#palette-results', (n) => n.textContent);
+    assert.match(noAnswerText, /\(RPC -503\)/, `the state carries its code: ${noAnswerText}`);
+    answer = { status: 502, body: { code: 'search_refused', detail: 'RPC CHANNEL_PRIVATE' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'refused');
+    await page.waitForFunction(() => /refused the directory search/.test($('#palette-results').textContent));
+    answer = { status: 502, body: { code: 'search_username', detail: 'RPC USERNAME_INVALID' } };
+    await page.evaluate(() => { $('#palette-input').value = ''; });
+    await page.type('#palette-input', 'badname');
+    await page.waitForFunction(() => /could not look up that username/.test($('#palette-results').textContent));
+    // A detail that is not a short token is not a code, and never reaches the
+    // reader: the raw error can carry a deadline or a path.
+    answer = { status: 502, body: { code: 'something_new', detail: 'context deadline exceeded /home/bilal' } };
     await page.evaluate(() => { $('#palette-input').value = ''; });
     await page.type('#palette-input', 'unknown');
-    await page.waitForFunction(() => /Could not search the public directory/.test($('#palette-results').textContent));
+    await page.waitForFunction(() => /The directory search failed/.test($('#palette-results').textContent));
     const failedText = await page.$eval('#palette-results', (n) => n.textContent);
-    assert.doesNotMatch(failedText, /deadline exceeded/,
+    assert.doesNotMatch(failedText, /deadline exceeded|\/home\//,
       `the raw error never reaches the reader: ${failedText}`);
 
     // 5. A username that now belongs to another chat is refused, and nothing is

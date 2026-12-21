@@ -3,7 +3,7 @@
 Each release is a branch carrying the version and the notes, nothing else, and
 it merges to `main` before the tag goes on the merge commit.
 
-## The version bump touches nine files
+## The version bump touches eleven files
 
 A release commit that touches fewer than these is one site short, which is how
 0.1.65 nearly shipped a Windows build whose MSI was named for the old version
@@ -19,7 +19,16 @@ while the bootstrapper chained the new one.
    output, both artifact upload paths, and the three places the install test
    runs the setup exe
 8. `test/ui/diagnostics.js` — the version inside the diagnostics fixture
-9. `releases/vX.Y.Z.md` — the notes, written from `git diff vPREV..main`
+9. `docs/PARITY.md` — the header naming the published release and linking to
+   its notes
+10. `README.md` — the tag example in the build section
+11. `releases/vX.Y.Z.md` — the notes, written from `git diff vPREV..main`
+
+This list said nine and was two sites short: the 0.1.74 release commit touched
+`docs/PARITY.md` and `README.md` as well, and both were found by the grep below
+rather than by the list. The grep is the check that matters, because a list
+somebody has to remember to extend is the shape of every stale claim in this
+repository.
 
 `releases/vX.Y.Z.md` for an older release keeps saying its own version. Nothing
 else in the tree should mention the version being replaced:

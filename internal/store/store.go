@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -596,6 +597,23 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		return false, err
 	}
 	defer tx.Rollback()
+	// A message never goes backwards once it has media: a copy that carries less
+	// than the row already holds hands the upsert an empty field, which the
+	// statement below already reads as "nothing to say". The decision is made
+	// here, in the transaction, from the row as it is now, rather than in the
+	// statement, where it would need a new arm for every shape Telegram can send.
+	if m.MediaJSON != "" {
+		var storedMedia string
+		switch err := tx.QueryRow(`SELECT media_json FROM messages WHERE peer_key = ? AND msg_id = ?`,
+			m.PeerKey, m.MsgID).Scan(&storedMedia); {
+		case errors.Is(err, sql.ErrNoRows):
+			// Nothing stored yet: the incoming copy is the first one.
+		case err != nil:
+			return false, err
+		case !mediaMayReplace(storedMedia, m.MediaJSON):
+			m.MediaKind, m.MediaJSON = "", ""
+		}
+	}
 	var text string
 	var deleted, autoDelete int
 	if m.ForwardKey != "" {

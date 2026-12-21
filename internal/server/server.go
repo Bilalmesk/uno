@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gotd/td/tgerr"
+
 	"uno/internal/catalog/tmdb"
 	"uno/internal/config"
 	"uno/internal/diag"
@@ -38,7 +40,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.74"
+	Version = "0.1.75"
 	Commit  = "dev"
 )
 
@@ -628,7 +630,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		msgs, err = s.st.MessagesAround(peer, id, 20)
 		linked := r.URL.Query().Get("linked") == "1"
 		verifyLinkedPeer := linked && r.URL.Query().Get("verify_access") == "1"
-		if linked && err == nil && (verifyLinkedPeer || len(msgs) == 0) {
+		// An unread jump is not a linked post, and it used to be answered from the
+		// cache alone. The message a jump aims at is usually the one that arrived
+		// while the chat was closed, so it is not in the cache, the cache answer
+		// was empty, and the route said 404 - which is why every channel with
+		// unread opened on "Could not open the first unread message". A jump asks
+		// for the same refill a linked post gets.
+		jump := r.URL.Query().Get("refill") == "1"
+		if (linked || jump) && err == nil && (verifyLinkedPeer || jump || len(msgs) == 0) {
 			if history != nil && history.Status().State == tg.StateReady {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
@@ -644,6 +653,16 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 					return
 				}
 				if err != nil {
+					// A jump that could not be fetched is not "the message is gone":
+					// saying so would tell the reader their unread is lost when the
+					// only thing that failed was the request.
+					if jump && !linked {
+						w.Header().Set("Cache-Control", "no-store")
+						writeJSON(w, http.StatusBadGateway, map[string]string{
+							"code": "jump_unavailable", "error": "Telegram did not answer with the unread window.",
+						})
+						return
+					}
 					fail(w, http.StatusBadGateway, err)
 					return
 				}
@@ -1583,6 +1602,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 // in the local search can never reach Telegram by accident, and it never joins
 // anything - opening a result goes through the link flow, which previews.
 func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
+	servePublicSearch(w, r, s.mgr.SearchPublic)
+}
+
+func servePublicSearch(w http.ResponseWriter, r *http.Request, search func(context.Context, string) (tg.PublicSearch, error)) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusOK, tg.PublicSearch{})
@@ -1590,36 +1613,66 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	result, err := s.mgr.SearchPublic(ctx, q)
+	result, err := search(ctx, q)
+	if err != nil && tg.PublicSearchRetryable(firstCode(err)) && ctx.Err() == nil {
+		// Telegram's own network failed between data centres. That class
+		// usually answers the second time, and it is the only class worth a
+		// second attempt: a refusal, a flood wait or an offline session does
+		// not improve by asking again, and asking again during a flood makes
+		// the wait longer.
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		result, err = search(ctx, q)
+	}
 	if err != nil {
-		// A flood wait is a status the page can act on: it counts down and
-		// stops firing queries, which is the only thing that lets the wait
-		// expire. Answering 502 for it made the countdown unreachable and let
-		// every keystroke lengthen the wait.
-		var wait *tg.WaitError
-		if errors.As(err, &wait) {
-			fail(w, http.StatusTooManyRequests, err)
+		code, detail := tg.PublicSearchFailure(err)
+		if ctx.Err() != nil {
+			code, detail = tg.SearchTimeout, ""
+		}
+		// Diagnostics display this log unchanged, so it carries the stable
+		// category plus the two facts that separate a malformed query from a
+		// refused one: how long it was and whether it looked like a username.
+		// Not the words. The raw error is the one field that can echo a
+		// parameter back, so it is written only when the log level is already
+		// debug, which is a deliberate act by the person whose log it is.
+		queryLen, usernameLike := len([]rune(q)), strings.HasPrefix(strings.TrimSpace(q), "@")
+		if diag.Enabled(diag.LevelDebug) {
+			log.Printf("uno: public directory search failed: query_len=%d username_like=%t code=%s detail=%q err=%v",
+				queryLen, usernameLike, code, detail, err)
+		} else {
+			log.Printf("uno: public directory search failed: query_len=%d username_like=%t code=%s detail=%q",
+				queryLen, usernameLike, code, detail)
+		}
+		if code == tg.SearchFlood {
+			response := map[string]any{"code": code}
+			d, _ := tgerr.AsFloodWait(err)
+			var wait *tg.WaitError
+			if errors.As(err, &wait) && wait.D > 0 {
+				d = wait.D
+			}
+			if d > 0 {
+				seconds := int64(d / time.Second)
+				if d%time.Second != 0 {
+					seconds++
+				}
+				response["retry_after"] = seconds
+			}
+			writeJSON(w, http.StatusTooManyRequests, response)
 			return
 		}
-		// A code, not the error's own words. humanError passes anything that is
-		// not a Telegram error straight through, so the raw text here can be
-		// "context deadline exceeded" or a dialer message carrying the data
-		// centre's address - neither belongs in the results box, and neither can
-		// be translated. The page maps these three codes to sentences it owns.
-		code := "search_failed"
-		switch {
-		case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
-			// The handler's own deadline, or one the transport reported: either
-			// way the reader gets the sentence for a slow answer, not the
-			// transport's words.
-			code = "search_timeout"
-		case errors.Is(err, tg.ErrPublicSearchOffline):
-			code = "search_offline"
-		}
-		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code, "detail": detail})
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// firstCode is the state a failed directory search ended in, before the retry
+// decides whether a second attempt is worth making.
+func firstCode(err error) string {
+	code, _ := tg.PublicSearchFailure(err)
+	return code
 }
 
 // everywhereSearchManager is the search that asks Telegram for messages across

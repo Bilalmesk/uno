@@ -289,6 +289,36 @@ def _media(i, kind, info):
   return {**msg(i, now - 100 + i, "", sender="user:1"), "media_kind": kind,
           "media_json": json.dumps({"kind": kind, **info})}
 
+# The awkward shapes a message box has to derive itself from, rather than a
+# frame the content is cropped into: a tall portrait, a wide panorama, an
+# ordinary photo, a photo whose file is gone, and a forward that carries a photo
+# wider than the bubble. The picture served for each one is generated at the
+# declared size, so a crop is visible as a crop and not as a wrong aspect.
+SHAPE_MESSAGES = [
+  _media(470, "photo", {"w": 1080, "h": 1920}),
+  _media(471, "photo", {"w": 2400, "h": 800}),
+  _media(472, "photo", {"w": 1200, "h": 900}),
+  _media(473, "photo", {"w": 1200, "h": 900, "missing": True}),
+  {**_media(474, "photo", {"w": 1200, "h": 900}), "forwarded": 1,
+   "forward_name": "MOON X Spider", "forward_key": ""},
+  {**msg(475, now - 90, "A forward whose text is longer than the window is tall, " * 6 + "and it ends here.", sender="user:1"),
+   "forwarded": 1, "forward_name": "LINK Moon XMAN", "forward_key": ""},
+  {**_media(476, "photo", {"w": 1600, "h": 600}), "forwarded": 1,
+   "forward_name": "Fresh Daily Updates", "forward_key": ""},
+  # A forward whose caption carries a link no space can break, which is what
+  # makes a bubble wider than the column unless the text is allowed to wrap.
+  {**_media(477, "photo", {"w": 1280, "h": 1000}), "forwarded": 1,
+   "forward_name": "MOON X Spider", "forward_key": "",
+   "text": "Free File Downloads (Daily Updates!)\nDownload Here:\n"
+           "https://telegra.ph/106K-Switzerland---46K-Latvia---46K-United-States---50.1K-South-Africa---54.7K-Sweden-12-21"},
+  # The header is long enough to wrap, which is the state a card sized from its
+  # header's max-content width gets wrong: the picture is laid out against one
+  # width and the card settles on another.
+  {**_media(478, "photo", {"w": 1280, "h": 1000}), "forwarded": 1,
+   "forward_name": "MOON X Spider LINK Private Group VIP Official Mirror Channel Updates",
+   "forward_key": ""},
+]
+
 MEDIA_MESSAGES = [
   _media(470, "photo", {"w": 320, "h": 240}),
   _media(471, "sticker", {"mime": "image/webp", "size": 900, "w": 512, "h": 512}),
@@ -664,6 +694,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
+             'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -796,6 +827,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                                    "read_outbox": 404, "read_inbox": 600})
             if MODE == 'app-media':
                 msgs = list(MEDIA_MESSAGES)
+            if MODE == 'app-shape':
+                msgs = list(SHAPE_MESSAGES)
             if MODE == 'app-dice':
                 msgs = list(DICE_MESSAGES)
             if MODE == 'app-polls':
@@ -953,7 +986,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                     clip = f.read()
                 self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
                 return
-            png = _make_png()
+            w, h = 320, 200
+            if MODE == 'app-shape':
+                # The picture is generated at the size the message declares, so a
+                # box that crops it shows up as a crop rather than as a wrong
+                # aspect ratio, and a box that fits it shows the whole picture.
+                for row in SHAPE_MESSAGES:
+                    if str(row["msg_id"]) == msg_id:
+                        info = json.loads(row["media_json"] or "{}")
+                        w = int(info.get("w") or 320)
+                        h = int(info.get("h") or 200)
+                        break
+            png = _make_png(w, h)
             self._json({"mime": "image/png", "size": len(png), "data": base64.b64encode(png).decode()})
             return
         if p == '/api/vault':

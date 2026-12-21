@@ -814,9 +814,12 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble .meta { color: var(--bubble-out-time, var(--bubble-out-text)); background: var(--bubble-out-time-bg, transparent); border-radius: 3px; }
 .bubble.media { padding: 5px; }
 .bubble.media img { max-width: 100%; border-radius: 11px; display: block; }
-/* A photo in the list is a thumbnail, whatever size the file is: the viewer is
-   where it opens at full size. */
-.bubble img { max-width: 320px; max-height: 320px; width: auto; height: auto; object-fit: cover; }
+/* A photo in the list is drawn at its own proportions: as wide as the column,
+   as tall as its aspect needs. A cap here cropped instead of fitting - a
+   portrait was clamped to 320 tall and `cover` cut the top and bottom off, so
+   the message showed a band of the picture rather than the picture. The viewer
+   is where a photo opens at full size. */
+.bubble img { max-width: 100%; height: auto; object-fit: contain; }
 /* A service message Uno cannot draw: a card that says what happened. */
 .bubble .service-card { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }
 .bubble .service-card svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -1859,6 +1862,26 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 }
 .folder-preview-count { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .folder-preview-count:empty { display: none; }
+
+/* Folder icon picker. A fixed palette in a small grid: the control is the icon
+   itself, so each button is square, carries its name as its label, and shows
+   the current choice with aria-pressed rather than colour alone. */
+.folder-icon-modal { inline-size: min(360px, 92vw); }
+.folder-icon-modal #folder-icon-folder { display: block; margin-block-start: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#folder-icon-grid {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  margin: 14px 0; padding: 0;
+}
+.folder-icon-choice {
+  display: grid; place-items: center; aspect-ratio: 1; padding: 0;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  color: var(--text-2); cursor: pointer; transition: background .14s, border-color .14s;
+}
+.folder-icon-choice svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.folder-icon-choice:hover { background: var(--bg-2); }
+.folder-icon-choice[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.folder-icon-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .folder-preview-list { flex: 1; min-block-size: 0; overflow-y: auto; margin-block-start: 10px; }
 .folder-preview-row {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center;

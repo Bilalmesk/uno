@@ -386,6 +386,11 @@ class AuditNormalisation(unittest.TestCase):
         result = self.audit(self.first, edited)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Publish job properties that must survive an edit", result.stdout)
+        # And it must not be described as off the release path: it is the job
+        # that publishes the release, and a log that says otherwise is the kind
+        # of wrong sentence this audit exists to stop.
+        self.assertIn("Workflow job publish changed; its bytes are not frozen", result.stdout)
+        self.assertNotIn("Workflow job publish changed; it is not on the release path", result.stdout)
 
     def test_the_publish_job_may_not_stop_requiring_the_reviewed_notes(self):
         # The defect this guard exists for: a tag with no notes file used to

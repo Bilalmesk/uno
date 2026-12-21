@@ -420,6 +420,13 @@ for key in changed_jobs:
         print("Workflow job {k} changed; it is a release prerequisite ({w}), so the change is "
               "allowed but the release still waits for it.".format(k=key, w=RELEASE_PREREQUISITES[key]))
         continue
+    if key == "publish":
+        # It is on the release path and its bytes are not frozen. Saying "not on
+        # the release path" here would be false about the one job that puts the
+        # release on the page, so it says what actually holds it instead.
+        print("Workflow job publish changed; its bytes are not frozen, and the properties it must "
+              "still keep are checked below.")
+        continue
     print("Workflow job {k} changed; it is not on the release path, so the change is "
           "allowed.".format(k=key))
 for key in added_jobs:

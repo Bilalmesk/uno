@@ -38,7 +38,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.74"
+	Version = "0.1.75"
 	Commit  = "dev"
 )
 
@@ -628,7 +628,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		msgs, err = s.st.MessagesAround(peer, id, 20)
 		linked := r.URL.Query().Get("linked") == "1"
 		verifyLinkedPeer := linked && r.URL.Query().Get("verify_access") == "1"
-		if linked && err == nil && (verifyLinkedPeer || len(msgs) == 0) {
+		// An unread jump is not a linked post, and it used to be answered from the
+		// cache alone. The message a jump aims at is usually the one that arrived
+		// while the chat was closed, so it is not in the cache, the cache answer
+		// was empty, and the route said 404 - which is why every channel with
+		// unread opened on "Could not open the first unread message". A jump asks
+		// for the same refill a linked post gets.
+		jump := r.URL.Query().Get("refill") == "1"
+		if (linked || jump) && err == nil && (verifyLinkedPeer || jump || len(msgs) == 0) {
 			if history != nil && history.Status().State == tg.StateReady {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
@@ -644,6 +651,16 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 					return
 				}
 				if err != nil {
+					// A jump that could not be fetched is not "the message is gone":
+					// saying so would tell the reader their unread is lost when the
+					// only thing that failed was the request.
+					if jump && !linked {
+						w.Header().Set("Cache-Control", "no-store")
+						writeJSON(w, http.StatusBadGateway, map[string]string{
+							"code": "jump_unavailable", "error": "Telegram did not answer with the unread window.",
+						})
+						return
+					}
 					fail(w, http.StatusBadGateway, err)
 					return
 				}

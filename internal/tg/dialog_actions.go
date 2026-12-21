@@ -7,8 +7,10 @@ import (
 	"fmt"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/diag"
+	"uno/internal/dialogoutcome"
 	"uno/internal/store"
 )
 
@@ -128,7 +130,8 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 	target := &tg.InputDialogPeer{Peer: peer}
 	before, err := exactActionDialog(ctx, api, target, key)
 	if err != nil {
-		return humanError(err)
+		// Nothing was sent: there was no confirmed state to change against.
+		return dialogoutcome.Unread(humanError(err))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -138,7 +141,15 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 	}
 	changed, mutationErr := applyDialogAction(ctx, api, target, before, action)
 	if mutationErr != nil && !changed {
-		return humanError(mutationErr)
+		// A lost reply is not a refusal: Telegram may have applied it, and the
+		// interface must say so rather than claim nothing happened.
+		var lost *errReplyLost
+		if errors.As(mutationErr, &lost) {
+			return dialogoutcome.Uncertain(humanError(mutationErr))
+		}
+		// Telegram answered with an error and nothing changed: a refusal, and
+		// the reason is what tells a person whether trying again can work.
+		return dialogoutcome.Refusal(humanError(mutationErr), mutationErr)
 	}
 	after := before
 	if changed {
@@ -147,10 +158,19 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 		defer m.publishDialogRefresh()
 		after, err = exactActionDialog(ctx, api, target, key)
 		if err != nil {
-			if mutationErr != nil {
-				return errors.New("Telegram read the messages, but Uno could not verify the manual unread mark. Refresh before trying again.")
+			// One bounded read-only confirmation before calling it uncertain:
+			// the first read can fail on a transient transport error while the
+			// change itself went through, and the answer decides which sentence
+			// the person gets.
+			if retried, retryErr := exactActionDialog(ctx, api, target, key); retryErr == nil {
+				after, err = retried, nil
 			}
-			return errors.New("Telegram accepted the action, but Uno could not refresh the chat. Refresh before trying again.")
+		}
+		if err != nil {
+			if mutationErr != nil {
+				return dialogoutcome.Uncertain(errors.New("Telegram read the messages, but Uno could not verify the manual unread mark. Refresh before trying again."))
+			}
+			return dialogoutcome.Uncertain(errors.New("Telegram accepted the action, but Uno could not refresh the chat. Refresh before trying again."))
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -173,10 +193,11 @@ func (m *Manager) performDialogAction(ctx context.Context, api dialogActionRPC, 
 		m.publishDialogRefresh()
 	}
 	if mutationErr != nil {
-		return humanError(mutationErr)
+		// Part of the action happened: the answer must not read as a refusal.
+		return dialogoutcome.Uncertain(humanError(mutationErr))
 	}
 	if !dialogActionObserved(before, after, action) {
-		return errors.New("the refreshed Telegram chat did not confirm that change; try again if still needed")
+		return dialogoutcome.Uncertain(errors.New("the refreshed Telegram chat did not confirm that change; try again if still needed"))
 	}
 	return nil
 }
@@ -463,6 +484,21 @@ func applyDialogAction(ctx context.Context, api dialogActionRPC, target *tg.Inpu
 			return false, nil
 		}
 		ok, err := api.MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{Peer: target, Pinned: pinned})
+		if err != nil {
+			// A named Telegram error is an answer: it refused, and nothing
+			// changed. Anything else - a timeout, a dropped connection, a
+			// cancelled context after the request went out - is silence, and
+			// silence is not a refusal.
+			if _, named := tgerr.As(err); named {
+				return false, err
+			}
+			if key, valid := PeerKey(d.Peer); valid {
+				if after, readErr := exactActionDialog(ctx, api, target, key); readErr == nil && after.Pinned == pinned {
+					return true, nil
+				}
+			}
+			return false, &errReplyLost{err: err}
+		}
 		err = dialogActionAccepted(ok, err)
 		return err == nil, err
 	default:
@@ -488,6 +524,15 @@ func readDialogHistory(ctx context.Context, api readHistoryRPC, peer tg.InputPee
 	result, err := api.MessagesReadHistory(ctx, &tg.MessagesReadHistoryRequest{Peer: peer, MaxID: maxID})
 	return dialogActionAccepted(result != nil, err)
 }
+
+// errReplyLost says the request was sent and the answer never arrived. It is
+// not a refusal: Telegram may have applied it, and the only honest thing to say
+// is that Uno does not know. The caller maps it to the uncertain outcome and
+// asks once, read-only, whether it landed - it never repeats the mutation.
+type errReplyLost struct{ err error }
+
+func (e *errReplyLost) Error() string { return e.err.Error() }
+func (e *errReplyLost) Unwrap() error { return e.err }
 
 func dialogActionAccepted(ok bool, err error) error {
 	if err != nil {

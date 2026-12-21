@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"uno/internal/dialogoutcome"
 	"uno/internal/tg"
 )
 
@@ -46,8 +47,32 @@ func (s *Server) handleDialogAction(w http.ResponseWriter, r *http.Request) {
 		} else if errors.Is(err, tg.ErrDialogOffline) {
 			status = http.StatusServiceUnavailable
 		}
-		fail(w, status, err)
+		failDialogAction(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// failDialogAction answers with what is known about a chat action that did not
+// confirm, not only a sentence. "Telegram refused it" and "it may have gone
+// through and the confirmation is missing" are different news, and the
+// interface cannot tell them apart from a message alone.
+func failDialogAction(w http.ResponseWriter, status int, err error) {
+	outcome, ok := dialogoutcome.Of(err)
+	if !ok {
+		fail(w, status, err)
+		return
+	}
+	body := map[string]any{
+		"error":   err.Error(),
+		"outcome": string(outcome.Outcome),
+		"reason":  outcome.Reason,
+	}
+	// A rate limit is still a rate limit: the interface counts it down, so the
+	// wait travels with the outcome rather than being lost to it.
+	var wait *tg.WaitError
+	if errors.As(err, &wait) {
+		body["retry_after"] = int(wait.D.Seconds())
+	}
+	writeJSON(w, status, body)
 }

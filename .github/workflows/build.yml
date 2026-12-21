@@ -642,8 +642,33 @@ jobs:
           foreach ($file in $keep) {
             if ((Get-Content -LiteralPath $file -Raw).Trim() -ne 'synthetic') { throw "uninstall changed unrelated account data" }
           }
-          $left = Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue
-          if ($left) { Write-Error "an Uno process is still running after the uninstall: $($left.Name -join ', ')"; $ok = $false }
+          # A process that is gone and a process that has not finished going are
+          # different findings, and one sample cannot tell them apart. The
+          # uninstaller asks the running shell to quit through a helper that is
+          # itself uno-shell.exe and waits up to 20 seconds for it, so the check
+          # waits for the same window and prints how long it took.
+          $uninstallStarted = $proc.StartTime
+          $deadline = [DateTime]::Now.AddSeconds(30)
+          $left = @()
+          do {
+            $left = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (-not $left) { break }
+            Start-Sleep -Milliseconds 250
+          } while ([DateTime]::Now -lt $deadline)
+          if ($left) {
+            foreach ($p in $left) {
+              $started = try { $p.StartTime.ToString('HH:mm:ss') } catch { 'unknown' }
+              $age = try { [int](([DateTime]::Now - $p.StartTime).TotalSeconds) } catch { -1 }
+              # A process started after the uninstall began is the quit helper,
+              # not the app that was supposed to be closed. Say which it is
+              # rather than leaving the next reader to guess.
+              $kind = if ($age -ge 0 -and $p.StartTime -ge $uninstallStarted) { 'started during the uninstall (the quit helper)' } else { 'was running before the uninstall' }
+              Write-Error "an Uno process is still running after the uninstall: $($p.Name) pid $($p.Id), started $started, $age s ago, $kind"
+            }
+            $ok = $false
+          } else {
+            Write-Host "both Uno processes were gone $([int](([DateTime]::Now - $proc.StartTime).TotalSeconds)) s after the uninstall command returned"
+          }
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
 

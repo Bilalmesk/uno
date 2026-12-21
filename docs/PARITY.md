@@ -163,12 +163,15 @@ real account, and a private-chat delete can only be attributed when exactly one
 cached chat holds that message id, which is a real limit rather than a detail.
 
 Ghost mode is in the app as three switches under Settings, all off until chosen,
-each with a line under it saying what it cannot do. What is tested is the
-manager: with the switch on, no read and no typing call is made, and the settings
-survive a restart. What is not tested is a real account: nothing here can log in,
-so no one has watched the other side stay unread. The online switch can only ever
-say "offline", and Telegram can still show you online for a while after you send
-something.
+each with a line under it saying what it cannot do. The story choice is not one
+of them: it is asked in the prompt before every story opens, carries the same
+risk line there, and applies to that author's stories in that viewer. Offering
+it without the Settings opt-in is a deliberate choice, not an omission. What is
+tested is the manager: with the switch on, no read and no typing call is made,
+and the settings survive a restart. What is not tested is a real account:
+nothing here can log in, so no one has watched the other side stay unread. The
+online switch can only ever say "offline", and Telegram can still show you online
+for a while after you send something.
 
 
 | Feature | What it actually does | Scope | Status | Legal |
@@ -176,7 +179,7 @@ something.
 | Ghost mode: don't read | Suppresses `messages.readHistory`, so the sender never sees their ticks | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
 | Ghost mode: don't send online | Sends `account.updateStatus(offline)` and never reports online | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
 | Ghost mode: don't send typing | Suppresses `messages.setTyping` | server-visible | built, off by default, untested against a real account | Forbidden, ToS 1.4 |
-| Ghost mode: don't read stories | Suppresses `stories.readStories` | server-visible | not built | Forbidden, ToS 1.4 |
+| Ghost mode: don't read stories | Suppresses `stories.readStories`, chosen per story in the prompt before it opens; hide-read suppresses the ordinary path's receipt too | server-visible | built as the per-story choice, untested against a real account | Forbidden, ToS 1.4 |
 | Read on interact | Reads a chat a second after you act, to look natural | server-visible | not built | Forbidden in effect: still hides reads |
 | Anti-recall / message history | Keeps messages the other side deleted, and the text an edit replaced | local only | built, off by default, untested against a real account | Forbidden in effect, ToS 1.4 |
 | Deleted-mark styling | Marks a message as deleted instead of dropping it | local | built, off by default | Fine |

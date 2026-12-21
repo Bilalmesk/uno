@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,12 +42,33 @@ func TestAutomaticVideoCreatesOnlyExactDefaultOnSaveAndKeepsExistingFile(t *test
 	if err != nil || string(b) != "data" {
 		t.Fatalf("wanted exact bytes: %q/%v", b, err)
 	}
-	if err := writeAutomaticVideo(t.Context(), "", filename, 4, known, func(context.Context, *os.File) error { t.Fatal("duplicate triggered transfer"); return nil }); !errors.Is(err, ErrExists) {
-		t.Fatalf("duplicate file was not protected: %v", err)
+	// A second save of the same name is ordinary, not an error: it gets a
+	// number, the first file is untouched, and both are readable.
+	second := func(_ context.Context, out *os.File) error { _, err := out.WriteString("more"); return err }
+	if err := writeAutomaticVideo(t.Context(), "", filename, 4, known, second); err != nil {
+		t.Fatalf("second save of the same name failed: %v", err)
+	}
+	numbered := filepath.Join(folder, "Uno video 123 (ordinary) (2).mp4")
+	if b, err := os.ReadFile(numbered); err != nil || string(b) != "more" {
+		t.Fatalf("second file: %q/%v", b, err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "data" {
+		t.Fatalf("first file was changed: %q/%v", b, err)
+	}
+	if err := writeAutomaticVideo(t.Context(), "", filename, 4, known, second); err != nil {
+		t.Fatalf("third save of the same name failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "Uno video 123 (ordinary) (3).mp4")); err != nil {
+		t.Fatalf("third save did not get its own number: %v", err)
 	}
 	files, err := os.ReadDir(folder)
-	if err != nil || len(files) != 1 || files[0].Name() != filename {
+	if err != nil || len(files) != 3 {
 		t.Fatalf("duplicate or temp entries: %v/%v", files, err)
+	}
+	for _, f := range files {
+		if strings.HasPrefix(f.Name(), ".uno-video-") {
+			t.Fatalf("a staging file was left behind: %s", f.Name())
+		}
 	}
 }
 

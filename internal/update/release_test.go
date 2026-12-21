@@ -194,29 +194,34 @@ func TestReleaseTemplateExplainsLegacyAndMalformedMarkers(t *testing.T) {
 	}
 }
 
-// The README promises every release note says the real-account statement, so
-// the template has to carry that statement word for word, not just a nudge.
-func TestReleaseTemplateRequiresTheRealAccountStatement(t *testing.T) {
-	template, err := os.ReadFile(filepath.Join("..", "..", "releases", "TEMPLATE.md"))
+// The testing copy keeps the maintainer's two-account practice stated as a
+// practice, while the blanket "not proven" caveats stay out of the README, the
+// site FAQ and the release template's instructions.
+func TestTestingCopyKeepsThePracticeAndDropsBlanketCaveats(t *testing.T) {
+	template := readFlat(t, filepath.Join("..", "..", "releases", "TEMPLATE.md"))
+	readme := readFlat(t, filepath.Join("..", "..", "README.md"))
+	faq := readFlat(t, filepath.Join("..", "..", "docs", "index.html"))
+	const practice = "manually tests each release with two Telegram accounts"
+	for name, text := range map[string]string{"README.md": readme, "docs/index.html": faq, "releases/TEMPLATE.md": template} {
+		if !strings.Contains(text, practice) {
+			t.Fatalf("%s dropped the maintainer's two-account practice", name)
+		}
+	}
+	for name, text := range map[string]string{"README.md": readme, "docs/index.html": faq, "releases/TEMPLATE.md": template} {
+		lower := strings.ToLower(text)
+		for _, banned := range []string{"not proven", "no real account", "cannot prove", "keep those sentences", "every release note from this version on says"} {
+			if strings.Contains(lower, banned) {
+				t.Fatalf("%s still carries the old blanket caveat %q", name, banned)
+			}
+		}
+	}
+}
+
+func readFlat(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sentence := range []string{
-		"No Telegram account is signed in on the machine that builds Uno, so a real sign-in, real sends, a real channel scan and a real file download are not proven by the gates: their logic is covered by tests.",
-		"Uno’s maintainer manually tests each release with two Telegram accounts; that practice is separate from the automated evidence in this repository, which does not certify a manual run.",
-		"If something misbehaves with a real account, the log says which part.",
-	} {
-		flatTemplate := strings.Join(strings.Fields(string(template)), " ")
-		flatReadme := strings.Join(strings.Fields(string(readme)), " ")
-		if !strings.Contains(flatTemplate, sentence) {
-			t.Fatalf("releases/TEMPLATE.md dropped the promised statement: %q", sentence)
-		}
-		if !strings.Contains(flatReadme, sentence) {
-			t.Fatalf("README.md no longer states what template promises: %q", sentence)
-		}
-	}
+	return strings.Join(strings.Fields(string(raw)), " ")
 }

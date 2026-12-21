@@ -52,17 +52,13 @@ words, not only in a link.
 
 ## Verification
 
-No Telegram account is signed in on the machine that builds Uno, so a real
-sign-in, real sends, a real channel scan and a real file download are not
-proven by the gates: their logic is covered by tests. Uno’s maintainer manually
+Name the checks that actually ran for this build and keep synthetic tests,
+hosted Windows and real-account testing distinct. Uno’s maintainer manually
 tests each release with two Telegram accounts; that practice is separate from
-the automated evidence in this repository, which does not certify a manual
-run. If something misbehaves with a real account, the log says which part.
-
-Keep those sentences in every release note: the README promises that release
-notes from this version on say this. Name the checks that actually ran for
-this build, keep synthetic tests, hosted Windows and real-account testing
-distinct, and never claim a specific manual run without a receipt. Do not add
-a separate blanket “not proven” or “no real account” paragraph.
+this build’s automated evidence, and no specific manual run is claimed here
+without a receipt. State real, actionable caveats when they apply; if
+something misbehaves with a real account, the log says which part. Keep a
+release note to the checks and caveats this build actually has rather than a
+blanket account disclaimer.
 
 </details>

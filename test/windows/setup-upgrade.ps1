@@ -177,8 +177,24 @@ function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
     # 4663 is "an attempt was made to access an object", and the event carries
     # the process image, the pid and the object name. Only the Uno uninstall
     # keys are printed, so the log stays a list of who touched what.
-    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $Since } -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match 'Uninstall\\\{[0-9A-Fa-f-]{36}\}' })
+    # The distinction this function exists to keep: a Security log that could not
+    # be read is not a log that was read and showed nothing. With
+    # -ErrorAction SilentlyContinue both wrote the same line, so an empty audit
+    # read as clean - the fourth instrument in this repository that would report
+    # success on no evidence. A read that fails now says so in a line the
+    # artifact carries, and the caller can tell the two apart.
+    $events = @()
+    $readError = $null
+    try {
+        $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $Since } -ErrorAction Stop |
+            Where-Object { $_.Message -match 'Uninstall\\\{[0-9A-Fa-f-]{36}\}' })
+    } catch {
+        $readError = $_.Exception.Message
+    }
+    if ($readError) {
+        Add-Content -LiteralPath $LogPath -Value "could not read the Security log: $readError"
+        return
+    }
     if ($events.Count -eq 0) {
         Add-Content -LiteralPath $LogPath -Value 'no audited access to an Uno uninstall key'
         return
@@ -378,8 +394,15 @@ try {
     # window, so the registry events read afterwards cover exactly the run that
     # produced that log.
     $upgradeLog = Join-Path $logs 'upgrade.log'
-    Invoke-Bundle $Candidate $upgradeLog
-    Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+    # The audit is written even when an assertion between the upgrade and here
+    # throws. Those assertions are about the upgrade having worked; the audit is
+    # about who removed the registration, and losing it on the run that needs it
+    # most is the wrong trade.
+    try {
+        Invoke-Bundle $Candidate $upgradeLog
+    } finally {
+        Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+    }
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()

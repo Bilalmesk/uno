@@ -147,7 +147,7 @@ func TestACorruptStateRowStartsFreshInsteadOfFailing(t *testing.T) {
 }
 
 func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
-	for _, outcome := range []string{"refreshed", "failed", "retired"} {
+	for _, outcome := range []string{"refreshed", "partial", "failed", "retired"} {
 		t.Run(outcome, func(t *testing.T) {
 			hub := NewHub()
 			events, unsubscribe := hub.Subscribe()
@@ -167,8 +167,11 @@ func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
 					case <-ctx.Done():
 						return ctx.Err()
 					}
-					if outcome == "failed" {
+					switch outcome {
+					case "failed":
 						return errors.New("synthetic refresh failure")
+					case "partial":
+						return errCatchUpPartial
 					}
 					return nil
 				}, func(r gapReason, status string) {
@@ -186,8 +189,12 @@ func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
 				close(release)
 				ev := awaitGap(t, events)
 				data, _ := ev.Data.(map[string]string)
+				wantText := gapNoticeFailedText
+				if outcome == "partial" {
+					wantText = gapNoticePartialText
+				}
 				if ev.Type != "notice" || data["kind"] != "catch-up-fallback" ||
-					data["reason"] != "global-gap" || data["outcome"] != outcome || data["text"] == "" {
+					data["reason"] != "global-gap" || data["outcome"] != outcome || data["text"] != wantText {
 					t.Fatalf("unexpected notice for %s: %+v", outcome, ev)
 				}
 			}
@@ -199,6 +206,59 @@ func TestALongGapTellsTheUserWhatTheReloadActuallyDid(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+// The chat list and the history behind it fail separately. A list that came
+// back is current, so "couldn't refresh your chat list" would be false; saying
+// nothing would claim a catch-up that did not finish. The pass has to report
+// the third thing it can be: partial.
+func TestAChatListThatRefreshesOverHistoryThatDoesNot(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	for i, peer := range []string{"user:1", "user:2", "user:3"} {
+		if err := st.UpsertDialog(store.Dialog{PeerKey: peer, TopMessage: i + 1, OrderTS: int64(10 - i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manager{st: st, hub: NewHub()}
+	m.catchUpDialogs = func(context.Context) error { return nil } // the chat list landed
+	var asked []string
+	m.catchUpHistory = func(_ context.Context, peerKey string, _, _ int) ([]store.Message, error) {
+		asked = append(asked, peerKey)
+		if peerKey == "user:2" {
+			return nil, errors.New("synthetic history failure")
+		}
+		return nil, nil
+	}
+
+	err = m.syncAndCatchUp(t.Context())
+	if !errors.Is(err, errCatchUpPartial) {
+		t.Fatalf("a refreshed chat list over failed history reported %v, want errCatchUpPartial", err)
+	}
+	if len(asked) != 3 {
+		t.Fatalf("catch-up asked for %d chats, want all 3: %v", len(asked), asked)
+	}
+	if outcome := reloadGap(t.Context(), m.syncAndCatchUp); outcome != "partial" {
+		t.Fatalf("reloadGap reported %q for a chat list that refreshed over failed history", outcome)
+	}
+	notice := gapNotice(gapGlobal, "partial")
+	data, _ := notice.Data.(map[string]string)
+	if data["outcome"] != "partial" || data["text"] != gapNoticePartialText {
+		t.Fatalf("partial notice = %+v", notice)
+	}
+
+	// The same pass with every history fetch landing is a finished catch-up,
+	// so the partial outcome above is not simply what this path always says.
+	m.catchUpHistory = func(context.Context, string, int, int) ([]store.Message, error) { return nil, nil }
+	if err := m.syncAndCatchUp(t.Context()); err != nil {
+		t.Fatalf("a catch-up where everything landed reported %v", err)
+	}
+	if outcome := reloadGap(t.Context(), m.syncAndCatchUp); outcome != "refreshed" {
+		t.Fatalf("reloadGap reported %q for a finished catch-up", outcome)
 	}
 }
 

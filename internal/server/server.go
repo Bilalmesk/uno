@@ -151,6 +151,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/avatar-b64", s.handleAvatarBase64)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
+	s.mux.HandleFunc("GET /api/search/public", s.handlePublicSearch)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 	s.mux.HandleFunc("GET /api/about", s.handleAbout)
 	s.mux.HandleFunc("GET /api/updates/latest", s.handleLatestUpdate)
@@ -1569,6 +1570,50 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
+}
+
+// handlePublicSearch answers the public group of the search: Telegram's
+// directory, matched by name and username. It has its own route so that typing
+// in the local search can never reach Telegram by accident, and it never joins
+// anything - opening a result goes through the link flow, which previews.
+func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, tg.PublicSearch{})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	result, err := s.mgr.SearchPublic(ctx, q)
+	if err != nil {
+		// A flood wait is a status the page can act on: it counts down and
+		// stops firing queries, which is the only thing that lets the wait
+		// expire. Answering 502 for it made the countdown unreachable and let
+		// every keystroke lengthen the wait.
+		var wait *tg.WaitError
+		if errors.As(err, &wait) {
+			fail(w, http.StatusTooManyRequests, err)
+			return
+		}
+		// A code, not the error's own words. humanError passes anything that is
+		// not a Telegram error straight through, so the raw text here can be
+		// "context deadline exceeded" or a dialer message carrying the data
+		// centre's address - neither belongs in the results box, and neither can
+		// be translated. The page maps these three codes to sentences it owns.
+		code := "search_failed"
+		switch {
+		case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded):
+			// The handler's own deadline, or one the transport reported: either
+			// way the reader gets the sentence for a slow answer, not the
+			// transport's words.
+			code = "search_timeout"
+		case errors.Is(err, tg.ErrPublicSearchOffline):
+			code = "search_offline"
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

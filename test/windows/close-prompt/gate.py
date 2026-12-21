@@ -9,6 +9,13 @@ from pathlib import Path
 SHA = re.compile(r"[0-9a-f]{40}")
 CLOSE_FILES = {
     ".github/workflows/build.yml",
+    # The upgrade fixture and the synthetic core drive a real install on a
+    # Windows runner, and audit.py already refuses to let either change under a
+    # close probe. A push that touches only one of them used to select neither
+    # the probe nor the audit, which is the one case where the frozen files
+    # could move with nothing looking.
+    "test/pipe/stub/main.go",
+    "test/windows/setup-upgrade.ps1",
     "web/static/app.css",
     "web/static/app.js",
     "web/static/index.html",

@@ -39,11 +39,18 @@ CLOSE = b"  # The setup window"
 # are normalised, the same substitution is applied to both sides, and the line
 # this check prints says so: a guard that quietly ignores part of its input is
 # how a guard stops meaning anything.
-VERSION = re.compile(rb"0\.1\.\d+")
+# Only the artifact filenames carry a version that a release bump changes:
+# check-release-version.py owns `dist\uno-<version>-x64.msi` and
+# `dist\Uno-Setup-<version>.exe` in this file. Normalising every 0.1.x literal
+# also normalised ones that decide behaviour - UNO_UPGRADE_FIXTURE_VERSION picks
+# which predecessor the fixture installs, and `-ne '0.1.59'` is a pinned
+# ProductVersion assertion - so a frozen job could be changed by editing a
+# number, and the audit printed "not on the release path" while passing it.
+VERSION = re.compile(rb"(?<![\w.-])(?:uno-|Uno-Setup-)(0\.1\.\d+)(?:-x64\.msi|\.exe)")
 
 
 def normalised(text):
-    return VERSION.sub(b"0.1.VERSION", text)
+    return VERSION.sub(lambda found: found.group(0).replace(found.group(1), b"0.1.VERSION"), text)
 
 
 # A top-level permissions block sets the token scope for every job at once. It
@@ -137,6 +144,162 @@ def without_probe_jobs(text):
     return text[:start] + text[end:]
 
 
+# The release path, named job by job rather than assumed to be "everything the
+# probe does not touch". These jobs build the installers, check that they
+# install, run the upgrade fixtures, produce the manifest and publish the
+# release. A change to any of them could weaken a check that nobody downstream
+# would then be able to trust, so they stay byte-identical apart from the version
+# literals. Every other job may change: the audit prints which ones did, and
+# says they are allowed to, so the reason is in the log instead of in the head of
+# whoever wrote the guard. Freezing the whole file was the earlier rule, and it
+# meant no CI fix could land at all - including one that made a harness report
+# the truth instead of a false failure.
+FROZEN_JOBS = {
+    "windows": "builds the installers",
+    "installer": "installs them on a clean runner",
+    "installer-upgrade-predecessor": "builds the release the upgrade fixtures start from",
+    "installer-upgrade-cases": "runs the upgrade fixtures",
+    "installer-upgrade": "upgrades a previous Windows release",
+    "manifest": "names the commit and the hashes in the release",
+    "publish": "publishes the release",
+    # The release is only as trustworthy as the tests that ran before it, so the
+    # jobs that produce the proof are on the same footing as the ones that
+    # package and ship it. A harness fix that needs one of these to change is a
+    # change to what the release claims, and it says so here rather than sliding
+    # in under the installers.
+    "linux": "builds and tests the core",
+    "shell": "builds and tests the window shell",
+    "pipe": "exercises the pipe the shell and the core talk over",
+    "harness": "builds the helper-capable fixture the close prompt is proved with",
+    "launch": "starts the installed app and makes it talk to its core",
+    "audit": "gates the release on known advisories in the core's and the shell's dependencies",
+}
+
+# Two jobs are not frozen and the release still waits for them: `manifest` and
+# `publish` both list `setup-ui` and `setup-window` in their `needs`. Their
+# content is editable after review - a harness fix has to be able to land - but
+# the edge is not: if either stops being a prerequisite, the release no longer
+# waits for the check that job performs, and the freeze on `manifest` and
+# `publish` would not notice, because the edit happens in a job they merely
+# name. So they are named here as release prerequisites, the edge is asserted
+# against the real graph, and a change to one is reported as what it is.
+RELEASE_PREREQUISITES = {
+    "setup-ui": "compiles the setup window the installers ship",
+    "setup-window": "photographs the setup window and its removal",
+}
+
+# The upgrade fixture is not frozen, and that is deliberate: it is where a
+# Windows harness fix lands, and a byte freeze on it turned every legitimate fix
+# red. But nothing else compares it to a baseline - the close probe never runs
+# it, it is invoked once at build.yml:773 by the upgrade fixture jobs - so
+# without a guard its own assertions could be deleted and those jobs would still
+# go green. So the properties it asserts are named, each with the exact text of
+# the assertion that carries it, and every one has to still be there. Text, not a
+# function name: a name survives an emptied body. A harness fix may rearrange the
+# file and add assertions; dropping a property fails with the property named.
+FIXTURE_ASSERTIONS = {
+    'a setup run that failed is not read as success': (
+        'if ($p.ExitCode -notin 0, 3010, 1641) { throw "Setup exited with $($p.ExitCode); see installer logs" }',
+    ),
+    'the previous shell has exited': (
+        'if (-not $Previous.HasExited) { throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))" }',
+    ),
+    'no Uno process is left behind': (
+        'if ($Remaining.Count -ne 0) {',
+        'throw "Quiet setup left or launched an Uno process: $details"',
+    ),
+    "the graceful shell handled and completed the installer's quit request": (
+        'if ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {',
+        'throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"',
+    ),
+    "the legacy shell exercised WiX's force-close fallback": (
+        '} elseif ($Previous.ExitCode -ne 1 -or $handled.Success -or $waited.Success) {',
+        "throw \"The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))\"",
+    ),
+    'exactly one stable bundle registration survives the upgrade': (
+        'throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen."',
+    ),
+    'the run is a disposable runner': (
+        "if (-not $IsWindows -or -not $DisposableRunner) { throw 'Use a disposable Windows runner explicitly' }",
+    ),
+    'the runner starts empty': (
+        "throw 'The disposable runner already contains an Uno process, installation or data directory'",
+    ),
+    'the legacy setup matches the pinned release checksum': (
+        "throw 'Legacy Setup does not match the pinned release checksum'",
+    ),
+    'the predecessor setup matches its pinned source and build manifest': (
+        "throw 'The predecessor Setup does not match the pinned helper source and build manifest'",
+    ),
+    'the candidate is newer than the predecessor': (
+        "throw 'The candidate must be newer than the test-only predecessor Setup'",
+    ),
+    'the exact prior installation was registered once': (
+        "if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }",
+    ),
+    'the installed predecessor binaries match the manifest payloads': (
+        'throw "Installed predecessor $exe did not match the fixture payload"',
+    ),
+    'the previous version showed a window with its installed core running': (
+        "throw 'The previous version never showed a window with its installed core running'",
+    ),
+    'the previous app was still running when Setup started': (
+        "if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }",
+    ),
+    'the previous core exited': (
+        'if (-not $ownedCore.HasExited) { throw "Quiet setup left the previous Uno core running (PID $($ownedCore.Id))" }',
+    ),
+    'the previous shell trace was appended to, not rewritten': (
+        "throw 'Setup rewrote the previous shell trace instead of appending to it'",
+    ),
+    'the session, database, settings and downloads survived': (
+        'python $fixture verify $state',
+    ),
+    'the new binaries were installed': (
+        'if ($expected -ne $actual) { throw "Upgrade did not install the new $exe" }',
+    ),
+    'the core actually changed': (
+        "throw 'Previous and upgraded core unexpectedly have the same hash'",
+    ),
+    'the old helper-capable MSI is no longer registered': (
+        "if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }",
+    ),
+}
+
+JOB_KEY = re.compile(rb"(?m)^  ([A-Za-z0-9_-]+):")
+NEEDS = re.compile(rb"(?m)^    needs:\s*(.+)$")
+
+
+def needs_of(block):
+    """The job's `needs:` list, in either the inline or the block form."""
+    match = NEEDS.search(block)
+    if not match:
+        return []
+    return [item.strip().strip(b"[]").strip().decode() for item in match.group(1).split(b",") if item.strip()]
+
+
+def job_blocks(text):
+    """The jobs section as {key: block} and the keys in file order.
+
+    A block runs from its key to the next key at the same indent, with the blank
+    lines between jobs dropped. Blank lines carry no meaning in YAML and the gap
+    between two jobs is part of neither: a block inserted directly under a
+    non-blank line used to change this comparison without changing a job.
+    """
+    start = text.find(b"\njobs:\n")
+    if start < 0:
+        return {}, []
+    body = text[start:]
+    found = list(JOB_KEY.finditer(body))
+    blocks, order = {}, []
+    for index, match in enumerate(found):
+        end = found[index + 1].start() if index + 1 < len(found) else len(body)
+        key = match.group(1).decode()
+        blocks[key] = body[match.start():end].rstrip(b"\n")
+        order.append(key)
+    return blocks, order
+
+
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
 base_perms, base_perms_text = top_permissions(base_text)
@@ -163,12 +326,92 @@ print(
         v=", ".join(sorted({x.decode() for x in base_versions + draft_versions})) or "none",
     )
 )
-assert normalised(draft_text) == normalised(base_text), "existing workflow/jobs changed"
-for untouched in ("test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go"):
-    assert source(baseline, untouched) == source(candidate, untouched), untouched
+base_jobs, base_order = job_blocks(base_text)
+draft_jobs, draft_order = job_blocks(draft_text)
+print("Release path frozen, job by job: " + ", ".join(
+    "{k} ({w})".format(k=k, w=w) for k, w in sorted(FROZEN_JOBS.items())))
+# The release waits for two editable jobs. Their content may change; the edge
+# may not, or the release stops waiting for the check they perform. This is
+# checked before the byte comparison below: dropping the edge also changes a
+# frozen job, and the byte comparison would say "manifest changed" - true, but
+# not the thing anyone needs to read.
+for job in ("manifest", "publish"):
+    if job not in draft_jobs:
+        continue
+    declared = needs_of(draft_jobs[job])
+    for prereq in sorted(RELEASE_PREREQUISITES):
+        assert prereq in declared, (
+            "the release job {j} no longer waits for {p}, which {w}; that job's content is "
+            "editable, its place in the release path is not".format(
+                j=job, p=prereq, w=RELEASE_PREREQUISITES[prereq]))
+print("Release prerequisites that stay editable: " + ", ".join(
+    "{k} ({w})".format(k=k, w=w) for k, w in sorted(RELEASE_PREREQUISITES.items())))
+for key in sorted(FROZEN_JOBS):
+    if key not in base_jobs and key not in draft_jobs:
+        continue
+    assert key in base_jobs and key in draft_jobs, (
+        "the release-path job {k} ({w}) is missing from one side; it may not be "
+        "removed or renamed".format(k=key, w=FROZEN_JOBS[key]))
+    assert normalised(draft_jobs[key]) == normalised(base_jobs[key]), (
+        "the release-path job {k} ({w}) changed; it stays byte-identical because a "
+        "change to it could weaken a check nobody downstream could then "
+        "trust".format(k=key, w=FROZEN_JOBS[key]))
+changed_jobs = [k for k in draft_order if k in base_jobs and base_jobs[k] != draft_jobs[k]]
+added_jobs = [k for k in draft_order if k not in base_jobs]
+removed_jobs = [k for k in base_order if k not in draft_jobs]
+
+for key in changed_jobs:
+    if normalised(draft_jobs[key]) == normalised(base_jobs[key]):
+        # A release bump moves the artifact filenames, which every job that
+        # builds, moves or names an installer carries. That is not a change to
+        # what the job runs, and it is the only reason a frozen job can appear in
+        # this list at all - anything else would have failed the comparison
+        # above. So this is said first, and it says only what moved.
+        print("Workflow job {k} differs only in the release artifact filenames, which are not a "
+              "change to what it runs.".format(k=key))
+        continue
+    if key in FROZEN_JOBS:
+        raise AssertionError(
+            "the release-path job {k} reached the allowed-change report, which means the comparison "
+            "above let it through".format(k=key))
+    if key in RELEASE_PREREQUISITES:
+        print("Workflow job {k} changed; it is a release prerequisite ({w}), so the change is "
+              "allowed but the release still waits for it.".format(k=key, w=RELEASE_PREREQUISITES[key]))
+        continue
+    print("Workflow job {k} changed; it is not on the release path, so the change is "
+          "allowed.".format(k=key))
+for key in added_jobs:
+    print("Workflow job {k} is new; a job that did not exist cannot weaken one that "
+          "did.".format(k=key))
+assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
+# Neither of these files is frozen. They are not the same case, though, and the
+# difference decides what holds each one.
+#
+# The synthetic core is built and run by the close probe itself, so gate.py
+# selecting the probe when it changes really does exercise the change; an edit
+# cannot be made invisibly, and a freeze would only turn legitimate ones red.
+#
+# The upgrade fixture is not run by the close probe at all. It is invoked once,
+# at build.yml:773, by the upgrade fixture jobs, so a trigger that selects the
+# probe looks at a file the probe never touches. What holds it is the property
+# list below: the assertions it makes are named, with their text, and have to
+# still be there. The frozen jobs keep the command that runs it from changing;
+# the properties keep the fixture from quietly stopping checking.
+fixture = source(candidate, "test/windows/setup-upgrade.ps1").decode("utf-8", "replace")
+for property_name, markers in sorted(FIXTURE_ASSERTIONS.items()):
+    for marker in markers:
+        assert marker in fixture, (
+            "the upgrade fixture no longer asserts that {p}: {t!r} is gone from the file. A harness "
+            "fix may move it or add to it; dropping a property the release relies on is not a "
+            "harness fix.".format(p=property_name, t=marker))
+print("Upgrade fixture properties that must survive a harness fix: " + "; ".join(
+    sorted(FIXTURE_ASSERTIONS)))
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = "existing CI jobs/setup Windows script, and synthetic core source"
+checked = ("the release path is frozen job by job, the upgrade fixture still asserts each of the "
+           "{n} properties the release relies on, the synthetic core is watched by gate.py's trigger "
+           "because the probe builds and runs it, and the window-close source is present in the "
+           "candidate".format(n=len(FIXTURE_ASSERTIONS)))
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

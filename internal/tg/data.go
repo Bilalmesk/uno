@@ -556,7 +556,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 				_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
 				continue
 			}
-			log.Printf("uno: getDialogs page %d failed: %v", pages+1, err)
+			diag.LogError(fmt.Sprintf("uno: getDialogs page %d failed", pages+1), err)
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
@@ -922,7 +922,7 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	if b, err := json.Marshal(info); err == nil {
 		sm.MediaJSON = string(b)
 	}
-	log.Printf("uno: service message %d in %s: action=%T name=%s", msg.ID, peerKey, msg.Action, name)
+	log.Printf("uno: service message %d in %s: action=%T", msg.ID, peerKey, msg.Action)
 	return sm
 }
 
@@ -1139,7 +1139,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			kind = "photo"
 		}
 		info.Kind = kind
-		log.Printf("media: doc id=%d mime=%q attrs=%v kind=%s name=%q", doc.ID, info.Mime, attrs, kind, info.Name)
+		// The file name and the attribute struct are what a person named the
+		// file; the log leaves the machine when diagnostics are copied, so it
+		// carries the shape of the document and not its name.
+		log.Printf("media: doc id=%d mime=%q kind=%s name_len=%d", doc.ID, info.Mime, kind, len([]rune(info.Name)))
 		return kind, info
 
 	case *tg.MessageMediaWebPage:

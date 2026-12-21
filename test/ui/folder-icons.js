@@ -13,6 +13,10 @@ const puppeteer = require('puppeteer-core');
     args: ['--no-sandbox', '--disable-gpu'],
   });
   const page = await browser.newPage();
+  if (process.env.UNO_FOLDER_COMPACT_AR === '1') {
+    await page.setViewport({ width: 430, height: 560 });
+    await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'ar'));
+  }
   try {
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -71,7 +75,12 @@ const puppeteer = require('puppeteer-core');
     assert.equal(grid.length, 10, `the palette is the whole set: ${JSON.stringify(grid)}`);
 
     // 3. Choosing an icon draws it on the chip and survives a reload.
-    await page.click('#folder-icon-grid [data-icon="star"]');
+    const focusedIcon = () => page.evaluate(() => document.activeElement.dataset.icon || '');
+    for (const [key, name] of [['Space', 'bell'], ['Enter', 'star']]) {
+      await page.focus(`#folder-icon-grid [data-icon="${name}"]`);
+      await page.keyboard.press(key);
+      assert.equal(await focusedIcon(), name, `${key} keeps focus on the activated option`);
+    }
     assert.deepEqual(await icon('telegram:40'), { svg: 'star', emoji: '' }, 'the chosen icon is drawn');
     const pressed = await page.$eval('#folder-icon-grid [data-icon="star"]', (el) => el.getAttribute('aria-pressed'));
     assert.equal(pressed, 'true', 'the choice is announced, not only coloured');
@@ -91,7 +100,9 @@ const puppeteer = require('puppeteer-core');
       'there is nothing to undo for a folder that has no local icon');
     await page.click('#folder-icon-grid [data-icon="bell"]');
     assert.deepEqual(await icon('telegram:12'), { svg: 'bell', emoji: '' }, 'a synced emoticon can be overridden');
-    await page.click('#folder-icon-telegram');
+    await page.focus('#folder-icon-telegram');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusedIcon(), grid[0], 'disabling the active action returns focus to the choices');
     assert.deepEqual(await icon('telegram:12'), { svg: '', emoji: '🏠' }, 'and given back to Telegram');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#folder-icon').open);
@@ -117,7 +128,9 @@ const puppeteer = require('puppeteer-core');
     await page.waitForSelector('#folder-icon[open]');
     await page.click('#folder-icon-grid [data-icon="heart"]');
     assert.deepEqual(await icon('telegram:12'), { svg: 'heart', emoji: '' }, 'a second folder can be set too');
-    await page.click('#folder-icon-reset');
+    await page.focus('#folder-icon-reset');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusedIcon(), grid[0], 'disabling the active action returns focus to the choices');
     assert.deepEqual(await icon('telegram:12'), { svg: '', emoji: '🏠' }, 'reset gives every folder back its own icon');
     assert.deepEqual(await icon('telegram:40'), { svg: 'folder', emoji: '' }, 'including the one with no emoticon');
     assert.equal(await page.$eval('#folder-icon-reset', (el) => el.disabled), true, 'and there is nothing left to reset');

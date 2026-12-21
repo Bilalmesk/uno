@@ -79,7 +79,7 @@ func New(fetch Fetcher) (*Server, error) {
 	}
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("stream: the media server stopped: %v", err)
+			log.Printf("stream: the media server stopped: %v", err) // logscan:allow the playback listener's own failure, and net/http returns a fixed sentence rather than a value from a request
 		}
 	}()
 	return s, nil

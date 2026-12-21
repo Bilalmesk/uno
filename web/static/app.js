@@ -241,7 +241,8 @@ const AR = {
   'Telegram did not answer with the unread messages. Opened the newest ones instead.': 'لم يجب تيليجرام بالرسائل غير المقروءة. فُتحت أحدث الرسائل بدلاً منها.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
-  'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
+  'Photo': 'صورة',
+  'This photo is not on this device.': 'هذه الصورة غير موجودة على هذا الجهاز.', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
   'Uno cannot show this kind of message yet.': 'لا يستطيع أونو عرض هذا النوع من الرسائل بعد.',
@@ -1252,6 +1253,17 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
 
 async function showInlineImage(card, retry = false) {
   if (card.dataset.state === 'loading') return;
+  if (card.classList.contains('missing') && !retry) {
+    // Nothing to ask for yet: the message says the file is gone, so a request
+    // would only be a refusal. The shape stays, the state says why, and the one
+    // control offered is the retry, which does go and ask the core again - it
+    // can refetch the message from Telegram, and that is the only thing that
+    // can bring this photo back.
+    card.dataset.state = 'missing';
+    const retryButton = $('[data-retry-media]', card);
+    if (retryButton) retryButton.hidden = false;
+    return;
+  }
   const photo = card.classList.contains('shot');
   const scope = photo ? chatMenuScope() : '';
   const current = () => card.isConnected && (!photo ||
@@ -2203,14 +2215,30 @@ function renderFolderIconPicker() {
   const target = folderIconTarget;
   const grid = $('#folder-icon-grid');
   const chosen = target ? folderIconChoice(target.id, target.title) : '';
-  grid.innerHTML = FOLDER_ICON_CHOICES.map((name) => `
-    <button type="button" class="folder-icon-choice" data-icon="${esc(name)}"
-      aria-label="${esc(t(FOLDER_ICON_LABELS[name]))}" aria-pressed="${String(name === chosen)}"
-      title="${esc(t(FOLDER_ICON_LABELS[name]))}">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${folderIconPaths[name]}"/></svg>
-    </button>`).join('');
-  $('#folder-icon-telegram').disabled = !chosen;
-  $('#folder-icon-reset').disabled = !folderIconsChosen();
+  // Retain the actual buttons when the selection changes: recreating the
+  // focused button drops keyboard focus out of the modal.
+  if (!grid.firstElementChild) {
+    grid.innerHTML = FOLDER_ICON_CHOICES.map((name) => `
+      <button type="button" class="folder-icon-choice" data-icon="${esc(name)}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${folderIconPaths[name]}"/></svg>
+      </button>`).join('');
+  }
+  const choices = $$('[data-icon]', grid);
+  for (const button of choices) {
+    const name = button.dataset.icon;
+    const label = t(FOLDER_ICON_LABELS[name]);
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(name === chosen));
+  }
+  const useTelegram = $('#folder-icon-telegram');
+  const reset = $('#folder-icon-reset');
+  const focused = document.activeElement;
+  useTelegram.disabled = !chosen;
+  reset.disabled = !folderIconsChosen();
+  if ((focused === useTelegram && useTelegram.disabled) || (focused === reset && reset.disabled)) {
+    (choices[0] || $('#folder-icon-close')).focus();
+  }
 }
 
 // Every folder icon this profile has set, so Reset can say what it does and
@@ -6625,16 +6653,30 @@ function viewerMediaPath(peer, id, thumb = false, revision = '') {
 
 function inlineImage(m, kind) {
   const photo = kind === 'photo';
+  const info = mediaInfoOf(m);
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
+  // When metadata is missing or invalid, keep the bounded CSS ratio for
+  // the life of this row. A decoded image fits inside it without cropping.
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  // A photo whose file is gone is still a photo: the same shape, with what the
+  // reader needs to know inside it, rather than a card of a different size that
+  // replaces the picture the message used to be.
+  const missing = info.missing === true;
   const label = t(photo ? 'Photo' : 'Sticker');
-  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
+  // A photo that is not on this device is in that state from the markup, not
+  // after a script has looked at it: a row drawn by any path - a live message, a
+  // re-render, a restored cache - says why it is empty, and the retry is offered
+  // without waiting for a loader that has nothing to load.
+  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
     <div class="inline-preview-fallback">
-      <strong>${esc(label)}</strong>
-      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
-      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+      <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
+      <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>
+      <button type="button" data-retry-media${missing ? '' : ' hidden'}>${esc(t('Retry preview'))}</button>
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
   </div>`;
@@ -6979,7 +7021,10 @@ function bubbleContent(m) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
-  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true;
+  // A missing photo or sticker is drawn by its own shape, which already says
+  // what it is: only the kinds that have no shape at all fall back to the card.
+  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true &&
+    !['photo', 'sticker', 'gif'].includes(m.media_kind);
   if (missing) {
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {
@@ -9812,6 +9857,14 @@ function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
 }
 
+// A locally picked file is previewed through a browser-generated blob: URL.
+// Blob URLs never contain HTML metacharacters, so removing them changes
+// nothing at runtime and keeps the value from being read as markup when it is
+// assigned to a media element's src.
+function attachmentObjectURL(file) {
+  return URL.createObjectURL(file).replace(/[<>"']/g, '');
+}
+
 // Read the track length locally before upload so the audio attribute Telegram
 // receives carries a real duration. A file that cannot report one still sends.
 function audioDuration(file) {
@@ -9833,7 +9886,7 @@ function audioDuration(file) {
     audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
     audio.addEventListener('error', () => finish(0), { once: true });
     try {
-      url = URL.createObjectURL(file);
+      url = attachmentObjectURL(file);
       audio.src = url;
     } catch (_) { finish(0); }
   });
@@ -9906,7 +9959,7 @@ function renderAttachmentFile(file) {
     media.muted = true;
     media.playsInline = true;
   }
-  const url = URL.createObjectURL(file);
+  const url = attachmentObjectURL(file);
   attachmentPreviewURL = url;
   media.addEventListener('error', () => {
     if (attachmentPreviewURL !== url) return;
@@ -14793,14 +14846,21 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    // A link that carries download is a save, not a navigation. The browser
+    // writes the file itself; routing it to the core would cancel that and
+    // report a link that cannot be opened instead - which is what saving a
+    // photo from the viewer used to do.
+    if (a.hasAttribute('download')) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
       openLink(internal, a);
       return;
     }
-    const href = a.getAttribute('href') || '';
-    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    // Only in-page fragments keep the browser's default action. Every other
+    // link, including any non-web scheme, is intercepted here and goes through
+    // the core and openExternal's allowlist instead of being followed directly.
+    if ((a.getAttribute('href') || '').startsWith('#')) return;
     e.preventDefault();
     openLink(a.href, a);
   });

@@ -204,6 +204,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/

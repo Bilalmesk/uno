@@ -171,6 +171,27 @@ function Start-RegistryAudit {
     # The SACL persists on the key; the handles are closed here so a later run
     # is not blocked by them.
     foreach ($key in $keys) { $key.Dispose() }
+
+    # Prove the pipeline end to end, before the upgrade, with an access this
+    # script makes itself: write a value under an audited key, read the log back,
+    # and require the event to be there. Without this a quiet audit cannot be
+    # told apart from an audit that was never on - which is the failure this
+    # whole function exists to avoid, one level up.
+    $probeKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UnoAuditProbe'
+    $probeStarted = (Get-Date).AddSeconds(-1)
+    New-Item -Path $probeKey -Force | Out-Null
+    Set-ItemProperty -Path $probeKey -Name 'probe' -Value 'probe'
+    Remove-Item -Path $probeKey -Recurse -Force
+    $probeEvents = @()
+    try {
+        $probeEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $probeStarted } -ErrorAction Stop |
+            Where-Object { $_.Message -match 'UnoAuditProbe' })
+    } catch {
+        $probeEvents = @()
+    }
+    if ($probeEvents.Count -eq 0) {
+        throw 'Registry auditing did not see the fixture''s own access to an audited key; the upgrade audit would report an empty log for a log it could not read'
+    }
 }
 
 function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
@@ -185,11 +206,19 @@ function Write-RegistryAudit([datetime]$Since, [string]$LogPath) {
     # artifact carries, and the caller can tell the two apart.
     $events = @()
     $readError = $null
+    # A filtered read that matches nothing throws NoMatchingEventsFound, and that
+    # is a read: the query ran and found no matching event. PowerShell can also
+    # raise it for some denied filtered reads, so the message alone is not a
+    # verdict either way - the self-test in Start-RegistryAudit is what proves
+    # the log can be read at all, and this only separates "ran, found nothing"
+    # from "failed for another reason".
     try {
         $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4663; StartTime = $Since } -ErrorAction Stop |
             Where-Object { $_.Message -match 'Uninstall\\\{[0-9A-Fa-f-]{36}\}' })
     } catch {
-        $readError = $_.Exception.Message
+        $noMatch = ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') -or
+            ($_.Exception.Message -like '*No events were found that match*')
+        if (-not $noMatch) { $readError = $_.Exception.Message }
     }
     if ($readError) {
         Add-Content -LiteralPath $LogPath -Value "could not read the Security log: $readError"
@@ -389,6 +418,7 @@ try {
 
     $registrationWatch = Start-RegistrationWatch $logs
     $auditStarted = Get-Date
+    $auditWritten = $false
     Start-RegistryAudit
     # The log path is named once and used by both the upgrade and the audit's
     # window, so the registry events read afterwards cover exactly the run that
@@ -398,11 +428,7 @@ try {
     # throws. Those assertions are about the upgrade having worked; the audit is
     # about who removed the registration, and losing it on the run that needs it
     # most is the wrong trade.
-    try {
-        Invoke-Bundle $Candidate $upgradeLog
-    } finally {
-        Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
-    }
+    Invoke-Bundle $Candidate $upgradeLog
     # Assert immediately, before the test can terminate a fixture process.
     $running.Refresh()
     $ownedCore.Refresh()
@@ -460,6 +486,17 @@ try {
         }
         throw "After the upgrade finished, the $candidateVersion bundle entry was not there exactly once (found $($finalMatch.Count) of $($finalEntries.Count) candidate entries). Every Uno entry seen: $allSeen"
     }
+    # The audit is collected here, after the last assertion about the upgrade and
+    # before the refusal run, so it covers the upgrade and nothing that came
+    # later. A capture failure is secondary: it warns rather than replacing a
+    # failure of the upgrade itself.
+    try {
+        Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+        $auditWritten = $true
+    } catch {
+        Write-Warning "Could not write the registry audit: $($_.Exception.Message)"
+    }
+
     # The refusal, proved rather than assumed. The older Setup is run over the
     # current install and has to fail; a success is a downgrade, and it is the
     # exact trade this change would otherwise make - a double removal swapped
@@ -484,6 +521,16 @@ try {
     }
     Write-Host "$Mode upgrade proved shell shutdown, a surviving registration, a refused downgrade and preserved synthetic session, databases, settings and download bytes"
 } finally {
+    # Nothing above may cost the registry audit. If the run threw before it was
+    # written, collect it here - once, and without letting a capture failure
+    # replace the error that is already on its way out.
+    if (-not $auditWritten -and $auditStarted) {
+        try {
+            Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+        } catch {
+            Write-Warning "Could not write the registry audit: $($_.Exception.Message)"
+        }
+    }
     # Keep diagnostics and clean up by retained process handle only. Nothing
     # that could make a failing shutdown assertion pass runs before that check.
     foreach ($process in @($running, $ownedCore)) {

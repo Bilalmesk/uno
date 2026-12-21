@@ -125,6 +125,10 @@ function serve() {
           peer: PEER,
           dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 503, read_outbox: 503, read_inbox: 503, folder: 0, order_ts: 1700000503 },
           last: messages[0],
+        }, {
+          peer: { ...PEER, id: 2, key: 'user:2', title: 'Synthetic second chat' },
+          dialog: { peer_key: 'user:2', unread: 0, folder: 0, order_ts: 1700000502 },
+          last: { ...messages[0], peer_key: 'user:2', text: 'Another preview' },
         }],
       });
     }
@@ -276,6 +280,43 @@ function serve() {
       check(`${theme}: a code block uses the theme's own --code-surface`,
         rgba(measured.preBg) !== null, `pre ${measured.preBg} / token ${measured.codeSurface}`);
     }
+
+    // Warm Light must keep real chat-list metadata and its sample caption
+    // readable, not just the palette states measured above.
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'warm-light'; });
+    const activeRow = '.row.active[data-peer="user:1"]';
+    const hoverRow = '.row[data-peer="user:2"]';
+    await page.waitForSelector(activeRow, { visible: true });
+    await page.hover(hoverRow);
+    const hoverSurface = rgba(await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--panel')));
+    const hoverColor = 'rgb(' + hoverSurface.slice(0, 3).join(', ') + ')';
+    await page.waitForFunction((selector, expected) => {
+      const row = document.querySelector(selector);
+      return row?.matches(':hover') && !row.matches('.active') &&
+        getComputedStyle(row).backgroundColor === expected;
+    }, {}, hoverRow, hoverColor);
+    const measureText = async (name, child, surface) => {
+      const colors = await page.evaluate((inner, outer) => {
+        const element = document.querySelector(inner);
+        const panel = document.querySelector(outer);
+        return { fg: getComputedStyle(element).color, bg: getComputedStyle(panel).backgroundColor,
+          text: element.textContent.trim() };
+      }, child, surface);
+      const foreground = rgba(colors.fg), background = rgba(colors.bg);
+      const ratio = foreground && background && background[3] === 1
+        ? contrast(composite(foreground, background), background.slice(0, 3)) : 0;
+      check('warm-light: ' + name, Boolean(colors.text) && ratio >= 4.5, ratio.toFixed(2) + ':1');
+    };
+    for (const [state, row] of [['selected', activeRow], ['hovered', hoverRow]]) {
+      await measureText(state + ' chat preview', row + ' .row-preview', row);
+      await measureText(state + ' chat timestamp', row + ' .row-time', row);
+    }
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-appearance');
+    await page.waitForSelector('#appearance-preview figcaption', { visible: true });
+    await measureText('Appearance caption', '#appearance-preview figcaption', '#appearance-preview');
+    await page.keyboard.press('Escape');
 
     // ---- The two things a rendered page cannot show you. ----
     check('the fixture draws a reaction, a kept deletion and code inside a bubble',

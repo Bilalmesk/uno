@@ -2,8 +2,11 @@ package server
 
 import (
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +57,96 @@ func TestVaultDownloadUsesExactIndexedIdentity(t *testing.T) {
 		rows[0].FileID != id || rows[0].Size != 925000000 || rows[0].Path != filepath.Join(dir, "legacy.part") ||
 		rows[0].State != store.DownloadQueued {
 		t.Fatalf("queue used renderer metadata rather than index: %#v, %v", rows, err)
+	}
+}
+
+func TestVaultDownloadKeepsSanitizedNameInsideItsIdentityFolder(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const id int64 = 9007199254740993
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: id, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{st: st, dir: dir}
+	w := httptest.NewRecorder()
+	body := `{"peer":"channel:5","msg_id":12,"variant":"576p","name":"../../Episode .. 1"}`
+	s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download", strings.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	rows, err := st.Downloads()
+	want := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode .. 1.576p.part")
+	if err != nil || len(rows) != 1 || rows[0].Path != want {
+		t.Fatalf("queued %#v, want path %q (err %v)", rows, want, err)
+	}
+	if info, err := os.Stat(filepath.Dir(want)); err != nil || !info.IsDir() {
+		t.Fatalf("identity folder was not prepared inside downloads: %v", err)
+	}
+}
+
+// A job saved with a parent-segment caption keeps its saved path, file name
+// and partial across Resume and a fresh Vault request. The fresh caption
+// computes a different destination; the job must stay on its saved path.
+func TestVaultResumeKeepsSavedPathForParentSegmentName(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const id int64 = 9007199254740993
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: id, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode .. 1.576p.part")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	queuedID, err := st.EnqueueDownload(store.Download{
+		MediaID: MediaID("channel:5", 12), PeerKey: "channel:5", MsgID: 12, Variant: "576p",
+		FileID: id, Size: 925000000, FileName: "Episode .. 1", Path: legacy, State: store.DownloadPaused,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{st: st, dir: dir}
+	action := func(body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleDownloadAction(w, httptest.NewRequest(http.MethodPost, "/api/downloads/action", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("action status=%d body=%s", w.Code, w.Body.String())
+		}
+	}
+	action(fmt.Sprintf(`{"id":%d,"action":"resume"}`, queuedID))
+	rows, err := st.Downloads()
+	if err != nil || len(rows) != 1 || rows[0].ID != queuedID || rows[0].Path != legacy ||
+		rows[0].State != store.DownloadQueued {
+		t.Fatalf("Resume switched the saved path: %#v, %v", rows, err)
+	}
+	action(fmt.Sprintf(`{"id":%d,"action":"pause"}`, queuedID))
+	w := httptest.NewRecorder()
+	s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
+		strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","name":"../../Episode .. 2"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	rows, err = st.Downloads()
+	fresh := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode .. 2.576p.part")
+	if err != nil || len(rows) != 1 || rows[0].ID != queuedID || rows[0].Path != legacy ||
+		rows[0].FileName != "Episode .. 1" || rows[0].State != store.DownloadQueued {
+		t.Fatalf("fresh request switched the saved path: %#v, %v", rows, err)
+	}
+	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("queued request created the fresh destination %q: %v", fresh, err)
 	}
 }
 

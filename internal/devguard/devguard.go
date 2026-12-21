@@ -146,6 +146,7 @@ func (g *Guard) Wrap(next http.Handler) http.Handler {
 			Value:    g.session,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   r.TLS != nil,
 			SameSite: http.SameSiteStrictMode,
 		})
 		next.ServeHTTP(w, r)

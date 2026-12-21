@@ -79,6 +79,41 @@ func TestEveryFileThatCarriesTheVersionAgrees(t *testing.T) {
 	}
 }
 
+// A release note that adopts the app's marker format must carry one valid
+// bounded pair, because the publish job only checks that the notes file
+// exists. A legacy note with neither marker is left alone and stays readable
+// in full, capped by the app.
+func TestReleaseNotesMarkersAreValidWhenUsed(t *testing.T) {
+	root := ".."
+	core := readFile(t, filepath.Join(root, "internal", "server", "server.go"))
+	version := regexp.MustCompile(`Version = "([0-9]+\.[0-9]+\.[0-9]+)"`).FindStringSubmatch(core)[1]
+	body := readFile(t, filepath.Join(root, "releases", "v"+version+".md"))
+	const startMarker, endMarker = "<!-- uno-whats-new:start -->", "<!-- uno-whats-new:end -->"
+	if !strings.Contains(body, startMarker) && !strings.Contains(body, endMarker) {
+		return
+	}
+	if strings.Count(body, startMarker) != 1 || strings.Count(body, endMarker) != 1 {
+		t.Fatalf("releases/v%s.md must carry exactly one start and one end marker", version)
+	}
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	open, close := -1, -1
+	for i, line := range lines {
+		switch strings.TrimSpace(line) {
+		case startMarker:
+			open = i
+		case endMarker:
+			close = i
+		}
+	}
+	if open < 0 || close < 0 || open >= close {
+		t.Fatalf("releases/v%s.md markers must stand alone on separate ordered lines", version)
+	}
+	summary := strings.TrimSpace(strings.Join(lines[open+1:close], "\n"))
+	if summary == "" || len([]rune(summary)) > 12000 {
+		t.Fatalf("releases/v%s.md marked summary must be nonempty and at most 12,000 characters (got %d)", version, len([]rune(summary)))
+	}
+}
+
 func TestTheInterfaceFixturesReportTheCoreVersion(t *testing.T) {
 	// The stub reads the version from the core, so it cannot drift. The report
 	// fixture in the interface suite is a literal, and this is what keeps it

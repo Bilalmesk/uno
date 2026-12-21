@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"uno/internal/download"
@@ -108,6 +109,13 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 	// are two files rather than two jobs writing one. The document id is the
 	// identity when we have it: a message id changes when a channel re-posts.
 	target := download.Path(dir, MediaID(body.Peer, body.MsgID), fileID, name, body.Variant)
+	// CodeQL's path-injection barrier: SafeName already keeps the name to one
+	// segment, so this states the invariant the code relies on before touching
+	// the filesystem.
+	if !strings.HasPrefix(target, dir+string(filepath.Separator)) {
+		fail(w, http.StatusBadRequest, errors.New("This file name cannot be saved in the downloads folder."))
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

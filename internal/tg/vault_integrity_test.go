@@ -241,6 +241,99 @@ func TestVaultResumeBindsSourceAndValidatesSavedBytes(t *testing.T) {
 	}
 }
 
+// A partial and checkpoint saved for a caption keep their saved path across a
+// restart. Resume must verify and continue the saved path instead of switching
+// to a freshly computed destination from a new caption.
+func TestVaultResumeKeepsSavedPathAndVerifiedPrefix(t *testing.T) {
+	dir := t.TempDir()
+	st := openIntegrityStore(t, dir)
+	m := &Manager{st: st, hub: NewHub()}
+	q := &Queue{m: m}
+	data := bytes.Repeat([]byte{73}, 2*download.PartSize+17)
+	setIntegrityDocument(t, st, 7, len(data))
+	downloadsDir := filepath.Join(dir, "downloads")
+	legacy := filepath.Join(downloadsDir, "doc-7", "Episode .. 1.576p.part")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.EnqueueDownload(store.Download{
+		MediaID: "channel:17|5", PeerKey: "channel:17", MsgID: 5, Variant: "576p",
+		FileID: 7, Size: int64(len(data)), FileName: "Episode .. 1", Path: legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl := claimIntegrityJob(t, st)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := &integrityMemorySource{memoryFile: memoryFile{data: data}, filter: func(ctx context.Context, off int64) error {
+		if off != 0 {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	if result, err := downloadIntegrityFixture(m, ctx, dl, func(n, _ int64) {
+		if n == download.PartSize {
+			cancel()
+		}
+	}, first.builder); !errors.Is(err, context.Canceled) || result.Bytes != download.PartSize {
+		t.Fatalf("pre-upgrade run did not keep its first part: %+v %v", result, err)
+	}
+	if cp, ok, err := st.DownloadCheckpoint(dl); err != nil || !ok || cp.Prefix != download.PartSize {
+		t.Fatalf("pre-upgrade checkpoint missing: %+v %v %v", cp, ok, err)
+	}
+	// Restart after the upgrade: startup requeues the interrupted claim, and a
+	// fresh Vault request supplies the now-sanitized display name and path.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = openIntegrityStore(t, dir)
+	m.st = st
+	if _, err := st.RequeueRunning(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := download.Path(downloadsDir, "channel:17|5", 7, "Episode .. 2", "576p")
+	if fresh == legacy {
+		t.Fatalf("fixture does not name a fresh destination: %q", fresh)
+	}
+	again, err := st.EnqueueDownload(store.Download{
+		MediaID: "channel:17|5", PeerKey: "channel:17", MsgID: 5, Variant: "576p",
+		FileID: 7, Size: int64(len(data)), FileName: download.SafeName("Episode .. 2"), Path: fresh,
+	})
+	if err != nil || again != id {
+		t.Fatalf("re-queue created another job: %d %v", again, err)
+	}
+	dl = claimIntegrityJob(t, st)
+	if dl.ID != id || dl.Path != legacy {
+		t.Fatalf("upgrade switched the resume path: %+v", dl)
+	}
+	rest := &integrityMemorySource{memoryFile: memoryFile{data: data}}
+	q.runDownload(t.Context(), dl, func(ctx context.Context, active store.Download, progress func(int64, int64)) (vaultDownloadResult, error) {
+		return downloadIntegrityFixture(m, ctx, active, progress, rest.builder)
+	})
+	final := strings.TrimSuffix(legacy, ".part")
+	finished, ok, err := st.GetDownload(id)
+	got, readErr := os.ReadFile(final)
+	if !ok || err != nil || finished.State != store.DownloadDone || finished.Path != legacy ||
+		finished.FileName != "Episode .. 1" || readErr != nil || !bytes.Equal(got, data) {
+		t.Fatalf("resume did not finish at the saved path: %+v, ok=%v, err=%v, read=%v, len=%d", finished, ok, err, readErr, len(got))
+	}
+	if len(rest.offsets) == 0 || rest.offsets[0] != download.PartSize {
+		t.Fatalf("resume did not continue at the verified prefix: %v", rest.offsets)
+	}
+	for _, offset := range rest.offsets {
+		if offset == 0 {
+			t.Fatalf("resume re-fetched bytes already covered by the saved checkpoint: %v", rest.offsets)
+		}
+	}
+	for _, p := range []string{fresh, strings.TrimSuffix(fresh, ".part"), legacy} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("resume left or created %q: %v", p, err)
+		}
+	}
+}
+
 func TestVaultLeavesLegacyFileAndCannotPublishPausedOrReplaceOutput(t *testing.T) {
 	dir := t.TempDir()
 	st := openIntegrityStore(t, dir)

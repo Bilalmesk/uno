@@ -139,16 +139,22 @@ const puppeteer = require('puppeteer-core');
           ++playAttempts;
           return r.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Media unavailable' }) });
         });
+        // A video opens in the player window, so that is where its failure and
+        // its retry live: one sentence, in the interface's language, and the
+        // button that asks again.
         await page.focus(videoCard);
         await page.keyboard.press('Enter');
-        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        await page.waitForSelector('#player[open]', { visible: true });
+        await page.waitForFunction(() => document.querySelector('#player-error-text').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
         assert.equal(await page.$eval(videoCard, (el) => el.getAttribute('aria-disabled')), null);
         await Promise.all([
           page.waitForResponse((response) => new URL(response.url()).pathname === '/api/play'),
-          page.keyboard.press('Enter'),
+          page.click('#player-retry'),
         ]);
-        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
-        assert.equal(playAttempts, 2, 'the video can retry by keyboard after the first request fails');
+        await page.waitForFunction(() => document.querySelector('#player-error-text').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        assert.equal(playAttempts, 2, 'the video can retry from the player after the first request fails');
+        await page.click('#player-close');
+        await page.waitForFunction(() => !document.querySelector('#player').open);
       }
 
       const videoCaption = await page.evaluate(() => {

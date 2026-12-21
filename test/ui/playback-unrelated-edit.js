@@ -19,9 +19,13 @@ const puppeteer = require('puppeteer-core');
         page.on('pageerror', error => errors.push(String(error)));
         await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
         const card = `.play[data-kind="${kind}"][data-id="${id}"]`;
-        const player = `.msg[data-id="${id}"] ${tag}.player`;
+        // A video is watched in the player window; a voice note still plays in
+        // its own bubble. Both are one element that must survive an edit to a
+        // different message, which is the whole point of this harness.
+        const player = kind === 'video' ? '#player-video' : `.msg[data-id="${id}"] ${tag}.player`;
         await page.waitForSelector(card, { visible: true });
         await page.click(card);
+        if (kind === 'video') await page.waitForSelector('#player[open]', { visible: true });
         await page.waitForFunction(selector => {
           const el = document.querySelector(selector);
           return el && el.readyState >= 2 && !el.paused;
@@ -52,7 +56,11 @@ const puppeteer = require('puppeteer-core');
         }, player), { same: true, connected: true, playing: true, focused: true },
         `${kind}: an unrelated message edit must not destroy or refocus the player`);
 
-        if (kind === 'video') {
+        // The local-edit half runs on the voice note only: the video window is
+        // modal, so while it is open there is no composer to type into and no
+        // local edit can happen at all. The live notification above is the path
+        // that can reach a playing video, and it is checked for both.
+        if (kind === 'audio') {
           // The explicit edit response uses the same row update as a live
           // notification, using the confirmed message from the test core.
           await page.evaluate(() => startEdit(406));
@@ -78,9 +86,12 @@ const puppeteer = require('puppeteer-core');
         // turn, so every read below waits for its condition with a deadline
         // instead of sampling the DOM the instant the event returns. Same
         // conditions, bounded waits.
-        assert.equal(await settles(() => !window.testPlayer || window.testPlayer.isConnected === false), true,
-          `${kind}: don't keep an old player if the same message loses its attachment`);
-        assert.equal(await settles(sel => document.querySelector(sel) === null, `.msg[data-id="${id}"] .player`), true,
+        assert.equal(await settles((useWindow) => useWindow
+          ? !document.querySelector('#player').open || !document.querySelector('#player-video').getAttribute('src')
+          : (!window.testPlayer || window.testPlayer.isConnected === false), kind === 'video'),
+          true, `${kind}: don't keep an old player if the same message loses its attachment`);
+        assert.equal(await settles(sel => document.querySelector(sel) === null,
+          kind === 'video' ? '#player[open]' : `.msg[data-id="${id}"] .player`), true,
           `${kind}: the replaced attachment leaves no player behind`);
         assert.equal(await settles(sel => document.querySelector(sel)?.textContent === 'Attachment replaced',
           `.msg[data-id="${id}"] .body`), true, `${kind}: the body shows the replacement`);

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"uno/internal/accountset"
@@ -53,7 +54,8 @@ func write(w http.ResponseWriter, code int, value any) {
 func (f *fixture) mark(name string, value any) {
 	raw, err := json.Marshal(value)
 	if err == nil {
-		err = os.WriteFile(filepath.Join(f.dir, name+".json"), raw, 0o600)
+		file := strings.TrimLeft(filepath.Clean("/"+name), `/\`) + ".json"
+		err = os.WriteFile(filepath.Join(f.dir, file), raw, 0o600)
 	}
 	if err != nil {
 		panic("cannot save synthetic attachment proof marker")
@@ -107,23 +109,23 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		write(w, 200, map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 			"self": map[string]any{"id": id, "first_name": name}})
-		f.mark("state-"+scope[:2], map[string]string{"scope": scope})
+		f.mark("state-"+f.scope[:2], map[string]string{"scope": scope})
 	case "/api/dialogs":
 		peer := map[string]any{"id": 7, "kind": "user", "key": proofPeer, "title": "Attachment Fixture Chat"}
 		write(w, 200, map[string]any{"dialogs": []any{
 			map[string]any{"peer": peer, "dialog": map[string]any{"peer_key": proofPeer, "top_message": 1}},
 		}})
-		f.mark("dialogs-"+scope[:2], map[string]string{"scope": scope})
+		f.mark("dialogs-"+f.scope[:2], map[string]string{"scope": scope})
 	case "/api/avatar-b64":
 		// At startup only rendering the fixture chat row hydrates this
 		// avatar. A dialogs request alone does not prove it appeared.
 		if r.URL.Query().Get("peer") == proofPeer {
-			f.mark("chat-rendered-"+scope[:2], map[string]string{"scope": scope, "peer": proofPeer})
+			f.mark("chat-rendered-"+f.scope[:2], map[string]string{"scope": scope, "peer": proofPeer})
 		}
 		write(w, 200, map[string]bool{"ok": true}) // keep the fixture's initials
 	case "/api/messages":
 		if r.URL.Query().Get("peer") == proofPeer {
-			f.mark("chat-opened-"+scope[:2], map[string]string{"scope": scope, "peer": proofPeer})
+			f.mark("chat-opened-"+f.scope[:2], map[string]string{"scope": scope, "peer": proofPeer})
 		}
 		write(w, 200, map[string]any{"messages": []any{
 			map[string]any{"peer_key": proofPeer, "sender_key": proofPeer, "msg_id": 1, "text": "Synthetic only", "ts": 1700000000},

@@ -54,6 +54,7 @@ async function runLanguage(context, width, height, lang) {
       : 'Telegram refused: you cannot change that chat.',
     genericPin: ar ? 'رفض تيليجرام تثبيت هذه المحادثة.' : 'Telegram refused to pin this chat.',
     genericUnpin: ar ? 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.' : 'Telegram refused to unpin this chat.',
+    wait: ar ? 'طلب تيليجرام الانتظار 30 ثانية قبل المحاولة مجددًا.' : 'Telegram asked to wait 30 seconds before trying this again.',
     unverifiedPin: ar
       ? 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.'
       : 'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.',
@@ -198,6 +199,13 @@ async function runLanguage(context, width, height, lang) {
   answer = { outcome: 'refused', reason: '' };
   await attempt('user:2', 'unpin');
   await toast(L.genericUnpin);
+  await clearToasts();
+
+  // A rate limit keeps its countdown: the refusal is not worth a sentence that
+  // throws away the number Telegram gave.
+  answer = { outcome: 'refused', reason: '', retry_after: 30 };
+  await attempt('user:2', 'unpin');
+  await toast(L.wait);
   await clearToasts();
 
   // Accepted but unconfirmed: the row is not claimed either way, the sentence

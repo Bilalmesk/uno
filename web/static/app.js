@@ -539,6 +539,7 @@ const AR = {
   'Telegram refused: you need to be an admin in that chat to do this.': 'رفض تيليجرام: يجب أن تكون مشرفًا في تلك المحادثة لفعل ذلك.',
   'Telegram refused: you cannot change that chat.': 'رفض تيليجرام: لا يمكنك تغيير تلك المحادثة.',
   'Telegram refused to pin this chat.': 'رفض تيليجرام تثبيت هذه المحادثة.',
+  'Telegram asked to wait {seconds} seconds before trying this again.': 'طلب تيليجرام الانتظار {seconds} ثانية قبل المحاولة مجددًا.',
   'Telegram refused to unpin this chat.': 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.',
   'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كان تثبيت المحادثة قد أُلغي. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
@@ -3832,6 +3833,11 @@ async function runChatMenuAction(action) {
 // chosen here and translated with the rest of the page.
 function dialogActionFailureCopy(action, err, confirmed) {
   const pinning = action === 'pin';
+  // A rate limit is the one refusal that says when to try again, and losing
+  // that number would be worse than the sentence it replaced.
+  if (err?.outcome === 'refused' && err.retryAfter > 0) {
+    return t('Telegram asked to wait {seconds} seconds before trying this again.').replace('{seconds}', String(err.retryAfter));
+  }
   if (err?.outcome === 'refused') {
     switch (err.reason) {
       case 'pin_limit': return t('Telegram refused: this account has reached its limit of pinned chats.');

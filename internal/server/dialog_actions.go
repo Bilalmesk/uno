@@ -58,13 +58,21 @@ func (s *Server) handleDialogAction(w http.ResponseWriter, r *http.Request) {
 // through and the confirmation is missing" are different news, and the
 // interface cannot tell them apart from a message alone.
 func failDialogAction(w http.ResponseWriter, status int, err error) {
-	if outcome, ok := dialogoutcome.Of(err); ok {
-		writeJSON(w, status, map[string]any{
-			"error":   err.Error(),
-			"outcome": string(outcome.Outcome),
-			"reason":  outcome.Reason,
-		})
+	outcome, ok := dialogoutcome.Of(err)
+	if !ok {
+		fail(w, status, err)
 		return
 	}
-	fail(w, status, err)
+	body := map[string]any{
+		"error":   err.Error(),
+		"outcome": string(outcome.Outcome),
+		"reason":  outcome.Reason,
+	}
+	// A rate limit is still a rate limit: the interface counts it down, so the
+	// wait travels with the outcome rather than being lost to it.
+	var wait *tg.WaitError
+	if errors.As(err, &wait) {
+		body["retry_after"] = int(wait.D.Seconds())
+	}
+	writeJSON(w, status, body)
 }

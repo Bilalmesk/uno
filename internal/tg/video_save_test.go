@@ -267,8 +267,14 @@ func TestAutomaticVideoNameKeepsTheNameAndNeverSaysVideo(t *testing.T) {
 	if n := automaticVideoName(other, "channel:5", 12, 89); n != "clip.mov" {
 		t.Fatalf("name = %q, want %q", n, "clip.mov")
 	}
-	unknown := MediaInfo{DocID: 74, Name: "clip.mp4", Mime: "unknown"}
-	if automaticVideoName(unknown, "channel:5", 12, 89) != "" {
-		t.Fatal("unknown video should ask for a name instead of pretending to be MP4")
+	// A name with a real video extension does not need the mime type to agree.
+	if n := automaticVideoName(MediaInfo{DocID: 76, Name: "clip.mp4", Mime: "unknown"}, "channel:5", 12, 89); n != "clip.mp4" {
+		t.Fatalf("name = %q, want clip.mp4", n)
+	}
+	// With neither a usable extension nor a known media type there is no name
+	// to give, and the save asks for one instead of pretending to be MP4.
+	unknown := MediaInfo{DocID: 74, Name: "not-a-format", Mime: "unknown"}
+	if automaticDownloadName := automaticVideoName(unknown, "channel:5", 12, 89); automaticDownloadName != "" {
+		t.Fatalf("unknown video got %q, want no name", automaticDownloadName)
 	}
 }

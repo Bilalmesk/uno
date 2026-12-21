@@ -44,7 +44,9 @@ var yearRE = regexp.MustCompile(`(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)`)
 
 // Latin season and episode: S01E04, S01 E01-E13, 1x04.
 var (
-	latinPairRE   = regexp.MustCompile(`(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,4})(?:\s*[-–]\s*E?(\d{1,4}))?`)
+	// The range endpoint ends at a word boundary, so "S01E07 - 720p" keeps its
+	// resolution instead of reading a pack that ends at episode 720.
+	latinPairRE   = regexp.MustCompile(`(?i)\bS(\d{1,2})\s*[._-]?\s*E(\d{1,4})(?:\s*[-–]\s*E?(\d{1,4})\b)?`)
 	latinXRE      = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{1,4})\b`)
 	latinSeasonRE = regexp.MustCompile(`(?i)\bseason\s*(\d{1,2})\b`)
 	latinEpRE     = regexp.MustCompile(`(?i)\bepisode\s*(\d{1,4})\b`)
@@ -57,7 +59,9 @@ var (
 	// الحلقة, الحلقه, حلقــــة, حلقات. The range form is read separately because
 	// Go's regexp has no lookahead, and the lookahead is what stops
 	// "الحلقة 7 - 1080p" from becoming episode 7 to 1080.
-	arabicEpisodeRE = regexp.MustCompile(`(?:الحلق[ةه]|حلق[ةه]|حلقات)\s*[:：.\-–—]?\s*["«【〖\[]?\s*(\d{1,3})`)
+	// The trailing range is part of the episode label: "الحلقة 14 - 15" is one
+	// label for two episodes, and the 15 is not part of the name.
+	arabicEpisodeRE = regexp.MustCompile(`(?:الحلق[ةه]|حلق[ةه]|حلقات)\s*[:：.\-–—]?\s*["«【〖\[]?\s*(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?`)
 	arabicRangeRE   = regexp.MustCompile(`^\s*(?:و|[-–+,])\s*(?:الحلق[ةه]|حلق[ةه])?\s*(\d{1,3})`)
 	// The "و22" half of a range, for when the title is cleaned.
 	arabicRangeTailRE = regexp.MustCompile(`\s+و\d{1,3}\b`)
@@ -144,7 +148,9 @@ func Parse(caption, fileName string) Item {
 		item.Confidence = 0.9
 	} else if loc := arabicEpisodeRE.FindStringSubmatchIndex(text); loc != nil {
 		item.Episode, _ = strconv.Atoi(text[loc[2]:loc[3]])
-		item.EpisodeEnd = arabicRangeEnd(text[loc[1]:])
+		// The range is read from just after the first number, because the
+		// episode label itself now also matches the range that follows it.
+		item.EpisodeEnd = arabicRangeEnd(text[loc[3]:])
 		item.Kind = KindEpisode
 		item.Confidence = 0.9
 		if m := arabicSeasonRE.FindStringSubmatch(text); m != nil {
@@ -237,14 +243,51 @@ func cutAtMarker(text string) string {
 	words := strings.Fields(text)
 	for i, word := range words {
 		trimmed := strings.ToLower(strings.Trim(word, "[](){}«»-–—:،,."))
-		if trimmed == "" {
+		if trimmed == "" || i == 0 || !markerToken(trimmed) {
 			continue
 		}
-		if markerToken(trimmed) && i > 0 {
-			return strings.Join(words[:i], " ")
+		// A number inside a title is not a marker by itself: 1917 and The 100
+		// are the names of a film and a series, and Blade Runner 2049 keeps its
+		// number. It ends the title only when it reads as a year, or when what
+		// follows it is a release marker rather than more of the name.
+		if _, isNumber := numberValue(trimmed); isNumber {
+			next, hasNext := "", false
+			if i+1 < len(words) {
+				next = strings.ToLower(strings.Trim(words[i+1], "[](){}«»-–—:،,."))
+				hasNext = next != ""
+			}
+			if looksLikeYear(trimmed) {
+				if _, nextIsYear := numberValue(next); hasNext && nextIsYear && looksLikeYear(next) {
+					continue
+				}
+			} else if !hasNext || !markerToken(next) || looksLikeYear(next) {
+				continue
+			}
 		}
+		return strings.Join(words[:i], " ")
 	}
 	return text
+}
+
+// numberValue reports the integer a bare number spells, and whether the word is
+// a bare number at all. "1080p" is not one; "1080" is.
+func numberValue(word string) (int, bool) {
+	if word == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(word)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// looksLikeYear reports whether a bare number reads as a release year. A title
+// can still be a year - 1917 is - which is why the caller only uses this for a
+// number that is not the first word of the name.
+func looksLikeYear(word string) bool {
+	n, ok := numberValue(word)
+	return ok && len(word) == 4 && n >= 1900 && n <= 2099
 }
 
 func markerToken(word string) bool {
@@ -302,7 +345,9 @@ func titleOf(text string) string {
 	cleaned = resolutionRE.ReplaceAllString(cleaned, " ")
 	cleaned = sourceRE.ReplaceAllString(cleaned, " ")
 	cleaned = hdrRE.ReplaceAllString(cleaned, " ")
-	cleaned = yearRE.ReplaceAllString(cleaned, " ")
+	// No year pass here: cutAtMarker has already ended the title at a release
+	// year, and a year that survives it is part of the name - 1917, or the 2049
+	// in Blade Runner 2049 - so removing it here would delete the title.
 	cleaned = spaceRE.ReplaceAllString(cleaned, " ")
 
 	words := strings.Fields(cleaned)
@@ -310,9 +355,6 @@ func titleOf(text string) string {
 	for _, w := range words {
 		lower := strings.ToLower(strings.Trim(w, "-–—:،,."))
 		if lower == "" || isNoise(lower) {
-			continue
-		}
-		if _, err := strconv.Atoi(lower); err == nil {
 			continue
 		}
 		kept = append(kept, strings.Trim(w, "-–—:،,."))
@@ -326,7 +368,42 @@ func titleOf(text string) string {
 	}
 	// A hashtag names the film as well as a bare word does: "#Dune 2024" is
 	// Dune, not "#Dune".
-	return strings.TrimSpace(strings.TrimLeft(strings.Join(kept, " "), "#"))
+	title := strings.TrimSpace(strings.TrimLeft(strings.Join(kept, " "), "#"))
+	if title != "" {
+		return title
+	}
+	// An empty title is not an answer: the filters above dropped everything,
+	// which says the caption was unusual, not that the film has no name. Fall
+	// back to the cleaned caption rather than to nothing, and never to a word
+	// the app invented - a caller that gets "" knows there is no name and can
+	// keep the name the file arrived with.
+	if fallback := nameWords(cleaned); fallback != "" {
+		return fallback
+	}
+	return ""
+}
+
+// nameWords is the first few words of a cleaned caption, used only when the
+// title filters removed everything. A caption that is nothing but release
+// markers has no name in it, and says so with an empty result.
+func nameWords(cleaned string) string {
+	words := strings.Fields(cleaned)
+	named := false
+	for _, w := range words {
+		lower := strings.ToLower(strings.Trim(w, "[](){}«»-–—:،,."))
+		if lower == "" || isNoise(lower) || strings.HasPrefix(lower, "@") {
+			continue
+		}
+		named = true
+		break
+	}
+	if !named {
+		return ""
+	}
+	if len(words) > 8 {
+		words = words[:8]
+	}
+	return strings.TrimSpace(strings.TrimLeft(strings.Join(words, " "), "#"))
 }
 
 func isNoise(word string) bool {

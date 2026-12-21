@@ -2050,18 +2050,16 @@ function renderFolderChips() {
       badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
+      // The icon column is unconditional and the glyph lives inside it, so the
+      // invariant holds for every row rather than only for a row that happens
+      // to have no icon: the label never takes the icon's place, whatever the
+      // folder turns out to be.
+      const slot = document.createElement('span');
+      slot.className = 'folder-icon-slot';
+      slot.setAttribute('aria-hidden', 'true');
       const glyph = folderIcon(id, icon, title);
-      if (glyph) chip.append(glyph);
-      else {
-        // The icon column exists whether or not this row has an icon: a folder
-        // with none keeps the same axis and height as its neighbours instead of
-        // sliding its label into the icon's place.
-        const slot = document.createElement('span');
-        slot.className = 'folder-icon-slot';
-        slot.setAttribute('aria-hidden', 'true');
-        chip.append(slot);
-      }
-      chip.append(label, badge);
+      if (glyph) slot.append(glyph);
+      chip.append(slot, label, badge);
       return chip;
     }));
     bar.dataset.layout = layout;

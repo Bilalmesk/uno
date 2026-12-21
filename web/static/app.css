@@ -570,7 +570,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
    icon - an empty slot is what keeps a folder with no icon in the same column
    as its neighbours instead of sliding its name into the icon's place. */
 .folder-rail .chip { min-block-size: 36px; gap: 4px; padding: 5px; padding-inline-start: 7px; border-radius: 8px; font-size: 12.5px; }
-.folder-rail .chip > .folder-icon-slot { flex: none; inline-size: 13px; block-size: 16px; }
+.folder-rail .chip > .folder-icon-slot { flex: none; inline-size: 13px; block-size: 16px; display: inline-grid; place-items: center; }
+/* The top strip is text-only, so the slot it inherits is not drawn there. */
+#folder-header .chip > .folder-icon-slot { display: none; }
 /* The active row is the same box as its neighbours, marked by its surface and
    one accent bar at the inline start - not by a different inset or height,
    which is what made it look like it belonged to another list. */

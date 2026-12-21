@@ -56,8 +56,8 @@ const puppeteer = require('puppeteer-core');
           const label = chip.querySelector('.folder-label');
           const box = chip.getBoundingClientRect();
           const text = label.getBoundingClientRect();
-          const icon = chip.querySelector('.folder-icon');
-          const slot = chip.querySelector('.folder-icon-slot');
+          const slot = chip.querySelector(':scope > .folder-icon-slot');
+          const icon = slot && slot.querySelector('.folder-icon');
           return {
             id: chip.dataset.folder,
             height: Math.round(box.height),
@@ -67,6 +67,7 @@ const puppeteer = require('puppeteer-core');
             labelWidth: Math.round(text.width),
             dir: getComputedStyle(label).direction,
             hasIconEl: !!icon,
+            iconInsideSlot: !!icon && icon.parentElement.classList.contains('folder-icon-slot'),
             hasIcon: !!icon && getComputedStyle(icon).display !== 'none',
             hasSlot: !!slot,
             active: chip.classList.contains('active'),
@@ -94,8 +95,10 @@ const puppeteer = require('puppeteer-core');
         // icon when there is one, the empty slot when there is not - so the
         // label never moves into the icon's place.
         for (const row of rows) {
-          assert.equal(row.hasIconEl !== row.hasSlot, true,
-            name + ' ' + row.id + ' fills the icon column once, with an icon or its slot');
+          assert.equal(row.hasSlot, true, name + ' ' + row.id + ' keeps the icon column');
+          if (row.hasIconEl) {
+            assert.equal(row.iconInsideSlot, true, name + ' ' + row.id + ' draws its icon inside the column');
+          }
         }
         assert.equal(bare.labelX, iconed.labelX, name + ' the rows line up on one axis');
         // Narrower than 900px the icons are hidden and every row falls back to

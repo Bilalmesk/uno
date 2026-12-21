@@ -185,6 +185,11 @@
         <span id="list-banner-text"></span>
         <button type="button" class="link-btn" id="list-retry">Retry</button>
       </div>
+      <!-- Active stories from contacts and subscribed channels, separate from
+           chat folders. Hidden when nobody has an active story. -->
+      <section id="story-shelf" class="story-shelf" aria-label="Stories" hidden>
+        <div class="story-shelf-rail" id="story-shelf-rail" role="group" aria-label="Active stories"></div>
+      </section>
       <div class="chatlist" id="chatlist" role="group" aria-label="Chats"></div>
       <!-- A hover card for a chat row. It shows what the list already knows and
            fetches nothing: hovering a chat must never cost a request. -->
@@ -947,6 +952,57 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
     </button>
     <div class="chat-row-menu" id="viewer-menu" role="menu" aria-label="Viewer actions" hidden></div>
+  </dialog>
+  <dialog id="story-ghost-confirm" class="modal story-ghost-confirm" aria-labelledby="story-ghost-title" aria-describedby="story-ghost-note" aria-modal="true">
+    <div class="story-ghost-head">
+      <span class="story-ghost-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a7 7 0 0 0-7 7v9l2.3-1.8L9.6 19l2.4-1.8L14.4 19l2.3-1.8L19 19v-9a7 7 0 0 0-7-7z"/><circle cx="9.5" cy="11" r=".8" fill="currentColor"/><circle cx="14.5" cy="11" r=".8" fill="currentColor"/></svg></span>
+      <div>
+        <h3 id="story-ghost-title">View this story as a ghost?</h3>
+        <p id="story-ghost-who" dir="auto"></p>
+      </div>
+    </div>
+    <p id="story-ghost-note">As a ghost, Uno will not tell Telegram you viewed this story, the same way it hides read receipts for messages. If you react or reply to the story later, Telegram will still show that you saw it.</p>
+    <p id="story-ghost-error" class="story-ghost-error" role="status" hidden></p>
+    <div class="story-ghost-actions">
+      <button type="button" class="ghost" id="story-ghost-cancel">Cancel</button>
+      <button type="button" class="ghost" id="story-ghost-normal">View normally</button>
+      <button type="button" class="primary" id="story-ghost-yes">View as ghost</button>
+    </div>
+  </dialog>
+  <dialog id="story-viewer" class="story-viewer" aria-labelledby="story-viewer-name" aria-modal="true">
+    <div class="story-viewer-top">
+      <div class="story-viewer-progress" id="story-viewer-progress" aria-hidden="true"></div>
+      <div class="story-viewer-head">
+        <div class="avatar sm story-viewer-avatar" id="story-viewer-avatar" aria-hidden="true"></div>
+        <div class="story-viewer-who">
+          <h3 id="story-viewer-name" dir="auto"></h3>
+          <p id="story-viewer-mode"></p>
+        </div>
+        <button type="button" class="icon-btn" id="story-viewer-close" aria-label="Close story"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      </div>
+    </div>
+    <div class="story-viewer-stage" id="story-viewer-stage">
+      <img id="story-viewer-img" alt="" hidden />
+      <video id="story-viewer-video" playsinline muted hidden></video>
+      <div class="story-viewer-side">
+        <button type="button" class="story-viewer-nav story-viewer-prev" id="story-viewer-prev" aria-label="Previous story" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button type="button" class="story-viewer-nav story-viewer-next" id="story-viewer-next" aria-label="Next story" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+      <div class="story-viewer-feedback" id="story-viewer-feedback" hidden>
+        <p id="story-viewer-status" role="status" aria-live="polite"></p>
+        <button type="button" class="ghost" id="story-viewer-retry">Try again</button>
+      </div>
+      <div class="story-viewer-caption" id="story-viewer-caption" hidden>
+        <p id="story-viewer-caption-text" dir="auto"></p>
+      </div>
+    </div>
+    <div class="story-viewer-foot">
+      <span id="story-viewer-count" aria-live="polite" aria-atomic="true"></span>
+      <div class="story-viewer-tools">
+        <button type="button" class="ghost" id="story-viewer-sound" hidden>Unmute</button>
+        <button type="button" class="ghost" id="story-viewer-pause" aria-pressed="false">Pause</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="window-close-confirm" role="alertdialog" aria-modal="true" aria-labelledby="window-close-title" aria-describedby="window-close-body window-close-note">
     <div class="window-close-heading">

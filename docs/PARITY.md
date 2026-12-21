@@ -109,7 +109,7 @@ client, not a live account.
 | --- | --- | --- |
 | One-to-one voice and video calls | missing | gotd exposes `tgcalls`; a big separate milestone |
 | Group calls | missing | |
-| Stories | missing | Feed, viewer, posting |
+| Stories | part | Active stories from contacts and subscribed channels appear in a compact shelf above the chat list (hidden when empty), separate from chat folders. Every open starts with the per-story Ghost choice (View normally, View as ghost, Cancel/Escape; react or reply still marks viewed server-side). Normal viewing advances the read floor only through contiguous displayed stories; ghost viewing sends no `stories.readStories` or `stories.incrementStoryViews`, the same local mechanism as hidden message read receipts. Viewer covers photo/video, captions, progress, pause, mute, keyboard, focus return, expiry, reduced motion and EN/AR; media stays in memory only. No posting, editing, reactions or hidden-story mixing. `internal/tg/stories.go`, `test/ui/stories.js`. |
 
 ## 7. Settings
 

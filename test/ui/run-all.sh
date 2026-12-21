@@ -347,6 +347,14 @@ start_fixture 8910 || exit 1
 run node test/ui/ghost.js http://127.0.0.1:8910/#peer=user:1
 stop_fixture
 
+# Self-contained: active stories sit in a compact shelf above the chat list.
+# Every open starts with the per-story Ghost choice (View normally, View as
+# ghost, Cancel/Escape), a story is not counted before its frame is shown, a
+# held frame from a closed or switched viewer is discarded, and the viewer
+# covers pause, mute, keyboard navigation, focus return, reduced motion and
+# EN/compact Arabic.
+run node test/ui/stories.js
+
 start_fixture 8911 || exit 1
 run node test/ui/keep.js http://127.0.0.1:8911/#peer=user:1
 run node test/ui/delete-scope.js http://127.0.0.1:8911/#peer=user:1

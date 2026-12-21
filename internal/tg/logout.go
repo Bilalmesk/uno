@@ -153,6 +153,7 @@ func (m *Manager) logout(ctx context.Context, endSession func(context.Context) e
 	m.state, m.err = StateNeedPhone, ""
 	m.logoutCleanup = wipeLogoutAll
 	m.mu.Unlock()
+	m.clearStories()
 
 	m.finishLogoutCleanup(wipeLogoutAll, cache)
 	m.hub.Publish(Event{Type: "reset", Data: nil})

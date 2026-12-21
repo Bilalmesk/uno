@@ -732,6 +732,30 @@ Object.assign(AR, {
   'Could not vote': 'تعذّر التصويت.',
   'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
   'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
+  'Stories': 'القصص', 'Active stories': 'القصص النشطة',
+  'View this story as a ghost?': 'هل تريد عرض هذه القصة كشبح؟',
+  'As a ghost, Uno will not tell Telegram you viewed this story, the same way it hides read receipts for messages. If you react or reply to the story later, Telegram will still show that you saw it.':
+    'كشبح، لن يخبر أونو تيليجرام أنك شاهدت هذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. إذا تفاعلت مع القصة أو ردّدت عليها لاحقًا، فسيظل تيليجرام يُظهر أنك رأيتها.',
+  'View normally': 'عرض عادي', 'View as ghost': 'العرض كشبح',
+  'Close story': 'إغلاق القصة', 'Previous story': 'القصة السابقة', 'Next story': 'القصة التالية',
+  'Loading story…': 'جارٍ تحميل القصة…', 'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
+  'Resume': 'استئناف', 'Pause': 'إيقاف مؤقت',
+  'Viewed as ghost — Telegram was not told.': 'عُرضت كشبح — لم يُبلَّغ تيليجرام.',
+  'This story is no longer available.': 'لم تعد هذه القصة متاحة.',
+  'Could not show this story.': 'تعذّر عرض هذه القصة.',
+  'This story has no media to show.': 'لا تحتوي هذه القصة على وسائط لعرضها.',
+  'This story has expired.': 'انتهت صلاحية هذه القصة.',
+  'Stories are unavailable right now.': 'القصص غير متاحة الآن.',
+  'Connect to Telegram before opening stories.': 'اتصل بتليجرام قبل فتح القصص.',
+  'This story list changed. Try again.': 'تغيّرت قائمة القصص. حاول مجددًا.',
+  'Telegram did not confirm the story view.': 'لم يؤكّد تيليجرام مشاهدة القصة.',
+  'That story is not available.': 'تلك القصة غير متاحة.',
+  '{name}: {count} unread stories': '{name}: {count} قصة غير مقروءة',
+  '{name}: no unread stories': '{name}: لا قصص غير مقروءة',
+  '{count} stories': '{count} قصة',
+  '1 story': 'قصة واحدة',
+  'Story {n} of {total}': 'القصة {n} من {total}',
+  'Telegram asks you to wait {seconds} seconds.': 'يطلب تيليجرام الانتظار {seconds} ثانية.',
 });
 
 function pickLang() {
@@ -2766,6 +2790,7 @@ function selectExistingChat(row) {
 
 function renderDialogs() {
   const list = $('#chatlist');
+  syncStoryShelfFolder();
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
   renderFolderChips();
@@ -11773,6 +11798,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        clearStoriesView();
         invalidateAccountSessions();
         cancelUnknownChatRefresh();
         closeScheduled();
@@ -11795,7 +11821,9 @@ function handleEvent(name, payload) {
       if (chatInvite && !chatInvite.current()) closeChatInvite();
       if (folderAdd && !folderAdd.current()) closeFolderAdd();
       if (payload.state === 'ready' && !wasReady) enterApp();
+      else if (payload.state === 'ready' && signedInAccount() !== previousSupportOwner) void loadStories();
       if (payload.state !== 'ready') {
+        clearStoriesView();
         cancelUnknownChatRefresh();
         pendingDialogSnapshot = null;
         if (wasReady) { state.peers = {}; resetConversation(); resetCustomEmojiCache(); }
@@ -11805,6 +11833,9 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'stories':
+      void loadStories();
+      break;
     case 'dialogs':
       // The sync itself publishes this event, even for an empty account.
       refreshDialogs(false);
@@ -12006,6 +12037,7 @@ function handleEvent(name, payload) {
       break;
     }
     case 'reset':
+      clearStoriesView();
       cancelUnknownChatRefresh();
       retireNotifications();
       clearTypingPeers();
@@ -12101,7 +12133,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -12336,6 +12368,7 @@ async function enterApp() {
     applyPremiumChip(!!state.premiumOn);
   }
   await refreshDialogs();
+  void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}
   unoUpdates.start(state.about?.version);
   // The local premium badge is drawn from the stored choice at startup, not only
@@ -13989,11 +14022,674 @@ function bindLinks() {
   });
 }
 
+/* ---------- stories: active shelf, viewer and per-story ghost choice ---------- */
+
+// The active-story shelf is separate from chat folders. It loads only after the
+// app is signed in, never preloads or marks anything on hover, and a story's
+// bytes live only for the open viewer: closing, expiry or an account switch
+// clears them. The ghost choice uses the same local mechanism as Uno's hidden
+// message read receipts: the core simply does not send stories.readStories or
+// stories.incrementStoryViews for a ghost viewing.
+const storiesState = { account: '', scope: '', peers: [], requestId: 0 };
+let storyPrompt = null;
+let storyViewer = null;
+
+function storySortEntries(peers) {
+  const latest = (entry) => (entry.stories || []).reduce((m, s) => Math.max(m, Number(s?.date) || 0), 0);
+  return peers.slice().sort((a, b) => {
+    const ua = a.has_unread === true, ub = b.has_unread === true;
+    if (ua !== ub) return ua ? -1 : 1;
+    const da = latest(a), db = latest(b);
+    if (da !== db) return db - da;
+    return String(a.peer.key).localeCompare(String(b.peer.key));
+  });
+}
+
+function storySlidesFrom(peers) {
+  const slides = [];
+  for (const entry of peers) {
+    for (const story of entry.stories || []) {
+      if (!story || !Number.isSafeInteger(story.id) || story.id <= 0) continue;
+      slides.push({ peer: entry.peer.key, title: peerTitle(entry.peer), story });
+    }
+  }
+  return slides;
+}
+
+function storyEntry(peerKey) {
+  return storiesState.peers.find((entry) => entry.peer?.key === peerKey) || null;
+}
+
+function storyKnown(peerKey, storyID) {
+  const entry = storyEntry(peerKey);
+  return !!entry && (entry.stories || []).some((story) => story?.id === storyID);
+}
+
+function storyLauncher(peerKey) {
+  try {
+    return $(`#story-shelf [data-story-peer="${CSS.escape(peerKey)}"]`);
+  } catch (e) {
+    return null;
+  }
+}
+
+function syncStoryShelfFolder() {
+  const shelf = $('#story-shelf');
+  if (!shelf) return;
+  const show = !!signedInAccount() && !accountView.changing && state.status?.state === 'ready' &&
+    state.folder !== 'archive' && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
+  shelf.hidden = !show;
+}
+
+function renderStoryShelf() {
+  const shelf = $('#story-shelf'), rail = $('#story-shelf-rail');
+  if (!shelf || !rail) return;
+  const account = signedInAccount();
+  const show = !!account && !accountView.changing && state.status?.state === 'ready' &&
+    state.folder !== 'archive' && storiesState.account === account && storiesState.peers.length > 0;
+  shelf.hidden = !show;
+  if (!show) {
+    if (rail.childElementCount) rail.replaceChildren();
+    return;
+  }
+  const focused = document.activeElement?.closest('#story-shelf [data-story-peer]')?.dataset.storyPeer || '';
+  rail.innerHTML = storiesState.peers.map((entry) => {
+    const peer = entry.peer, key = peer.key, title = peerTitle(peer, t('Unnamed'));
+    const unread = entry.has_unread === true;
+    const count = (entry.stories || []).filter((story) => story && !story.read).length;
+    const label = (unread
+      ? t('{name}: {count} unread stories').replace('{name}', title).replace('{count}', String(count || 1))
+      : t('{name}: no unread stories').replace('{name}', title));
+    return `<button type="button" class="story-chip${unread ? ' unread' : ''}" data-story-peer="${esc(key)}" aria-label="${esc(label)}" title="${esc(label)}">` +
+      `<span class="story-ring"><span class="avatar story-avatar" style="${avatarStyle(key)}" aria-hidden="true">${esc(initials(title))}</span></span>` +
+      `<span class="story-chip-name" dir="auto">${esc(title)}</span></button>`;
+  }).join('');
+  if (focused) storyLauncher(focused)?.focus({ preventScroll: true });
+}
+
+async function loadStories() {
+  const account = signedInAccount(), scope = chatMenuScope();
+  if (!account || !scope || accountView.changing || state.status?.state !== 'ready') {
+    storiesState.requestId++;
+    storiesState.account = '';
+    storiesState.scope = '';
+    storiesState.peers = [];
+    renderStoryShelf();
+    return;
+  }
+  if (storiesState.account !== account) {
+    storiesState.peers = [];
+    storiesState.account = account;
+  }
+  storiesState.scope = scope;
+  const req = ++storiesState.requestId;
+  const current = () => req === storiesState.requestId && !accountView.changing &&
+    signedInAccount() === account && chatMenuScope() === scope && state.status?.state === 'ready';
+  try {
+    const view = await api('/api/stories');
+    if (!current()) return;
+    const peers = (Array.isArray(view?.peers) ? view.peers : []).filter((entry) =>
+      entry?.peer?.key && Array.isArray(entry.stories));
+    for (const entry of peers) {
+      if (!state.peers[entry.peer.key]) state.peers[entry.peer.key] = entry.peer;
+    }
+    storiesState.peers = storySortEntries(peers);
+    renderStoryShelf();
+    pruneStoryOverlays();
+  } catch (err) {
+    if (!current()) return;
+    // Stories are an extra on the chat list: offline, an old core or any
+    // refusal hides the shelf instead of blocking the chats.
+    storiesState.peers = [];
+    renderStoryShelf();
+  }
+}
+
+function clearStoriesView() {
+  closeStoryPrompt(false);
+  closeStoryViewer(false);
+  storiesState.requestId++;
+  storiesState.account = '';
+  storiesState.scope = '';
+  storiesState.peers = [];
+  renderStoryShelf();
+}
+
+function pruneStoryOverlays() {
+  if (storiesState.account !== signedInAccount() || accountView.changing) {
+    clearStoriesView();
+    return;
+  }
+  if (storyPrompt && !storyKnown(storyPrompt.peerKey, storyPrompt.storyID)) closeStoryPrompt(false);
+  if (storyViewer) {
+    const slide = storyViewer.slides[storyViewer.index];
+    if (!slide || storiesState.account !== storyViewer.account || !storyKnown(slide.peer, slide.story.id)) {
+      closeStoryViewer(false);
+    }
+  }
+}
+
+function storyBackdropClick(dialog, event) {
+  if (event.target !== dialog) return false;
+  const rect = dialog.getBoundingClientRect();
+  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+}
+
+function openStoryPrompt(peerKey, storyID, launcherKey) {
+  if (storyPrompt || storyViewer) return;
+  const account = signedInAccount(), scope = chatMenuScope();
+  if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
+  if (!storyKnown(peerKey, storyID)) return;
+  const entry = storyEntry(peerKey);
+  const dialog = $('#story-ghost-confirm');
+  if (!dialog || !entry) return;
+  storyPrompt = { peerKey, storyID, launcherKey: launcherKey || peerKey, account, scope };
+  $('#story-ghost-who').textContent = peerTitle(entry.peer, t('Unnamed'));
+  const error = $('#story-ghost-error');
+  error.hidden = true;
+  error.textContent = '';
+  for (const id of ['#story-ghost-cancel', '#story-ghost-normal', '#story-ghost-yes']) $(id).disabled = false;
+  if (dialog.open) dialog.close();
+  dialog.showModal();
+  $('#story-ghost-cancel').focus({ preventScroll: true });
+}
+
+function closeStoryPrompt(restore = true) {
+  const prompt = storyPrompt;
+  if (!prompt) return;
+  storyPrompt = null;
+  const dialog = $('#story-ghost-confirm');
+  if (dialog.open) dialog.close();
+  if (restore && prompt.account === signedInAccount() && !accountView.changing && state.status?.state === 'ready') {
+    const launcher = storyLauncher(prompt.launcherKey);
+    if (launcher && !$('#story-shelf').hidden) launcher.focus({ preventScroll: true });
+  }
+}
+
+function chooseStoryMode(ghost) {
+  const prompt = storyPrompt;
+  if (!prompt) return;
+  if (prompt.account !== signedInAccount() || prompt.scope !== chatMenuScope() ||
+      accountView.changing || state.status?.state !== 'ready') {
+    closeStoryPrompt(false);
+    return;
+  }
+  closeStoryPrompt(false);
+  openStoryViewer(prompt.peerKey, prompt.storyID, { ghost, launcherKey: prompt.launcherKey });
+}
+
+function storyViewerCurrent(viewer, token) {
+  return storyViewer === viewer && viewer.token === token && !accountView.changing &&
+    state.status?.state === 'ready' && viewer.account === signedInAccount() &&
+    viewer.scope === chatMenuScope();
+}
+
+function storyErrorMessage(err, fallback) {
+  const known = new Set([
+    'That story is not available.', 'This story has expired.', 'This story list changed. Try again.',
+    'Telegram did not confirm the story view.', 'This story has no media to show.',
+    'Stories are unavailable right now.', 'Connect to Telegram before opening stories.',
+    'This story is no longer available.',
+  ]);
+  const msg = String(err?.message || '');
+  if (known.has(msg)) return msg;
+  if (Number.isFinite(err?.retryAfter) && err.retryAfter > 0) {
+    return 'Telegram asks you to wait {seconds} seconds.'.replace('{seconds}', String(err.retryAfter));
+  }
+  return fallback;
+}
+
+function openStoryViewer(peerKey, storyID, { ghost = false, launcherKey = peerKey } = {}) {
+  if (storyViewer || storyPrompt) return;
+  const account = signedInAccount(), scope = chatMenuScope();
+  if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
+  const entry = storyEntry(peerKey);
+  if (!entry) { toast(t('That story is not available.'), true); return; }
+  // The viewer walks only the chosen peer's stories; another account's or
+  // another peer's stories are never mixed into one viewing sequence.
+  const slides = [];
+  for (const story of entry.stories || []) {
+    if (!story || !Number.isSafeInteger(story.id) || story.id <= 0) continue;
+    slides.push({ peer: peerKey, title: peerTitle(entry.peer), story });
+  }
+  const index = slides.findIndex((slide) => slide.story.id === storyID);
+  if (index < 0) { toast(t('That story is not available.'), true); return; }
+  const dialog = $('#story-viewer');
+  if (!dialog) return;
+    storyViewer = {
+    account, scope, ghost: ghost === true, launcherKey, slides, index, token: 0,
+    marked: new Set(), paused: false, sound: false, progressTimer: null, expireTimer: null,
+    progressElapsed: 0, progressStartedAt: 0, progressDuration: 5000, blobUrl: '', viewedThrough: index,
+  };
+  if (dialog.open) dialog.close();
+  dialog.showModal();
+  $('#story-viewer-close').focus({ preventScroll: true });
+  showStorySlide();
+}
+
+function clearStoryMedia(viewer = storyViewer) {
+  const img = $('#story-viewer-img'), video = $('#story-viewer-video');
+  if (viewer) {
+    clearInterval(viewer.progressTimer);
+    clearTimeout(viewer.expireTimer);
+    viewer.progressTimer = null;
+    viewer.expireTimer = null;
+    if (viewer.blobUrl) { URL.revokeObjectURL(viewer.blobUrl); viewer.blobUrl = ''; }
+  }
+  if (video) {
+    try { video.pause(); } catch (e) { /* ignore */ }
+    video.onloadeddata = video.onended = video.ontimeupdate = video.onerror = null;
+    video.removeAttribute('src');
+    video.hidden = true;
+    try { video.load?.(); } catch (e) { /* ignore */ }
+  }
+  if (img) {
+    img.hidden = true;
+    img.removeAttribute('src');
+  }
+}
+
+function closeStoryViewer(restore = true) {
+  const viewer = storyViewer;
+  if (!viewer) return;
+  viewer.token++;
+  clearStoryMedia(viewer);
+  storyViewer = null;
+  $('#story-viewer-progress').replaceChildren();
+  $('#story-viewer-caption').hidden = true;
+  $('#story-viewer-caption-text').textContent = '';
+  const feedback = $('#story-viewer-feedback');
+  if (feedback) feedback.hidden = true;
+  $('#story-viewer-status').textContent = '';
+  const pause = $('#story-viewer-pause');
+  if (pause) { pause.disabled = true; pause.textContent = t('Pause'); pause.setAttribute('aria-pressed', 'false'); }
+  const sound = $('#story-viewer-sound');
+  if (sound) { sound.hidden = true; sound.textContent = t('Unmute'); }
+  const dialog = $('#story-viewer');
+  if (dialog?.open) dialog.close();
+  if (restore && !accountView.changing && state.status?.state === 'ready' && signedInAccount() === viewer.account) {
+    const launcher = storyLauncher(viewer.launcherKey);
+    if (launcher && !$('#story-shelf').hidden) launcher.focus({ preventScroll: true });
+  }
+}
+
+function renderStoryProgress() {
+  const viewer = storyViewer, box = $('#story-viewer-progress');
+  if (!viewer || !box) return;
+  box.innerHTML = viewer.slides.map((_, i) =>
+    `<span class="story-seg${i < viewer.index ? ' done' : i === viewer.index ? ' active' : ''}"><i></i></span>`).join('');
+  paintStoryProgress(0);
+}
+
+function paintStoryProgress(ratio) {
+  const seg = $('#story-viewer-progress .story-seg.active i');
+  if (!seg) return;
+  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
+  seg.style.transform = `scaleX(${clamped})`;
+}
+
+function showStoryFeedback(token, message, retry) {
+  const viewer = storyViewer;
+  if (!viewer || viewer.token !== token) return;
+  const feedback = $('#story-viewer-feedback'), status = $('#story-viewer-status'), button = $('#story-viewer-retry');
+  if (!feedback) return;
+  feedback.hidden = false;
+  status.textContent = t(message);
+  button.hidden = !retry;
+  button.textContent = t('Try again');
+}
+
+function showStorySlide() {
+  const viewer = storyViewer;
+  if (!viewer) return;
+  const slide = viewer.slides[viewer.index];
+  if (!slide) { closeStoryViewer(true); return; }
+  clearStoryMedia();
+  viewer.token++;
+  const token = viewer.token;
+  viewer.paused = false;
+  viewer.progressElapsed = 0;
+  viewer.progressStartedAt = 0;
+  viewer.progressDuration = 5000;
+  const img = $('#story-viewer-img');
+  if (img) { img.hidden = true; img.removeAttribute('src'); }
+  const feedback = $('#story-viewer-feedback');
+  if (feedback) feedback.hidden = true;
+  $('#story-viewer-status').textContent = '';
+  $('#story-viewer-retry').hidden = true;
+  const pause = $('#story-viewer-pause');
+  pause.disabled = true;
+  pause.textContent = t('Pause');
+  pause.setAttribute('aria-pressed', 'false');
+  const sound = $('#story-viewer-sound');
+  sound.hidden = true;
+  sound.textContent = t('Unmute');
+  const avatar = $('#story-viewer-avatar');
+  avatar.style.cssText = avatarStyle(slide.peer);
+  avatar.textContent = initials(slide.title);
+  $('#story-viewer-name').textContent = slide.title;
+  $('#story-viewer-mode').textContent = '';
+  const total = viewer.slides.length;
+  $('#story-viewer-count').textContent = t('Story {n} of {total}')
+    .replace('{n}', String(viewer.index + 1)).replace('{total}', String(total));
+  if (viewer.index > (viewer.viewedThrough || 0)) viewer.viewedThrough = viewer.index;
+  syncStorySlideButtons();
+  const caption = String(slide.story.caption || '').trim();
+  $('#story-viewer-caption').hidden = !caption;
+  $('#story-viewer-caption-text').textContent = caption;
+  renderStoryProgress();
+  // Both token fields share the same value; keep the load token distinct from
+  // the viewer's identity token so a previous download cannot be mistaken for
+  // the current slide.
+  viewer.token = token;
+  if (Number(slide.story.expire_at) > 0) {
+    const ms = Number(slide.story.expire_at) * 1000 - Date.now();
+    if (ms <= 0) { showStoryFeedback(token, 'This story has expired.', false); return; }
+    viewer.expireTimer = setTimeout(() => {
+      if (storyViewer === viewer && viewer.token === token) {
+        closeStoryViewer(true);
+        toast(t('This story has expired.'), true);
+      }
+    }, Math.min(ms, 2147483647));
+  }
+  if (slide.story.unavailable || !['photo', 'video'].includes(slide.story.media_kind)) {
+    showStoryFeedback(token, 'This story has no media to show.', false);
+    return;
+  }
+  void loadStoryMedia(viewer, slide, token);
+}
+
+async function loadStoryMedia(viewer, slide, token) {
+  const img = $('#story-viewer-img'), video = $('#story-viewer-video');
+  showStoryFeedback(token, 'Loading story…', false);
+  const query = `peer=${encodeURIComponent(slide.peer)}&id=${encodeURIComponent(slide.story.id)}`;
+  let reply;
+  try {
+    reply = await api(`/api/story/media?${query}`, { deadlineMs: 120000 });
+  } catch (err) {
+    if (!storyViewerCurrent(viewer, token)) return;
+    showStoryFeedback(token, storyErrorMessage(err, 'Could not show this story.'), true);
+    return;
+  }
+  if (!storyViewerCurrent(viewer, token)) return;
+  const mime = String(reply?.mime || '').split(';')[0].trim().toLowerCase();
+  if (!reply?.data) { showStoryFeedback(token, 'Could not show this story.', true); return; }
+  if (slide.story.media_kind === 'photo') {
+    if (!/^image\/(jpeg|png|webp|gif|avif|bmp)$/.test(mime)) {
+      showStoryFeedback(token, 'Could not show this story.', true);
+      return;
+    }
+    const source = `data:${mime};base64,${reply.data}`;
+    const probe = new Image();
+    probe.src = source;
+    try {
+      await probe.decode();
+    } catch (err) {
+      if (storyViewer === viewer && viewer.token === token) {
+        showStoryFeedback(token, 'Could not show this story.', true);
+      }
+      return;
+    }
+    // A held frame that arrives after the viewer closed or the account moved
+    // must neither be shown nor submit a view.
+    if (!storyViewerCurrent(viewer, token)) return;
+    img.src = source;
+    img.hidden = false;
+    $('#story-viewer-feedback').hidden = true;
+    storyMediaShown(viewer, slide, token, 5000, false);
+    return;
+  }
+  if (slide.story.media_kind === 'video') {
+    if (!/^video\/(mp4|webm)$/.test(mime)) {
+      showStoryFeedback(token, 'Could not show this story.', true);
+      return;
+    }
+    const binary = atob(reply.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    viewer.blobUrl = url;
+    video.muted = true;
+    viewer.sound = false;
+    const loaded = await new Promise((resolve) => {
+      const ok = () => resolve(true), bad = () => resolve(false);
+      video.onloadeddata = ok;
+      video.onerror = bad;
+      video.src = url;
+      try { video.load?.(); } catch (e) { resolve(false); }
+    });
+    if (!storyViewerCurrent(viewer, token)) return;
+    if (!loaded) {
+      showStoryFeedback(token, 'Could not show this story.', true);
+      return;
+    }
+    $('#story-viewer-feedback').hidden = true;
+    video.hidden = false;
+    const sound = $('#story-viewer-sound');
+    sound.hidden = false;
+    sound.textContent = t('Unmute');
+    video.onended = () => {
+      if (storyViewer === viewer && viewer.token === token) advanceStory(1);
+    };
+    video.ontimeupdate = () => {
+      if (storyViewer !== viewer || viewer.token !== token) return;
+      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration * 1000 : 0;
+      if (duration > 0) viewer.progressDuration = duration;
+      paintStoryProgress(duration > 0 ? (video.currentTime * 1000) / duration : 0);
+    };
+    video.onerror = () => {
+      if (storyViewer === viewer && viewer.token === token) showStoryFeedback(token, 'Could not show this story.', true);
+    };
+    try {
+      const played = video.play?.();
+      if (played && typeof played.catch === 'function') played.catch(() => { /* first frame stays */ });
+    } catch (e) { /* ignore */ }
+    storyMediaShown(viewer, slide, token, 0, true);
+    return;
+  }
+  showStoryFeedback(token, 'This story has no media to show.', false);
+}
+
+function storyMediaShown(viewer, slide, token, durationMs, isVideo) {
+  if (!storyViewerCurrent(viewer, token)) return;
+  const pause = $('#story-viewer-pause');
+  pause.disabled = false;
+  pause.textContent = t('Pause');
+  pause.setAttribute('aria-pressed', 'false');
+  viewer.paused = false;
+  viewer.progressDuration = durationMs || 5000;
+  viewer.progressElapsed = 0;
+  viewer.progressStartedAt = Date.now();
+  if (!isVideo) {
+    clearInterval(viewer.progressTimer);
+    viewer.progressTimer = setInterval(() => {
+      if (storyViewer !== viewer || viewer.token !== token) {
+        clearInterval(viewer.progressTimer);
+        return;
+      }
+      if (viewer.paused) return;
+      const now = Date.now();
+      viewer.progressElapsed += now - viewer.progressStartedAt;
+      viewer.progressStartedAt = now;
+      const ratio = Math.min(1, viewer.progressElapsed / viewer.progressDuration);
+      paintStoryProgress(ratio);
+      if (ratio >= 1) {
+        clearInterval(viewer.progressTimer);
+        viewer.progressTimer = null;
+        advanceStory(1);
+      }
+    }, 100);
+  }
+  void markStorySeen(viewer, slide, token);
+}
+
+function toggleStoryPause() {
+  const viewer = storyViewer;
+  if (!viewer) return;
+  const pause = $('#story-viewer-pause');
+  if (pause.disabled) return;
+  viewer.paused = !viewer.paused;
+  pause.textContent = t(viewer.paused ? 'Resume' : 'Pause');
+  pause.setAttribute('aria-pressed', viewer.paused ? 'true' : 'false');
+  const video = $('#story-viewer-video');
+  if (video && !video.hidden) {
+    try {
+      if (viewer.paused) video.pause();
+      else {
+        const played = video.play?.();
+        if (played && typeof played.catch === 'function') played.catch(() => { /* stays on frame */ });
+      }
+    } catch (e) { /* ignore */ }
+  } else if (!viewer.paused) {
+    viewer.progressStartedAt = Date.now();
+  }
+}
+
+function toggleStorySound() {
+  const viewer = storyViewer, video = $('#story-viewer-video'), sound = $('#story-viewer-sound');
+  if (!viewer || !video || video.hidden) return;
+  video.muted = !video.muted;
+  viewer.sound = !video.muted;
+  sound.textContent = t(video.muted ? 'Unmute' : 'Mute');
+}
+
+function advanceStory(delta) {
+  const viewer = storyViewer;
+  if (!viewer) return;
+  const next = viewer.index + delta;
+  if (next < 0 || next >= viewer.slides.length) return;
+  if (viewer.index < (viewer.viewedThrough || 0)) {
+    viewer.viewedThrough = viewer.index;
+  }
+  viewer.index = next;
+  showStorySlide();
+}
+
+function syncStorySlideButtons() {
+  const viewer = storyViewer;
+  if (!viewer) return;
+  const count = viewer.slides.length;
+  $('#story-viewer-prev').hidden = viewer.index <= 0;
+  $('#story-viewer-next').hidden = viewer.index >= count - 1;
+}
+
+function applyStoryViewResult(peerKey, readMaxID) {
+  const entry = storyEntry(peerKey);
+  if (!entry) return;
+  let changed = false;
+  if (Number.isSafeInteger(readMaxID) && readMaxID > (Number(entry.max_read_id) || 0)) {
+    entry.max_read_id = readMaxID;
+    changed = true;
+  }
+  const floor = Number(entry.max_read_id) || 0;
+  for (const story of entry.stories || []) {
+    const read = floor > 0 && story.id <= floor;
+    if (story.read !== read) { story.read = read; changed = true; }
+  }
+  const unread = (entry.stories || []).some((story) => !story.read);
+  if (entry.has_unread !== unread) { entry.has_unread = unread; changed = true; }
+  if (changed) {
+    storiesState.peers = storySortEntries(storiesState.peers);
+    renderStoryShelf();
+  }
+}
+
+async function markStorySeen(viewer, slide, token) {
+  if (!storyViewerCurrent(viewer, token)) return;
+  const key = `${slide.peer}\n${slide.story.id}`;
+  if (viewer.marked.has(key)) return;
+  viewer.marked.add(key);
+  const ghost = viewer.ghost;
+  try {
+    const result = await api('/api/stories/view', {
+      method: 'POST',
+      body: JSON.stringify({ peer: slide.peer, id: slide.story.id, ghost }),
+    });
+    if (!storyViewerCurrent(viewer, token)) return;
+    if (ghost) {
+      $('#story-viewer-mode').textContent = t('Viewed as ghost — Telegram was not told.');
+    } else if (result && Number.isSafeInteger(result.read_max_id)) {
+      applyStoryViewResult(slide.peer, result.read_max_id);
+    }
+  } catch (err) {
+    if (!storyViewerCurrent(viewer, token)) return;
+    viewer.marked.delete(key);
+    if (err?.status === 404) {
+      closeStoryViewer(true);
+      toast(t(storyErrorMessage(err, 'This story is no longer available.')), true);
+    }
+  }
+}
+
+function storyViewerKey(event) {
+  if (!storyViewer) return;
+  switch (event.key) {
+    case 'Escape':
+      event.preventDefault();
+      closeStoryViewer(true);
+      break;
+    case 'ArrowLeft':
+      event.preventDefault();
+      advanceStory(-1);
+      break;
+    case 'ArrowRight':
+      event.preventDefault();
+      advanceStory(1);
+      break;
+    case ' ':
+    case 'Spacebar':
+      event.preventDefault();
+      toggleStoryPause();
+      break;
+    case 'm':
+    case 'M':
+      event.preventDefault();
+      toggleStorySound();
+      break;
+    default:
+      break;
+  }
+}
+
+function bindStories() {
+  $('#story-shelf-rail')?.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-story-peer]');
+    if (!chip) return;
+    const key = chip.dataset.storyPeer;
+    const entry = storyEntry(key);
+    if (!entry) return;
+    const story = (entry.stories || []).find((s) => s && !s.read) || (entry.stories || [])[0];
+    if (!story) return;
+    openStoryPrompt(key, story.id, key);
+  });
+  const prompt = $('#story-ghost-confirm');
+  if (prompt) {
+    prompt.addEventListener('cancel', (event) => { event.preventDefault(); closeStoryPrompt(true); });
+    prompt.addEventListener('click', (event) => { if (storyBackdropClick(prompt, event)) closeStoryPrompt(true); });
+  }
+  $('#story-ghost-cancel')?.addEventListener('click', () => closeStoryPrompt(true));
+  $('#story-ghost-normal')?.addEventListener('click', () => chooseStoryMode(false));
+  $('#story-ghost-yes')?.addEventListener('click', () => chooseStoryMode(true));
+  const viewer = $('#story-viewer');
+  if (viewer) {
+    viewer.addEventListener('cancel', (event) => { event.preventDefault(); closeStoryViewer(true); });
+    viewer.addEventListener('keydown', storyViewerKey);
+    viewer.addEventListener('click', (event) => { if (storyBackdropClick(viewer, event)) closeStoryViewer(true); });
+  }
+  $('#story-viewer-close')?.addEventListener('click', () => closeStoryViewer(true));
+  $('#story-viewer-prev')?.addEventListener('click', () => advanceStory(-1));
+  $('#story-viewer-next')?.addEventListener('click', () => advanceStory(1));
+  $('#story-viewer-pause')?.addEventListener('click', toggleStoryPause);
+  $('#story-viewer-sound')?.addEventListener('click', toggleStorySound);
+  $('#story-viewer-retry')?.addEventListener('click', () => { if (storyViewer) showStorySlide(); });
+}
+
 /* ---------- wiring ---------- */
 
 function bindApp() {
   unoUpdates.bind();
   bindPeerProfile();
+  bindStories();
   const vaultBtn = $('#btn-vault');
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
@@ -14646,6 +15342,7 @@ function bindApp() {
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       clearProfileFormats();
+      clearStoriesView();
       retireNotifications();
       clearTypingPeers();
       state.status = status;

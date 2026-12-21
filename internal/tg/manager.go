@@ -159,6 +159,14 @@ type Manager struct {
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
 
+	// Story shelf: the active list and opaque Telegram state live in memory for
+	// one account, never in the cache. The two mutexes keep one list fetch and
+	// one view receipt at a time without serializing unrelated requests.
+	storiesMu      sync.Mutex
+	storiesFetchMu sync.Mutex
+	storiesViewMu  sync.Mutex
+	storySource    storiesSource
+
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	dialogSyncMu    sync.Mutex // one chat-list walk at a time; see syncDialogFolders
 	credentialsRoot string     // account set root; empty for local-only setup
@@ -408,6 +416,7 @@ func (m *Manager) Start() {
 	m.dispatcher.OnUser(m.onUserInfo)
 	m.folderUpdateHandlers()
 	m.bindPinnedMessages()
+	m.bindStories()
 
 	m.profileVerified.Store(false)
 	sessionsConn := newSessionConnection()

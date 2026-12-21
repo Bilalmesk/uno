@@ -2679,3 +2679,64 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    content is limited somewhere, not that the channel is dishonest. It
    reads at the same size and in the reader's normal colour. */
 .palette-row-warning .palette-row-restricted { color: var(--muted); font-weight: 600; }
+
+/* ---------- stories: active shelf, ghost prompt and viewer ---------- */
+.story-shelf { padding: 2px 10px 10px; flex: none; }
+.story-shelf[hidden] { display: none; }
+.story-shelf-rail { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 2px; scrollbar-width: thin; }
+.story-chip { flex: none; width: 70px; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0; border: 0; border-radius: 12px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.story-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.story-ring { display: grid; place-items: center; inline-size: 60px; block-size: 60px; border-radius: 50%; padding: 3px; background: var(--line); }
+.story-chip.unread .story-ring { background: conic-gradient(from 210deg, var(--accent), #4fb6e8, #62d4a8, var(--accent)); }
+.story-avatar { inline-size: 54px; block-size: 54px; border: 2px solid var(--bg-2); font-size: 17px; }
+.story-chip-name { max-inline-size: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-2); }
+.story-chip.unread .story-chip-name { color: var(--text); font-weight: 600; }
+.story-ghost-confirm { width: min(430px, calc(100vw - 24px)); max-inline-size: none; padding: 0; color: var(--text); }
+.story-ghost-confirm::backdrop { background: rgb(0 0 0 / 58%); }
+.story-ghost-head { display: flex; gap: 12px; align-items: flex-start; padding: 20px 20px 4px; }
+.story-ghost-mark { flex: none; display: grid; place-items: center; inline-size: 40px; block-size: 40px; border-radius: 13px; border: 1px solid var(--line); background: var(--panel-2); color: var(--accent); }
+.story-ghost-head h3 { margin: 2px 0 4px; font-size: 16px; line-height: 1.25; }
+.story-ghost-head p { margin: 0; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
+.story-ghost-confirm > p { margin: 8px 20px 0; color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.story-ghost-error { color: var(--danger) !important; }
+.story-ghost-error[hidden] { display: none; }
+.story-ghost-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; padding: 16px 20px 20px; }
+.story-viewer { width: min(100vw - 16px, 560px); height: min(100dvh - 16px, 920px); max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
+.story-viewer[open] { display: flex; flex-direction: column; }
+.story-viewer::backdrop { background: rgb(0 0 0 / 72%); }
+.story-viewer-top { flex: none; padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 8px; }
+.story-viewer-progress { display: flex; gap: 4px; padding: 0 2px; }
+.story-seg { flex: 1; height: 3px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.story-seg i { display: block; inline-size: 100%; block-size: 100%; background: var(--text); transform-origin: left center; transform: scaleX(0); }
+[dir="rtl"] .story-seg i { transform-origin: right center; }
+.story-seg.done i { transform: scaleX(1); }
+.story-viewer-head { display: flex; align-items: center; gap: 10px; }
+.story-viewer-avatar { inline-size: 34px; block-size: 34px; }
+.story-viewer-who { flex: 1; min-width: 0; }
+.story-viewer-who h3 { margin: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.story-viewer-who p { margin: 1px 0 0; min-height: 15px; color: var(--text-2); font-size: 11.5px; }
+.story-viewer-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; background: #07080c; overflow: hidden; }
+.story-viewer-stage img, .story-viewer-stage video { inline-size: 100%; block-size: 100%; object-fit: contain; display: block; }
+.story-viewer-stage img[hidden], .story-viewer-stage video[hidden] { display: none !important; }
+.story-viewer-side { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; pointer-events: none; }
+.story-viewer-nav { pointer-events: auto; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.45); color: #fff; cursor: pointer; }
+.story-viewer-nav[hidden] { display: none; }
+.story-viewer-nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[dir="rtl"] .story-viewer-nav svg { transform: scaleX(-1); }
+.story-viewer-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.story-viewer-feedback { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 20px; text-align: center; background: rgba(7,8,12,.72); }
+.story-viewer-feedback[hidden] { display: none; }
+.story-viewer-feedback p { margin: 0; color: #e8e8ee; font-size: 14px; max-inline-size: 300px; }
+.story-viewer-caption { position: absolute; inset-inline: 0; inset-block-end: 0; padding: 26px 16px 14px; background: linear-gradient(to top, rgba(0,0,0,.78), transparent); }
+.story-viewer-caption[hidden] { display: none; }
+.story-viewer-caption p { margin: 0; color: #fff; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.story-viewer-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px 10px; }
+.story-viewer-foot > span { color: var(--text-2); font-size: 12px; }
+.story-viewer-tools { display: flex; gap: 6px; }
+.story-viewer-foot button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 900px) {
+  .story-viewer { width: calc(100vw - 12px); height: calc(100dvh - 12px); border-radius: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-shelf-rail { scroll-behavior: auto; }
+}

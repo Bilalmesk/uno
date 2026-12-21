@@ -23,7 +23,7 @@ const puppeteer = require('puppeteer-core');
 
 const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
 const CSS_FILE = path.join(ROOT, 'app.css');
-const THEMES = ['telegram-dark', 'telegram-light', 'uno', 'graphite', 'parchment', 'tideline', 'fern'];
+const THEMES = ['telegram-dark', 'telegram-light', 'uno', 'graphite', 'parchment', 'tideline', 'fern', 'oled', 'warm-light'];
 
 const results = [];
 const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });

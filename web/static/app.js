@@ -11116,6 +11116,8 @@ Object.assign(AR, {
   'Sara': 'سارة',
   'This is how your messages look.': 'هكذا تبدو رسائلك.',
   'And this is yours.': 'وهذه رسائلك أنت.',
+  'OLED': 'OLED (أسود)',
+  'Warm Light': 'فاتح دافئ',
 });
 
 function everywhereSnapshotCurrent(view) {

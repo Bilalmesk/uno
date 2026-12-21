@@ -28,7 +28,7 @@ const puppeteer = require('puppeteer-core');
           : { current };
       } else if (p === '/api/updates/current') {
         requested.push('installed');
-        body = { version: current, notes: 'Installed release changelog' };
+        body = { version: current, notes: '# Uno 0.1.51\n\nA more readable workspace.\n\n## Highlights\n- Faster chat search\n- الصور تظهر بشكل أوضح\n\n## Fixes\n- <script>window.notesExecuted = true</script>\n- [Unsafe](https://example.invalid/)' };
       } else return request.continue();
       await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -56,7 +56,16 @@ const puppeteer = require('puppeteer-core');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForFunction(() => document.querySelector('#update-notice-title').textContent.includes('Uno was updated'));
     await page.click('#update-notice-open');
-    await page.waitForFunction(() => document.querySelector('#update-details-notes').textContent === 'Installed release changelog');
+    await page.waitForSelector('#update-details-notes h4');
+    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), ['Highlights', 'Fixes']);
+    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), [
+      'Faster chat search', 'الصور تظهر بشكل أوضح', '<script>window.notesExecuted = true</script>', '[Unsafe](https://example.invalid/)',
+    ]);
+    assert.equal(await page.$('#update-details-notes a, #update-details-notes script'), null);
+    assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
+    await page.setViewport({ width: 360, height: 480 });
+    assert.ok(await page.$eval('#update-details', el => el.scrollWidth <= el.clientWidth));
+    await page.setViewport({ width: 800, height: 600 });
     await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));

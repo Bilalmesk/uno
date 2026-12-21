@@ -1322,8 +1322,30 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .update-notice { position: fixed; inset-block-end: 72px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 9px; }
 .update-details { color: var(--text); padding: 0; }
+.update-details > header {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-block-start: 3px solid var(--accent);
+}
+.update-details > header h3 { overflow-wrap: anywhere; }
+.update-details > header button { flex: none; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
-#update-details-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 55vh; overflow-y: auto; }
+#update-details-notes {
+  display: grid; gap: 10px; max-block-size: 52vh; overflow: auto;
+  min-inline-size: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
+}
+#update-details-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#update-details-notes p, #update-details-notes h4, #update-details-notes ul { margin: 0; }
+#update-details-notes p { white-space: pre-wrap; }
+#update-details-notes h4 {
+  border-block-end: 1px solid var(--line); padding-block: 4px;
+  font-size: 0.95rem;
+}
+#update-details-notes ul { list-style: none; display: grid; gap: 6px; padding: 0; }
+#update-details-notes li {
+  padding: 6px 10px; border-radius: 6px; border-inline-start: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
 .toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }

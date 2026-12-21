@@ -108,6 +108,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
           if (u.pathname === '/api/dialogs') return reply({dialogs:[{peer:source,dialog:{peer_key:source.key,order_ts:1,unread:0}}]});
           if (u.pathname === '/api/avatar-b64') return reply({error:'no photo'},404);
           if (u.pathname === '/api/open-link') {
+            if (/^(?:javascript|data|vbscript):/i.test(body.url)) return reply({kind:'external'});
             switch (body.url) {
               case linkTargets[9][1]: return reply({kind:'telegram',peer:contact.key,peer_details:contact});
               case linkTargets[0][1]: return reply({kind:'telegram',peer:channel.key,peer_details:channel,post:73,verify_link_access:true});
@@ -736,6 +737,57 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     assert.equal(await page.evaluate(() => window.linkNav.requests.some(({path}) => path === '/__shell/open')), false);
     await page.click(link(906));
     await page.waitForFunction(() => window.linkNav.requests.some(({path,body}) => path === '/__shell/open' && body.url === 'https://example.com/docs'));
+
+    // A fragment anchor keeps its default action and never reaches the core.
+    const fragment = await page.evaluate(() => {
+      const a = document.createElement('a');
+      a.href = '#fragment-probe-target';
+      a.textContent = 'fragment';
+      document.body.appendChild(a);
+      let seen = null;
+      const observe = (event) => { seen = { prevented: event.defaultPrevented }; event.preventDefault(); };
+      document.addEventListener('click', observe);
+      const before = window.linkNav.requests.length;
+      a.click();
+      document.removeEventListener('click', observe);
+      const requests = window.linkNav.requests.slice(before).map(({ path }) => path);
+      a.remove();
+      return { ...seen, requests };
+    });
+    assert.deepEqual(fragment, { prevented: false, requests: [] },
+      'a fragment link keeps its default action and never reaches the core');
+
+    // Every non-fragment link is intercepted by the app's router, including
+    // schemes the browser can execute or that are not web links. None may run
+    // in this origin or reach the shell opener; the core classifies each as
+    // external and openExternal refuses it with the existing toast.
+    const shellOpens = () => page.evaluate(() => window.linkNav.requests.filter(({ path }) => path === '/__shell/open').length);
+    const originURL = page.url();
+    for (const raw of ['javascript:window.__pwned=1', 'data:text/html,<script>window.__pwned=1</script>', 'vbscript:msgbox(1)']) {
+      const before = await page.evaluate(() => window.linkNav.requests.filter(({ path }) => path === '/api/open-link').length);
+      const opensBefore = await shellOpens();
+      const resolved = await page.evaluate((href) => {
+        let a = document.getElementById('scheme-probe');
+        if (!a) {
+          a = document.createElement('a');
+          a.id = 'scheme-probe';
+          document.body.appendChild(a);
+        }
+        a.setAttribute('href', href);
+        a.textContent = href;
+        const resolved = a.href;
+        a.click();
+        return resolved;
+      }, raw);
+      await page.waitForFunction((n) => window.linkNav.requests.filter(({ path }) => path === '/api/open-link').length > n, {}, before);
+      await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('That link cannot be opened.'));
+      const routed = await page.evaluate(() => window.linkNav.requests.filter(({ path }) => path === '/api/open-link').at(-1));
+      assert.equal(routed.body.url, resolved, 'the non-web scheme is handed to the core for classification');
+      assert.equal(await shellOpens(), opensBefore, 'a non-web scheme never reaches the shell opener');
+      assert.equal(await page.evaluate(() => window.__pwned), undefined, 'no non-web scheme executes in the app origin');
+      assert.equal(page.url(), originURL, 'no non-web scheme navigates the app');
+    }
+    await page.evaluate(() => document.getElementById('scheme-probe')?.remove());
 
     await page.click(link(907));
     await page.evaluate(() => openPeer('channel:41'));

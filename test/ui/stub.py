@@ -311,6 +311,12 @@ SHAPE_MESSAGES = [
    "forward_name": "MOON X Spider", "forward_key": "",
    "text": "Free File Downloads (Daily Updates!)\nDownload Here:\n"
            "https://telegra.ph/106K-Switzerland---46K-Latvia---46K-United-States---50.1K-South-Africa---54.7K-Sweden-12-21"},
+  # The header is long enough to wrap, which is the state a card sized from its
+  # header's max-content width gets wrong: the picture is laid out against one
+  # width and the card settles on another.
+  {**_media(478, "photo", {"w": 1280, "h": 1000}), "forwarded": 1,
+   "forward_name": "MOON X Spider LINK Private Group VIP Official Mirror Channel Updates",
+   "forward_key": ""},
 ]
 
 MEDIA_MESSAGES = [

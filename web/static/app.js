@@ -16099,7 +16099,8 @@ function bindApp() {
     if (state.memTo < state.messages.length) {
       renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
     }
-    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top: box.scrollHeight, behavior: reduceMotion ? 'instant' : 'smooth' });
     if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) void loadNewer();
   });
 

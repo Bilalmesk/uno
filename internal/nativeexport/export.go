@@ -8,11 +8,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
 
 const Path = "/api/video/save"
+
+// rootedPath is the shape of every path passed to the filesystem: rooted on
+// either platform. Destination and lockDownloadDir remain the full check.
+var rootedPath = regexp.MustCompile(`^(?:[A-Za-z]:)?[\\/]`)
 
 type pickerKey struct{}
 
@@ -61,6 +66,9 @@ func PublishStagedFile(from, to string) error { return publish(from, to) }
 func WriteVideo(ctx context.Context, path string, size int64, fetch func(context.Context, *os.File) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if !rootedPath.MatchString(path) {
+		return errors.New("Choose an absolute path with a supported video extension.")
 	}
 	if !Destination(path) || size <= 0 {
 		return errors.New("Choose an absolute path with a supported video extension.")

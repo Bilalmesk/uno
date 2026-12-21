@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,36 @@ func TestVaultDownloadUsesExactIndexedIdentity(t *testing.T) {
 		rows[0].FileID != id || rows[0].Size != 925000000 || rows[0].Path != filepath.Join(dir, "legacy.part") ||
 		rows[0].State != store.DownloadQueued {
 		t.Fatalf("queue used renderer metadata rather than index: %#v, %v", rows, err)
+	}
+}
+
+func TestVaultDownloadKeepsSanitizedNameInsideItsIdentityFolder(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const id int64 = 9007199254740993
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: id, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{st: st, dir: dir}
+	w := httptest.NewRecorder()
+	body := `{"peer":"channel:5","msg_id":12,"variant":"576p","name":"../../Episode .. 1"}`
+	s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download", strings.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	rows, err := st.Downloads()
+	want := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode - 1.576p.part")
+	if err != nil || len(rows) != 1 || rows[0].Path != want {
+		t.Fatalf("queued %#v, want path %q (err %v)", rows, want, err)
+	}
+	if info, err := os.Stat(filepath.Dir(want)); err != nil || !info.IsDir() {
+		t.Fatalf("identity folder was not prepared inside downloads: %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package download
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +52,25 @@ func TestANameCannotEscapeTheDirectory(t *testing.T) {
 		if filepath.Dir(filepath.Dir(p)) != filepath.Clean(dir) {
 			t.Fatalf("%q escaped to %q", name, p)
 		}
+	}
+}
+
+func TestNamesAndVariantsCollapseParentSegments(t *testing.T) {
+	for input, want := range map[string]string{
+		"report..final":    "report-final",
+		"Episode .. 1":     "Episode - 1",
+		"../../Episode ..": "Episode -",
+		"..":               "",
+	} {
+		if got := SafeName(input); got != want {
+			t.Fatalf("SafeName(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if got := Suffix("a..b"); got != ".a-b.part" {
+		t.Fatalf("Suffix kept a parent segment: %q", got)
+	}
+	p := Path("/downloads", "chat:9|1", 0, "Episode .. 1", "576p")
+	if strings.Contains(filepath.Base(p), "..") {
+		t.Fatalf("path still contains a parent segment: %q", p)
 	}
 }

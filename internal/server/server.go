@@ -1437,9 +1437,13 @@ func (s *Server) handleProbeResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// This one value is logged as it is: it is the build's own playback probe
-	// reporting what it did ("seeked to 12.34"), the probe only runs in a build,
-	// and the launch check reads this line to prove a video played and sought.
-	// Its length alone would leave that check with nothing to read.
+	// reporting what it did ("seeked to 12.34"), produced by the page's
+	// runPlaybackProbe and reachable only with UNO_MEDIA_PROBE=1, and the launch
+	// check reads this line to prove a video played and sought. Its length alone
+	// would leave that check with nothing to read.
+	//
+	// If this ever carries a file name, a caption or a peer's text, it stops
+	// being an exception and the line goes back to a length.
 	log.Printf("media probe: result %s", body.Result)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

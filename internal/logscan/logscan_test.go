@@ -66,8 +66,10 @@ var allowedExprs = map[string]bool{
 	// travel in attributes, which the logger drops.
 	"msg": true,
 	// The build's playback probe reporting what it did - our own status, with a
-	// seek position in it, from a path that only runs in a build. The launch
-	// check reads this line, so its length alone is not enough.
+	// seek position in it, from runPlaybackProbe, reachable only with
+	// UNO_MEDIA_PROBE=1. The launch check reads this line, so its length alone is
+	// not enough. If it ever carries a file name or a peer's text it stops being
+	// an exception, and the entry comes out.
 	"body.Result": true,
 }
 

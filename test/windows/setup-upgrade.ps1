@@ -324,17 +324,21 @@ try {
 
     python $fixture verify $state
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade changed synthetic session, database, settings or downloads' }
+    $sessionAfter = @{}
     foreach ($name in $sessionFiles) {
         $path = Join-Path $state $name
-        $after = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
-        if ($after -ne $sessionBefore[$name]) {
+        $sessionAfter[$name] = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+        if ($sessionAfter[$name] -ne $sessionBefore[$name]) {
             throw "The upgrade changed or removed $name in the profile; a person would be signed out by an upgrade"
         }
     }
-    # Printed, not only asserted: a green run has to say the session was there
-    # and unchanged, or the next reader has to take this check on its name.
-    Write-Host ("Session survived the upgrade: {0} file(s); session.bin {1}.. -> {1}.., session.json {2}.. -> {2}.." -f
-        $sessionFiles.Count, $sessionBefore['session.bin'].Substring(0, 8), $sessionBefore['session.json'].Substring(0, 8))
+    # Printed, not only asserted, and printed from the two readings rather than
+    # from one: a line that filled both sides of the arrow from the same variable
+    # would read as evidence while proving nothing, because it could not differ
+    # from its own premise. These are the before and the after, read separately.
+    Write-Host ("Session survived the upgrade: {0} file(s); session.bin {1}.. -> {2}.., session.json {3}.. -> {4}.." -f
+        $sessionFiles.Count, $sessionBefore['session.bin'].Substring(0, 8), $sessionAfter['session.bin'].Substring(0, 8),
+        $sessionBefore['session.json'].Substring(0, 8), $sessionAfter['session.json'].Substring(0, 8))
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
         $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash

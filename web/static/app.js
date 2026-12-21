@@ -614,6 +614,29 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
+  'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف الشخصي', 'Message font': 'خط الرسائل',
+  'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل الحرف في فقاعات الرسائل على هذا الجهاز فقط. يحتفظ الكود بخطه الثابت العرض.',
+  'Message text size': 'حجم نص الرسائل', 'Chat folder position': 'موضع مجلدات المحادثات',
+  'Show folders above the chat list or in the side rail on this device.': 'إظهار المجلدات أعلى قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
+  'A support report is on the Updates and about page, where you read it before copying it.': 'تقرير الدعم في صفحة التحديثات وحول التطبيق، حيث تقرأه قبل نسخه.',
+  'Advanced': 'متقدّم', 'Build': 'البنية', 'Connection': 'الاتصال', 'Diagnostics': 'التشخيص',
+  'The version, revision and platform you are running.': 'الإصدار والمراجعة والنظام الذي تشغّله.',
+  'What Uno is doing with Telegram right now.': 'ما يفعله Uno مع تيليجرام الآن.',
+  'Chats and peers kept in the local database.': 'المحادثات والأطراف المحفوظة في قاعدة البيانات المحلية.',
+  'Could not read the diagnostics.': 'تعذّرت قراءة التشخيص.', 'Not reported': 'غير مُبلَّغ عنه',
+  'unknown': 'غير معروف', '{chats} chats, {peers} peers': '{chats} محادثة، {peers} طرفًا',
+  'Cached on this device': 'المخزّن على هذا الجهاز',
+  'The chats in your list that Uno has a local copy of.': 'المحادثات في قائمتك التي يحتفظ Uno بنسخة محلية منها.',
+  'Files Uno fetched for you, and how much room they take on this device.': 'ملفات نزّلها Uno لك، والمساحة التي تشغلها على هذا الجهاز.',
+  'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
+  'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
+  'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
+  'Search settings': 'ابحث في الإعدادات',
+  'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   '{n} matched but has no public username, so it cannot be opened here.': '{n} تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
   'Public search matches names and usernames, not the text of posts.': 'البحث العام يطابق الأسماء وأسماء المستخدمين، لا نصوص المنشورات.',
@@ -11097,7 +11120,15 @@ async function loadAccountSessions(outcome = '') {
     renderAccountSessions();
   } catch (err) {
     if (isCurrent()) {
-      const error = err.message || t('Could not load active sessions.');
+      // A server or transport failure arrives in the server's own words. Some
+      // of those words are ours - "Telegram did not answer." is a sentence the
+      // interface says elsewhere and can say in the reader's language - and
+      // those stay. One that is not in the table ("File not found") is a raw
+      // system error the reader can do nothing with: they get our sentence and
+      // the raw text goes to the log a bug report can carry.
+      const ours = !!err.message && Object.prototype.hasOwnProperty.call(AR, err.message);
+      if (err.status && !ours) console.warn('active sessions: request failed', err.status, err.message);
+      const error = ours ? err.message : t('Could not load active sessions.');
       status.textContent = outcome ? outcome + ' ' + error : error;
     }
   }
@@ -11255,14 +11286,123 @@ function selectSettingsTab(id, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
+  if (id === 'settings-tab-storage') void renderStorageSettings();
+  if (id === 'settings-tab-advanced') void renderAdvancedSettings();
+  else clearAdvancedSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
 }
 
+// The count line under the settings search. English has two forms and Arabic
+// has six, and "1 sections match" is the kind of wrong a test can pin as right
+// if it asserts the sentence instead of the number, so the forms live in one
+// place per language and the test drives this function for both.
+const SETTINGS_MATCH_FORMS = {
+  en: { one: '{n} section matches', other: '{n} sections match' },
+  ar: {
+    zero: 'لا أقسام مطابقة',
+    one: 'قسم واحد مطابق',
+    two: 'قسمان مطابقان',
+    few: '{n} أقسام مطابقة',
+    many: '{n} قسمًا مطابقًا',
+    other: '{n} قسم مطابق',
+  },
+};
+
+// The same for the file count, for the same reason: Arabic's dual is not "2
+// ملفات", and a count noun is the first place a two-form table shows.
+const SETTINGS_FILE_FORMS = {
+  en: { one: '1 file, {size}', other: '{n} files, {size}' },
+  ar: {
+    zero: 'لا ملفات، {size}',
+    one: 'ملف واحد، {size}',
+    two: 'ملفان، {size}',
+    few: '{n} ملفات، {size}',
+    many: '{n} ملفًا، {size}',
+    other: '{n} ملف، {size}',
+  },
+};
+
+function settingsFileCountLabel(count, size) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_FILE_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', new Intl.NumberFormat(lang).format(count)).replace('{size}', size);
+}
+
+function settingsMatchLabel(count) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_MATCH_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', String(count));
+}
+
+// Whether a section exists at all is separate from whether the search is
+// showing it: the Downloads panel only exists in the desktop bridge, and a
+// filter that un-hid it would offer a page that cannot load anything.
+function setSettingsTabAvailable(tab, available) {
+  if (!tab) return;
+  tab.dataset.available = available ? '1' : '0';
+  tab.hidden = !available;
+}
+
+// The search filters sections by their own names and by the labels of the
+// controls inside them, so a switch is found by what it says rather than by
+// where it was filed. The panel text is the index: it is the same words the
+// reader sees, so it cannot drift from them the way a hand-kept list would.
+function filterSettingsTabs(query) {
+  const tabs = $$('.settings-tab', $('#settings'));
+  const q = String(query || '').trim().toLowerCase();
+  let shown = 0;
+  for (const tab of tabs) {
+    const available = tab.dataset.available !== '0';
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    const haystack = (tab.textContent + ' ' + (panel ? panel.textContent : '')).toLowerCase();
+    const match = available && (!q || haystack.includes(q));
+    tab.hidden = !match;
+    if (match) shown += 1;
+  }
+  const count = $('#settings-search-count');
+  if (count) {
+    count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
+  }
+  if (!shown) return 0;
+  // The selected section cannot stay selected while it is filtered out, or the
+  // page would show a panel with no row in the list to explain it.
+  const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+  if (!selected || selected.hidden) {
+    const first = tabs.find(tab => !tab.hidden);
+    if (first) selectSettingsTab(first.id);
+  }
+  return shown;
+}
+
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  $('#settings-tab-downloads').hidden = !useBridge();
+  setSettingsTabAvailable($('#settings-tab-downloads'), useBridge());
+  for (const tab of $$('.settings-tab', $('#settings'))) {
+    if (tab.dataset.available === undefined) setSettingsTabAvailable(tab, true);
+  }
+  const search = $('#settings-search');
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = '1';
+    search.addEventListener('input', () => filterSettingsTabs(search.value));
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && search.value) {
+        // Clear the filter before the dialog's own Escape closes Settings.
+        event.stopPropagation();
+        event.preventDefault();
+        search.value = '';
+        filterSettingsTabs('');
+        return;
+      }
+      if (event.key === 'Enter') {
+        const first = $$('.settings-tab', $('#settings')).find(tab => !tab.hidden);
+        if (first) { event.preventDefault(); selectSettingsTab(first.id, true); }
+      }
+    });
+  }
   const shortcutList = $('#shortcut-list');
   if (shortcutList && !shortcutList.dataset.overflowBound) {
     shortcutList.dataset.overflowBound = '1';
@@ -11314,10 +11454,152 @@ function updateShortcutOverflow() {
   cue.hidden = !more;
 }
 
+// Storage is a read-out of what this device holds, from two places that
+// already exist: the chat list the page is showing, and the download rows the
+// core keeps. Nothing here is estimated and nothing is a switch - a clear-cache
+// button that only looked like one would be worse than no button.
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const number = (value) => new Intl.NumberFormat(lang).format(value);
+  let text;
+  if (n < 1024) {
+    text = t('{n} B').replace('{n}', number(n));
+  } else {
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = n / 1024, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+    const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+    text = t('{n} {unit}').replace('{n}', number(rounded)).replace('{unit}', units[unit]);
+  }
+  return ltrIsolate(text);
+}
+
+// A Latin run inside an Arabic sentence reorders itself: the unit lands on the
+// wrong side of the number, and a version triple reads backwards. The isolate
+// keeps the run together, in its own direction, inside whatever sentence it
+// sits in.
+function ltrIsolate(text) {
+  return '\u2066' + text + '\u2069';
+}
+
+async function renderStorageSettings() {
+  const chats = $('#storage-chats');
+  const files = $('#storage-files');
+  if (!chats || !files) return;
+  // The prose around the numbers is translated here rather than in the markup:
+  // a sentence written into the page cannot be translated by a table keyed on
+  // the English it starts as, and Settings' older panels are still English in
+  // Arabic for exactly that reason.
+  const chatsHint = $('#storage-chats-hint');
+  if (chatsHint) chatsHint.textContent = t('The chats in your list that Uno has a local copy of.');
+  const filesHint = $('#storage-files-hint');
+  if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
+  chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);
+  files.textContent = t('Counting…');
+  try {
+    const data = await api('/api/downloads');
+    const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
+    const done = rows.filter((row) => row && row.state === 'done');
+    const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
+    files.textContent = done.length ? settingsFileCountLabel(done.length, formatBytes(bytes)) : t('None yet');
+  } catch {
+    // A download list that cannot be read is not a number, and saying so is
+    // better than a zero that reads as "nothing downloaded".
+    files.textContent = t('Could not read the download list.');
+  }
+}
+
+// Advanced is the page a person opens when something is wrong: the build they
+// are running, what the connection is doing, and what is cached.
+//
+// It has no copy button on purpose. A support report is copied from the Updates
+// page, through the review step that shows the allowlisted text before anything
+// reaches the clipboard; a second copy path here would hand over whatever the
+// endpoint returned, including a field nobody reviewed.
+//
+// The numbers are the open panel's, for the open profile: the account and the
+// panel are captured before the request and checked before anything is drawn,
+// so a reply that arrives after the reader moved on is dropped rather than
+// drawn under someone else's name.
+function advancedToken() {
+  return { account: signedInAccount(), scope: accountView.snapshot?.scope || '', panel: '#settings-panel-advanced' };
+}
+
+function advancedCurrent(token) {
+  return token.account && token.account === signedInAccount() &&
+    token.scope === (accountView.snapshot?.scope || '') && !accountView.changing &&
+    $('#settings').open && !$(token.panel).hidden;
+}
+
+function clearAdvancedSettings() {
+  for (const id of ['#advanced-build', '#advanced-connection', '#advanced-cache']) {
+    const node = $(id);
+    if (node) node.textContent = '…';
+  }
+}
+
+async function renderAdvancedSettings() {
+  const build = $('#advanced-build');
+  const connection = $('#advanced-connection');
+  const cache = $('#advanced-cache');
+  if (!build || !connection || !cache) return;
+  $('#advanced-build-hint').textContent = t('The version, revision and platform you are running.');
+  $('#advanced-connection-hint').textContent = t('What Uno is doing with Telegram right now.');
+  $('#advanced-cache-hint').textContent = t('Chats and peers kept in the local database.');
+  $('#advanced-copy-hint').textContent = t('A support report is on the Updates and about page, where you read it before copying it.');
+  const token = advancedToken();
+  if (!advancedCurrent(token)) return;
+  try {
+    const data = await api('/api/support-report');
+    if (!advancedCurrent(token)) return;
+    const version = data && data.version ? String(data.version) : t('unknown');
+    const revision = data && data.revision ? String(data.revision).slice(0, 7) : t('unknown');
+    const platform = data && data.platform ? String(data.platform) : t('unknown');
+    build.textContent = ltrIsolate([version, revision, platform].join(' · '));
+    connection.textContent = data && data.connection ? String(data.connection) : t('unknown');
+    const counts = (data && data.counts) || null;
+    cache.textContent = counts
+      ? t('{chats} chats, {peers} peers').replace('{chats}', String(counts.dialogs))
+        .replace('{peers}', String(counts.peers))
+      : t('Not reported');
+  } catch {
+    if (!advancedCurrent(token)) return;
+    build.textContent = t('Could not read the diagnostics.');
+    connection.textContent = t('Could not read the diagnostics.');
+    cache.textContent = t('Could not read the diagnostics.');
+  }
+}
+
+// Settings is written as markup, and a sentence written into the markup cannot
+// be translated by a table keyed on the English it starts as. So the captions
+// are walked once when the dialog opens and each one is looked up: an entry
+// makes it Arabic, and no entry leaves it exactly as written, which is why this
+// can land one panel at a time. Dynamic lines - statuses, read-outs, the about
+// block - are skipped by id, because their text belongs to whatever wrote it.
+const SETTINGS_DYNAMIC = /^(update-check-status|storage-|advanced-|support-report-|private-log-|about$)/;
+
+function translateSettingsCaptions(root) {
+  for (const node of root.querySelectorAll('p, strong, label')) {
+    if (node.children.length) continue;
+    if (node.id && SETTINGS_DYNAMIC.test(node.id)) continue;
+    if (node.closest('.about')) continue;
+    const text = node.textContent.trim();
+    if (!text) continue;
+    const translated = t(text);
+    if (translated !== text) node.textContent = translated;
+  }
+}
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  // Settings opens unfiltered: a filter left from last time would hide the
+  // section the reader was sent to.
+  const search = $('#settings-search');
+  if (search && search.value) { search.value = ''; filterSettingsTabs(''); }
   renderSettings();
+  translateSettingsCaptions(dialog);
   selectSettingsTab(tab);
   dialog.showModal();
   selectSettingsTab(tab, tab !== 'settings-tab-appearance');

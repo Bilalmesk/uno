@@ -2254,7 +2254,7 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 }
 /* Top corner, not the bottom one: the time is overlaid there and a button on
    top of it makes both unreadable. */
-.inline-preview.shaped.missing [data-retry-media] { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; }
+.inline-preview.shaped.missing [data-retry-media] { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; }
 .inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }

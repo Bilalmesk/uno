@@ -1380,8 +1380,12 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   /* Narrower window: the icon is dropped, the icon slot is not - the label
      stays on the same axis, so a row does not change shape when the window
      does. */
-  .folder-rail .folder-icon { display: none; }
-  .folder-rail .chip > .folder-icon-slot { inline-size: 13px; }
+  /* Narrower window: no icon is drawn, so the column is not spent on one. At
+     this width every row drops it together, which keeps the axis consistent -
+     the labels all move left by the same amount and none of them is different
+     from its neighbours. */
+  .folder-rail .folder-icon,
+  .folder-rail .chip > .folder-icon-slot { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
   .chat { display: none; }
   .app.reading .list { display: none; }

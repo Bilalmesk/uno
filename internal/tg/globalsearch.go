@@ -112,6 +112,15 @@ func (m *Manager) beginEverywhereSearch(ctx context.Context) (context.Context, f
 func (m *Manager) searchEverywhere(ctx context.Context, rpc globalSearchRPC, query string,
 	current func() bool,
 ) (GlobalSearch, error) {
+	// The trim happens here, at the layer that talks to the network, not only in
+	// the exported wrapper: a blank query is not a query, and sending one spends
+	// the account's rate limit on a search for nothing. The test that caught
+	// this called this function directly, which is the call path a future caller
+	// inside the package would take too.
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return GlobalSearch{Query: "", Hits: []store.SearchHit{}}, nil
+	}
 	live := func() bool {
 		if ctx.Err() != nil {
 			return false

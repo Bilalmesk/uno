@@ -267,6 +267,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     // ---- Channels: passive compact landing and an unavailable boundary ----
     const channel = await browser.newPage();
     const channelReads = [];
+    const refillAsked = [];
     const missingRequests = [];
     const heldFinalReads = [];
     const retryPeers = ['channel:806', 'channel:807'];
@@ -289,6 +290,11 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', ...retryPeers].includes(key)) {
         const compact = key === 'channel:803';
         const around = url.searchParams.get('around');
+        // A jump has to ask for the window from Telegram: the anchor it aims at
+        // arrived while the chat was closed and is not in the cache. Without
+        // this the server answered 404 from the cache alone and every channel
+        // with unread opened on the failure screen.
+        refillAsked.push({ key, around, refill: url.searchParams.get('refill') });
         if (key === 'channel:804') missingRequests.push(around);
         if (key === 'channel:804' && around && missingRequests.length === 1) {
           return request.respond({ status: 404, contentType: 'application/json',
@@ -325,6 +331,9 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const channelBadge = (id) => channel.$eval('#chatlist .row[data-peer="channel:' + id + '"] .badge', (el) => el.textContent);
     await channel.click('#chatlist .row[data-peer="channel:803"]');
     await channel.waitForSelector('#messages .msg[data-id="501"]');
+    assert.deepEqual(refillAsked.filter((r) => r.key === 'channel:803' && r.around === '501'),
+      [{ key: 'channel:803', around: '501', refill: '1' }],
+      `a channel jump asks Telegram for its window: ${JSON.stringify(refillAsked)}`);
     // A one-row channel places the newest message fully inside the viewport
     // on open. The passive scroll must never become a receipt.
     await channel.evaluate(() => document.querySelector('#messages').dispatchEvent(new Event('scroll')));

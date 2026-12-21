@@ -3242,7 +3242,10 @@ function bindChatList() {
   list.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' || event.button !== 0) return;
     const row = rowOf(event.target);
-    if (!row || event.target.closest('[data-row-archive]')) return;
+    const archive = row?.querySelector('[data-row-archive="archive"]');
+    // Eligibility belongs to the row at pointerdown, not to a dialog that may
+    // replace the Saved Messages placeholder before the finger lifts.
+    if (!archive || event.target.closest('[data-row-archive]')) return;
     // One gesture at a time. A second finger landing while a swipe is in flight
     // is ignored rather than taking over: a stray contact must not be able to
     // archive a row the first one never touched.
@@ -3275,7 +3278,7 @@ function bindChatList() {
     const { row, peer, dx, moved, scope } = swipe;
     swipe = null;
     resetSwipeRow(row);
-    if (!moved || dx > -swipeLimit) return;
+    if (event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
     // The gesture belongs to the row and the account it started on: a switch
     // mid-swipe must not archive a chat in the account now on screen.
     if (!scope || chatMenuScope() !== scope) return;

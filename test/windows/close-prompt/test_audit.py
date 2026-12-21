@@ -378,20 +378,86 @@ class AuditNormalisation(unittest.TestCase):
         result = self.audit(self.first, spaced)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_the_publish_job_may_be_edited(self):
-        # It is not byte-frozen any more: the repair it needed - refusing to
-        # publish without the reviewed notes - could not be made otherwise.
+    def test_the_publish_job_is_frozen_again(self):
+        # It was unfrozen to repair it - the repair could not be made through a
+        # byte freeze - and it is frozen again now that the repair is in. The
+        # property list stays, as a second line behind the freeze.
         self.write(WORKFLOW.replace("runs-on: ubuntu-latest\n    needs: [windows, setup-ui, setup-window, manifest]",
                                     "runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: [windows, setup-ui, setup-window, manifest]", 1))
-        edited = self.commit("a harness fix inside the publish job")
+        edited = self.commit("an edit inside the publish job")
         result = self.audit(self.first, edited)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job publish (publishes the release with both installers and the "
+                      "manifest) changed; it stays byte-identical", result.stderr)
         self.assertIn("Publish job properties that must survive an edit", result.stdout)
-        # And it must not be described as off the release path: it is the job
-        # that publishes the release, and a log that says otherwise is the kind
-        # of wrong sentence this audit exists to stop.
-        self.assertIn("Workflow job publish changed; its bytes are not frozen", result.stdout)
-        self.assertNotIn("Workflow job publish changed; it is not on the release path", result.stdout)
+
+    def test_the_tree_that_installs_the_publish_repair_may_change_it_once(self):
+        # The one exemption, and it is named by the text of the repair rather
+        # than by a commit: a baseline whose copy of the job already refuses to
+        # publish without the notes is compared byte for byte, so the exemption
+        # cannot be used a second time.
+        repaired = ('          if [ ! -f "$notes" ]; then\n'
+                    '            echo "no notes file at $notes" >&2\n'
+                    '            exit 1\n'
+                    '          fi\n')
+        fallback = ('          if [ -f "$notes" ]; then\n'
+                    '            args+=(--notes-file "$notes")\n'
+                    '          else\n'
+                    '            echo "no notes file at $notes; using the generated notes"\n'
+                    '            args+=(--generate-notes)\n'
+                    '          fi\n')
+        self.assertIn(repaired, WORKFLOW)
+        self.write(WORKFLOW.replace(repaired, fallback, 1))
+        before = self.commit("before the repair")
+        self.write(WORKFLOW)
+        installing = self.commit("install the repair")
+        result = self.audit(before, installing)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is frozen, and this tree changes it because the baseline's copy does not yet "
+                      "carry its repair", result.stdout)
+        # And from that tree on, it is frozen: one more edit fails.
+        self.write(WORKFLOW.replace("runs-on: ubuntu-latest\n    needs: [windows, setup-ui, setup-window, manifest]",
+                                    "runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: [windows, setup-ui, setup-window, manifest]", 1))
+        after = self.commit("a later edit to the repaired job")
+        result = self.audit(installing, after)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job publish (publishes the release with both installers and the "
+                      "manifest) changed; it stays byte-identical", result.stderr)
+
+    def test_the_publish_job_may_not_report_success_without_publishing(self):
+        # The third hole in this guard: every property present, the condition
+        # right, and the job still green over a release that was never published.
+        cases = {
+            "job level continue-on-error": (
+                "    if: startsWith(github.ref, 'refs/tags/v')\n",
+                "    if: startsWith(github.ref, 'refs/tags/v')\n    continue-on-error: true\n",
+                "sets continue-on-error"),
+            "step level continue-on-error": (
+                "        run: |\n          set -euo pipefail",
+                "        continue-on-error: true\n        run: |\n          set -euo pipefail",
+                "sets continue-on-error"),
+            "a swallowed failure with || true": (
+                "dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt",
+                "dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt || true",
+                "swallows a failure with `|| true`"),
+            "a swallowed failure with ; true": (
+                "          args+=(--notes-file \"$notes\")\n",
+                "          args+=(--notes-file \"$notes\"); true\n",
+                "swallows a failure with `; true`"),
+        }
+        for name, (old, new, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertIn(old, WORKFLOW, name)
+                self.write(WORKFLOW.replace(old, new, 1))
+                edited = self.commit(name)
+                result = self.audit(self.first, edited)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                # The named failure, not the freeze: a freeze would say only that
+                # the bytes moved, and the whole point of this check is to say
+                # what was lost. If it is deleted, this assertion fails.
+                self.assertIn("the release-path job publish " + expected, result.stderr)
+                self.write(WORKFLOW)
+                self.commit("restore the workflow")
 
     def test_the_publish_job_may_not_stop_requiring_the_reviewed_notes(self):
         # The defect this guard exists for: a tag with no notes file used to

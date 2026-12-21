@@ -264,7 +264,12 @@ const puppeteer = require('puppeteer-core');
         state.dialogs = state.dialogs.map(d => ({ ...d, dialog: { ...d.dialog, unread: 0, unread_mark: false } }));
         const names = ['groups', 'channels', 'unread'].map(empty);
         state.dialogs = [];
-        names.push(empty('all'));
+        // All Chats is never empty for a signed-in account any more: the Saved
+        // Messages row is there before that chat exists (#418), so the empty
+        // label belongs to the tabs that can still be empty.
+        state.folder = 'all';
+        renderDialogs();
+        names.push(document.querySelector('#chatlist .row[data-peer] .row-name')?.textContent || '');
         state.chatFolders.filters = [{ id: 42, title: 'Bots', bots: true }];
         names.push(empty('telegram:42'));
         state.dialogs = saved;
@@ -274,8 +279,8 @@ const puppeteer = require('puppeteer-core');
         return names;
       });
       assert.deepEqual(labels, lang === 'ar'
-        ? ['لا توجد مجموعات هنا بعد.', 'لا توجد قنوات هنا بعد.', 'لا توجد محادثات غير مقروءة.', 'لا توجد محادثات هنا بعد.', 'لا توجد محادثات تطابق هذا المجلد.']
-        : ['No groups here yet.', 'No channels here yet.', 'Nothing unread.', 'No chats here yet.', 'No chats match this folder.']);
+        ? ['لا توجد مجموعات هنا بعد.', 'لا توجد قنوات هنا بعد.', 'لا توجد محادثات غير مقروءة.', 'الرسائل المحفوظة', 'لا توجد محادثات تطابق هذا المجلد.']
+        : ['No groups here yet.', 'No channels here yet.', 'Nothing unread.', 'Saved Messages', 'No chats match this folder.']);
 
       await page.click(row('user:1'));
       await page.waitForSelector('#btn-peer-profile', { visible: true });

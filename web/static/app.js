@@ -1142,6 +1142,11 @@ function showAlert(text) {
 }
 
 function avatarHTML(key, title, cls = '') {
+  // Saved Messages is a bookmark, not a person: initials would be a letter
+  // invented out of a name that is not a name, and there is no photo to fetch.
+  if (key && key === savedMessagesKey()) {
+    return `<div class="avatar ${cls}" aria-hidden="true" style="${avatarStyle(key)}" data-saved-avatar><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg></div>`;
+  }
   if (isDeletedPeer(peerOf(key))) {
     return `<div class="avatar ${cls}" data-deleted-avatar aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></div>`;
   }
@@ -2684,6 +2689,9 @@ async function markAllReadInTab() {
 
 // Custom folders can include archived pins even outside Archive.
 function canMoveChat(row, inArchive) {
+  // A row with no dialog behind it has nothing to move, and "Archive all" must
+  // not offer to move it.
+  if (row.virtual) return false;
   return row.peer?.key && (row.dialog.folder === 1) === inArchive;
 }
 
@@ -2847,6 +2855,12 @@ function renderDialogs() {
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const { rows, pins } = folderRows(folder, now, state.folder);
+  // It has no Telegram order to respect, so it sits after the chats that do,
+  // and on an account with no chats at all it is the first row - which is the
+  // case this exists for. A custom folder, the unread tab and the archive never
+  // receive it: the account menu is the reachable path there, and it stays.
+  const virtual = virtualSavedMessagesRow();
+  if (virtual) rows.push(virtual);
   // One control, two meanings, and the meaning is said before it is pressed:
   // the chat list archives, the Archive unarchives. It is hidden when there is
   // nothing for it to move, so it never offers an action with no target.
@@ -2894,12 +2908,13 @@ function renderDialogs() {
     if (old && old.title === title && old.deleted === deleted && old.verified === d.peer.verified &&
         old.isMuted === isMuted && old.pinned === pinned && old.archived === archived &&
         old.unread === unread && old.unread_mark === unread_mark && old.unread_mentions === unread_mentions &&
-        old.ts === ts && old.typing === typing && old.draft === draft && old.preview === preview) {
+        old.ts === ts && old.typing === typing && old.draft === draft && old.preview === preview &&
+        old.virtual === (d.virtual === true)) {
       byKey.set(key, old);
       continue;
     }
     const item = { title, deleted, verified: d.peer.verified, isMuted, pinned, archived,
-      unread, unread_mark, unread_mentions, ts, typing, draft, preview, node: null };
+      unread, unread_mark, unread_mentions, ts, typing, draft, preview, virtual: d.virtual === true, node: null };
     byKey.set(key, item);
     const mention = d.dialog.unread_mentions > 0
       ? `<span class="badge mention" role="img" aria-label="${esc(t('You were mentioned'))}">@</span>` : '';
@@ -2917,12 +2932,16 @@ function renderDialogs() {
     const archiveAction = archived ? 'unarchive' : 'archive';
     // The button carries no peer of its own: the row it lives in is the one
     // peer-bearing element, so a selector for a chat still finds one element.
-    const archiveBtn = `<button type="button" class="row-archive" data-row-archive="${archiveAction}"
+    const archiveBtn = d.virtual ? '' : `<button type="button" class="row-archive" data-row-archive="${archiveAction}"
       title="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}" aria-label="${esc(t(archived ? 'Unarchive chat' : 'Archive chat'))}"
       aria-pressed="${archived}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${chatMenuIcons[archiveAction]}</svg>
     </button>`;
-    changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1" aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}>
+    // There is no dialog behind the virtual row, so there is no menu to open:
+    // pin, mute, archive and delete all arrive with the real one.
+    const menuAttrs = d.virtual ? '' :
+      ` aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}`;
+    changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1"${menuAttrs}>
       ${avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
@@ -2995,7 +3014,10 @@ function chatHoverHTML(d) {
 function showChatHover(row) {
   const card = $('#chat-hover');
   const key = row?.dataset.peer;
-  const dialog = key ? state.dialogs.find((d) => d.peer.key === key) : null;
+  const dialog = key
+    ? (state.dialogs.find((d) => d.peer.key === key) ||
+      (key === savedMessagesKey() ? virtualSavedMessagesRow() : null))
+    : null;
   if (!card || !dialog) return hideChatHover();
   card.innerHTML = chatHoverHTML(dialog);
   card.hidden = false;
@@ -11486,6 +11508,30 @@ function signedInAccount() {
 function savedMessagesKey() {
   const id = signedInAccount();
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
+}
+
+// Saved Messages has no dialog until something is saved into it, and a fresh
+// account has no row for it at all - the account menu was the only way in. The
+// list draws a row for it from the account's own self peer and stops drawing it
+// the moment the real dialog arrives.
+//
+// It is a row, not a dialog: nothing is written to state.dialogs, so it cannot
+// be sent to Telegram, pinned, archived or left behind by the account it does
+// not belong to. Everything the row does - opening, selecting, keyboard
+// walking, drafts, the composer - goes through the same key the real chat will
+// have, so the two rows are the same chat as far as the rest of the page knows.
+function virtualSavedMessagesRow() {
+  const key = savedMessagesKey();
+  if (!key || state.folder !== 'all') return null;
+  if (state.dialogs.some((d) => d.peer?.key === key)) return null;
+  const peer = peerOf(key);
+  if (!peer || isDeletedPeer(peer)) return null;
+  return {
+    peer,
+    virtual: true,
+    last: null,
+    dialog: { unread: 0, unread_mark: false, unread_mentions: 0, folder: 0, pinned: false, order_ts: 0 },
+  };
 }
 
 // Reveal the selection in its own strip. Global scrollIntoView can also

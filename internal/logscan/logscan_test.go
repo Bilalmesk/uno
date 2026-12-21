@@ -65,6 +65,10 @@ var allowedExprs = map[string]bool{
 	// gotd's own message text: a fixed literal in its source. Its values
 	// travel in attributes, which the logger drops.
 	"msg": true,
+	// The build's playback probe reporting what it did - our own status, with a
+	// seek position in it, from a path that only runs in a build. The launch
+	// check reads this line, so its length alone is not enough.
+	"body.Result": true,
 }
 
 // safeVerbs print a number, a boolean or a type. Nothing a person typed

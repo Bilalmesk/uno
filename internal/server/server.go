@@ -1436,9 +1436,11 @@ func (s *Server) handleProbeResult(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	// The result is a value the page sent, so its length is logged and not the
-	// value itself.
-	log.Printf("media probe: result_len=%d", len(body.Result))
+	// This one value is logged as it is: it is the build's own playback probe
+	// reporting what it did ("seeked to 12.34"), the probe only runs in a build,
+	// and the launch check reads this line to prove a video played and sought.
+	// Its length alone would leave that check with nothing to read.
+	log.Printf("media probe: result %s", body.Result)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

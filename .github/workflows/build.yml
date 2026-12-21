@@ -647,6 +647,23 @@ jobs:
           # uninstaller asks the running shell to quit through a helper that is
           # itself uno-shell.exe and waits up to 20 seconds for it, so the check
           # waits for the same window and prints how long it took.
+          # The uninstaller's courtesy quit is `uno-shell.exe --quit`, and it
+          # logs what it saw. Its exit code belongs to CloseApplication's
+          # decision, not to this check - a wedged app must not be able to block
+          # its own uninstall - but the information should not disappear with
+          # the process, so it is printed here either way.
+          $appLog = Join-Path $state "uno.log"
+          $quitLines = @()
+          if (Test-Path -LiteralPath $appLog) {
+            $quitLines = @(Select-String -LiteralPath $appLog -Pattern 'close: quit asked from outside' |
+              ForEach-Object { $_.Line })
+          }
+          if ($quitLines.Count -gt 0) {
+            Write-Host "the uninstaller's quit request logged: $($quitLines[-1])"
+          } else {
+            Write-Host "the uninstaller's quit helper left no line in $appLog; CloseApplication with TerminateProcess is the backstop that closed the app"
+          }
+
           $uninstallStarted = $proc.StartTime
           $deadline = [DateTime]::Now.AddSeconds(30)
           $left = @()

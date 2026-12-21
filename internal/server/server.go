@@ -1434,7 +1434,9 @@ func (s *Server) handleProbeResult(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	log.Printf("media probe: result %s", body.Result)
+	// The result is a value the page sent, so its length is logged and not the
+	// value itself.
+	log.Printf("media probe: result_len=%d", len(body.Result))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -1179,7 +1179,13 @@ func humanError(err error) error {
 	// kept in the log. A transport error on screen tells the person nothing and
 	// looks like the app broke.
 	if e, ok := tgerr.As(err); ok {
-		log.Printf("uno: telegram refused: %s (%d): %v", e.Type, e.Code, err)
+		if diag.Enabled(diag.LevelDebug) {
+			log.Printf("uno: telegram refused: %s (%d): %v", e.Type, e.Code, err)
+		} else {
+			// The raw error is the field that can echo a parameter back, so it
+			// is written only when the log level is already debug.
+			log.Printf("uno: telegram refused: %s (%d)", e.Type, e.Code)
+		}
 		// The person gets the sentence. Telegram's name for the refusal is in
 		// the log, where it is useful, and not on the screen, where it is not.
 		return errors.New(sentenceFor(e.Type))

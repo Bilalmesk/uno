@@ -2,9 +2,7 @@ package tg
 
 import (
 	"context"
-	"fmt"
 	"log"
-	"strings"
 
 	gotdlog "github.com/gotd/log"
 
@@ -18,21 +16,19 @@ type gotdLogger struct{}
 
 // Enabled keeps gotd's debug chatter out unless the core was asked for it:
 // the errors and warnings are what a support log needs.
-func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
-	if diag.Enabled(diag.LevelDebug) {
-		return true
-	}
-	return level >= gotdlog.LevelWarn
+// A record from gotd itself is written only when the core was asked for debug.
+// The log is what leaves the machine when someone copies diagnostics, and
+// gotd's lines describe its own internals rather than anything this app did, so
+// they are off unless the person asked for them.
+func (gotdLogger) Enabled(_ context.Context, _ gotdlog.Level) bool {
+	return diag.Enabled(diag.LevelDebug)
 }
 
-func (gotdLogger) Log(_ context.Context, level gotdlog.Level, msg string, attrs ...gotdlog.Attr) {
-	if len(attrs) == 0 {
-		log.Printf("gotd %s: %s", level, msg)
-		return
-	}
-	parts := make([]string, 0, len(attrs))
-	for _, a := range attrs {
-		parts = append(parts, fmt.Sprintf("%v=%v", a.Key, a.Value))
-	}
-	log.Printf("gotd %s: %s (%s)", level, msg, strings.Join(parts, " "))
+// Log writes the level and gotd's own message text, and nothing else. The
+// message is a fixed literal in gotd's source; the values travel in the
+// attributes, and an attribute can carry a phone number, a session string or a
+// peer title. Those are dropped, which is why the allowlist here is the message
+// text alone.
+func (gotdLogger) Log(_ context.Context, level gotdlog.Level, msg string, _ ...gotdlog.Attr) {
+	log.Printf("gotd %s: %s", level, msg)
 }

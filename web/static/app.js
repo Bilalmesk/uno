@@ -756,11 +756,13 @@ Object.assign(AR, {
   'Could not remove that notification from Windows.': 'تعذّر إزالة ذلك الإشعار من ويندوز.',
   'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
   'Stories': 'القصص', 'Active stories': 'القصص النشطة',
-  'View this story as a ghost?': 'هل تريد عرض هذه القصة كشبح؟',
-  'In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.':
-    'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. لا يزال أونو ينزّل القصة من تيليجرام لعرضها. إذا تفاعلت مع القصة أو ردّدت عليها، فقد يظل تيليجرام قادرًا على اعتبارها مشاهدة.',
-  'Read receipts are already hidden in Privacy extras, so neither choice sends one. The difference here is only whether this view is counted.':
-    'إشعارات القراءة مخفية بالفعل في الإضافات، لذا لن يرسل أي من الخيارين إشعارًا. الفرق هنا فقط في احتساب هذه المشاهدة من عدمه.',
+  'View as a ghost?': 'العرض كشبح؟',
+  'Your choice applies to all stories from this author in this viewer until you close it.':
+    'ينطبق اختيارك على كل قصص هذا الناشر في هذا العارض حتى تغلقه.',
+  'In ghost mode, Uno will not send a view receipt or count a view for any story in this viewer, the same way it hides read receipts for messages. Uno still downloads each story from Telegram to show it. If you react or reply to a story, Telegram can still mark it as viewed.':
+    'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لأي قصة في هذا العارض، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. لا يزال أونو ينزّل كل قصة من تيليجرام لعرضها. إذا تفاعلت مع قصة أو ردّدت عليها، فقد يظل تيليجرام قادرًا على اعتبارها مشاهدة.',
+  'Read receipts are already hidden in Privacy extras, so neither choice sends one. The difference here is only whether each story\'s view is counted.':
+    'إشعارات القراءة مخفية بالفعل في الإضافات، لذا لن يرسل أي من الخيارين إشعارًا. الفرق هنا فقط في احتساب مشاهدة كل قصة من عدمه.',
   "This goes against Telegram's API terms: Telegram can limit or ban an account that hides read status, and the risk is yours.":
     'هذا يخالف شروط واجهة تيليجرام: قد يقيّد تيليجرام الحساب أو يحظره إذا أخفى حالة القراءة، والخطورة عليك.',
   'View normally': 'عرض عادي', 'View as ghost': 'العرض كشبح',

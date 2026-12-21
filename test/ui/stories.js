@@ -218,11 +218,12 @@ function serve() {
       await goto();
       const ar = lang === 'ar';
       const T = {
-        title: ar ? 'هل تريد عرض هذه القصة كشبح؟' : 'View this story as a ghost?',
+        title: ar ? 'العرض كشبح؟' : 'View as a ghost?',
         normal: ar ? 'عرض عادي' : 'View normally',
         ghost: ar ? 'العرض كشبح' : 'View as ghost',
         cancel: ar ? 'إلغاء' : 'Cancel',
-        ghostNote: ar ? 'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة' : 'In ghost mode, Uno will not send a view receipt or count a view for this story',
+        scope: ar ? 'ينطبق اختيارك على كل قصص هذا الناشر في هذا العارض حتى تغلقه.' : 'Your choice applies to all stories from this author in this viewer until you close it.',
+        ghostNote: ar ? 'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لأي قصة في هذا العارض' : 'In ghost mode, Uno will not send a view receipt or count a view for any story in this viewer',
         ghostStatus: ar ? 'لم يرسل أونو إشعار مشاهدة.' : 'Uno did not send a view receipt.',
         ghostRisk: ar ? 'هذا يخالف شروط واجهة تيليجرام' : "This goes against Telegram's API terms",
         pause: ar ? 'إيقاف مؤقت' : 'Pause', resume: ar ? 'استئناف' : 'Resume',
@@ -263,6 +264,7 @@ function serve() {
       });
       check('the Ghost choice is centered over the app', promptPos.open && Math.abs(promptPos.cx - promptPos.vw / 2) < 2 && Math.abs(promptPos.cy - promptPos.vh / 2) < 2, JSON.stringify(promptPos));
       check('the prompt title and explanation are shown', (await text('#story-ghost-title')) === T.title && (await text('#story-ghost-note')).startsWith(T.ghostNote), `${await text('#story-ghost-title')} | ${await text('#story-ghost-note')}`);
+      check('the prompt says the choice applies to every story of this author in the viewer', (await text('#story-ghost-scope')) === T.scope, await text('#story-ghost-scope'));
       // The risk the Privacy extras state has to be here too, or the ghost
       // choice contradicts a promise the product already makes.
       check('the prompt carries the same risk the Privacy extras state', (await text('#story-ghost-risk')).startsWith(T.ghostRisk), await text('#story-ghost-risk'));
@@ -336,7 +338,7 @@ function serve() {
         (await page.$eval('#story-viewer-video', (el) => el.muted)) === false);
       await page.waitForFunction(() => fetch('/test/stats').then((r) => r.json()).then((s) => s.views.length >= 2));
       const vBefore = (await views()).length;
-      check('the video story posts one ghost view too, not the earlier photo again', vBefore === 2 && (await views())[1].id === 4 && (await views())[1].ghost === true);
+      check('the video story reports the same ghost scope as the first slide', vBefore === 2 && (await views())[1].id === 4 && (await views())[1].ghost === true && (await text('#story-viewer-mode')) === T.ghostStatus);
       // Keyboard: ArrowLeft returns to the photo and posts no duplicate view.
       await page.keyboard.press('ArrowLeft');
       await page.waitForSelector('#story-viewer-img:not([hidden])');

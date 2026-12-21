@@ -2,7 +2,6 @@ package download
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -55,22 +54,28 @@ func TestANameCannotEscapeTheDirectory(t *testing.T) {
 	}
 }
 
-func TestNamesAndVariantsCollapseParentSegments(t *testing.T) {
+// Dots inside a caption are part of the person's file name, not a parent
+// segment: separators are already mapped to "-" and leading dots stripped, so
+// SafeName must not rewrite ellipses or other interior punctuation.
+func TestSafeNameKeepsPunctuation(t *testing.T) {
 	for input, want := range map[string]string{
-		"report..final":    "report-final",
-		"Episode .. 1":     "Episode - 1",
-		"../../Episode ..": "Episode -",
-		"..":               "",
+		"Wait... what":      "Wait... what",
+		"Episode .. 1":      "Episode .. 1",
+		"report..final":     "report..final",
+		"Episode ... final": "Episode ... final",
+		"../../Episode ..":  "Episode ..",
+		"..":                "",
+		".hidden":           "hidden",
 	} {
 		if got := SafeName(input); got != want {
 			t.Fatalf("SafeName(%q) = %q, want %q", input, got, want)
 		}
 	}
-	if got := Suffix("a..b"); got != ".a-b.part" {
-		t.Fatalf("Suffix kept a parent segment: %q", got)
+	if got := Suffix("a..b"); got != ".a..b.part" {
+		t.Fatalf("Suffix changed punctuation: %q", got)
 	}
-	p := Path("/downloads", "chat:9|1", 0, "Episode .. 1", "576p")
-	if strings.Contains(filepath.Base(p), "..") {
-		t.Fatalf("path still contains a parent segment: %q", p)
+	p := Path("/downloads", "chat:9|1", 0, "../../Episode ..", "576p")
+	if filepath.Dir(filepath.Dir(p)) != filepath.Clean("/downloads") || filepath.Base(p) != "Episode ...576p.part" {
+		t.Fatalf("safe punctuation changed the path: %q", p)
 	}
 }

@@ -81,7 +81,7 @@ func TestVaultDownloadKeepsSanitizedNameInsideItsIdentityFolder(t *testing.T) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	rows, err := st.Downloads()
-	want := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode - 1.576p.part")
+	want := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode .. 1.576p.part")
 	if err != nil || len(rows) != 1 || rows[0].Path != want {
 		t.Fatalf("queued %#v, want path %q (err %v)", rows, want, err)
 	}
@@ -90,10 +90,10 @@ func TestVaultDownloadKeepsSanitizedNameInsideItsIdentityFolder(t *testing.T) {
 	}
 }
 
-// A job queued before SafeName collapsed ".." keeps its saved path, file name
-// and verified partial. After an upgrade, Resume and a fresh Vault request must
-// continue that file instead of switching to the sanitized destination.
-func TestVaultResumeKeepsPreUpgradePathForParentSegmentName(t *testing.T) {
+// A job saved with a parent-segment caption keeps its saved path, file name
+// and partial across Resume and a fresh Vault request. The fresh caption
+// computes a different destination; the job must stay on its saved path.
+func TestVaultResumeKeepsSavedPathForParentSegmentName(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
 	if err != nil {
@@ -135,18 +135,18 @@ func TestVaultResumeKeepsPreUpgradePathForParentSegmentName(t *testing.T) {
 	action(fmt.Sprintf(`{"id":%d,"action":"pause"}`, queuedID))
 	w := httptest.NewRecorder()
 	s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
-		strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","name":"../../Episode .. 1"}`)))
+		strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","name":"../../Episode .. 2"}`)))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	rows, err = st.Downloads()
-	sanitized := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode - 1.576p.part")
+	fresh := filepath.Join(dir, "downloads", "doc-9007199254740993", "Episode .. 2.576p.part")
 	if err != nil || len(rows) != 1 || rows[0].ID != queuedID || rows[0].Path != legacy ||
 		rows[0].FileName != "Episode .. 1" || rows[0].State != store.DownloadQueued {
-		t.Fatalf("upgrade switched the saved path: %#v, %v", rows, err)
+		t.Fatalf("fresh request switched the saved path: %#v, %v", rows, err)
 	}
-	if _, err := os.Stat(sanitized); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("resume created the sanitized destination %q: %v", sanitized, err)
+	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("queued request created the fresh destination %q: %v", fresh, err)
 	}
 }
 

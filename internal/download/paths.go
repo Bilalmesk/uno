@@ -43,8 +43,7 @@ func Suffix(variant string) string {
 }
 
 // SafeName keeps a name that came from a caption out of the filesystem's
-// syntax: no separators, no leading dots, nothing that resolves upwards. A
-// literal ".." is collapsed as well, so no segment can name a parent folder.
+// syntax: no separators, no leading dots, nothing that resolves upwards.
 func SafeName(name string) string {
 	name = strings.TrimSpace(name)
 	name = strings.Map(func(r rune) rune {
@@ -58,5 +57,5 @@ func SafeName(name string) string {
 	if len([]rune(name)) > 120 {
 		name = string([]rune(name)[:120])
 	}
-	return strings.ReplaceAll(name, "..", "-")
+	return name
 }

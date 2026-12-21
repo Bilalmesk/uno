@@ -241,10 +241,10 @@ func TestVaultResumeBindsSourceAndValidatesSavedBytes(t *testing.T) {
 	}
 }
 
-// A partial and checkpoint saved before SafeName collapsed ".." stay valid
-// across the upgrade. Resume must verify and continue the saved path instead of
-// starting over at the freshly sanitized destination.
-func TestVaultResumeKeepsPreUpgradePathAndVerifiedPrefix(t *testing.T) {
+// A partial and checkpoint saved for a caption keep their saved path across a
+// restart. Resume must verify and continue the saved path instead of switching
+// to a freshly computed destination from a new caption.
+func TestVaultResumeKeepsSavedPathAndVerifiedPrefix(t *testing.T) {
 	dir := t.TempDir()
 	st := openIntegrityStore(t, dir)
 	m := &Manager{st: st, hub: NewHub()}
@@ -293,13 +293,13 @@ func TestVaultResumeKeepsPreUpgradePathAndVerifiedPrefix(t *testing.T) {
 	if _, err := st.RequeueRunning(); err != nil {
 		t.Fatal(err)
 	}
-	sanitized := download.Path(downloadsDir, "channel:17|5", 7, "Episode .. 1", "576p")
-	if sanitized == legacy || strings.Contains(filepath.Base(sanitized), "..") {
-		t.Fatalf("fixture does not name a sanitized destination: %q", sanitized)
+	fresh := download.Path(downloadsDir, "channel:17|5", 7, "Episode .. 2", "576p")
+	if fresh == legacy {
+		t.Fatalf("fixture does not name a fresh destination: %q", fresh)
 	}
 	again, err := st.EnqueueDownload(store.Download{
 		MediaID: "channel:17|5", PeerKey: "channel:17", MsgID: 5, Variant: "576p",
-		FileID: 7, Size: int64(len(data)), FileName: download.SafeName("Episode .. 1"), Path: sanitized,
+		FileID: 7, Size: int64(len(data)), FileName: download.SafeName("Episode .. 2"), Path: fresh,
 	})
 	if err != nil || again != id {
 		t.Fatalf("re-queue created another job: %d %v", again, err)
@@ -316,7 +316,7 @@ func TestVaultResumeKeepsPreUpgradePathAndVerifiedPrefix(t *testing.T) {
 	finished, ok, err := st.GetDownload(id)
 	got, readErr := os.ReadFile(final)
 	if !ok || err != nil || finished.State != store.DownloadDone || finished.Path != legacy ||
-		readErr != nil || !bytes.Equal(got, data) {
+		finished.FileName != "Episode .. 1" || readErr != nil || !bytes.Equal(got, data) {
 		t.Fatalf("resume did not finish at the saved path: %+v, ok=%v, err=%v, read=%v, len=%d", finished, ok, err, readErr, len(got))
 	}
 	if len(rest.offsets) == 0 || rest.offsets[0] != download.PartSize {
@@ -327,7 +327,7 @@ func TestVaultResumeKeepsPreUpgradePathAndVerifiedPrefix(t *testing.T) {
 			t.Fatalf("resume re-fetched bytes already covered by the saved checkpoint: %v", rest.offsets)
 		}
 	}
-	for _, p := range []string{sanitized, strings.TrimSuffix(sanitized, ".part"), legacy} {
+	for _, p := range []string{fresh, strings.TrimSuffix(fresh, ".part"), legacy} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("resume left or created %q: %v", p, err)
 		}

@@ -272,7 +272,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const heldFinalReads = [];
     const retryPeers = ['channel:806', 'channel:807'];
     await channel.setRequestInterception(true);
-    channel.on('request', (request) => {
+    channel.on('request', async (request) => {
       const url = new URL(request.url());
       const key = url.searchParams.get('peer');
       if (url.pathname.startsWith('/api/read') && request.method() === 'POST') {
@@ -282,12 +282,12 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
           heldFinalReads.push(request);
           return;
         }
-        if (['channel:803', 'channel:804', 'channel:805', ...retryPeers].includes(read.peer)) {
+        if (['channel:803', 'channel:804', 'channel:805', 'channel:809', ...retryPeers].includes(read.peer)) {
           channelReads.push(read);
           return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
         }
       }
-      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', ...retryPeers].includes(key)) {
+      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', 'channel:809', ...retryPeers].includes(key)) {
         const compact = key === 'channel:803';
         const around = url.searchParams.get('around');
         // A jump has to ask for the window from Telegram: the anchor it aims at
@@ -299,6 +299,19 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
         if (key === 'channel:804' && around && missingRequests.length === 1) {
           return request.respond({ status: 404, contentType: 'application/json',
             body: '{"error":"that message is no longer in the cache"}' });
+        }
+        // Telegram did not answer with the window. That is not the unread being
+        // lost, and the page has to say so rather than showing the failure screen.
+        if (key === 'channel:809') {
+          if (around) {
+            return request.respond({ status: 502, contentType: 'application/json',
+              body: '{"code":"jump_unavailable","error":"Telegram did not answer with the unread window."}' });
+          }
+          return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+            messages: [509, 510, 511, 512].map((id) => ({
+              peer_key: key, msg_id: id, sender_key: key, ts: 1700000000, text: 'A channel post ' + id,
+              media_kind: '', media_json: '', out: false,
+            })), peers: {}, read_inbox: 500 }) });
         }
         // On retry, exercise the successful bounded response without the
         // requested anchor as well as the initial HTTP 404 path.
@@ -316,7 +329,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await channel.goto(TARGET, { waitUntil: 'networkidle2' });
     await channel.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     await channel.evaluate(() => {
-      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2]]) {
+      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2], [809, 512, 5]]) {
         const key = 'channel:' + id;
         const peer = { key, id, kind: 'channel', title: 'Unread channel ' + id, broadcast: true };
         state.peers[key] = peer;
@@ -363,6 +376,18 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await new Promise((r) => setTimeout(r, 250));
     assert.equal(await channelBadge(804), '99+', 'explicit latest navigation still preserves the unread badge');
     assert.deepEqual(channelReads, [], 'latest navigation alone is not a mark-as-read action');
+
+    // Telegram not answering is not the unread being lost. The chat opens at the
+    // newest messages and says what happened. Deleting the jump_unavailable arm
+    // leaves the generic "Showing cached messages" toast, and this row fails.
+    await channel.evaluate(() => document.querySelector('#toasts').replaceChildren());
+    await channel.click('#chatlist .row[data-peer="channel:809"]');
+    await channel.waitForSelector('#messages .msg[data-id="512"]', { visible: true });
+    const unanswered = await channel.$eval('#toasts .toast', (el) => el.textContent);
+    assert.equal(unanswered, 'Telegram did not answer with the unread messages. Opened the newest ones instead.',
+      `an unanswered fetch says what happened: ${unanswered}`);
+    assert.equal(await channel.$('#chat-retry'), null, 'an unanswered fetch is not the failure screen');
+    assert.equal(await channelBadge(809), '5', 'an unanswered fetch does not clear the unread count');
 
     await channel.click('#chatlist .row[data-peer="channel:805"]');
     await channel.waitForSelector('#messages .msg[data-id="501"]');

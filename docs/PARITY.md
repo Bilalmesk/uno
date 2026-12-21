@@ -166,13 +166,12 @@ Ghost mode is in the app as three switches under Settings, all off until chosen,
 each with a line under it saying what it cannot do. The story choice is not one
 of them: it is asked in the prompt before every story opens, carries the same
 risk line there, and applies to that author's stories in that viewer. Offering
-it without the Settings opt-in is **Bilal's decision**, taken by merging the
-story PR himself on 21 December 2026 - it is a choice, not an omission. What is tested is the
-manager: with the switch on, no read and no typing call is made, and the settings
-survive a restart. What is not tested is a real account: nothing here can log in,
-so no one has watched the other side stay unread. The online switch can only ever
-say "offline", and Telegram can still show you online for a while after you send
-something.
+it without the Settings opt-in is a deliberate choice, not an omission. What is
+tested is the manager: with the switch on, no read and no typing call is made,
+and the settings survive a restart. What is not tested is a real account:
+nothing here can log in, so no one has watched the other side stay unread. The
+online switch can only ever say "offline", and Telegram can still show you online
+for a while after you send something.
 
 
 | Feature | What it actually does | Scope | Status | Legal |

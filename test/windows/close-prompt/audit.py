@@ -161,7 +161,19 @@ FROZEN_JOBS = {
     "installer-upgrade-cases": "runs the upgrade fixtures",
     "installer-upgrade": "upgrades a previous Windows release",
     "manifest": "names the commit and the hashes in the release",
-    "publish": "publishes the release",
+    # `publish` was taken out of this list to repair it: byte-frozen, the one job
+    # that puts a release on the page could not be fixed, and the fix it needed
+    # was to stop falling back to generated notes - a silent-success defect of
+    # exactly the kind this file exists to catch. It is back, because the repair
+    # is in the tree that re-freezes it (see FREEZE_REPAIR below for the single
+    # tree that is allowed to differ). The property list stays as a second line
+    # and not the only one: a property list is the set of holes someone thought
+    # of, and three were found in it in one sitting - `if: false`, then a
+    # condition that carried every property and never ran, then a
+    # `continue-on-error` that did the same thing more quietly. A freeze is the
+    # set of changes nobody can make without a red run, so the next hole is a
+    # failed check instead of a review finding.
+    "publish": "publishes the release with both installers and the manifest",
     # The release is only as trustworthy as the tests that ran before it, so the
     # jobs that produce the proof are on the same footing as the ones that
     # package and ship it. A harness fix that needs one of these to change is a
@@ -175,14 +187,80 @@ FROZEN_JOBS = {
     "audit": "gates the release on known advisories in the core's and the shell's dependencies",
 }
 
-# Two jobs are not frozen and the release still waits for them: `manifest` and
-# `publish` both list `setup-ui` and `setup-window` in their `needs`. Their
-# content is editable after review - a harness fix has to be able to land - but
-# the edge is not: if either stops being a prerequisite, the release no longer
-# waits for the check that job performs, and the freeze on `manifest` and
-# `publish` would not notice, because the edit happens in a job they merely
-# name. So they are named here as release prerequisites, the edge is asserted
-# against the real graph, and a change to one is reported as what it is.
+# Two jobs the release waits for are not frozen, and the release still waits for
+# them: `manifest` and `publish` both list `setup-ui` and `setup-window` in their
+# `needs`. Their content is editable after review - a harness fix has to be able
+# to land - but the edge is not: if either stops being a prerequisite, the
+# release no longer waits for the check that job performs, and no freeze on
+# `manifest` or `publish` would notice, because the edit happens in a job they
+# merely name. So they are named here as release prerequisites, the edge is
+# asserted against the real graph, and a change to one is reported as what it is.
+# The tree that installs the repair is the one tree allowed to change `publish`
+# while it is frozen, and it is named by the text that carries the repair rather
+# than by a commit: a baseline whose copy of the job already has the reviewed
+# notes requirement is compared byte for byte, so the exemption cannot be used a
+# second time. Every property below is still asserted on the candidate, so the
+# only change this lets through is an unrepaired publish job becoming a repaired
+# one.
+FREEZE_REPAIR = {
+    # The line that refuses to publish without the reviewed notes. Both the
+    # unrepaired job and the repaired one name the notes file; what separates
+    # them is what happens when it is missing - a fallback to generated notes
+    # before, a stop here after.
+    "publish": 'if [ ! -f "$notes" ]; then',
+}
+
+# What the publish job must still do, now that it is frozen again. Each
+# entry is text that only exists while the behaviour it names does: a job that
+# stops requiring the reviewed notes, stops verifying the tag, stops refusing an
+# existing release, or stops attaching the installers and the manifest, loses one
+# of these and fails here by name.
+PUBLISH_PROPERTIES = {
+    "the release is created from the reviewed notes file": (
+        'notes="releases/$tag.md"',
+        'if [ ! -f "$notes" ]; then',
+        'args+=(--notes-file "$notes")',
+    ),
+    "an existing release for the tag is refused, not overwritten": (
+        'if gh release view "$tag" >/dev/null 2>&1; then',
+        'a release for $tag already exists; leaving it alone',
+    ),
+    "the tag is verified against the commit being released": (
+        '--verify-tag',
+    ),
+    "both installers and the manifest are attached": (
+        'dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt',
+    ),
+    # A job that keeps every property and never runs is the freeze problem in
+    # miniature, so the condition is named too, and it is the only one allowed:
+    # a tag, and nothing narrower.
+    # The other way to keep every property and publish nothing: let the release
+    # step's failures go by. Without `set -e` a failing `gh release create` is
+    # just the last line of a script that exited 0.
+    "a failure in the release step stops the job": (
+        "set -euo pipefail",
+    ),
+    "the job runs on every version tag": (
+        "if: startsWith(github.ref, 'refs/tags/v')",
+    ),
+}
+
+# Text that must not appear in the workflow at all, because it is a fallback
+# that turns a green job into a lie. The audit base is the first of these: the
+# probe job used to fall back to the previous commit when the pull request's
+# base was missing, which compares the candidate against the commit before it
+# rather than against the branch it will land on - a frozen job would then be
+# frozen per commit instead of per tree.
+FORBIDDEN_WORKFLOW_TEXT = {
+    "the audit base never falls back to the previous commit": 'git rev-parse "$head^"',
+    "a release is never published with generated notes": 'args+=(--generate-notes)',
+    # The command-line equivalents of not publishing a release at all: a draft,
+    # a prerelease, or a release that overwrites the one already there.
+    "a release is published, not drafted": '--draft',
+    "a release is published, not marked a prerelease": '--prerelease',
+    "an existing release is never overwritten": '--clobber',
+}
+
 RELEASE_PREREQUISITES = {
     "setup-ui": "compiles the setup window the installers ship",
     "setup-window": "photographs the setup window and its removal",
@@ -346,16 +424,94 @@ for job in ("manifest", "publish"):
                 j=job, p=prereq, w=RELEASE_PREREQUISITES[prereq]))
 print("Release prerequisites that stay editable: " + ", ".join(
     "{k} ({w})".format(k=k, w=w) for k, w in sorted(RELEASE_PREREQUISITES.items())))
+# Read before the byte comparison below, and in this order on purpose: a job that
+# dropped the reviewed notes, or that can go green without publishing, is a named
+# failure, and the freeze would only report that its bytes moved. The freeze is
+# still the first line - it catches what nobody thought to name - but the message
+# anyone reads should be the one that says what was lost.
+# The publish job's behaviour is named rather than its bytes, as a second line
+# behind the freeze. Read from the raw candidate: the job may be rearranged, but
+# the text that carries each behaviour has to still be there.
+raw_candidate = source(candidate, workflow).decode("utf-8", "replace")
+if "publish" in draft_jobs:
+    publish_text = draft_jobs["publish"].decode("utf-8", "replace")
+    for property_name, markers in sorted(PUBLISH_PROPERTIES.items()):
+        for marker in markers:
+            assert marker in publish_text, (
+                "the publish job no longer ensures that {p}: {t!r} is gone from it. The job may be "
+                "frozen again, but a freeze says only that its bytes moved; this says which behaviour "
+                "went with them, and the release it produces has to keep this property.".format(p=property_name, t=marker))
+    conditions = [line.strip() for line in publish_text.splitlines()
+                  if line.startswith("    if:")]
+    assert conditions == ["if: startsWith(github.ref, 'refs/tags/v')"], (
+        "the publish job has {n} condition(s) ({c}); it may run on every version tag and nothing "
+        "narrower, because a job that carries every property and never runs publishes nothing."
+        .format(n=len(conditions), c="; ".join(conditions) or "none"))
+    print("Publish job properties that must survive an edit: " + "; ".join(sorted(PUBLISH_PROPERTIES)))
+# Every property can be present in a job that reports success without doing the
+# work. `continue-on-error` on the job or on a step, or a `|| true` after the
+# command that matters, leaves the whole list above intact and turns the job
+# green over a release that was never published - the third hole found in this
+# guard in one sitting, after `if: false` and after a condition that carried
+# every property and never ran. So the question is asked as "none of it, in any
+# of them", not "not these strings", and it is asked of every job on the release
+# path whose content may be edited. A frozen job cannot acquire one anyway; this
+# is the check that keeps the editable ones honest if the freeze is ever lifted
+# again for a repair.
+LIE_MARKERS = (
+    ("continue-on-error", "sets continue-on-error"),
+    ("|| true", "swallows a failure with `|| true`"),
+    ("; true", "swallows a failure with `; true`"),
+    ("|| :", "swallows a failure with `|| :`"),
+    ("; :", "swallows a failure with `; :`"),
+)
+EDITABLE_RELEASE_JOBS = ("publish", "manifest", "setup-ui", "setup-window")
+for job in EDITABLE_RELEASE_JOBS:
+    if job not in draft_jobs:
+        continue
+    job_text = draft_jobs[job].decode("utf-8", "replace")
+    for number, line in enumerate(job_text.splitlines(), 1):
+        code = line.split("#", 1)[0]
+        for marker, description in LIE_MARKERS:
+            assert marker not in code, (
+                "the release-path job {j} {d}, at line {n} of it: {t!r}. A job that can report "
+                "success without doing its work is the same defect as a job that never runs, and "
+                "the release waits for this one.".format(
+                    j=job, d=description, n=number, t=line.strip()))
+print("Release-path jobs that may not report success without doing their work: " +
+      ", ".join(j for j in EDITABLE_RELEASE_JOBS if j in draft_jobs))
+
+for reason, forbidden in sorted(FORBIDDEN_WORKFLOW_TEXT.items()):
+    assert forbidden not in raw_candidate, (
+        "the workflow contains {t!r}, which is how {r} stops being true. A fallback that silently "
+        "compares against something other than the branch the change will land on is the shape of "
+        "every green job that lied.".format(t=forbidden, r=reason))
+print("Workflow text that may not come back: " + "; ".join(sorted(FORBIDDEN_WORKFLOW_TEXT.values())))
+
+repair_allowed = set()
 for key in sorted(FROZEN_JOBS):
     if key not in base_jobs and key not in draft_jobs:
         continue
     assert key in base_jobs and key in draft_jobs, (
         "the release-path job {k} ({w}) is missing from one side; it may not be "
         "removed or renamed".format(k=key, w=FROZEN_JOBS[key]))
-    assert normalised(draft_jobs[key]) == normalised(base_jobs[key]), (
-        "the release-path job {k} ({w}) changed; it stays byte-identical because a "
-        "change to it could weaken a check nobody downstream could then "
-        "trust".format(k=key, w=FROZEN_JOBS[key]))
+    if normalised(draft_jobs[key]) != normalised(base_jobs[key]):
+        repair = FREEZE_REPAIR.get(key)
+        if repair and repair.encode() not in base_jobs[key] and repair.encode() in draft_jobs[key]:
+            # The tree that installs the repair, and only that tree: the
+            # baseline's copy of the job does not carry it yet and this one does.
+            print(
+                "The release-path job {k} ({w}) is frozen, and this tree changes it because the "
+                "baseline's copy does not yet carry its repair ({r!r}). Every property is still "
+                "asserted below, and a tree whose baseline already has the repair is compared "
+                "byte for byte, so this exemption cannot be used twice.".format(
+                    k=key, w=FROZEN_JOBS[key], r=repair))
+            repair_allowed.add(key)
+            continue
+        raise AssertionError(
+            "the release-path job {k} ({w}) changed; it stays byte-identical because a "
+            "change to it could weaken a check nobody downstream could then "
+            "trust".format(k=key, w=FROZEN_JOBS[key]))
 changed_jobs = [k for k in draft_order if k in base_jobs and base_jobs[k] != draft_jobs[k]]
 added_jobs = [k for k in draft_order if k not in base_jobs]
 removed_jobs = [k for k in base_order if k not in draft_jobs]
@@ -369,6 +525,11 @@ for key in changed_jobs:
         # above. So this is said first, and it says only what moved.
         print("Workflow job {k} differs only in the release artifact filenames, which are not a "
               "change to what it runs.".format(k=key))
+        continue
+    if key in repair_allowed:
+        # Reported above, with the repair named: it is a frozen job whose change
+        # is the one this exemption exists for, and saying it twice would read as
+        # two findings.
         continue
     if key in FROZEN_JOBS:
         raise AssertionError(
@@ -408,10 +569,12 @@ print("Upgrade fixture properties that must survive a harness fix: " + "; ".join
     sorted(FIXTURE_ASSERTIONS)))
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = ("the release path is frozen job by job, the upgrade fixture still asserts each of the "
-           "{n} properties the release relies on, the synthetic core is watched by gate.py's trigger "
-           "because the probe builds and runs it, and the window-close source is present in the "
-           "candidate".format(n=len(FIXTURE_ASSERTIONS)))
+checked = ("the release path is frozen job by job, including the publish job, with its named "
+           "properties asserted as a second line and no editable job on that path able to report "
+           "success without doing its work, the upgrade fixture still asserts each of the {n} properties the "
+           "release relies on, no fallback that would compare against the wrong commit is back, the "
+           "synthetic core is watched by gate.py's trigger because the probe builds and runs it, and "
+           "the window-close source is present in the candidate".format(n=len(FIXTURE_ASSERTIONS)))
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

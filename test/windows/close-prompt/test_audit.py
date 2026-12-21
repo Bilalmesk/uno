@@ -193,6 +193,23 @@ class AuditNormalisation(unittest.TestCase):
         # still says what was normalised.
         self.assertIn("normalised", result.stdout)
 
+    def test_the_exemption_is_one_named_entry_and_cannot_grow(self):
+        # An exemption from the freeze is a hole in it. One hole, named, is a
+        # reviewed exception; a dict that grows quietly is a door. This fails the
+        # moment a second entry is added, so adding one is a deliberate act with
+        # a red test in front of it.
+        import ast
+        source = (Path(__file__).resolve().parent / "audit.py").read_text(encoding="utf-8")
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(isinstance(t, ast.Name) and t.id == "VERBOSE_TEST_FLAG" for t in node.targets):
+                continue
+            if isinstance(node.value, ast.Dict):
+                found.extend(k.value for k in node.value.keys if isinstance(k, ast.Constant))
+        self.assertEqual(found, ["linux"], "the freeze exemption must stay one named entry, not a set that grows")
+
     def test_the_test_command_may_name_the_tests_it_runs(self):
         # The one reviewed change to a frozen job: -v on the Linux test command,
         # so the log names the tests instead of one "ok" line per package. The

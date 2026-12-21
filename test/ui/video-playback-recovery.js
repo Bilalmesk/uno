@@ -1,173 +1,164 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
+// What happens when a video does not arrive smoothly. An ordinary video is
+// watched in the player window now, so that is the surface these checks hold:
+// the poster keeps its place while the core answers and while the first frame
+// decodes, a window closed mid-wait never takes the late reply, bytes that
+// cannot be decoded say so in one sentence, and the retry asks again and plays.
 const row = '.msg[data-id="412"]';
-const play = `${row} .play.video`;
-const status = `${row} .video-status`;
-const cancel = `${row} .video-wait-cancel`;
-const player = `${row} video.player`;
-const toggle = `${row} .video-playback-toggle`;
+const card = `${row} .play.video`;
+const dialog = '#player';
+const video = '#player-video';
+const poster = '#player-poster';
+const error = '#player-error';
+const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i;
 
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
-    headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
   });
   try {
     const page = await browser.newPage();
+    await page.setViewport({ width: 1100, height: 760 });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
-    await page.waitForSelector(play);
-    let pending;
-    let requests = 0;
-    let corrupt = false;
+    await page.waitForSelector(card, { visible: true });
+
+    let plays = 0;
+    let pendingPlay = null;
     let holdClip = false;
-    let pendingClip;
+    let pendingClip = null;
+    let corrupt = false;
     await page.setCacheEnabled(false);
     await page.setRequestInterception(true);
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (path === '/api/play') {
-        ++requests;
-        if (requests === 1 || requests === 2) { pending = request; return; }
-        if (corrupt) {
-          return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
-            url: new URL('/broken.mp4', request.url()).href,
-          }) });
-        }
+        plays += 1;
+        if (plays === 1) { pendingPlay = request; return; }
+        if (corrupt) return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: new URL('/broken.mp4', request.url()).href }) });
+        return request.continue();
       }
       if (path === '/clip.mp4' && holdClip) { pendingClip = request; return; }
       if (path === '/broken.mp4') return request.respond({ status: 200, contentType: 'video/mp4', body: 'not a playable video' });
       return request.continue();
     });
-    const expectText = (text) => page.waitForFunction((selector, expected) =>
-      document.querySelector(selector)?.textContent === expected, { polling: 75, timeout: 9000 }, status, text);
-    const waitForRequest = async (previous) => {
-      const limit = Date.now() + 6000;
-      while (requests === previous && Date.now() < limit) await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(requests, previous + 1);
-      assert.ok(pending);
-    };
-    const waitForClip = async () => {
-      const limit = Date.now() + 6000;
-      while (!pendingClip && Date.now() < limit) await new Promise(resolve => setTimeout(resolve, 20));
-      assert.ok(pendingClip, 'fixture is holding actual loopback MP4 bytes');
-    };
-    const size = selector => page.$eval(selector, el => [el.offsetWidth, el.offsetHeight]);
-    const decoder = `${row} video.video-decoder`;
-    const ready = () => page.waitForFunction((sel) => {
-      const node = document.querySelector(sel);
-      return node && !node.hidden;
-    }, { polling: 75, timeout: 12000 }, toggle);
 
-    await page.click(play);
-    await waitForRequest(0);
-    await expectText('Preparing video…');
-    await page.waitForSelector(cancel, { visible: true });
-    // A normal message repaint replaces the original button while the core gets
-    // the file; preparation and cancellation have to work on the new row too.
-    await page.evaluate(() => renderMessages());
-    await page.waitForSelector(cancel, { visible: true });
-    await expectText('Getting the video from Telegram. Large videos can take a while.');
-    assert.equal(await page.$eval(play, (node) => node.getAttribute('aria-disabled')), 'true');
-    await page.click(cancel);
-    await expectText('Stopped waiting. Press play to try again.');
-    await pending.continue(); pending = null;
-    await page.waitForNetworkIdle();
-    assert.equal(await page.$(player), null, 'cancelled media must never start after the reply');
+    // Nothing may say what it is doing while the picture is missing.
+    const seen = [];
+    await page.exposeFunction('noteStatus', (text) => seen.push(text));
+    await page.evaluate(() => {
+      const watch = () => {
+        const hit = (document.body.innerText || '').match(/Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i);
+        if (hit) window.noteStatus(hit[0]);
+      };
+      new MutationObserver(watch).observe(document.body, { subtree: true, childList: true, characterData: true });
+      watch();
+    });
 
-    await page.click(play);
-    await waitForRequest(1);
-    await expectText('Getting the video from Telegram. Large videos can take a while.');
-    const posterSize = await size(`${play} .poster`);
+    const state = () => page.evaluate((sel) => {
+      const box = document.querySelector(sel);
+      const v = document.querySelector('#player-video');
+      const p = document.querySelector('#player-poster');
+      const pb = p.getBoundingClientRect();
+      const vb = v.getBoundingClientRect();
+      return {
+        open: box.open,
+        hasSrc: !!v.getAttribute('src'),
+        poster: !p.hidden && !!p.getAttribute('src'),
+        posterBox: [Math.round(pb.width), Math.round(pb.height)],
+        videoBox: [Math.round(vb.width), Math.round(vb.height)],
+        ready: v.readyState,
+        paused: v.paused,
+        duration: v.duration,
+        errorShown: !document.querySelector('#player-error').hidden,
+        errorText: document.querySelector('#player-error-text').textContent.trim(),
+      };
+    }, dialog);
+    const waitOpen = () => page.waitForSelector(dialog, { visible: true });
+    const waitClip = async () => {
+      const limit = Date.now() + 8000;
+      while (!pendingClip && Date.now() < limit) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(pendingClip, 'the fixture is holding the actual loopback MP4 bytes');
+    };
+    const close = async () => {
+      await page.click('#player-close');
+      await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+    };
+
+    // 1. A window closed while the core is still answering never takes the
+    //    reply, and nothing was ever said in words about waiting.
+    await page.click(card);
+    await waitOpen();
+    const opening = await state();
+    assert.equal(opening.poster, true, 'the poster the card was already showing is the first thing drawn');
+    assert.equal(opening.hasSrc, false, 'nothing is played before the core answers');
+    assert.deepEqual(opening.posterBox, opening.videoBox, 'the poster and the picture share one frame');
+    assert.ok(pendingPlay, 'the play request is in flight');
+    await close();
+    await pendingPlay.continue(); pendingPlay = null;
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal((await state()).hasSrc, false, 'a window closed mid-wait never takes the late reply');
+
+    // 2. While the bytes are on their way the poster stays and nothing is said;
+    //    the frame keeps its size when the picture arrives.
     holdClip = true;
-    await pending.continue(); pending = null;
-    await waitForClip();
-    await expectText('Opening video player…');
-    await page.waitForSelector(cancel, { visible: true });
-    await page.waitForSelector(play, { visible: true });
-    assert.deepEqual(await size(`${play} .poster`), posterSize, 'preparation keeps the same poster space before the first frame');
-    assert.deepEqual(await page.$eval(decoder, el => [el.readyState, el.controls, el.tabIndex, getComputedStyle(el).opacity]),
-      [0, false, -1, '0']);
-    await page.$eval(decoder, el => el.dispatchEvent(new Event('loadedmetadata')));
-    assert.equal(await page.$(player), null, 'a pending decoder is not an active player');
+    await page.click(card);
+    await waitOpen();
+    await waitClip();
+    const waiting = await state();
+    assert.equal(waiting.poster, true, 'the poster stays until a frame is decoded');
+    assert.equal(waiting.hasSrc, true, 'the source is set before the bytes arrive');
+    assert.equal(waiting.errorShown, false, 'a slow clip is not a failure');
+    assert.deepEqual(waiting.posterBox, waiting.videoBox, 'the frame does not move while the bytes arrive');
     holdClip = false;
     await pendingClip.continue(); pendingClip = null;
-    await ready();
-    assert.ok(await page.$eval(player, el => el.readyState >= el.HAVE_CURRENT_DATA && el.videoWidth > 0));
-    assert.deepEqual(await size(player), posterSize, 'a decoded first frame replaces the poster without changing its size');
-    assert.deepEqual(await page.$eval(player, (node) => ({
-      controls: node.controls, paused: node.paused, atStart: node.currentTime === 0,
-      durationKnown: node.duration > 0, hasFullscreen: !!node.requestFullscreen,
-    })), { controls: true, paused: true, atStart: true, durationKnown: true, hasFullscreen: true });
-    await page.$eval(player, (node) => { node.playbackRate = .25; });
-    await page.click(toggle);
-    await page.waitForFunction((media, button) =>
-      document.querySelector(media).currentTime > 0 && document.querySelector(button).textContent === 'Pause video',
-    { polling: 75 }, player, toggle);
-    await page.click(toggle);
-    assert.equal(await page.$eval(player, (node) => node.paused), true);
-    await page.$eval(player, (node) => { node.currentTime = node.duration * .6; node.muted = true; });
-    assert.ok(await page.$eval(player, (node) => node.currentTime > 0 && node.muted));
-    await page.waitForFunction((button) => document.querySelector(button).textContent === 'Play video',
-      { polling: 75 }, toggle);
-    assert.equal(await page.$eval(toggle, (node) => node.textContent), 'Play video');
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2 && v.duration > 0;
+    }, { polling: 50, timeout: 12000 });
+    const arrived = await state();
+    assert.equal(arrived.poster, false, 'the first decoded frame replaces the poster');
+    // Shape, not pixels: the dialog's scrollbar comes and goes between the two
+    // states, so the boxes differ by a few pixels while the frame they describe
+    // is the same one. A poster and a picture of different shapes would fail
+    // here even at the same size.
+    const shape = (box) => box[0] / box[1];
+    assert.ok(Math.abs(shape(arrived.videoBox) - shape(waiting.posterBox)) <= 0.02,
+      `the picture takes the poster frame, not a new shape: ${waiting.posterBox} -> ${arrived.videoBox}`);
+    await close();
 
-    // Stop waiting must also work after the API has replied but before the
-    // browser has decoded any media. The old decoder must not promote later.
-    await page.evaluate(() => renderMessages());
-    holdClip = true;
-    await page.click(play);
-    await waitForClip();
-    await page.waitForSelector(cancel, { visible: true });
-    const retired = await page.$(decoder);
-    assert.ok(retired);
-    await page.focus(cancel);
-    await page.keyboard.press('Enter');
-    await expectText('Stopped waiting. Press play to try again.');
-    await page.waitForSelector(play, { visible: true });
-    assert.equal(await page.$eval(play, el => el === document.activeElement), true);
-    assert.equal(await retired.evaluate(el => el.isConnected || el.hasAttribute('src')), false);
-    holdClip = false;
-    await pendingClip.continue().catch(() => {}); pendingClip = null;
-    await retired.evaluate(el => { el.dispatchEvent(new Event('loadeddata')); el.dispatchEvent(new Event('canplay')); });
-    await retired.dispose();
-    assert.equal(await page.$(player), null, 'late bytes or events cannot promote the cancelled decoder');
-
-    for (const retirement of ['row redraw', 'account change']) {
-      holdClip = true;
-      await page.click(play);
-      await waitForClip();
-      const stale = await page.$(decoder);
-      assert.ok(stale);
-      await page.evaluate((cause) => {
-        if (cause === 'row redraw') renderMessages();
-        else setAccountSwitchBusy(true);
-      }, retirement);
-      // Retirement must beat the 30-second media timeout; otherwise that timeout
-      // could hide a missing redraw or account-change guard.
-      await page.waitForFunction(el => !el.isConnected && !el.hasAttribute('src'),
-        { timeout: 2500 }, stale);
-      holdClip = false;
-      await pendingClip.continue().catch(() => {}); pendingClip = null;
-      await stale.evaluate(el => { el.dispatchEvent(new Event('loadeddata')); el.dispatchEvent(new Event('canplay')); });
-      await stale.dispose();
-      if (retirement === 'account change') await page.evaluate(() => setAccountSwitchBusy(false));
-      assert.equal(await page.$(player), null, retirement + ' retires the decoder before promotion');
-    }
-
-    // A bridge response can succeed even when the native media bytes cannot be
-    // decoded. Restore the click target and show why instead of a dead frame.
-    await page.evaluate(() => renderMessages());
+    // 3. Bytes that cannot be decoded are a sentence, not a dead frame, and the
+    //    retry asks again and plays.
     corrupt = true;
-    await page.click(play);
-    await expectText('This video format cannot be played in Uno.');
-    await page.waitForSelector(play, { visible: true });
-    assert.equal(await page.$(player), null);
+    await page.click(card);
+    await waitOpen();
+    await page.waitForFunction(() => !document.querySelector('#player-error').hidden, { timeout: 12000 });
+    const failed = await state();
+    assert.equal(failed.errorText, 'This video format cannot be played in Uno.');
+    assert.equal(await page.$eval('#player-retry', (el) => !el.hidden), true, 'the failure offers a retry');
+    assert.equal(await page.$eval('#player-bar', (el) => getComputedStyle(el).display), 'none', 'no transport over a video that cannot play');
     corrupt = false;
-    await page.click(play);
-    await ready();
-    assert.ok(await page.$eval(player, (node) => node.duration > 0));
-    assert.equal(requests, 7);
-    console.log('PASS poster survives first-frame wait, cancel/redraw/account change retire stale media, and real controls and retry work');
-  } finally { await browser.close(); }
+    await Promise.all([
+      page.waitForRequest((request) => new URL(request.url()).pathname === '/api/play'),
+      page.click('#player-retry'),
+    ]);
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2 && v.duration > 0 && !v.paused;
+    }, { polling: 50, timeout: 12000 });
+    const retried = await state();
+    assert.equal(retried.errorShown, false, 'the retry clears the sentence');
+    assert.equal(retried.poster, false, 'the retry plays the picture');
+    assert.equal(plays, 4, 'the retry asked the core again: ' + plays);
+
+    assert.deepEqual(seen, [], 'no status sentence was ever shown: ' + seen.join(', '));
+    assert.deepEqual(errors, [], 'no page errors: ' + errors.join(', '));
+    console.log('PASS poster holds its frame while the core answers and the bytes arrive, a closed window drops the late reply, undecodable bytes say so in one sentence, and the retry asks again and plays.');
+  } finally {
+    await browser.close();
+  }
 })().catch((err) => { console.error(err); process.exitCode = 1; });

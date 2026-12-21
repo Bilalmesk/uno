@@ -2947,3 +2947,158 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 [data-theme="warm-light"] :is(.row-preview:not(.typing, .draft), .row-time, .appearance-preview figcaption) {
   color: var(--text-2);
 }
+
+/* ---- The player ----------------------------------------------------------
+   A dialog over the conversation, like the photo viewer, with the transport a
+   streaming site puts under a picture: one bar that fades away while the video
+   plays and comes back on any movement, focus or touch. The video and its
+   poster share one box so the picture cannot change size when the first frame
+   arrives, and the bar sits on a scrim over the bottom of that box rather than
+   below it, so nothing moves when it appears. */
+.player-box {
+  position: fixed; inset: 0; inline-size: 100%; max-inline-size: none;
+  block-size: 100%; max-block-size: none; margin: 0; border: 0; padding: clamp(10px, 2.4vw, 28px);
+  background: rgba(6, 9, 13, .93); color: #fff; overflow: hidden;
+}
+.player-box[open] { display: grid; place-items: center; animation: player-open .15s ease-out both; }
+.player-box::backdrop { background: rgba(0, 0, 0, .5); }
+.player-box.is-idle { cursor: none; }
+@keyframes player-open { from { opacity: 0; transform: scale(.994); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .player-box[open] { animation: none; } }
+
+.player-stage {
+  position: relative; display: grid; place-items: center; outline: none;
+  inline-size: 100%; block-size: 100%; min-inline-size: 0; min-block-size: 0;
+}
+/* One frame for both, so swapping the poster for the first decoded frame
+   moves nothing: the picture is contained inside the same box either way. */
+.player-stage > #player-video, .player-stage > #player-poster {
+  position: absolute; inset: 0; margin: auto; inline-size: 100%; block-size: 100%;
+  object-fit: contain; background: transparent; pointer-events: none;
+}
+.player-stage > #player-video { cursor: pointer; pointer-events: auto; }
+/* The blurred fill behind a letterboxed picture: it is the poster the card was
+   already showing, so the window is never a black rectangle with a small video
+   in the middle of it. */
+.player-backdrop {
+  position: absolute; inset: 0; z-index: 0; background: center / cover no-repeat;
+  filter: blur(34px) saturate(1.15) brightness(.42); opacity: 0;
+  transition: opacity .28s ease; transform: scale(1.06);
+}
+.player-backdrop.is-on { opacity: 1; }
+
+/* Above the failure scrim as well as the bar: a video that cannot play must
+   never trap the person in the player with nothing to click but retry. */
+.player-close {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 5;
+  inline-size: 34px; block-size: 34px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(16, 23, 33, .66); color: #fff;
+  cursor: pointer; transition: background .12s ease;
+}
+.player-close svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; pointer-events: none; }
+.player-close:hover { background: rgba(38, 49, 64, .92); }
+.player-close:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+
+.player-big {
+  position: absolute; inset: 0; margin: auto; z-index: 2;
+  inline-size: 74px; block-size: 74px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 50%; color: #fff; cursor: pointer;
+  background: rgba(12, 18, 26, .58); backdrop-filter: blur(3px);
+  transition: background .12s ease, transform .12s ease;
+}
+.player-big svg { inline-size: 30px; block-size: 30px; margin-inline-start: 3px; pointer-events: none; }
+.player-big:hover { background: rgba(22, 31, 43, .82); transform: scale(1.03); }
+.player-big:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 3px; }
+.player-big[hidden] { display: none; }
+
+.player-bar {
+  position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3;
+  display: grid; gap: 4px; padding: 46px 18px 12px;
+  /* The scrim has to carry white glyphs over a bright frame: at .78 the icons
+     sat on the picture and vanished against a pale one. */
+  background: linear-gradient(to top, rgba(0, 0, 0, .94), rgba(0, 0, 0, .66) 42%, rgba(0, 0, 0, .18) 78%, transparent);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.player-bar.is-hidden { opacity: 0; transform: translateY(6px); pointer-events: none; }
+.player-row { display: flex; align-items: center; gap: 8px; min-inline-size: 0; block-size: 38px; }
+.player-spacer { flex: 1 1 auto; }
+.player-time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: #f2f6fa; white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+.player-btn {
+  inline-size: 34px; block-size: 34px; display: grid; place-items: center; padding: 0; flex: none;
+  border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer;
+  transition: background .12s ease;
+}
+.player-btn:hover { background: rgba(255, 255, 255, .14); }
+.player-btn:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.player-btn svg { inline-size: 21px; block-size: 21px; pointer-events: none; }
+.player-btn[hidden] { display: none; }
+.player-btn > span { display: none; }
+
+.player-seek {
+  -webkit-appearance: none; appearance: none; inline-size: 100%; block-size: 20px;
+  margin: 0; padding: 0; background: transparent; cursor: pointer;
+  /* Time runs left to right in both languages: a mirrored timeline would put
+     the start of the video under the right-hand edge of the picture. */
+  direction: ltr;
+}
+.player-seek::-webkit-slider-runnable-track {
+  block-size: 5px; border-radius: 3px;
+  background: linear-gradient(to right,
+    var(--accent) 0 var(--played, 0%),
+    rgba(255, 255, 255, .5) var(--played, 0%) var(--buffered, 0%),
+    rgba(255, 255, 255, .22) var(--buffered, 0%) 100%);
+}
+.player-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; inline-size: 14px; block-size: 14px; border-radius: 50%;
+  background: #fff; margin-block-start: -4.5px; box-shadow: 0 1px 5px rgba(0, 0, 0, .7);
+}
+.player-seek:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; border-radius: 4px; }
+
+.player-volume { display: flex; align-items: center; gap: 2px; flex: none; }
+.player-volume-range {
+  -webkit-appearance: none; appearance: none; inline-size: 0; block-size: 16px; margin: 0; padding: 0;
+  background: transparent; cursor: pointer; direction: ltr; transition: inline-size .14s ease, margin .14s ease;
+}
+.player-volume:is(:hover, :focus-within) .player-volume-range { inline-size: 64px; margin-inline-start: 4px; }
+.player-volume-range::-webkit-slider-runnable-track { block-size: 4px; border-radius: 2px; background: rgba(255, 255, 255, .35); }
+.player-volume-range::-webkit-slider-thumb { -webkit-appearance: none; inline-size: 11px; block-size: 11px; border-radius: 50%; background: #fff; margin-block-start: -3.5px; }
+.player-volume-range:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+
+.player-speed {
+  flex: none; block-size: 30px; padding: 0 7px; border: 0; border-radius: 8px;
+  background: rgba(255, 255, 255, .16); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.player-speed:hover { background: rgba(255, 255, 255, .2); }
+.player-speed:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.player-speed option { color: #111; }
+
+.player-error {
+  position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; justify-items: center; gap: 12px;
+  padding: 24px; text-align: center; background: rgba(4, 7, 11, .72); border-radius: 12px;
+}
+.player-error[hidden] { display: none; }
+.player-box.is-failed .player-bar { display: none; }
+.player-error p { margin: 0; max-inline-size: 34ch; font-size: 14px; line-height: 1.45; color: #eef2f7; }
+.player-error button {
+  border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer;
+  background: var(--accent, #4d8dff); color: #fff; font: inherit; font-size: 13px;
+}
+.player-error button:hover { filter: brightness(1.08); }
+.player-error button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Fullscreen: the picture fills the screen and the bar keeps its shape. The
+   stage is the fullscreen element, because a dialog refuses to be one. */
+.player-stage:fullscreen { background: #000; }
+.player-stage:fullscreen > #player-video,
+.player-stage:fullscreen > #player-poster { border-radius: 0; box-shadow: none; }
+.player-stage:fullscreen .player-close { inset-block-start: 10px; inset-inline-end: 10px; }
+.player-stage:fullscreen .player-bar { border-radius: 0; }
+
+@media (max-inline-size: 480px) {
+  .player-box { padding: 0; }
+  .player-stage > #player-video, .player-stage > #player-poster { border-radius: 0; }
+  .player-bar { padding: 22px 8px 8px; }
+  .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
+  .player-time { font-size: 11px; }
+}

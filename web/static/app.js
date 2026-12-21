@@ -241,7 +241,8 @@ const AR = {
   'Telegram did not answer with the unread messages. Opened the newest ones instead.': 'لم يجب تيليجرام بالرسائل غير المقروءة. فُتحت أحدث الرسائل بدلاً منها.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
-  'Photo': 'صورة', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
+  'Photo': 'صورة',
+  'This photo is not on this device.': 'هذه الصورة غير موجودة على هذا الجهاز.', 'Sticker': 'ملصق', 'Preview unavailable': 'المعاينة غير متوفرة',
   'Loading preview…': 'جارٍ تحميل المعاينة…', 'Retry preview': 'إعادة محاولة المعاينة',
   'Unsupported attachment': 'مرفق غير مدعوم',
   'Uno cannot show this kind of message yet.': 'لا يستطيع أونو عرض هذا النوع من الرسائل بعد.',
@@ -1252,6 +1253,17 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
 
 async function showInlineImage(card, retry = false) {
   if (card.dataset.state === 'loading') return;
+  if (card.classList.contains('missing') && !retry) {
+    // Nothing to ask for yet: the message says the file is gone, so a request
+    // would only be a refusal. The shape stays, the state says why, and the one
+    // control offered is the retry, which does go and ask the core again - it
+    // can refetch the message from Telegram, and that is the only thing that
+    // can bring this photo back.
+    card.dataset.state = 'missing';
+    const retryButton = $('[data-retry-media]', card);
+    if (retryButton) retryButton.hidden = false;
+    return;
+  }
   const photo = card.classList.contains('shot');
   const scope = photo ? chatMenuScope() : '';
   const current = () => card.isConnected && (!photo ||
@@ -6625,16 +6637,31 @@ function viewerMediaPath(peer, id, thumb = false, revision = '') {
 
 function inlineImage(m, kind) {
   const photo = kind === 'photo';
+  const info = mediaInfoOf(m);
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
+  // The message's own dimensions, when Telegram sent them, give the picture its
+  // footprint before a byte of it arrives: the box is the shape of the photo, so
+  // it never collapses to a card and never jumps when the file lands.
+  const w = Number(info.w) || 0;
+  const h = Number(info.h) || 0;
+  const shaped = photo && w > 0 && h > 0;
+  // A photo whose file is gone is still a photo: the same shape, with what the
+  // reader needs to know inside it, rather than a card of a different size that
+  // replaces the picture the message used to be.
+  const missing = info.missing === true;
   const label = t(photo ? 'Photo' : 'Sticker');
-  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}" data-state="new">
+  // A photo that is not on this device is in that state from the markup, not
+  // after a script has looked at it: a row drawn by any path - a live message, a
+  // re-render, a restored cache - says why it is empty, and the retry is offered
+  // without waiting for a loader that has nothing to load.
+  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}${shaped ? ' shaped' : ''}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
     <div class="inline-preview-fallback">
-      <strong>${esc(label)}</strong>
-      <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
-      <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
+      <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
+      <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>
+      <button type="button" data-retry-media${missing ? '' : ' hidden'}>${esc(t('Retry preview'))}</button>
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
   </div>`;
@@ -6979,7 +7006,10 @@ function bubbleContent(m) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
-  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true;
+  // A missing photo or sticker is drawn by its own shape, which already says
+  // what it is: only the kinds that have no shape at all fall back to the card.
+  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true &&
+    !['photo', 'sticker', 'gif'].includes(m.media_kind);
   if (missing) {
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {

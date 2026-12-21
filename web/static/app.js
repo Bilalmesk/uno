@@ -539,6 +539,8 @@ const AR = {
   'Telegram refused: you need to be an admin in that chat to do this.': 'رفض تيليجرام: يجب أن تكون مشرفًا في تلك المحادثة لفعل ذلك.',
   'Telegram refused: you cannot change that chat.': 'رفض تيليجرام: لا يمكنك تغيير تلك المحادثة.',
   'Telegram refused to pin this chat.': 'رفض تيليجرام تثبيت هذه المحادثة.',
+  'Telegram refused that change.': 'رفض تيليجرام هذا التغيير.',
+  'Uno could not confirm that change. Check the chat list before trying again.': 'تعذّر على أونو تأكيد هذا التغيير. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
   'Telegram asked to wait {seconds} seconds before trying this again.': 'طلب تيليجرام الانتظار {seconds} ثانية قبل المحاولة مجددًا.',
   'Telegram refused to unpin this chat.': 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.',
   'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
@@ -3832,13 +3834,19 @@ async function runChatMenuAction(action) {
 // attempted. The reason comes from the core as a stable code, so the words are
 // chosen here and translated with the rest of the page.
 function dialogActionFailureCopy(action, err, confirmed) {
+  // Only pin and unpin have a sentence of their own here. The same caller also
+  // runs mark as read, mark as unread and mute, and telling somebody their
+  // "pin" failed when they marked a chat unread would be worse than the generic
+  // sentence it replaced.
   const pinning = action === 'pin';
+  const pinAction = action === 'pin' || action === 'unpin';
   // A rate limit is the one refusal that says when to try again, and losing
   // that number would be worse than the sentence it replaced.
   if (err?.outcome === 'refused' && err.retryAfter > 0) {
     return t('Telegram asked to wait {seconds} seconds before trying this again.').replace('{seconds}', String(err.retryAfter));
   }
   if (err?.outcome === 'refused') {
+    if (!pinAction) return t('Telegram refused that change.');
     switch (err.reason) {
       case 'pin_limit': return t('Telegram refused: this account has reached its limit of pinned chats.');
       case 'empty_chat': return t('Telegram refused: a chat with a person needs a message before it can be pinned.');
@@ -3850,6 +3858,7 @@ function dialogActionFailureCopy(action, err, confirmed) {
     }
   }
   if (err?.outcome === 'unverified') {
+    if (!pinAction) return t('Uno could not confirm that change. Check the chat list before trying again.');
     return pinning
       ? t('Uno could not confirm whether the chat was pinned. Check the chat list before trying again.')
       : t('Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.');

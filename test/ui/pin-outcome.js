@@ -55,6 +55,10 @@ async function runLanguage(context, width, height, lang) {
     genericPin: ar ? 'رفض تيليجرام تثبيت هذه المحادثة.' : 'Telegram refused to pin this chat.',
     genericUnpin: ar ? 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.' : 'Telegram refused to unpin this chat.',
     wait: ar ? 'طلب تيليجرام الانتظار 30 ثانية قبل المحاولة مجددًا.' : 'Telegram asked to wait 30 seconds before trying this again.',
+    unverifiedChange: ar
+      ? 'تعذّر على أونو تأكيد هذا التغيير. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.'
+      : 'Uno could not confirm that change. Check the chat list before trying again.',
+    refusedChange: ar ? 'رفض تيليجرام هذا التغيير.' : 'Telegram refused that change.',
     unverifiedPin: ar
       ? 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.'
       : 'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.',
@@ -229,6 +233,17 @@ async function runLanguage(context, width, height, lang) {
   answer = { outcome: 'stale' };
   await attempt('user:2', 'unpin');
   await toast(L.stale);
+  await clearToasts();
+
+  // The same caller runs mark as read and unread: those must not borrow the pin
+  // sentences, whatever reason the core sent.
+  answer = { outcome: 'unverified' };
+  await attempt('user:3', 'mark_unread');
+  await toast(L.unverifiedChange);
+  await clearToasts();
+  answer = { outcome: 'refused', reason: 'pin_limit' };
+  await attempt('user:3', 'mark_unread');
+  await toast(L.refusedChange);
   await clearToasts();
 
   // While a pin is in flight the menu does not offer it again: a second press

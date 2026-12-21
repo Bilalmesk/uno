@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"uno/internal/dialogoutcome"
 	"uno/internal/tg"
 )
 
@@ -46,8 +47,24 @@ func (s *Server) handleDialogAction(w http.ResponseWriter, r *http.Request) {
 		} else if errors.Is(err, tg.ErrDialogOffline) {
 			status = http.StatusServiceUnavailable
 		}
-		fail(w, status, err)
+		failDialogAction(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// failDialogAction answers with what is known about a chat action that did not
+// confirm, not only a sentence. "Telegram refused it" and "it may have gone
+// through and the confirmation is missing" are different news, and the
+// interface cannot tell them apart from a message alone.
+func failDialogAction(w http.ResponseWriter, status int, err error) {
+	if outcome, ok := dialogoutcome.Of(err); ok {
+		writeJSON(w, status, map[string]any{
+			"error":   err.Error(),
+			"outcome": string(outcome.Outcome),
+			"reason":  outcome.Reason,
+		})
+		return
+	}
+	fail(w, status, err)
 }

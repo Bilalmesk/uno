@@ -532,6 +532,17 @@ const AR = {
   "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيحاول أونو مسح سجل المجموعة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Telegram refused: this account has reached its limit of pinned chats.': 'رفض تيليجرام: وصل هذا الحساب إلى الحد الأقصى للمحادثات المثبّتة.',
+  'Telegram refused: a chat with a person needs a message before it can be pinned.': 'رفض تيليجرام: تحتاج المحادثة مع شخص إلى رسالة واحدة على الأقل قبل تثبيتها.',
+  'Telegram refused: you are no longer in that chat.': 'رفض تيليجرام: لم تعد عضوًا في تلك المحادثة.',
+  'Telegram refused: that chat no longer exists.': 'رفض تيليجرام: تلك المحادثة لم تعد موجودة.',
+  'Telegram refused: you need to be an admin in that chat to do this.': 'رفض تيليجرام: يجب أن تكون مشرفًا في تلك المحادثة لفعل ذلك.',
+  'Telegram refused: you cannot change that chat.': 'رفض تيليجرام: لا يمكنك تغيير تلك المحادثة.',
+  'Telegram refused to pin this chat.': 'رفض تيليجرام تثبيت هذه المحادثة.',
+  'Telegram refused to unpin this chat.': 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.',
+  'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كان تثبيت المحادثة قد أُلغي. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'The chat could not be read, so nothing was changed. Try again.': 'تعذّرت قراءة المحادثة، لذلك لم يتغيّر شيء. حاول مرة أخرى.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'No archived chats.': 'لا توجد محادثات مؤرشفة.',
@@ -1632,6 +1643,11 @@ function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
+  // What a chat action that did not confirm actually knows: Telegram refused
+  // it, it may have gone through, or nothing was attempted. The sentence alone
+  // cannot say which, and the person reading it needs that difference.
+  if (typeof body?.outcome === 'string') err.outcome = body.outcome;
+  if (typeof body?.reason === 'string') err.reason = body.reason;
   if (body?.not_sent === true) err.notSent = true;
   if (Number.isSafeInteger(body?.limit_bytes) && body.limit_bytes > 0 && body.limit_bytes <= MAX_LARGE_UPLOAD) {
     err.limitBytes = body.limit_bytes;
@@ -3795,10 +3811,45 @@ async function runChatMenuAction(action) {
     }
     await fetchDialogSnapshot(current);
   } catch (err) {
-    if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
+    if (current()) {
+      // An uncertain pin is not a failure: it is red only when the core says
+      // Telegram refused it or that nothing was attempted.
+      const uncertain = err?.outcome === 'unverified';
+      toast(dialogActionFailureCopy(action, err, confirmed), !uncertain);
+      // The list is the one place that can settle it, so it is refreshed once
+      // rather than left showing a state nobody confirmed.
+      if (uncertain) await fetchDialogSnapshot(current);
+    }
   } finally {
     pendingChatMenuActions.delete(actionKey);
   }
+}
+
+// A chat action that did not confirm is one of three different pieces of news,
+// and the generic sentence this replaced told a person none of them: whether
+// Telegram refused it, whether it may have gone through, or whether nothing was
+// attempted. The reason comes from the core as a stable code, so the words are
+// chosen here and translated with the rest of the page.
+function dialogActionFailureCopy(action, err, confirmed) {
+  const pinning = action === 'pin';
+  if (err?.outcome === 'refused') {
+    switch (err.reason) {
+      case 'pin_limit': return t('Telegram refused: this account has reached its limit of pinned chats.');
+      case 'empty_chat': return t('Telegram refused: a chat with a person needs a message before it can be pinned.');
+      case 'chat_private': return t('Telegram refused: you are no longer in that chat.');
+      case 'peer_invalid': return t('Telegram refused: that chat no longer exists.');
+      case 'admin_required': return t('Telegram refused: you need to be an admin in that chat to do this.');
+      case 'write_forbidden': return t('Telegram refused: you cannot change that chat.');
+      default: return pinning ? t('Telegram refused to pin this chat.') : t('Telegram refused to unpin this chat.');
+    }
+  }
+  if (err?.outcome === 'unverified') {
+    return pinning
+      ? t('Uno could not confirm whether the chat was pinned. Check the chat list before trying again.')
+      : t('Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.');
+  }
+  if (err?.outcome === 'stale') return t('The chat could not be read, so nothing was changed. Try again.');
+  return t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.');
 }
 
 // All three archive controls share one in-flight lock. The original peer,

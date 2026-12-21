@@ -132,7 +132,10 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		if progress != nil {
 			progress(scanned)
 		}
-		if len(rows) < scanPageSize {
+		// The limit caps the number of rows, not the history. An advancing
+		// short page can have older eligible rows after it. Stop here only
+		// when there can be no integer ID strictly between the two bounds.
+		if lastID-minID == 1 {
 			break
 		}
 		offsetID = lastID

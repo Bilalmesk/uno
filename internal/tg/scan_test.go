@@ -41,8 +41,7 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 
 	m := &Manager{st: st}
 	calls := 0
-	// A full page first, because a short page means the end of the history: the
-	// walk only asks for another page when it got a full one.
+	// A full page first, followed by the remaining rows through the ID floor.
 	first := make([]tg.MessageClass, 0, scanPageSize)
 	for id := scanPageSize + 5; id > 5; id-- {
 		first = append(first, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
@@ -69,8 +68,7 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the scan gave up on a throttle: %v", err)
 	}
-	// The retried page is processed again, so the counter counts it twice; what
-	// matters is that every post is recorded exactly once and the walk finished.
+	// The retry resumes at the same offset without counting any row twice.
 	if scanned != want {
 		t.Fatalf("scanned %d posts, want %d", scanned, want)
 	}
@@ -161,6 +159,8 @@ func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
 			raw = middle
 		case 6:
 			raw = []tg.MessageClass{last}
+		case 5:
+			raw = nil
 		default:
 			t.Fatalf("unexpected request with offset %d", offsetID)
 		}
@@ -173,7 +173,7 @@ func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
 	for _, item := range items {
 		found = found || item.MsgID == last.ID
 	}
-	if err != nil || readErr != nil || count != scanPageSize-1 || !found || len(offsets) != 3 {
+	if err != nil || readErr != nil || count != scanPageSize-1 || !found || len(offsets) != 4 {
 		t.Fatalf("older indexed post was skipped: offsets=%v count=%d older=%v scan=%v db=%v", offsets, count, found, err, readErr)
 	}
 }
@@ -189,14 +189,14 @@ func TestVaultScanKeepsWatermarkWhenFullPageDoesNotAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := make([]tg.MessageClass, 0, scanPageSize)
-	for id := old + scanPageSize; id > old; id-- {
+	for id := old + scanPageSize + 1; id > old+1; id-- {
 		first = append(first, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
 	}
 	m := &Manager{st: st}
 	calls := 0
 	count, err := m.scanPages(t.Context(), "chat:9", old, func(_ context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		calls++
-		if minID != old || (calls == 1 && offsetID != 0) || (calls == 2 && offsetID != old+1) || calls > 2 {
+		if minID != old || (calls == 1 && offsetID != 0) || (calls == 2 && offsetID != old+2) || calls > 2 {
 			t.Fatalf("unexpected requests: calls=%d offset=%d minimum=%d", calls, offsetID, minID)
 		}
 		return first, nil // Telegram repeats page 1 instead of advancing.
@@ -205,5 +205,46 @@ func TestVaultScanKeepsWatermarkWhenFullPageDoesNotAdvance(t *testing.T) {
 	if err == nil || readErr != nil || calls != 2 || count != scanPageSize || state.WatermarkID != old {
 		t.Fatalf("stalled scan must leave watermark unchanged: calls=%d count=%d state=%+v scan=%v store=%v",
 			calls, count, state, err, readErr)
+	}
+}
+
+func TestVaultScanContinuesAfterAnAdvancingShortPage(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const watermark = 20
+	if err := st.SetScanWatermark("chat:9", watermark, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{st: st}
+	var offsets []int
+	count, err := m.scanPages(t.Context(), "chat:9", watermark, func(_ context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		offsets = append(offsets, offsetID)
+		if minID != watermark {
+			t.Fatalf("minimum ID = %d, want original watermark %d", minID, watermark)
+		}
+		switch offsetID {
+		case 0:
+			return []tg.MessageClass{videoMessage(26, "Glass Harbor S01E02")}, nil
+		case 26:
+			return []tg.MessageClass{videoMessage(24, "Glass Harbor S01E01")}, nil
+		case 24:
+			return nil, nil
+		default:
+			t.Fatalf("unexpected request at %d", offsetID)
+			return nil, nil
+		}
+	}, nil)
+	items, readErr := st.VaultItems("chat:9")
+	state, stateErr := st.ScanStateOf("chat:9")
+	older := false
+	for _, item := range items {
+		older = older || item.MsgID == 24
+	}
+	if err != nil || readErr != nil || stateErr != nil || len(offsets) != 3 || count != 2 || !older || state.WatermarkID != 26 {
+		t.Fatalf("short page ended the scan too soon: offsets=%v indexed=%d older=%v watermark=%d scan=%v read=%v state=%v",
+			offsets, count, older, state.WatermarkID, err, readErr, stateErr)
 	}
 }

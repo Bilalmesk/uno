@@ -437,7 +437,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.73",
+			AppVersion:     "0.1.74",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

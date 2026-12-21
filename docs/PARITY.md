@@ -4,7 +4,7 @@ This table compares Uno with Telegram Desktop. `done` means the described
 behavior has been exercised, `part` means only some of it is available, and
 `missing` means it is not implemented.
 
-**Main branch · latest published release: [Windows v0.1.73](../releases/v0.1.73.md).**
+**Main branch · latest published release: [Windows v0.1.74](../releases/v0.1.74.md).**
 The rows below describe main, which may include changes not yet released. These checks use synthetic conversations and a stub Telegram
 client, not a live account.
 

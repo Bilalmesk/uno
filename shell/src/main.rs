@@ -925,7 +925,6 @@ fn icon_at(px: u32) -> Option<tao::window::Icon> {
 /// the launch gate established.
 #[cfg(windows)]
 fn set_window_icons(window: &tao::window::Window, scale: f64) {
-    use tao::platform::windows::WindowExtWindows;
     let small = ((16.0 * scale).round() as u32).max(16);
     if let Some(icon) = icon_at(small) {
         window.set_window_icon(Some(icon));
@@ -1136,7 +1135,6 @@ fn main() {
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0));
     #[cfg(windows)]
     {
-        use tao::platform::windows::WindowBuilderExtWindows;
         // The 256px bitmap in the caption slot is the one combination that put
         // the mark on the taskbar button: every attempt to set the taskbar slot
         // itself, from the resource or from a bitmap, drew the generic glyph.

@@ -14,11 +14,11 @@ description = "Native window host for the Uno Telegram client"
 probe = []
 
 [dependencies]
-tao = "0.30"
-wry = "0.47"
+tao = "0.38"
+wry = "0.58"
 serde_json = "1"
-tray-icon = "0.19"
-rfd = "0.14"
+tray-icon = "0.28"
+rfd = "0.18"
 getrandom = "0.2"
 
 # A Windows toast needs WinRT, and neither tao nor wry exposes it: tao owns the

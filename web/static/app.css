@@ -2789,7 +2789,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* The Appearance preview: two bubbles carrying the same class and the same
    theme tokens the conversation uses, so a theme, a message size or a message
    font chosen here is shown before it is applied to a chat. */
-.appearance-preview { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+/* The chat's own background, not the panel's: on a light palette a white
+   bubble on a white panel is told apart by its border alone, and the preview
+   should show the conversation rather than a card of cards. */
+.appearance-preview { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--chat-bg); }
 .appearance-preview figcaption { margin-bottom: 8px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .appearance-preview-body { display: grid; gap: 6px; pointer-events: none; user-select: none; }
 .appearance-preview .ap-row { display: flex; }

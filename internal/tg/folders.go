@@ -3,13 +3,13 @@ package tg
 import (
 	"context"
 	"fmt"
-	"log"
 	"reflect"
 	"time"
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 
+	"uno/internal/diag"
 	"uno/internal/store"
 )
 
@@ -99,7 +99,7 @@ func (m *Manager) requestFolderRefresh() {
 		ctx, cancel := context.WithTimeout(run, 15*time.Second)
 		defer cancel()
 		if err := m.syncChatFolders(ctx, client, self); err != nil && ctx.Err() == nil {
-			log.Printf("uno: could not refresh Telegram folders: %v", err)
+			diag.LogError("uno: could not refresh Telegram folders", err)
 		}
 	})
 }

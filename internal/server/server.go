@@ -425,7 +425,7 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	// identity lookup fails, and only expose the same limited sender fields.
 	extra, err := s.st.PeersByKeys(r.Context(), missingSenders)
 	if err != nil {
-		log.Printf("uno: could not read dialog senders: %v", err)
+		log.Printf("uno: could not read dialog senders: %v", err) // logscan:allow this error is this app's own cache read, and SQLite names tables and columns rather than row values
 	}
 	for key, sender := range extra {
 		senders[key] = dialogSender{Key: key, Kind: sender.Kind, Title: sender.Title, Deleted: sender.Deleted}
@@ -435,7 +435,7 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 		payload["senders"] = senders
 	}
 	if folders, err := s.st.ChatFolders(); err != nil {
-		log.Printf("uno: could not read cached Telegram folders: %v", err)
+		diag.LogError("uno: could not read cached Telegram folders", err)
 	} else {
 		payload["chat_folders"] = folders
 	}
@@ -740,7 +740,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	}
 	peers, peerErr := s.st.PeersByKeys(r.Context(), keys)
 	if peerErr != nil {
-		log.Printf("uno: could not read history senders: %v", peerErr)
+		diag.LogError("uno: could not read history senders", peerErr)
 	}
 	readInbox, readOutbox, err := s.st.HistoryReadMarkers(r.Context(), peer)
 	if err != nil {
@@ -1493,7 +1493,7 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
-		log.Printf("uno: media for %s/%d failed: %v", peer, id, err)
+		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)
 		fail(w, http.StatusNotFound, err)
 		return
 	}
@@ -1570,7 +1570,7 @@ func (s *Server) handleAvatarBase64(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, tg.ErrNoProfilePhoto) {
 			fail(w, http.StatusNotFound, err)
 		} else {
-			log.Printf("uno: avatar for %s failed: %v", peer, err)
+			diag.LogError(fmt.Sprintf("uno: avatar for %s failed", peer), err)
 			fail(w, http.StatusServiceUnavailable, errors.New("profile photo temporarily unavailable"))
 		}
 		return

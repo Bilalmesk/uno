@@ -553,7 +553,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 			// its history, so a catch-up that left history behind is logged
 			// here rather than announced: the reader can act on the list, and
 			// the history arrives when they open the chat.
-			log.Printf("uno: catch-up after connect: %v", err)
+			diag.LogError("uno: catch-up after connect", err)
 		}
 	}()
 }
@@ -691,7 +691,7 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 			}()
 		}
 		if err := up.Run(upCtx, api, userID, updates.AuthOptions{}); err != nil && upCtx.Err() == nil {
-			log.Printf("uno: update catch-up stopped: %v", err)
+			diag.LogError("uno: update catch-up stopped", err)
 		}
 	}()
 }
@@ -1192,7 +1192,7 @@ func humanError(err error) error {
 	}
 	// A failure that Telegram did not name is passed through as it is: it is
 	// a network or transport problem and the message is already the truth.
-	log.Printf("uno: request failed: %v", err)
+	diag.LogError("uno: request failed", err)
 	return err
 }
 

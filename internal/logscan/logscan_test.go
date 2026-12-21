@@ -1,5 +1,11 @@
 // Package logscan holds one rule about the core's log and checks every line
-// against it: no user content in the log, lengths and types only.
+// against it: no user content in the log.
+//
+// What is not user content: a level, a code, a count, a duration, a peer
+// identifier, a media type and our own fixed text. What is: a message body, a
+// caption, a file name, a peer title, a URL, a query - and a raw error, unless
+// the site says why not, because an error is the one value that can echo a
+// parameter straight back.
 //
 // The log leaves the machine whenever someone ticks the private-log box, and
 // the core sees message bodies, captions, file names, peer titles, URLs and
@@ -52,13 +58,17 @@ var contentIdents = []string{"q", "query", "text", "body", "caption", "name", "t
 // string the core chose, a duration, a count.
 var allowedExprs = map[string]bool{
 	// A value Telegram itself named: the refusal's type and its numeric code.
-	"err": true, "e.Type": true, "e.Code": true,
-	// The core's own words for a state it chose.
-	"level": true, "kind": true, "code": true, "detail": true,
+	// The raw error is not here: an error can echo a parameter back, which is
+	// the whole reason this rule exists. A site that needs one says why, with a
+	// logscan:allow comment on its own line.
+	"e.Type": true, "e.Code": true,
+	// The core's own words for a state it chose. "what" is the step name the
+	// diag.LogError helper is called with, and every call passes a literal.
+	"level": true, "kind": true, "code": true, "detail": true, "what": true,
 	"outcome": true, "reason": true, "reasons": true, "outcomeText": true,
 	// An identifier, not content: a peer key is "user:123", a route is the
 	// name of an interface method, and a panic value is the core's own bug.
-	"key": true, "peer": true, "peerKey": true, "route": true, "r": true, "peerErr": true,
+	"key": true, "peer": true, "peerKey": true, "route": true, "r": true,
 	"methodOf()": true, "entityTypesOf()": true,
 	// A duration or a media type, which are numbers and names of formats.
 	"time.Since()": true, "time.Since().Round()": true, "info.Mime": true,
@@ -79,7 +89,24 @@ var safeVerbs = map[rune]bool{'d': true, 't': true, 'T': true, 'x': true, 'X': t
 
 // RULE is the sentence the failure prints, so the next person reads the rule
 // rather than guessing at it.
-const RULE = "no user content in the log, lengths and types only"
+const RULE = "no user content in the log: a level, a code, a count, a duration, " +
+	"a peer identifier, a media type and our own fixed text are not content; a raw error is, unless the site says why not"
+
+// allowMark introduces a per-site exception on the line of the log call itself:
+//
+//	log.Printf("...: %v", err) // logscan:allow <why this cannot carry content>
+//
+// The exception is deliberately narrow. It cannot excuse a content-bearing name
+// - that check runs first and a marker never reaches it - and it has to say why,
+// in a sentence, next to the line it excuses. maxAllowMarks keeps the list short
+// enough to read in one go: a rule with a dozen exceptions is not a rule.
+const allowMark = "logscan:allow "
+
+// maxAllowMarks is the number of sites allowed to print something the rule
+// refuses by default. Two today: the playback server's own listener failure and
+// the app's own cache read. The number is here so a third has to be argued for
+// rather than added quietly.
+const maxAllowMarks = 3
 
 // allowedList is what a line may print instead, in the failure message rather
 // than only in this file: a rule that has to be looked up is a rule that gets
@@ -125,10 +152,12 @@ func scanFile(t *testing.T, file string) []string {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	parsed, err := parser.ParseFile(fset, file, src, 0)
+	parsed, err := parser.ParseFile(fset, file, src, parser.ParseComments)
 	if err != nil {
 		t.Fatalf("%s: %v", file, err)
 	}
+	marks := allowMarks(fset, parsed)
+	debugged := debugRanges(fset, parsed)
 	var problems []string
 	ast.Inspect(parsed, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
@@ -187,8 +216,16 @@ func scanFile(t *testing.T, file string) []string {
 			if allowedExprs[expr] {
 				continue
 			}
+			// A content-bearing name is refused whatever the line says about
+			// itself: an exception can excuse an error, never a message.
 			if name, bad := contentIn(arg); bad {
 				problems = append(problems, location(where, file)+": prints "+name+" through %"+string(verb))
+				continue
+			}
+			// Debug is the one place a raw value may be written: somebody
+			// chose to read everything, and the line still may not print a
+			// message body, which is refused above this.
+			if debugged.contains(where.Line) || marks.excuses(call) {
 				continue
 			}
 			problems = append(problems, location(where, file)+": prints "+expr+" through %"+string(verb)+", which can carry content and is not in the allowed set")
@@ -196,6 +233,101 @@ func scanFile(t *testing.T, file string) []string {
 		return true
 	})
 	return problems
+}
+
+// marks maps the lines that carry a logscan:allow comment to the sentence that
+// excuses them, with the file set needed to place a call on those lines.
+type marks struct {
+	fset  *token.FileSet
+	lines map[int]string
+}
+
+func allowMarks(fset *token.FileSet, parsed *ast.File) marks {
+	found := marks{fset: fset, lines: map[int]string{}}
+	for _, group := range parsed.Comments {
+		for _, comment := range group.List {
+			body, ok := strings.CutPrefix(comment.Text, "//")
+			if !ok {
+				continue
+			}
+			text, ok := strings.CutPrefix(strings.TrimSpace(body), allowMark)
+			if !ok {
+				continue
+			}
+			found.lines[fset.Position(comment.Pos()).Line] = strings.TrimSpace(text)
+		}
+	}
+	return found
+}
+
+// excuses reports whether the call carries an exception on its own line. A
+// marker anywhere else is not an exception: it sits on the line it excuses, so
+// a reader cannot miss it and a moved line loses it.
+func (m marks) excuses(call *ast.CallExpr) bool {
+	line := m.fset.Position(call.Pos()).Line
+	_, ok := m.lines[line]
+	return ok
+}
+
+// debugRanges are the line spans inside an `if diag.Enabled(diag.LevelDebug)`
+// block (or diag's own `if Enabled(LevelDebug)`). A log line there is written
+// only for somebody who asked for everything, which is where a raw value
+// belongs when a site really needs one.
+type span struct{ from, to int }
+
+type debugSpans []span
+
+func debugRanges(fset *token.FileSet, parsed *ast.File) debugSpans {
+	var spans debugSpans
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		stmt, ok := node.(*ast.IfStmt)
+		if !ok || !isDebugCondition(stmt.Cond) {
+			return true
+		}
+		spans = append(spans, span{
+			from: fset.Position(stmt.Body.Lbrace).Line,
+			to:   fset.Position(stmt.Body.Rbrace).Line,
+		})
+		return true
+	})
+	return spans
+}
+
+func (r debugSpans) contains(line int) bool {
+	for _, span := range r {
+		if line >= span.from && line <= span.to {
+			return true
+		}
+	}
+	return false
+}
+
+// isDebugCondition recognises diag.Enabled(diag.LevelDebug) and diag's own
+// Enabled(LevelDebug), which is the same gate written from inside the package.
+func isDebugCondition(cond ast.Expr) bool {
+	call, ok := cond.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name := exprText(call.Fun)
+	if name != "diag.Enabled" && name != "Enabled" {
+		return false
+	}
+	if len(call.Args) != 1 {
+		return false
+	}
+	arg := exprText(call.Args[0])
+	return arg == "diag.LevelDebug" || arg == "LevelDebug"
+}
+
+// list is every exception in the tree, for the guard below.
+func (m marks) list() []string {
+	out := make([]string, 0, len(m.lines))
+	for _, reason := range m.lines {
+		out = append(out, reason)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func location(pos token.Position, file string) string {
@@ -273,4 +405,70 @@ func contentIn(arg ast.Expr) (string, bool) {
 		return true
 	})
 	return found, found != ""
+}
+
+// TestExceptionsAreFewAndSayWhy keeps the escape hatch from becoming the rule.
+// An exception has to sit on a log call, has to be a sentence, and the whole
+// tree may hold only a handful - the same shape as the audit's one-entry guard.
+func TestExceptionsAreFewAndSayWhy(t *testing.T) {
+	root := filepath.Join("..")
+	var files []string
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(files)
+	var all []string
+	for _, file := range files {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, file, src, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		found := allowMarks(fset, parsed)
+		if len(found.lines) == 0 {
+			continue
+		}
+		// Every exception must be attached to a log call on its own line, or it
+		// is a leftover that excuses nothing and will hide a future line.
+		calls := map[int]bool{}
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "log" {
+					calls[fset.Position(call.Pos()).Line] = true
+				}
+			}
+			return true
+		})
+		for line, reason := range found.lines {
+			where := filepath.Base(filepath.Dir(file)) + "/" + filepath.Base(file) + ":" + strconv.Itoa(line)
+			if !calls[line] {
+				t.Errorf("%s: the exception is not on a log line", where)
+			}
+			if len(reason) < 20 {
+				t.Errorf("%s: the exception says %q, which is not a reason", where, reason)
+			}
+			all = append(all, where+": "+reason)
+		}
+	}
+	if len(all) > maxAllowMarks {
+		t.Fatalf("%d exceptions, at most %d: %s", len(all), maxAllowMarks, strings.Join(all, "\n  "))
+	}
 }

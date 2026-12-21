@@ -556,7 +556,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 				_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
 				continue
 			}
-			log.Printf("uno: getDialogs page %d failed: %v", pages+1, err)
+			diag.LogError(fmt.Sprintf("uno: getDialogs page %d failed", pages+1), err)
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {

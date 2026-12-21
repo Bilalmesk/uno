@@ -164,8 +164,10 @@ async function open(browser, port, lang) {
     await page.click(CHIP, { button: 'right' });
     await page.waitForFunction(() => !document.querySelector('#folder-menu').hidden, { timeout: 5000 });
     const items = await menuItems(page);
-    check('a Telegram folder offers a preview, with settings still last',
-      items.join(',') === 'open,preview,settings', items.join(','));
+    // The icon picker sits before Settings, so Settings stays last and the
+    // keyboard path through this menu does not move (#415).
+    check('a Telegram folder offers a preview and its icon, with settings still last',
+      items.join(',') === 'open,preview,icon,settings', items.join(','));
 
     // 2. A built-in tab is not previewable: it is already the tab you are on.
     //    "all" is the active tab here, which also means no redundant Open item.

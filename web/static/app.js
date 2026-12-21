@@ -11479,7 +11479,8 @@ function revealSettingsTab(list, tab) {
 function selectSettingsTab(id, focus = false) {
   const tabs = $$('.settings-tab', $('#settings'));
   const selected = tabs.find(tab => tab.id === id);
-  if (!selected || selected.hidden) return;
+  // A search with no matches explicitly clears the selection and its panel.
+  if (id !== null && (!selected || selected.hidden)) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
@@ -11487,8 +11488,8 @@ function selectSettingsTab(id, focus = false) {
     document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
   }
   $('#settings .settings-body').scrollTop = 0;
-  if (focus) selected.focus({ preventScroll: true });
-  if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
+  if (focus && selected) selected.focus({ preventScroll: true });
+  if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
   if (id === 'settings-tab-advanced') void renderAdvancedSettings();
@@ -11571,7 +11572,10 @@ function filterSettingsTabs(query) {
   if (count) {
     count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
   }
-  if (!shown) return 0;
+  if (!shown) {
+    selectSettingsTab(null);
+    return 0;
+  }
   // The selected section cannot stay selected while it is filtered out, or the
   // page would show a panel with no row in the list to explain it.
   const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
@@ -11613,7 +11617,6 @@ function bindSettingsTabs() {
     shortcutList.addEventListener('scroll', updateShortcutOverflow, { passive: true });
     window.addEventListener('resize', updateShortcutOverflow);
   }
-  const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
@@ -11621,13 +11624,14 @@ function bindSettingsTabs() {
   // A narrower strip can hide the active tab without changing orientation.
   // Do not change the tab, reset the panel's scroll, or move keyboard focus.
   new ResizeObserver(() => {
-    if ($('#settings').open) revealSettingsTab(list, tabs.find(tab => tab.getAttribute('aria-selected') === 'true'));
+    if ($('#settings').open) revealSettingsTab(list, $('.settings-tab[aria-selected="true"]:not([hidden])', list));
   }).observe(list);
   list.addEventListener('click', event => {
     const tab = event.target.closest('.settings-tab');
     if (tab) selectSettingsTab(tab.id, true);
   });
   list.addEventListener('keydown', event => {
+    const tabs = $$('.settings-tab:not([hidden])', list);
     const index = tabs.indexOf(event.target);
     if (index === -1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let next;

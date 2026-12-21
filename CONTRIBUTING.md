@@ -24,7 +24,7 @@ What it means when you write code here:
 
 **A new surface is measured, not only checked.** The video player is judged on the click-to-picture time, not only on whether the picture appears: how long from the click until the window is on screen, and how long until the first frame, with both numbers in the pull request. "It works" is not the bar for anything a person waits on.
 
-**A native surface must not block the thread that paints the window.** An owner-drawn menu, a system dialog or anything else Windows draws while our window is meant to keep painting belongs off the UI thread. A themed dialog that freezes the app for half a second is worse than the unthemed one it replaced, because the freeze is what a person notices first.
+**A native surface must not block the message pump.** An owner-drawn menu, a system dialog or anything else Windows draws while our window is meant to keep painting has to leave the pump free: move the expensive non-UI work off it, marshal WebView2 and window work back to the thread that owns the WebView2 (its UI STA - WebView2 calls are not thread-safe and must not be moved off it), and defer modal work until the callback has returned. A themed dialog that freezes the app for half a second is worse than the unthemed one it replaced, because the freeze is what a person notices first.
 
 **Track the numbers rather than remembering them.** When a change adds something a person waits on, the performance baseline includes it from the day it lands.
 

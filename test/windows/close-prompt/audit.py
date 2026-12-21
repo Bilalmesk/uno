@@ -161,7 +161,15 @@ FROZEN_JOBS = {
     "installer-upgrade-cases": "runs the upgrade fixtures",
     "installer-upgrade": "upgrades a previous Windows release",
     "manifest": "names the commit and the hashes in the release",
-    "publish": "publishes the release",
+    # `publish` is deliberately not here any more. It was byte-frozen, which
+    # meant the one job that puts a release on the page could not be repaired
+    # without a change that the freeze itself forbade - and the repair it needed
+    # was to stop falling back to generated notes, which is a silent-success
+    # defect of exactly the kind this file exists to catch. What replaces the
+    # freeze is PUBLISH_PROPERTIES below: the job may be edited, and the text it
+    # must still contain is named, so dropping the reviewed notes or the
+    # artifacts fails with the property named instead of sliding in under a
+    # green run.
     # The release is only as trustworthy as the tests that ran before it, so the
     # jobs that produce the proof are on the same footing as the ones that
     # package and ship it. A harness fix that needs one of these to change is a
@@ -183,6 +191,40 @@ FROZEN_JOBS = {
 # `publish` would not notice, because the edit happens in a job they merely
 # name. So they are named here as release prerequisites, the edge is asserted
 # against the real graph, and a change to one is reported as what it is.
+# What the publish job must still do, now that its bytes are not frozen. Each
+# entry is text that only exists while the behaviour it names does: a job that
+# stops requiring the reviewed notes, stops verifying the tag, stops refusing an
+# existing release, or stops attaching the installers and the manifest, loses one
+# of these and fails here by name.
+PUBLISH_PROPERTIES = {
+    "the release is created from the reviewed notes file": (
+        'notes="releases/$tag.md"',
+        'if [ ! -f "$notes" ]; then',
+        'args+=(--notes-file "$notes")',
+    ),
+    "an existing release for the tag is refused, not overwritten": (
+        'if gh release view "$tag" >/dev/null 2>&1; then',
+        'a release for $tag already exists; leaving it alone',
+    ),
+    "the tag is verified against the commit being released": (
+        '--verify-tag',
+    ),
+    "both installers and the manifest are attached": (
+        'dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt',
+    ),
+}
+
+# Text that must not appear in the workflow at all, because it is a fallback
+# that turns a green job into a lie. The audit base is the first of these: the
+# probe job used to fall back to the previous commit when the pull request's
+# base was missing, which compares the candidate against the commit before it
+# rather than against the branch it will land on - a frozen job would then be
+# frozen per commit instead of per tree.
+FORBIDDEN_WORKFLOW_TEXT = {
+    "the audit base never falls back to the previous commit": 'git rev-parse "$head^"',
+    "a release is never published with generated notes": 'args+=(--generate-notes)',
+}
+
 RELEASE_PREREQUISITES = {
     "setup-ui": "compiles the setup window the installers ship",
     "setup-window": "photographs the setup window and its removal",
@@ -397,6 +439,26 @@ assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
 # list below: the assertions it makes are named, with their text, and have to
 # still be there. The frozen jobs keep the command that runs it from changing;
 # the properties keep the fixture from quietly stopping checking.
+# The publish job is editable and its behaviour is named instead. Read from the
+# raw candidate: the job may be rearranged, but the text that carries each
+# behaviour has to still be there.
+raw_candidate = source(candidate, workflow).decode("utf-8", "replace")
+if "publish" in draft_jobs:
+    publish_text = draft_jobs["publish"].decode("utf-8", "replace")
+    for property_name, markers in sorted(PUBLISH_PROPERTIES.items()):
+        for marker in markers:
+            assert marker in publish_text, (
+                "the publish job no longer ensures that {p}: {t!r} is gone from it. The job may be "
+                "edited - that is why it is not byte-frozen - but the release it produces has to "
+                "keep this property.".format(p=property_name, t=marker))
+    print("Publish job properties that must survive an edit: " + "; ".join(sorted(PUBLISH_PROPERTIES)))
+for reason, forbidden in sorted(FORBIDDEN_WORKFLOW_TEXT.items()):
+    assert forbidden not in raw_candidate, (
+        "the workflow contains {t!r}, which is how {r} stops being true. A fallback that silently "
+        "compares against something other than the branch the change will land on is the shape of "
+        "every green job that lied.".format(t=forbidden, r=reason))
+print("Workflow text that may not come back: " + "; ".join(sorted(FORBIDDEN_WORKFLOW_TEXT.values())))
+
 fixture = source(candidate, "test/windows/setup-upgrade.ps1").decode("utf-8", "replace")
 for property_name, markers in sorted(FIXTURE_ASSERTIONS.items()):
     for marker in markers:
@@ -408,10 +470,11 @@ print("Upgrade fixture properties that must survive a harness fix: " + "; ".join
     sorted(FIXTURE_ASSERTIONS)))
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = ("the release path is frozen job by job, the upgrade fixture still asserts each of the "
-           "{n} properties the release relies on, the synthetic core is watched by gate.py's trigger "
-           "because the probe builds and runs it, and the window-close source is present in the "
-           "candidate".format(n=len(FIXTURE_ASSERTIONS)))
+checked = ("the release path is frozen job by job with the publish job held by its named "
+           "properties instead, the upgrade fixture still asserts each of the {n} properties the "
+           "release relies on, no fallback that would compare against the wrong commit is back, the "
+           "synthetic core is watched by gate.py's trigger because the probe builds and runs it, and "
+           "the window-close source is present in the candidate".format(n=len(FIXTURE_ASSERTIONS)))
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

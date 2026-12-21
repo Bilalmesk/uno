@@ -58,6 +58,24 @@ jobs:
     name: The release is published with both installers
     runs-on: ubuntu-latest
     needs: [windows, setup-ui, setup-window, manifest]
+    steps:
+      - name: Publish, unless this tag already has a release
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "a release for $tag already exists; leaving it alone"
+            exit 1
+          fi
+          args=(--title "Uno ${tag#v}" --verify-tag)
+          notes="releases/$tag.md"
+          if [ ! -f "$notes" ]; then
+            echo "no notes file at $notes" >&2
+            exit 1
+          fi
+          args+=(--notes-file "$notes")
+          gh release create "$tag" "${args[@]}" \
+            dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
   # A frozen job that carries both kinds of version-shaped literal: one the
   # release bump owns, and ones it does not.
   installer-upgrade-predecessor:
@@ -358,6 +376,51 @@ class AuditNormalisation(unittest.TestCase):
         spaced = self.commit("blank line between jobs")
         result = self.audit(self.first, spaced)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_publish_job_may_be_edited(self):
+        # It is not byte-frozen any more: the repair it needed - refusing to
+        # publish without the reviewed notes - could not be made otherwise.
+        self.write(WORKFLOW.replace("runs-on: ubuntu-latest\n    needs: [windows, setup-ui, setup-window, manifest]",
+                                    "runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: [windows, setup-ui, setup-window, manifest]", 1))
+        edited = self.commit("a harness fix inside the publish job")
+        result = self.audit(self.first, edited)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Publish job properties that must survive an edit", result.stdout)
+
+    def test_the_publish_job_may_not_stop_requiring_the_reviewed_notes(self):
+        # The defect this guard exists for: a tag with no notes file used to
+        # publish generated notes and go green over it.
+        self.write(WORKFLOW.replace('args+=(--notes-file "$notes")', 'args+=(--generate-notes)', 1))
+        edited = self.commit("fall back to generated notes")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no longer ensures that the release is created from the reviewed notes file",
+                      result.stderr)
+
+    def test_the_publish_job_may_not_stop_attaching_the_installers(self):
+        self.write(WORKFLOW.replace("dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt",
+                                    "dist/Uno-Setup-*.exe", 1))
+        edited = self.commit("attach only the setup exe")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("both installers and the manifest are attached", result.stderr)
+
+    def test_the_audit_base_may_not_fall_back_to_the_previous_commit(self):
+        # The comparison is against the branch the change lands on. A fallback to
+        # head^ audits a different question, and a frozen job could then move with
+        # the guard reporting on the commit before it.
+        self.write(WORKFLOW.replace(
+            "  # A frozen job that carries both kinds of version-shaped literal",
+            "  probe-fallback:\n"
+            "    if: github.event_name == 'pull_request'\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: $auditBase = (git rev-parse \"$head^\").Trim()\n"
+            "  # A frozen job that carries both kinds of version-shaped literal", 1))
+        edited = self.commit("fall back to the previous commit")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the audit base never falls back to the previous commit", result.stderr)
 
     def test_the_probe_jobs_may_be_added_or_absent(self):
         # The strip runs on both sides, so a push that adds the probe jobs and

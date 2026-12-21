@@ -70,7 +70,9 @@ const puppeteer = require('puppeteer-core');
 
     await page.goto(process.argv[2] || 'http://127.0.0.1:8901/', { waitUntil: 'networkidle2' });
     await page.waitForSelector('#chatlist [data-peer="user:7"]');
-    const title = () => page.$eval('.row-name', (el) => el.textContent);
+    // The first row is Saved Messages, which is not the chat this harness is
+    // about: it names the row it means (#418).
+    const title = () => page.$eval('#chatlist [data-peer="user:7"] .row-name', (el) => el.textContent);
     assert.equal(await title(), 'Private in First');
 
     await page.click('#chatlist [data-peer="user:7"]');
@@ -112,7 +114,11 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-me');
     assert.equal(await page.$eval('#composer', (el) => el.value), 'Draft only for first account');
     const openSaved = async (peer, scope) => {
-      assert.equal(await page.$(`#chatlist [data-peer="${peer}"]`), null, 'fixture must start without a Saved Messages row');
+      // The list draws the row before the chat exists (#418), so what must be
+      // absent here is the dialog, not the row.
+      assert.notEqual(await page.$(`#chatlist [data-peer="${peer}"]`), null, 'the list draws the Saved Messages row');
+      assert.equal(await page.evaluate((k) => state.dialogs.some((d) => d.peer.key === k), peer), false,
+        'and the account has no dialog for it yet');
       await page.click('#btn-me');
       await page.click('#account-switch-saved');
       await page.waitForFunction(() => document.querySelector('#chat-title').textContent === 'Saved Messages');

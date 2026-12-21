@@ -118,7 +118,8 @@ function serve() {
       return { peer: el.dataset.peer, name: el.querySelector('.row-name')?.textContent?.trim() || '' };
     });
     const names = await page.evaluate(() => Array.from(document.querySelectorAll('#chatlist .row-name')).map((n) => n.textContent.trim()));
-    check('the list paints every chat in the fixture', names.length === 40, JSON.stringify(names.length));
+    // Forty chats, plus the Saved Messages row drawn above them (#418).
+    check('the list paints every chat in the fixture', names.length === 41, JSON.stringify(names.length));
 
     // Focus the first row, the way a keyboard user arrives.
     await page.evaluate(() => document.querySelector('#chatlist .row[data-peer]').focus());

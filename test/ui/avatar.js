@@ -78,8 +78,11 @@ const server = http.createServer((req, res) => {
     const rendered = await page.waitForFunction(() => {
       const rows = [...document.querySelectorAll('#chatlist .row')];
       const good = (el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0;
-      return rows.length === 18 &&
+      // Eighteen chats, plus the Saved Messages row the list draws before that
+      // chat exists (#418). That row asks for no photo: it is a bookmark.
+      return rows.length === 19 &&
         rows.filter((row) => good(row.querySelector('.avatar img'))).length === 17 &&
+        !!document.querySelector('#chatlist .row[data-peer="user:99"] [data-saved-avatar]') &&
         good(document.querySelector('#btn-me img')) && good(document.querySelector('#chat-avatar img'));
     }, { timeout: 10000 });
     assert.ok(rendered);

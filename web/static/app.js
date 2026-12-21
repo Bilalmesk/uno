@@ -1141,12 +1141,15 @@ function showAlert(text) {
   $('#alert-modal-ok').focus();
 }
 
+// The chat itself is drawn as a bookmark rather than as initials: a letter
+// invented from a name that is not a name, for a chat that has no photo. It is
+// this function and not avatarHTML() because the same key is also the account's
+// own profile, and Settings and the rail draw the user's real photo with it.
+function savedChatAvatarHTML(cls = '') {
+  return `<div class="avatar ${cls}" aria-hidden="true" style="${avatarStyle(savedMessagesKey())}" data-saved-avatar><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg></div>`;
+}
+
 function avatarHTML(key, title, cls = '') {
-  // Saved Messages is a bookmark, not a person: initials would be a letter
-  // invented out of a name that is not a name, and there is no photo to fetch.
-  if (key && key === savedMessagesKey()) {
-    return `<div class="avatar ${cls}" aria-hidden="true" style="${avatarStyle(key)}" data-saved-avatar><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg></div>`;
-  }
   if (isDeletedPeer(peerOf(key))) {
     return `<div class="avatar ${cls}" data-deleted-avatar aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></div>`;
   }
@@ -2077,7 +2080,7 @@ function refreshFolderPreview() {
   if (status.textContent !== count) status.textContent = count;
   const list = $('#folder-preview-list');
   const html = rows.map(d => `<button type="button" class="folder-preview-row" data-peer="${esc(d.peer.key)}">
-      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
+      ${d.peer.key === savedMessagesKey() ? savedChatAvatarHTML() : avatarHTML(d.peer.key, peerTitle(d.peer))}
       <span class="folder-preview-name" dir="auto">${esc(peerTitle(d.peer, t('Unnamed')))}</span>
       ${d.dialog.unread > 0 ? `<bdi class="folder-preview-badge">${d.dialog.unread > 99 ? '99+' : d.dialog.unread}</bdi>` : ''}
     </button>`).join('');
@@ -2947,7 +2950,7 @@ function renderDialogs() {
     const menuAttrs = d.virtual ? '' :
       ` aria-haspopup="menu" aria-controls="chat-row-menu"${chatMenuTarget?.peer === d.peer.key ? ' aria-expanded="true"' : ''}`;
     changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1"${menuAttrs}>
-      ${avatarHTML(d.peer.key, peerTitle(d.peer))}
+      ${d.peer.key === savedMessagesKey() ? savedChatAvatarHTML() : avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
         <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
         <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
@@ -5473,7 +5476,8 @@ function renderChatHead(peer) {
   if (chatHeaderMenuTarget && (chatHeaderMenuTarget.peer !== peer.key || chatHeaderMenuTarget.title !== title)) {
     closeChatHeaderMenu(false);
   }
-  $('#chat-avatar').outerHTML = avatarHTML(peer.key, title, 'sm').replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
+  const face = peer.key === savedMessagesKey() ? savedChatAvatarHTML('sm') : avatarHTML(peer.key, title, 'sm');
+  $('#chat-avatar').outerHTML = face.replace('class="avatar sm"', 'class="avatar" id="chat-avatar"');
   $('#chat-title').textContent = title;
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);

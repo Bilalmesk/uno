@@ -175,6 +175,25 @@ func TestReleaseTemplateCarriesOneMarkedSummary(t *testing.T) {
 	}
 }
 
+// The template has to distinguish a note with no markers (legacy full body,
+// capped) from a note with an incomplete or malformed marker pair (no inline
+// notes, GitHub button only).
+func TestReleaseTemplateExplainsLegacyAndMalformedMarkers(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "releases", "TEMPLATE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := strings.Join(strings.Fields(string(raw)), " ")
+	for _, want := range []string{
+		"A body with both markers absent keeps the legacy behaviour: the app shows the whole trimmed body, capped at 12,000 characters.",
+		"If either marker is missing, repeated or not on its own line, if the block is empty or over 12,000 characters, no inline notes are sent and the app shows only the exact-version GitHub button.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("releases/TEMPLATE.md does not explain markers correctly: missing %q", want)
+		}
+	}
+}
+
 // The README promises every release note says the real-account statement, so
 // the template has to carry that statement word for word, not just a nudge.
 func TestReleaseTemplateRequiresTheRealAccountStatement(t *testing.T) {

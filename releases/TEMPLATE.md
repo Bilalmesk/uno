@@ -22,9 +22,12 @@ The app shows only the block between the two marker lines below, so keep that
 block to the short grouped story: plain headings, plain bullets, no installer
 links, no Markdown emphasis, links or HTML. Keep bullets consecutive without
 blank lines, keep the block under 12,000 characters, and leave each marker on
-its own line with exactly one start and one end marker. A missing, repeated or
-oversized marker block sends no inline notes; the app then shows only the
-exact-version GitHub button. Anything outside the markers stays on GitHub.
+its own line with exactly one start and one end marker. A body with both
+markers absent keeps the legacy behaviour: the app shows the whole trimmed
+body, capped at 12,000 characters. If either marker is missing, repeated or
+not on its own line, if the block is empty or over 12,000 characters, no
+inline notes are sent and the app shows only the exact-version GitHub button.
+Anything outside the markers stays on GitHub.
 -->
 
 <!-- uno-whats-new:start -->

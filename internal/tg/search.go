@@ -166,7 +166,10 @@ func (m *Manager) searchPublic(ctx context.Context, rpc publicSearchRPC, query s
 		resolved, err := rpc.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: name})
 		switch {
 		case err != nil && !tgerr.Is(err, "USERNAME_NOT_OCCUPIED", "USERNAME_INVALID"):
-			return PublicSearch{}, err
+			// An @name that could not be looked up is a different answer from a
+			// directory search that did not run, so it keeps its own identity
+			// out of here rather than being folded into the search's failure.
+			return PublicSearch{}, &UsernameLookupError{err}
 		case err == nil:
 			if peer, ok := publicPeerFromResolved(resolved, inChats); ok {
 				out.Exact = &peer

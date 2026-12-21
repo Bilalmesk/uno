@@ -344,6 +344,23 @@
     <div id="folder-menu-actions" role="presentation"></div>
   </div>
 
+  <!-- A folder's icon, chosen from a fixed palette. Local to this profile: it
+       never writes to the Telegram filter, and nothing here accepts an upload
+       or pasted markup. -->
+  <dialog id="folder-icon" class="modal folder-icon-modal" aria-labelledby="folder-icon-title">
+    <header>
+      <div><h2 id="folder-icon-title">Folder icon</h2><bdi id="folder-icon-folder"></bdi></div>
+      <button type="button" id="folder-icon-close" class="icon-btn" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div id="folder-icon-grid" role="group" aria-label="Icons"></div>
+    <footer>
+      <button type="button" id="folder-icon-telegram" class="secondary">Use Telegram icon</button>
+      <button type="button" id="folder-icon-reset" class="secondary">Reset all folder icons</button>
+    </footer>
+  </dialog>
+
   <dialog id="scheduled" class="modal" aria-labelledby="scheduled-title" aria-describedby="scheduled-peer">
     <header>
       <div><h2 id="scheduled-title">Scheduled messages</h2><bdi id="scheduled-peer"></bdi></div>

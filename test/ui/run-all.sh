@@ -344,6 +344,13 @@ stop_fixture
 # until the messages are walked through: its own fixture, with a read floor
 # far below the top of the chat. The fixture is this shell's own child, like
 # every other one here, so the launcher reaps it.
+# A message's box comes from its content: photos at their own proportions and
+# forwards that size to what they carry, with the awkward shapes in the fixture
+# (a tall portrait, a wide panorama, a photo with no file, forwarded pictures).
+start_fixture 8965 app-shape || exit 1
+run node test/ui/message-shape.js http://127.0.0.1:8965/#peer=user:1
+stop_fixture
+
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
 stop_fixture
@@ -447,6 +454,11 @@ stop_fixture
 # Saved Messages is a chat in the list before the chat itself exists: the row is
 # drawn from the account's own self peer, and must not double when the real
 # dialog arrives (#418).
+# Every custom folder is drawn with something, the icon a person picks is local
+# and tied to that folder, and nothing here writes to the Telegram filter (#415).
+start_fixture 8947 || exit 1
+run node test/ui/folder-icons.js http://127.0.0.1:8947/
+stop_fixture
 start_fixture 8949 app-saved || exit 1
 run node test/ui/saved-messages.js http://127.0.0.1:8949/#peer=user:1
 stop_fixture

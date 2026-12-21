@@ -197,6 +197,10 @@ const AR = {
   'Switch accounts': 'تبديل الحسابات', 'Add account': 'إضافة حساب', 'Current': 'الحالي',
   'Account settings': 'إعدادات الحساب',
   'Saved Messages': 'الرسائل المحفوظة', 'Your personal chat': 'محادثتك الشخصية',
+  'Folder icon': 'أيقونة المجلد', 'Folder icon…': 'أيقونة المجلد…', 'Icons': 'الأيقونات',
+  'Use Telegram icon': 'استخدام أيقونة تيليجرام', 'Reset all folder icons': 'إعادة ضبط أيقونات المجلدات',
+  'Folder': 'مجلد', 'Star': 'نجمة', 'Work': 'عمل', 'Chat': 'محادثة', 'Notifications': 'الإشعارات',
+  'Saved': 'المحفوظات', 'Favourites': 'المفضلة', 'Quick': 'سريع', 'Pinned': 'مثبّت', 'Gifts': 'الهدايا',
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
@@ -651,6 +655,10 @@ Object.assign(AR, {
   'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
   'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
   'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
+  'Telegram did not answer the directory request. Try again in a moment.': 'لم يجب تيليجرام على طلب الدليل. حاول بعد قليل.',
+  'Telegram refused the directory search.': 'رفض تيليجرام البحث في الدليل.',
+  'Telegram could not look up that username.': 'تعذّر على تيليجرام البحث عن اسم المستخدم هذا.',
+  'The directory search failed.': 'فشل البحث في الدليل.',
   'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
   'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
@@ -1884,26 +1892,81 @@ const folderIconPaths = {
   groups: 'M2 19v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1 M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M17 5a3 3 0 0 1 0 6 M16 14h2a4 4 0 0 1 4 4v1',
   channels: 'M3 11v5h5l8 3V6l-8 5z M8 16l2 4 M19 10l2-2 M19 15l2 2',
   archive: 'M4 8h16v12H4z M3 4h18v4H3z M9 12h6',
+  folder: 'M3 7h6l2 2h10v11H3z',
+  star: 'M12 3.5l2.6 5.3 5.8.9-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.9z',
+  work: 'M4 8h16v11H4z M9 8V5h6v3 M4 13h16',
+  chat: 'M4 5h16v11H9l-5 4z',
+  bell: 'M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3z M10 19a2 2 0 0 0 4 0',
+  bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z',
+  heart: 'M12 20s-7-4.3-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.7-7 9-7 9z',
+  bolt: 'M13 3 5 14h6l-1 7 8-11h-6z',
+  pin: 'M12 3v9 M8 12h8l-1 4H9z M12 16v5',
+  gift: 'M4 9h16v4H4z M5 13h14v8H5z M12 9v12 M8 9a2 2 0 1 1 4 0 M12 9a2 2 0 1 1 4 0',
 };
 
-function folderIcon(id, emoticon) {
-  const hasEmoji = emoticon && /\p{Extended_Pictographic}/u.test(emoticon);
-  if (!hasEmoji && !Object.hasOwn(folderIconPaths, id)) return null;
+// The palette a folder's icon can be set to from here. These are keys into the
+// paths above, not markup: an icon is chosen from this list and never uploaded
+// or pasted, so nothing a person or Telegram sends is ever drawn as SVG.
+const FOLDER_ICON_CHOICES = ['folder', 'star', 'work', 'chat', 'bell', 'bookmark', 'heart', 'bolt', 'pin', 'gift'];
+const FOLDER_ICON_LABELS = {
+  folder: 'Folder', star: 'Star', work: 'Work', chat: 'Chat', bell: 'Notifications',
+  bookmark: 'Saved', heart: 'Favourites', bolt: 'Quick', pin: 'Pinned', gift: 'Gifts',
+};
+
+// A folder's icon choice is local, per profile, and tied to the folder it was
+// made for. Telegram reuses a filter's id after that filter is deleted, so the
+// title the icon was chosen under is stored beside it: a folder whose title has
+// changed is a different folder, and it does not inherit an icon that was never
+// meant for it.
+function folderIconStoreKey(id) {
+  return profileKey('uno-ficon:' + (signedInAccount() || '') + ':' + id);
+}
+
+function folderIconChoice(id, title) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(folderIconStoreKey(id)) || 'null');
+    if (!stored || !FOLDER_ICON_CHOICES.includes(stored.icon)) return '';
+    return (stored.title || '') === (title || '') ? stored.icon : '';
+  } catch (e) { return ''; }
+}
+
+function setFolderIconChoice(id, title, icon) {
+  try {
+    if (!icon) localStorage.removeItem(folderIconStoreKey(id));
+    else localStorage.setItem(folderIconStoreKey(id), JSON.stringify({ icon, title: title || '' }));
+  } catch (e) { /* a full or blocked store leaves the folder as it was */ }
+  renderFolderChips();
+}
+
+// What a folder is drawn with, in the order the choice is made: the icon set
+// here, then the emoticon Telegram synced, then the built-in glyph for a tab
+// this app has, then a plain folder. A custom folder with no icon at all used to
+// be drawn as nothing but its name, which is why a flag or a keycap - neither of
+// which is an Extended_Pictographic, so neither is drawn as text - left a folder
+// looking like a word.
+function folderIcon(id, emoticon, title = '') {
+  const chosen = folderIconChoice(id, title);
+  const custom = /^telegram:\d+$/.test(id);
+  const hasEmoji = !!emoticon && /\p{Extended_Pictographic}/u.test(emoticon);
+  const builtin = Object.hasOwn(folderIconPaths, id) ? id : '';
+  const name = chosen || (hasEmoji ? '' : (custom ? 'folder' : builtin));
+  if (!name && !hasEmoji) return null;
   const glyph = document.createElement('span');
   glyph.className = 'folder-icon';
   glyph.setAttribute('aria-hidden', 'true');
-  if (hasEmoji) {
+  if (!name) {
     glyph.textContent = emoticon;
-  } else {
-    glyph.classList.add('folder-icon-default');
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('d', folderIconPaths[id]);
-    svg.append(path);
-    glyph.append(svg);
+    return glyph;
   }
+  if (!chosen) glyph.classList.add('folder-icon-default');
+  glyph.dataset.folderIcon = name;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', folderIconPaths[name]);
+  svg.append(path);
+  glyph.append(svg);
   return glyph;
 }
 
@@ -1927,7 +1990,10 @@ function renderFolderChips() {
   tabs.push(['archive', t('Archive')]);
   if (!tabs.some(([id]) => id === state.folder)) state.folder = 'all';
 
-  const layout = JSON.stringify(tabs);
+  // The icon a folder is drawn with is part of what the bar is showing, so a
+  // change to it rebuilds the chips: the rest of the layout is unchanged, and
+  // the bar only redraws when this string moves.
+  const layout = JSON.stringify(tabs.map(([id, title, icon]) => [id, title, icon, folderIconChoice(id, title)]));
   if (bar.dataset.layout !== layout) {
     closeFolderMenu(true);
     const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
@@ -1951,7 +2017,7 @@ function renderFolderChips() {
       badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
-      const glyph = folderIcon(id, icon);
+      const glyph = folderIcon(id, icon, title);
       if (glyph) chip.append(glyph);
       chip.append(label, badge);
       return chip;
@@ -1994,6 +2060,7 @@ let folderSettingsReturn = null;
 const folderMenuActions = {
   open: ['Open folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M3 7V5h6l2 2h8v2"/>'],
   preview: ['Preview folder', '<path d="M3 7h6l2 2h10v11H3z"/><path d="m10 13 2 2 4-4"/>'],
+  icon: ['Folder icon…', '<path d="M3 7h6l2 2h10v11H3z"/><path d="M12 13v5m-2.5-2.5L12 18l2.5-2.5"/>'],
   settings: ['Folder layout settings…', '<path d="M4 7h16M4 12h16M4 17h16"/><path d="M9 5v4m6 1v4m-4 1v4"/>'],
 };
 
@@ -2106,6 +2173,86 @@ function closeFolderPreview(restore = false) {
   if (restore) restoreFolderSettingsFocus(back);
 }
 
+// The folder icon picker. Local only: it writes one key in this profile's
+// storage and never touches the Telegram filter, so a folder keeps the icon
+// Telegram synced for it and this is a drawing on top of it.
+let folderIconTarget = null;
+
+function openFolderIconPicker(id) {
+  const folder = state.chatFolders.filters.find((f) => f && 'telegram:' + f.id === id);
+  if (!folder || !/^telegram:\d+$/.test(id)) return;
+  folderIconTarget = { id, title: folder.title || '', scope: chatMenuScope(), account: signedInAccount() };
+  $('#folder-icon-folder').textContent = folder.title || t('Telegram folder');
+  renderFolderIconPicker();
+  $('#folder-icon').showModal();
+  const current = folderIconChoice(id, folder.title || '');
+  const at = $$('#folder-icon-grid [data-icon]').find((button) => button.dataset.icon === current);
+  (at || $('#folder-icon-grid [data-icon]') || $('#folder-icon-close')).focus({ preventScroll: true });
+}
+
+function folderIconTargetCurrent() {
+  const target = folderIconTarget;
+  if (!target || accountView.changing || chatMenuScope() !== target.scope ||
+      signedInAccount() !== target.account) return null;
+  const folder = state.chatFolders.filters.find((f) => f && 'telegram:' + f.id === target.id);
+  if (!folder || (folder.title || '') !== target.title) return null;
+  return target;
+}
+
+function renderFolderIconPicker() {
+  const target = folderIconTarget;
+  const grid = $('#folder-icon-grid');
+  const chosen = target ? folderIconChoice(target.id, target.title) : '';
+  grid.innerHTML = FOLDER_ICON_CHOICES.map((name) => `
+    <button type="button" class="folder-icon-choice" data-icon="${esc(name)}"
+      aria-label="${esc(t(FOLDER_ICON_LABELS[name]))}" aria-pressed="${String(name === chosen)}"
+      title="${esc(t(FOLDER_ICON_LABELS[name]))}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${folderIconPaths[name]}"/></svg>
+    </button>`).join('');
+  $('#folder-icon-telegram').disabled = !chosen;
+  $('#folder-icon-reset').disabled = !folderIconsChosen();
+}
+
+// Every folder icon this profile has set, so Reset can say what it does and
+// stay disabled when there is nothing to undo.
+function folderIconsChosen() {
+  const marker = profileKey('uno-ficon:' + (signedInAccount() || '') + ':');
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith(marker)) return true;
+  }
+  return false;
+}
+
+function bindFolderIconPicker() {
+  const dialog = $('#folder-icon');
+  $('#folder-icon-grid').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-icon]');
+    const target = button && folderIconTargetCurrent();
+    if (!target || !FOLDER_ICON_CHOICES.includes(button.dataset.icon)) return;
+    setFolderIconChoice(target.id, target.title, button.dataset.icon);
+    renderFolderIconPicker();
+  });
+  $('#folder-icon-telegram').addEventListener('click', () => {
+    const target = folderIconTargetCurrent();
+    if (!target) return;
+    setFolderIconChoice(target.id, target.title, '');
+    renderFolderIconPicker();
+  });
+  $('#folder-icon-reset').addEventListener('click', () => {
+    const target = folderIconTargetCurrent();
+    if (!target) return;
+    const marker = profileKey('uno-ficon:' + (signedInAccount() || '') + ':');
+    for (const key of [...Object.keys(localStorage)].filter((k) => k.startsWith(marker))) {
+      try { localStorage.removeItem(key); } catch (e) { /* nothing to undo */ }
+    }
+    renderFolderChips();
+    renderFolderIconPicker();
+  });
+  $('#folder-icon-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { folderIconTarget = null; });
+}
+
 function showFolderMenu(chip, point) {
   const target = { chip, scope: chatMenuScope() };
   if (!validFolderMenuTarget(target) || !target.scope) return false;
@@ -2120,8 +2267,8 @@ function showFolderMenu(chip, point) {
   // stays last so the End/ArrowDown path through this menu does not move.
   const telegram = /^telegram:\d+$/.test(chip.dataset.folder);
   const actions = chip.dataset.folder === state.folder
-    ? (telegram ? ['preview', 'settings'] : ['settings'])
-    : (telegram ? ['open', 'preview', 'settings'] : ['open', 'settings']);
+    ? (telegram ? ['preview', 'icon', 'settings'] : ['settings'])
+    : (telegram ? ['open', 'preview', 'icon', 'settings'] : ['open', 'settings']);
   $('#folder-menu-actions').innerHTML = actions.map(action => {
     const [label, icon] = folderMenuActions[action];
     return `<button type="button" role="menuitem" tabindex="-1" data-folder-action="${action}">
@@ -2170,6 +2317,8 @@ function bindFolderMenu() {
       target.chip.click();
     } else if (button.dataset.folderAction === 'preview') {
       openFolderPreview(target.chip.dataset.folder);
+    } else if (button.dataset.folderAction === 'icon') {
+      openFolderIconPicker(target.chip.dataset.folder);
     } else if (button.dataset.folderAction === 'settings' && !$('#settings').open) {
       // Folder sync can replace the invoking button while Settings is open.
       // Use its identity, not its DOM node, to return to the same folder.
@@ -10718,6 +10867,12 @@ async function runWorldSearch() {
     // forwarded sentence was English inside the Arabic interface, and the raw
     // error can carry a deadline or a data centre address.
     view.error = (data && typeof data.code === 'string' && data.code) || '';
+    // The short technical detail the core sends beside the code - a Telegram
+    // error type or an RPC number - so a screenshot of the line names the
+    // cause. Only a short token is accepted here: anything longer, or carrying
+    // a space and a path, is not a code and is not shown.
+    const detail = data && typeof data.detail === 'string' ? data.detail.trim() : '';
+    view.detail = /^(RPC )?[A-Z0-9_-]{2,40}$/.test(detail) ? detail : '';
     renderWorldResults();
     return;
   }
@@ -10744,11 +10899,17 @@ async function runWorldSearch() {
 
 // Each sentence is a t() literal so the Arabic table can see it. A code the
 // page does not know is a failure it cannot describe, which is the generic line.
-function worldErrorLine(code) {
+function worldErrorLine(code, detail) {
+  // The plain sentence first, the technical token after it in brackets, so the
+  // line still reads as English and still names the cause in a screenshot.
+  const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
   switch (code) {
     case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
     case 'search_timeout': return t('The directory took too long to answer. Try again.');
-    default: return t('Could not search the public directory. Try again.');
+    case 'search_no_answer': return withDetail(t('Telegram did not answer the directory request. Try again in a moment.'));
+    case 'search_refused': return withDetail(t('Telegram refused the directory search.'));
+    case 'search_username': return withDetail(t('Telegram could not look up that username.'));
+    default: return withDetail(t('The directory search failed.'));
   }
 }
 
@@ -10782,7 +10943,7 @@ function renderWorldResults() {
     // The server's own sentence when it sent one, ours when it did not: a
     // connection that is not up yet and a request that timed out need different
     // answers, and one line for both told the reader nothing.
-    const line = worldErrorLine(view.error);
+    const line = worldErrorLine(view.error, view.detail);
     box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
     return;
   }
@@ -16409,6 +16570,7 @@ async function boot() {
         $('#btn-mark-all-read').addEventListener('click', () => void markAllReadInTab());
         $('#archive-all').addEventListener('click', () => void archiveAllInView());
         bindFolderMenu();
+        bindFolderIconPicker();
         bindChatRowMenu();
   bindMessageMenu();
         bindChatHeaderMenu();

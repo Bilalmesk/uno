@@ -32,6 +32,9 @@ jobs:
   linux:
     name: Linux core
     runs-on: ubuntu-latest
+    steps:
+      - name: Test the core under the race detector
+        run: go test -race ./...
   shell:
     name: Rust shell
     runs-on: windows-latest
@@ -189,6 +192,58 @@ class AuditNormalisation(unittest.TestCase):
         # The normalisation line is printed before the comparison, so a failure
         # still says what was normalised.
         self.assertIn("normalised", result.stdout)
+
+    def test_the_exemption_is_one_named_entry_and_cannot_grow(self):
+        # An exemption from the freeze is a hole in it. One hole, named, is a
+        # reviewed exception; a dict that grows quietly is a door. This fails the
+        # moment a second entry is added, so adding one is a deliberate act with
+        # a red test in front of it.
+        import ast
+        source = (Path(__file__).resolve().parent / "audit.py").read_text(encoding="utf-8")
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(isinstance(t, ast.Name) and t.id == "VERBOSE_TEST_FLAG" for t in node.targets):
+                continue
+            if isinstance(node.value, ast.Dict):
+                found.extend(k.value for k in node.value.keys if isinstance(k, ast.Constant))
+        self.assertEqual(found, ["linux"], "the freeze exemption must stay one named entry, not a set that grows")
+
+    def test_the_test_command_may_name_the_tests_it_runs(self):
+        # The one reviewed change to a frozen job: -v on the Linux test command,
+        # so the log names the tests instead of one "ok" line per package. The
+        # audit says what it allowed, rather than passing silently.
+        self.write(WORKFLOW.replace("go test -race ./...", "go test -race -v ./..."))
+        named = self.commit("ci: name the tests the Linux job runs")
+        result = self.audit(self.first, named)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("changes it only by naming the tests it runs", result.stdout)
+
+    def test_the_named_tests_may_not_be_dropped_again(self):
+        # The direction that matters: once the flag is in the baseline, a tree
+        # that takes it out puts the blind spot back, and it is red.
+        self.write(WORKFLOW.replace("go test -race ./...", "go test -race -v ./..."))
+        named = self.commit("ci: name the tests the Linux job runs")
+        self.write(WORKFLOW)
+        dropped = self.commit("ci: stop naming the tests")
+        result = self.audit(named, dropped)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("-v", result.stdout + result.stderr)
+
+    def test_naming_the_tests_may_not_weaken_the_race_detector(self):
+        self.write(WORKFLOW.replace("go test -race ./...", "go test -v ./..."))
+        weakened = self.commit("ci: name the tests and drop the race detector")
+        result = self.audit(self.first, weakened)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed", result.stdout + result.stderr)
+
+    def test_naming_the_tests_may_not_narrow_the_packages(self):
+        self.write(WORKFLOW.replace("go test -race ./...", "go test -race -v ./internal/store"))
+        narrowed = self.commit("ci: name the tests in one package")
+        result = self.audit(self.first, narrowed)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed", result.stdout + result.stderr)
 
     def test_a_release_path_job_edit_without_a_version_bump_fails(self):
         self.write(WORKFLOW.replace("name: Windows core and installer", "name: Windows core and installer (edited)"))

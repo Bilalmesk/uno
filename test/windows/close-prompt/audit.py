@@ -210,6 +210,35 @@ FREEZE_REPAIR = {
     "publish": 'if [ ! -f "$notes" ]; then',
 }
 
+# One frozen job carries a reviewed change: the Linux job's test command now
+# names the tests it runs (-v), because a package line that says "ok" cannot be
+# told apart from a test that was silently excluded. That is a change to a
+# frozen job, so it is written down here rather than left to look like an
+# accident.
+#
+# The comparison strips that one flag from both sides, so every other byte of
+# the job is still compared exactly - the race detector, the package list, the
+# build step. Stripping alone would let a later tree drop the flag and pass,
+# because both sides would then be the plain command, so the candidate's own
+# copy is asserted to carry the flag: removing it again is red, with the flag
+# named.
+VERBOSE_TEST_FLAG = {
+    "linux": (
+        b"        run: go test -race -v ./...",
+        b"        run: go test -race ./...",
+    ),
+}
+
+
+def without_verbose_flag(text, key):
+    """The job with the one reviewed flag taken out, on either side."""
+    pair = VERBOSE_TEST_FLAG.get(key)
+    if not pair:
+        return text
+    verbose, plain = pair
+    return text.replace(verbose, plain)
+
+
 # What the publish job must still do, now that it is frozen again. Each
 # entry is text that only exists while the behaviour it names does: a job that
 # stops requiring the reviewed notes, stops verifying the tag, stops refusing an
@@ -489,6 +518,7 @@ for reason, forbidden in sorted(FORBIDDEN_WORKFLOW_TEXT.items()):
 print("Workflow text that may not come back: " + "; ".join(sorted(FORBIDDEN_WORKFLOW_TEXT.values())))
 
 repair_allowed = set()
+verbose_allowed = set()
 for key in sorted(FROZEN_JOBS):
     if key not in base_jobs and key not in draft_jobs:
         continue
@@ -496,6 +526,21 @@ for key in sorted(FROZEN_JOBS):
         "the release-path job {k} ({w}) is missing from one side; it may not be "
         "removed or renamed".format(k=key, w=FROZEN_JOBS[key]))
     if normalised(draft_jobs[key]) != normalised(base_jobs[key]):
+        if (key in VERBOSE_TEST_FLAG and
+                normalised(without_verbose_flag(draft_jobs[key], key)) ==
+                normalised(without_verbose_flag(base_jobs[key], key))):
+            assert VERBOSE_TEST_FLAG[key][0] in draft_jobs[key], (
+                "the release-path job {k} ({w}) is frozen, and the one change allowed to it is the "
+                "flag that names the tests it runs ({f!r}); this tree does not have it, so this is "
+                "the change that puts the blind spot back".format(
+                    k=key, w=FROZEN_JOBS[key], f=VERBOSE_TEST_FLAG[key][0].decode().strip()))
+            print(
+                "The release-path job {k} ({w}) is frozen, and this tree changes it only by naming "
+                "the tests it runs. Every other byte of the job is compared exactly, and the flag "
+                "is asserted present, so removing it again is red rather than quietly allowed.".format(
+                    k=key, w=FROZEN_JOBS[key]))
+            verbose_allowed.add(key)
+            continue
         repair = FREEZE_REPAIR.get(key)
         if repair and repair.encode() not in base_jobs[key] and repair.encode() in draft_jobs[key]:
             # The tree that installs the repair, and only that tree: the
@@ -525,6 +570,10 @@ for key in changed_jobs:
         # above. So this is said first, and it says only what moved.
         print("Workflow job {k} differs only in the release artifact filenames, which are not a "
               "change to what it runs.".format(k=key))
+        continue
+    if key in verbose_allowed:
+        # Reported above, with the flag named: saying it twice would read as two
+        # findings when there is one.
         continue
     if key in repair_allowed:
         # Reported above, with the repair named: it is a frozen job whose change

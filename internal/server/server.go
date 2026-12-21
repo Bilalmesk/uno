@@ -1630,7 +1630,13 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 		// page gets the code and the short detail and nothing else: raw text
 		// here can carry a deadline or a data centre address, and cannot be
 		// translated.
-		log.Printf("uno: public directory search failed: query=%q code=%s detail=%q err=%v", q, code, detail, err)
+		// The query itself is not logged. What diagnoses a rate limit or a
+		// refusal is the state and the code; what a person typed into a search
+		// box is theirs, and the log can be copied off the machine by the person
+		// who opts into it. Its length and whether it looked like a username are
+		// enough to tell a malformed query from a refused one.
+		log.Printf("uno: public directory search failed: query_len=%d username_like=%t code=%s detail=%q err=%v",
+			len([]rune(q)), strings.HasPrefix(strings.TrimSpace(q), "@"), code, detail, err)
 		// A flood wait is a status the page acts on: it counts down and stops
 		// firing queries, which is the only thing that lets the wait expire.
 		if code == tg.SearchFlood {

@@ -286,14 +286,17 @@ for key in added_jobs:
     print("Workflow job {k} is new; a job that did not exist cannot weaken one that "
           "did.".format(k=key))
 assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
-# The Windows fixture and the synthetic core are not frozen. They are where a
-# harness fix lands - this very PR is one - and freezing them meant the guard
-# protected the harness from being repaired, which is how a red main stays red.
-# What they may not do is disappear: the close-prompt sources are still required
-# to exist, and the suite that exercises them is a frozen job above.
+# The upgrade fixture and the synthetic core used to be frozen here, because a
+# close-probe run could otherwise weaken them and still pass. gate.py now
+# selects this probe whenever either one changes, so an edit can no longer be
+# made invisibly - but that also means an edit here is legitimate, and a freeze
+# would turn every legitimate one red. What replaces the freeze is the trigger:
+# a change to either file is looked at, rather than forbidden.
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = "release-path CI jobs, and that the window-close sources are present"
+checked = ("the release path is frozen job by job, the upgrade fixture and the synthetic core "
+           "are watched by gate.py's trigger rather than frozen, and the window-close source is "
+           "present in the candidate")
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

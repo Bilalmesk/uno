@@ -91,7 +91,12 @@ jobs:
           python -m unittest discover -s test/windows/close-prompt -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { throw 'Fixture safety tests failed' }
           $auditBase = $env:UNO_CLOSE_AUDIT_BASE_SHA
-          if ($auditBase -notmatch '^[0-9a-f]{40}$') { $auditBase = (git rev-parse "$head^").Trim() }
+          # No fallback. Comparing the candidate against the commit before it,
+          # when the pull request's base is missing, audits a different question
+          # from the one this guard exists to answer: a frozen job would be frozen
+          # per commit instead of per tree. The other close-probe job already
+          # throws here; this one used to guess.
+          if ($auditBase -notmatch '^[0-9a-f]{40}$') { throw 'Missing exact audit base' }
           python test/windows/close-prompt/audit.py . $auditBase $head
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected changes outside the close probe' }
           cargo build --locked --release --manifest-path (Join-Path $baseDir 'shell/Cargo.toml') --target-dir $target
@@ -1757,11 +1762,15 @@ jobs:
           fi
           args=(--title "Uno ${tag#v}" --verify-tag)
           notes="releases/$tag.md"
-          if [ -f "$notes" ]; then
-            args+=(--notes-file "$notes")
-          else
-            echo "no notes file at $notes; using the generated notes"
-            args+=(--generate-notes)
+          # The reviewed notes are part of the release, not a nicety. Falling back
+          # to generated notes publishes a release nobody read, under the author's
+          # name, and this job goes green over it - the same shape as every other
+          # silent success this project has had to fix. A tag without its notes
+          # file is a mistake in the release commit, and it stops here.
+          if [ ! -f "$notes" ]; then
+            echo "no notes file at $notes; a release needs its reviewed notes, not generated ones" >&2
+            exit 1
           fi
+          args+=(--notes-file "$notes")
           gh release create "$tag" "${args[@]}" \
             dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt

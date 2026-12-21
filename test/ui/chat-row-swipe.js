@@ -126,7 +126,7 @@ function serve() {
     await page.waitForSelector('#chatlist .row[data-peer]');
     await sleep(600);
 
-    const drag = (key, dx, dy, pointerType) => page.evaluate((k, x, y, type) => {
+    const drag = (key, dx, dy, pointerType, endEvent = 'pointerup') => page.evaluate((k, x, y, type, endEvent) => {
       const row = document.querySelector(`#chatlist .row[data-peer="${k}"]`);
       const box = row.getBoundingClientRect();
       const startX = box.left + box.width / 2;
@@ -139,9 +139,9 @@ function serve() {
       fire('pointermove', startX + x / 2, startY + y / 2);
       const mid = row.style.transform;
       fire('pointermove', startX + x, startY + y);
-      fire('pointerup', startX + x, startY + y);
+      fire(endEvent, startX + x, startY + y);
       return { mid, end: row.style.transform, swiping: row.classList.contains('swiping') };
-    }, key, dx, dy, pointerType);
+    }, key, dx, dy, pointerType, endEvent);
 
     const rowPeers = () => page.evaluate(() => Array.from(document.querySelectorAll('#chatlist .row[data-peer]')).map((r) => r.dataset.peer));
 
@@ -301,6 +301,44 @@ function serve() {
       added.length === 1 && added[0].peer === 'user:3' && added[0].action === 'archive',
       JSON.stringify(added));
     check('and the chat leaves the list', !(await rowPeers()).includes('user:3'), JSON.stringify(await rowPeers()));
+
+    const beforeCancel = app.actions.length;
+    const canceled = await drag('user:1', -150, 0, 'touch', 'pointercancel');
+    await sleep(250);
+    check('a full-distance canceled swipe resets the row without archiving',
+      canceled.mid !== '' && canceled.end === '' && !canceled.swiping &&
+      app.actions.length === beforeCancel, JSON.stringify({ canceled, actions: app.actions.slice(beforeCancel) }));
+
+    const beforeSync = app.actions.length;
+    const synced = await page.evaluate(() => {
+      const key = savedMessagesKey();
+      const list = document.querySelector('#chatlist');
+      const row = [...list.querySelectorAll('.row[data-peer]')].find((el) => el.dataset.peer === key);
+      if (!row || row.querySelector('[data-row-archive]')) return false;
+      const box = row.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const fire = (target, type, clientX) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 17, button: 0,
+        clientX, clientY: y, isPrimary: true,
+      }));
+      fire(row, 'pointerdown', x);
+      fire(row, 'pointermove', x - 150);
+      const original = virtualSavedMessagesRow();
+      if (!original) return false;
+      state.dialogs.push({
+        peer: original.peer, dialog: { ...original.dialog, peer_key: key }, last: null,
+      });
+      renderDialogs();
+      const live = [...list.querySelectorAll('.row[data-peer]')].find((el) => el.dataset.peer === key);
+      // Deliver the release to the list after replacement of the original node.
+      const archiveArrived = !!live?.querySelector('[data-row-archive]');
+      fire(list, 'pointerup', x - 150);
+      return archiveArrived && live !== row;
+    });
+    await sleep(250);
+    check('a swipe begun on the Saved Messages placeholder cannot archive the real dialog',
+      synced && app.actions.length === beforeSync, JSON.stringify({ synced, actions: app.actions.slice(beforeSync) }));
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

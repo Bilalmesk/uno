@@ -857,7 +857,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
         if p == '/test/version': return self._json({"version": VERSION})
-        if p == '/api/about': return self._json({"name": "Uno", "version": "0.1.0", "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
+        if p == '/api/about': return self._json({"name": "Uno", "version": VERSION, "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')

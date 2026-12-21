@@ -41,6 +41,9 @@ class CloseGate(unittest.TestCase):
             "web/static/window-close.js", "web/static/window-close.css",
             "web/static/index.html", "test/windows/close-prompt/gate.py",
             ".github/workflows/build.yml",
+            # Both are frozen by audit.py, so a push touching either has to
+            # reach the job that runs the audit.
+            "test/windows/setup-upgrade.ps1", "test/pipe/stub/main.go",
         ]
         self.assertEqual(close_paths(["README.md", "web/static/app.css.bak", "other/shell/test"] + relevant), relevant)
 

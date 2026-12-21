@@ -179,6 +179,9 @@ run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/search-generation.js http://127.0.0.1:8901/
+# The public half of the search. It answers /api/search/public itself, so it
+# runs against the same stub as everything else rather than a port of its own.
+run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
@@ -337,6 +340,11 @@ run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-font.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-keyboard.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/settings-layout.js http://127.0.0.1:8909/#peer=user:1
+# Settings search finds a switch by what it says, and every control it
+# lists has to do something: the second reads the page's own source, so a
+# switch that renders and changes nothing is caught here.
+run node test/ui/settings-search.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/settings-controls.js
 run node test/ui/download-preferences.js http://127.0.0.1:8909/
 stop_fixture
 

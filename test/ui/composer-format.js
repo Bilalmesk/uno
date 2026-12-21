@@ -152,6 +152,71 @@ const puppeteer = require('puppeteer-core');
     assert.ok(arrived.bubble.includes(withEmoji), `the whole line arrived: ${arrived.bubble}`);
     assert.deepEqual(await formats(), [], 'sending clears the formatting with the text');
 
+    // 5b. Two styles over partially overlapping selections. "abcde" with
+    // "abc" bold and "cde" italic has to draw as: ab bold, c bold and italic,
+    // de italic. The spans cannot cross, so the mirror has to split them.
+    await put('abcde');
+    await select(0, 3);
+    await bold();
+    await select(2, 5);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('i');
+    await page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 60));
+    const segments = await page.evaluate(() => {
+      const out = [];
+      const walk = (node, styles) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === 3) {
+            for (const ch of child.textContent) out.push({ ch, styles: [...styles].sort().join('+') });
+          } else if (child.nodeType === 1) {
+            const cls = [...child.classList].filter((c) => c.startsWith('fmt-')).map((c) => c.slice(4));
+            walk(child, new Set([...styles, ...cls]));
+          }
+        }
+      };
+      walk($('#composer-mirror'), new Set());
+      return out;
+    });
+    assert.deepEqual(segments, [
+      { ch: 'a', styles: 'bold' }, { ch: 'b', styles: 'bold' },
+      { ch: 'c', styles: 'bold+italic' },
+      { ch: 'd', styles: 'italic' }, { ch: 'e', styles: 'italic' },
+    ], `overlapping selections draw as three segments: ${JSON.stringify(segments)}`);
+    assert.deepEqual((await formats()).sort((a, b) => a.t.localeCompare(b.t)),
+      [{ t: 'bold', o: 0, l: 3 }, { t: 'italic', o: 2, l: 3 }], 'the two ranges are kept as they were');
+
+    // 5c. A code block is one box, not one per styled piece inside it. A
+    // multiline `pre` with a bold word in it used to draw a padded block per
+    // segment, so the block arrived as three boxes with margins between them.
+    // One container now holds the run, and the bold stays inline inside it.
+    const code = 'const a = 1;\nconst b = 2;\nplain';
+    await put(code);
+    await page.evaluate(() => setComposerFormat([{ t: 'pre', o: 0, l: 26 }, { t: 'bold', o: 6, l: 1 }]));
+    const block = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('#composer-mirror .fmt-pre')];
+      const first = boxes[0];
+      const style = first ? getComputedStyle(first) : null;
+      return {
+        boxes: boxes.length,
+        text: boxes.map((b) => b.textContent),
+        display: style ? style.display : '',
+        lines: first ? Math.round(first.getBoundingClientRect().height /
+          parseFloat(style.lineHeight || style.fontSize)) : 0,
+        boldInside: first ? [...first.querySelectorAll('.fmt-bold')].map((b) => b.textContent) : [],
+        boldOutside: [...document.querySelectorAll('#composer-mirror > .fmt-bold')].length,
+        mirrorText: $('#composer-mirror').textContent,
+        areaText: $('#composer').value,
+      };
+    });
+    assert.equal(block.boxes, 1, `a code block is one box: ${JSON.stringify(block.text)}`);
+    assert.equal(block.display, 'block', `the code block is drawn as a block, not inline: ${block.display}`);
+    assert.equal(block.text[0], 'const a = 1;\nconst b = 2;\n', `the block holds both code lines: ${JSON.stringify(block.text[0])}`);
+    assert.ok(block.lines >= 2, `the block is tall enough for both lines: ${block.lines} lines`);
+    assert.deepEqual(block.boldInside, ['a'], `the bold word stays inside the block: ${JSON.stringify(block.boldInside)}`);
+    assert.equal(block.boldOutside, 0, 'no part of the code block is drawn outside its box');
+    assert.equal(block.mirrorText, block.areaText, 'mirror and textarea agree over a multiline code block');
+
     // 6b. The composer trims what it sends. A span measured against the
     // composer has to move onto the text that goes out, or a bold word after
     // leading spaces is refused by the server for not fitting.

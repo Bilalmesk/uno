@@ -34,6 +34,18 @@ const state = {
   searchSenderEntry: null,
   searchDays: 0,
   searchSnapshot: null,
+  // Which half of the search is in front of the reader: the cached messages
+  // ('local') or Telegram's public directory ('public'). Local is the default
+  // every time the palette opens, because the directory is the only search here
+  // that leaves this machine.
+  searchScope: 'local',
+  worldRequest: 0,
+  worldSnapshot: null,
+  // The flood wait belongs to the account and the scope, not to the answer that
+  // was refused: a new keystroke replaces the snapshot, and a wait stored on the
+  // snapshot went with it. This one outlives the view and the palette.
+  worldWaitUntil: 0,
+  worldWaitTimer: null,
   readOutboxByPeer: new Map(),
   messages: [],
   readOutbox: 0,
@@ -212,6 +224,10 @@ const AR = {
   'Search in this chat': 'بحث في هذه المحادثة', 'Series in this channel': 'المسلسلات في هذه القناة',
   'Reload history': 'إعادة تحميل السجل', 'Cached search result': 'نتيجة بحث من الذاكرة المحلية',
   'First unread message': 'أول رسالة غير مقروءة',
+  'Confirming read…': 'جارٍ تأكيد القراءة…',
+  'Retry read confirmation': 'إعادة محاولة تأكيد القراءة',
+  'Could not confirm the read.': 'تعذّر تأكيد القراءة.',
+  'Read not yet confirmed.': 'لم تُؤكّد القراءة بعد.',
   'Could not open the first unread message. Your unread messages are unchanged.': 'تعذّر فتح أول رسالة غير مقروءة. لم تتغيّر رسائلك غير المقروءة.',
   'Uno couldn’t refresh your chat list.': 'لم يتمكن Uno من تحديث قائمة محادثاتك.',
   'Uno refreshed your chat list, but some older messages may not be there.': 'حدّث Uno قائمة محادثاتك، لكن قد لا تكون بعض الرسائل الأقدم موجودة.',
@@ -598,6 +614,48 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
+  'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
+  'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف الشخصي', 'Message font': 'خط الرسائل',
+  'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل الحرف في فقاعات الرسائل على هذا الجهاز فقط. يحتفظ الكود بخطه الثابت العرض.',
+  'Message text size': 'حجم نص الرسائل', 'Chat folder position': 'موضع مجلدات المحادثات',
+  'Show folders above the chat list or in the side rail on this device.': 'إظهار المجلدات أعلى قائمة المحادثات أو في الشريط الجانبي على هذا الجهاز.',
+  'A support report is on the Updates and about page, where you read it before copying it.': 'تقرير الدعم في صفحة التحديثات وحول التطبيق، حيث تقرأه قبل نسخه.',
+  'Advanced': 'متقدّم', 'Build': 'البنية', 'Connection': 'الاتصال', 'Diagnostics': 'التشخيص',
+  'The version, revision and platform you are running.': 'الإصدار والمراجعة والنظام الذي تشغّله.',
+  'What Uno is doing with Telegram right now.': 'ما يفعله Uno مع تيليجرام الآن.',
+  'Chats and peers kept in the local database.': 'المحادثات والأطراف المحفوظة في قاعدة البيانات المحلية.',
+  'Could not read the diagnostics.': 'تعذّرت قراءة التشخيص.', 'Not reported': 'غير مُبلَّغ عنه',
+  'unknown': 'غير معروف', '{chats} chats, {peers} peers': '{chats} محادثة، {peers} طرفًا',
+  'Cached on this device': 'المخزّن على هذا الجهاز',
+  'The chats in your list that Uno has a local copy of.': 'المحادثات في قائمتك التي يحتفظ Uno بنسخة محلية منها.',
+  'Files Uno fetched for you, and how much room they take on this device.': 'ملفات نزّلها Uno لك، والمساحة التي تشغلها على هذا الجهاز.',
+  'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
+  'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
+  'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
+  'Search settings': 'ابحث في الإعدادات',
+  'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
+  '{n} matched but has no public username, so it cannot be opened here.': '{n} تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
+  'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
+  'Public search matches names and usernames, not the text of posts.': 'البحث العام يطابق الأسماء وأسماء المستخدمين، لا نصوص المنشورات.',
+  'Type a name or @username to search Telegram’s public directory.': 'اكتب اسمًا أو @اسم_مستخدم للبحث في دليل تيليجرام العام.',
+  'Searching Telegram…': 'جارٍ البحث في تيليجرام…',
+  'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
+  'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
+  'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
+  'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
+  'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
+  'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
+  'Nothing matched that name.': 'لا شيء يطابق هذا الاسم.',
+  '{n} in the public directory': '{n} في الدليل العام',
+  'Showing the first {n} in the public directory': 'أول {n} في الدليل العام، ضيّق البحث لرؤية غيره.',
+  '{n} more matched but has no public username, so it cannot be opened here.': '{n} أخرى تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
+  'In your chats': 'في محادثاتك', 'Not joined': 'غير منضم', '{n} members': '{n} عضوًا',
+  'Scam': 'احتيال', 'Fake': 'مزيّف', 'Restricted': 'مقيّد',
+  'That chat cannot be opened from here.': 'لا يمكن فتح تلك المحادثة من هنا.',
+  'That username now belongs to a different chat. Search again to see it.': 'اسم المستخدم هذا أصبح لمحادثة أخرى. ابحث مرة أخرى لتراه.',
   'Chat profile': 'ملف المحادثة',
   'Telegram user': 'مستخدم تيليجرام', 'Telegram contact': 'جهة اتصال على تيليجرام',
   'Mutual contact': 'جهة اتصال مشتركة', 
@@ -4965,6 +5023,9 @@ function insertAtCursor(box, text) {
 // is two units on both sides of the wire, which is what keeps a bold word after
 // an emoji bold.
 const COMPOSER_FORMATS = ['bold', 'italic', 'code', 'pre', 'underline', 'strike', 'spoiler', 'quote'];
+// The styles that draw as a box rather than as inline decoration. They are
+// drawn once for a whole run of segments; the rest are inline.
+const BLOCK_FORMATS = ['pre'];
 const draftFormats = new Map();
 let editingFormat = [];
 let composerBefore = '';
@@ -5090,22 +5151,56 @@ function renderComposerMirror() {
   const list = composerFormat()
     .filter((e) => e.o >= 0 && e.l > 0 && e.o + e.l <= text.length)
     .sort((a, b) => a.o - b.o || b.l - a.l);
-  const marks = new Map();
-  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
-  for (const e of list) {
-    at(e.o).open.push('<span class="fmt-' + e.t + '">');
-    at(e.o + e.l).close.push('</span>');
+  // Styles are drawn per segment rather than as open and close tags at the
+  // range edges. Two ranges that overlap partially cannot both be expressed as
+  // a tag pair without crossing, which is how "abc" bold plus "cde" italic used
+  // to draw bold through "de" (#393): every boundary is a segment edge, and a
+  // segment is wrapped in exactly the styles covering it, so nothing crosses.
+  const points = new Set([0, text.length]);
+  for (const e of list) { points.add(e.o); points.add(e.o + e.l); }
+  const edges = Array.from(points).filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
+  const segments = [];
+  for (let i = 0; i < edges.length - 1; i += 1) {
+    const from = edges[i];
+    const to = edges[i + 1];
+    if (to <= from) continue;
+    segments.push({
+      from,
+      to,
+      covering: COMPOSER_FORMATS.filter((type) =>
+        list.some((e) => e.t === type && e.o <= from && e.o + e.l >= to)),
+    });
   }
-  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  // A block style is a box of its own: `pre` has padding, a background and
+  // margins. Drawing it once per segment puts a padded box around every styled
+  // piece inside a code block, so a partly bold code block came out as several
+  // boxes stacked with margins between them. The block is drawn once for the
+  // run of consecutive segments that share it, and the inline styles stay
+  // inside that one container.
   let out = '';
-  let cursor = 0;
-  for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
-    const mark = marks.get(p);
-    out += mark.close.reverse().join('') + mark.open.join('');
-    cursor = p;
+  for (let i = 0; i < segments.length;) {
+    const block = segments[i].covering.filter((type) => BLOCK_FORMATS.includes(type));
+    let end = i + 1;
+    while (block.length && end < segments.length &&
+      BLOCK_FORMATS.every((type) => segments[end].covering.includes(type))) {
+      end += 1;
+    }
+    let inner = '';
+    for (let k = i; k < end; k += 1) {
+      const piece = segments[k];
+      let wrapped = esc(text.slice(piece.from, piece.to));
+      const inline = piece.covering.filter((type) => !block.includes(type));
+      for (let n = inline.length - 1; n >= 0; n -= 1) {
+        wrapped = '<span class="fmt-' + inline[n] + '">' + wrapped + '</span>';
+      }
+      inner += wrapped;
+    }
+    for (let n = block.length - 1; n >= 0; n -= 1) {
+      inner = '<span class="fmt-' + block[n] + '">' + inner + '</span>';
+    }
+    out += inner;
+    i = end;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
   // A trailing newline would collapse in the mirror and leave the last line
   // shorter than the textarea's, so a zero-width space holds the height.
   mirror.innerHTML = text.endsWith('\n') ? out + '\u200b' : out;
@@ -8285,6 +8380,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   $('#search-latest').hidden = linkedPost?.verifyAccess === true;
   // An unread jump keeps its own back-to-latest exit, in the chat's language.
   $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
+  paintChannelFinalRead();
 }
 
 function linkedPostCurrent(view) {
@@ -8297,6 +8393,58 @@ function unreadJumpCurrent(view) {
   return view !== null && view === unreadJumpView && !accountView.changing &&
     signedInAccount() === view.account && chatMenuScope() === view.scope &&
     state.chatLoad === view.load && state.active === view.peer && state.searchTarget === view.post;
+}
+
+function paintChannelFinalRead() {
+  const button = $('#retry-channel-read');
+  if (!button) return;
+  const receipt = unreadJumpView && unreadJumpCurrent(unreadJumpView) ? unreadJumpView.finalRead : null;
+  const pending = receipt?.status === 'pending';
+  const restoreHistoryFocus = !receipt && document.activeElement === button;
+  button.hidden = !receipt;
+  button.setAttribute('aria-disabled', String(pending));
+  if (restoreHistoryFocus) $('#messages').focus({ preventScroll: true });
+  button.textContent = t('Retry read confirmation');
+  const status = $('#channel-read-status');
+  status.textContent = receipt ? t(pending ? 'Confirming read…' :
+    receipt.status === 'failed' ? 'Could not confirm the read.' : 'Read not yet confirmed.') : '';
+}
+
+async function submitChannelFinalRead(view) {
+  if (!view || !unreadJumpCurrent(view) || !$('#app').classList.contains('reading')) return;
+  const receipt = view.finalRead;
+  if (!receipt || receipt.status === 'pending') return;
+  receipt.status = 'pending';
+  paintChannelFinalRead();
+  let failed = false;
+  try {
+    await api('/api/read', { method: 'POST', body: JSON.stringify({ peer: view.peer, max_id: receipt.maxID }) });
+  } catch {
+    failed = true;
+  }
+  if (!unreadJumpCurrent(view) || view.finalRead !== receipt) return;
+  if (receipt.confirmed) view.finalRead = null;
+  else receipt.status = failed ? 'failed' : 'awaiting';
+  paintChannelFinalRead();
+}
+
+function confirmChannelFinalRead(payload, dialog) {
+  const view = unreadJumpView;
+  const receipt = view?.finalRead;
+  const cursor = telegramCursor(payload.read_inbox);
+  if (!receipt || !unreadJumpCurrent(view) || payload.peer_key !== view.peer ||
+      cursor < receipt.maxID || !Number.isInteger(payload.unread) || payload.unread < 0) return;
+  const hasNewer = telegramCursor(dialog.top_message) > cursor ||
+    state.messages.some((m) => m.peer_key === view.peer && !m.deleted && telegramCursor(m.msg_id) > cursor);
+  if (payload.unread === 0 && !hasNewer) {
+    setSearchContext(0);
+    return;
+  }
+  // This boundary was acknowledged, but newer posts remain. Unlock further
+  // progress only after this visit's outstanding request has settled.
+  receipt.confirmed = true;
+  if (receipt.status !== 'pending') view.finalRead = null;
+  paintChannelFinalRead();
 }
 
 // A chat whose boundary message turned out to be missing from the cache: the
@@ -8323,7 +8471,8 @@ function visibleUnreadIDs(box) {
 // counts down instead of dropping in one step.
 function scanVisibleUnread() {
   if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView) || partialReadBusy) return;
-  if (!state.active || state.active !== unreadJumpView.peer || unreadJumpView.unresolved) return;
+  if (!state.active || state.active !== unreadJumpView.peer || unreadJumpView.unresolved ||
+      unreadJumpView.finalRead) return;
   const now = Date.now();
   if (now - partialReadAt < 400) return;
   const box = $('#messages');
@@ -8352,6 +8501,13 @@ function scanVisibleUnread() {
   }
   const top = telegramCursor(state.dialogs.find((d) => d.peer.key === state.active)?.dialog?.top_message);
   if (top && boundary >= top) {
+    if (state.active.startsWith('channel:')) {
+      if (!$('#app').classList.contains('reading')) return;
+      const view = unreadJumpView;
+      view.finalRead = { maxID: boundary };
+      void submitChannelFinalRead(view);
+      return;
+    }
     // The bottom of the chat is on screen: this is a whole-chat read, with
     // ConfirmReadThrough's own guards, exactly as if the chat was opened on
     // the newest message.
@@ -8359,8 +8515,7 @@ function scanVisibleUnread() {
     $('#search-context').hidden = true;
     $('#chat-pane').classList.remove('search-context');
     state.searchTarget = 0;
-    const maxID = state.active.startsWith('channel:') ? boundary :
-      state.messages.reduce((top2, m) => m.peer_key === state.active &&
+    const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
     if (maxID) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: maxID }) }).catch(() => {});
@@ -10111,7 +10266,22 @@ function renderSearchFilters() {
   // The forward picker reuses this overlay to choose a chat. An attachment
   // filter means nothing there, so the control leaves rather than sitting
   // above a list it cannot apply.
-  if (state.forwardID) { bar.hidden = true; bar.replaceChildren(); clearSearchNarrow(); return; }
+  if (state.forwardID) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    clearSearchNarrow();
+    // The scopes are the same choice as the filters: "Public Telegram" in a
+    // picker whose job is to choose a destination would replace the
+    // destinations with directory rows that open a peer instead of forwarding
+    // to it, and "My chats" would clear the list. Both leave with the filters.
+    const scopes = $('#palette-scopes');
+    if (scopes) scopes.hidden = true;
+    const note = $('#palette-note');
+    if (note) { note.textContent = ''; note.hidden = true; }
+    return;
+  }
+  const scopes = $('#palette-scopes');
+  if (scopes) scopes.hidden = false;
   bar.hidden = false;
   bar.innerHTML = SEARCH_FILTERS.map(([id, label]) =>
     `<button type="button" class="palette-chip" data-filter="${id}" aria-pressed="${state.searchFilter === id}">` +
@@ -10162,6 +10332,7 @@ function beginSearch(query) {
 }
 
 function renderSearchResults() {
+  if (state.searchScope === 'public') return; // The public view owns the box.
   const box = $('#palette-results');
   const count = $('#palette-count');
   const view = state.searchSnapshot;
@@ -10240,6 +10411,7 @@ function openSearch(peer = null) {
   const label = peer ? t('Search cached messages in this chat') : t('Search every message you have cached');
   input.placeholder = label;
   input.setAttribute('aria-label', label);
+  if (state.searchScope === 'public') setSearchScope('local');
   input.focus();
   input.select();
   void runSearch(beginSearch(input.value));
@@ -10267,6 +10439,360 @@ async function runSearch(view) {
     view.phase = 'failed';
   }
   renderSearchResults();
+}
+
+// ---------------------------------------------------------------------------
+// The public directory.
+//
+// Telegram's contacts.search matches names and usernames, not the text of
+// posts, and it is a request to Telegram for every query: it can be rate
+// limited per account, and the account is the reader's. So this half is a scope
+// they choose, it waits longer than the local search, one query at a time, and
+// it says what it is in plain words rather than leaving an empty group looking
+// broken.
+
+const WORLD_SCOPE_NOTE = 'Public search matches names and usernames, not the text of posts.';
+const WORLD_DEBOUNCE_MS = 450;
+
+function worldSnapshotCurrent(view) {
+  // The same conditions the local gate uses, in the same order. Each one closes
+  // a way for a stale answer to draw: the scope, the snapshot, the request, a
+  // palette that is still open, a forward that is not running, and the account
+  // the question was asked for - a directory answer from the previous account
+  // would otherwise draw that account's rows into this one.
+  return !!view && state.searchScope === 'public' && state.worldSnapshot === view &&
+    state.worldRequest === view.request && !$('#overlay').hidden && !state.forwardID &&
+    view.account === signedInAccount();
+}
+
+function setSearchScope(scope) {
+  // The picker has no scope: it chooses a destination. Guarded here as well as
+  // by hiding the row, because a click that arrives from a queued event or a
+  // keyboard path must not turn a forward into a directory search.
+  if (state.forwardID) return;
+  const next = scope === 'public' ? 'public' : 'local';
+  if (state.searchScope === next) return;
+  state.searchScope = next;
+  state.worldRequest++;
+  state.worldSnapshot = null;
+  state.searchRequest++;
+  state.searchSnapshot = null;
+  for (const button of $$('#palette-scopes .palette-scope')) {
+    button.setAttribute('aria-pressed', String(button.dataset.scope === next));
+  }
+  const note = $('#palette-note');
+  if (note) {
+    note.textContent = next === 'public' ? t(WORLD_SCOPE_NOTE) : '';
+    note.hidden = next !== 'public';
+  }
+  // The field says what it searches. In the public scope that is the directory
+  // by name or username - not "every message you have cached", and not "in this
+  // chat", which the directory does not search at all.
+  const input = $('#palette-input');
+  if (input) {
+    const label = next === 'public'
+      ? t('Type a name or @username to search Telegram’s public directory.')
+      : (state.searchPeer ? t('Search cached messages in this chat') : t('Search every message you have cached'));
+    input.placeholder = label;
+    input.setAttribute('aria-label', label);
+  }
+  // The filters narrow cached messages; in the public scope there are none.
+  const filters = $('#palette-filters');
+  if (filters) filters.hidden = next === 'public';
+  clearSearchNarrow();
+  $('#palette-results').replaceChildren();
+  $('#palette-count').textContent = '';
+  const query = $('#palette-input')?.value || '';
+  if (next === 'public') {
+    beginWorldSearch(query);
+    if (query.trim()) void runWorldSearch();
+  } else if (query.trim()) {
+    void runSearch(beginSearch(query));
+  }
+}
+
+function beginWorldSearch(query) {
+  // A wait that is still running is inherited, not reset: the snapshot is
+  // replaced on every keystroke, and a wait kept only on the snapshot was gone
+  // by the next character, so the query it was meant to stop went out anyway.
+  const waiting = state.worldWaitUntil > Date.now();
+  const view = {
+    request: ++state.worldRequest, query: String(query || ''),
+    phase: waiting ? 'waiting' : (String(query || '').trim() ? 'pending' : 'idle'),
+    exact: null, results: [], hidden: 0,
+    wait: waiting ? Math.max(1, Math.ceil((state.worldWaitUntil - Date.now()) / 1000)) : 0,
+    waitUntil: waiting ? state.worldWaitUntil : 0, error: '',
+    // Which account asked. A directory answer belongs to the session that asked
+    // for it; without this the guard cannot tell one account from another.
+    account: signedInAccount(),
+  };
+  state.worldSnapshot = view;
+  // One timer per scope, re-armed rather than stacked, and it reads the current
+  // snapshot when it fires so the query typed during the wait is the one that
+  // runs when the wait ends.
+  if (waiting) armWorldWait(state.worldWaitUntil);
+  renderWorldResults();
+  return view;
+}
+
+function armWorldWait(until) {
+  if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+  state.worldWaitTimer = null;
+  const remaining = until - Date.now();
+  if (!(remaining > 0)) { state.worldWaitUntil = 0; return; }
+  state.worldWaitUntil = until;
+  state.worldWaitTimer = setTimeout(() => {
+    state.worldWaitTimer = null;
+    state.worldWaitUntil = 0;
+    const current = state.worldSnapshot;
+    if (!current) return;
+    if (current.phase === 'waiting') {
+      current.phase = 'idle';
+      current.wait = 0;
+      current.waitUntil = 0;
+      renderWorldResults();
+    }
+    if (current.query.trim()) void runWorldSearch();
+  }, remaining);
+}
+
+async function runWorldSearch() {
+  const view = state.worldSnapshot;
+  if (!worldSnapshotCurrent(view) || !view.query.trim()) return;
+  // A flood wait has to stop the queries, not just describe them: every extra
+  // request lengthens it, and the account that pays is the reader's. Read from
+  // the scope, because the view in hand is the one this keystroke just built.
+  if (state.worldWaitUntil && Date.now() < state.worldWaitUntil) return;
+  const params = new URLSearchParams({ q: view.query.trim() });
+  let status = 0, data = null;
+  try {
+    const res = await fetch('/api/search/public?' + params, { headers: { 'Accept': 'application/json' } });
+    status = res.status;
+    try { data = await res.json(); } catch (e) { data = null; }
+  } catch {
+    if (worldSnapshotCurrent(view)) { view.phase = 'failed'; renderWorldResults(); }
+    return;
+  }
+  if (!worldSnapshotCurrent(view)) return;
+  if (status === 429) {
+    // Telegram's own number, shown as a wait rather than retried in a loop:
+    // the account that pays for a retry is the reader's.
+    const wait = Number(data && data.retry_after) || 0;
+    view.phase = 'waiting';
+    view.wait = wait;
+    // A second 429 while one is live replaces the wait rather than adding a
+    // second timer to it: the later number is the one Telegram is enforcing.
+    if (wait > 0) armWorldWait(Date.now() + wait * 1000);
+    else state.worldWaitUntil = 0;
+    view.waitUntil = state.worldWaitUntil;
+    renderWorldResults();
+    return;
+  }
+  if (status !== 200 || !data || typeof data !== 'object') {
+    view.phase = 'failed';
+    // The server names the kind of failure and the page owns the sentence: a
+    // forwarded sentence was English inside the Arabic interface, and the raw
+    // error can carry a deadline or a data centre address.
+    view.error = (data && typeof data.code === 'string' && data.code) || '';
+    renderWorldResults();
+    return;
+  }
+  // The server sends [] for an answer that matched nothing, and null only from
+  // a build that predates that. Both mean "no rows", and neither is a failure:
+  // reading null as a broken answer would turn "nothing matched" into an error.
+  const rows = Array.isArray(data.results) ? data.results : (data.results == null ? [] : null);
+  if (!rows) {
+    view.phase = 'failed';
+    renderWorldResults();
+    return;
+  }
+  view.exact = data.exact && typeof data.exact === 'object' ? data.exact : null;
+  view.results = rows.filter((row) => row && typeof row.kind === 'string' &&
+    Number.isSafeInteger(row.id) && row.id > 0);
+  view.hidden = Number(data.hidden) || 0;
+  // The directory cannot say how many matches exist, only that this page was
+  // full. A count printed as if it were the total is a wrong answer that looks
+  // right, so the page says which part of the list it is showing.
+  view.truncated = data.truncated === true;
+  view.phase = 'ready';
+  renderWorldResults();
+}
+
+// Each sentence is a t() literal so the Arabic table can see it. A code the
+// page does not know is a failure it cannot describe, which is the generic line.
+function worldErrorLine(code) {
+  switch (code) {
+    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
+    case 'search_timeout': return t('The directory took too long to answer. Try again.');
+    default: return t('Could not search the public directory. Try again.');
+  }
+}
+
+function worldPeerKey(row) {
+  return (row.kind === 'user' ? 'user:' : 'channel:') + row.id;
+}
+
+function renderWorldResults() {
+  if (state.searchScope !== 'public') return;
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.worldSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!view || !view.query.trim()) {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Type a name or @username to search Telegram’s public directory.'))}</div>`;
+    return;
+  }
+  if (view.phase === 'pending') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Searching Telegram…'))}</div>`;
+    return;
+  }
+  if (view.phase === 'waiting') {
+    const line = view.wait > 0
+      ? t('Telegram asks you to wait {s}s before searching again.').replace('{s}', String(view.wait))
+      : t('Telegram is rate limiting this account. Try again shortly.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    return;
+  }
+  if (view.phase === 'failed') {
+    // The server's own sentence when it sent one, ours when it did not: a
+    // connection that is not up yet and a request that timed out need different
+    // answers, and one line for both told the reader nothing.
+    const line = worldErrorLine(view.error);
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    return;
+  }
+  const groups = [];
+  if (view.exact) groups.push([t('Exact username'), [view.exact]]);
+  const channels = view.results.filter((row) => row.kind === 'channel' || row.kind === 'group');
+  const people = view.results.filter((row) => row.kind === 'user');
+  if (channels.length) groups.push([t('Channels and groups'), channels]);
+  if (people.length) groups.push([t('People'), people]);
+  if (!groups.length) {
+    // A name can match only chats with no public username: nothing here can be
+    // opened, and saying "nothing matched" would be false about the search.
+    const message = view.hidden > 0
+      ? t('{n} matched but has no public username, so it cannot be opened here.').replace('{n}', String(view.hidden))
+      : t('Nothing matched that name.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(message)}</div>`;
+    return;
+  }
+  const total = (view.exact ? 1 : 0) + view.results.length;
+  count.textContent = view.truncated
+    ? t('Showing the first {n} in the public directory').replace('{n}', String(total))
+    : t('{n} in the public directory').replace('{n}', String(total));
+  for (const [title, rows] of groups) {
+    const section = document.createElement('div');
+    section.className = 'palette-group';
+    const heading = document.createElement('div');
+    heading.className = 'palette-group-title';
+    heading.textContent = title;
+    section.append(heading);
+    for (const row of rows) section.append(worldRow(row));
+    box.append(section);
+  }
+  if (view.hidden > 0) {
+    const note = document.createElement('p');
+    note.className = 'palette-note';
+    note.textContent = t('{n} more matched but has no public username, so it cannot be opened here.')
+      .replace('{n}', String(view.hidden));
+    box.append(note);
+  }
+}
+
+function worldRow(row) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'palette-row';
+  button.dataset.username = row.username || '';
+  button.dataset.peer = worldPeerKey(row);
+  const title = document.createElement('span');
+  title.className = 'palette-row-title';
+  title.textContent = row.title || (row.username ? '@' + row.username : worldPeerKey(row));
+  button.append(title);
+  if (row.username) {
+    const handle = document.createElement('span');
+    handle.className = 'palette-row-meta';
+    handle.textContent = '@' + row.username;
+    button.append(handle);
+  }
+  if (row.members) {
+    const members = document.createElement('span');
+    members.className = 'palette-row-meta';
+    members.textContent = t('{n} members').replace('{n}', String(row.members));
+    button.append(members);
+  }
+  // Telegram's own marks, before the row's state: a directory row is a
+  // stranger's channel with a title, a username and a member count, and a
+  // channel impersonating a real one looks identical without them.
+  const dishonest = [];
+  if (row.scam) dishonest.push(t('Scam'));
+  if (row.fake) dishonest.push(t('Fake'));
+  if (dishonest.length || row.restricted) {
+    const warn = document.createElement('span');
+    warn.className = 'palette-row-warning';
+    if (dishonest.length) warn.append(document.createTextNode(dishonest.join(' · ')));
+    if (row.restricted) {
+      // Its own element: restricted says the content is limited somewhere, not
+      // that the channel is dishonest, and the stylesheet already colours it
+      // differently. A selector for an element nobody made is not a rule.
+      if (dishonest.length) warn.append(document.createTextNode(' · '));
+      const limited = document.createElement('span');
+      limited.className = 'palette-row-restricted';
+      limited.textContent = t('Restricted');
+      warn.append(limited);
+    }
+    button.append(warn);
+  }
+  const state_ = document.createElement('span');
+  state_.className = 'palette-row-state';
+  state_.textContent = row.in_chats ? t('In your chats') : (row.joinable ? t('Not joined') : '');
+  button.append(state_);
+  button.disabled = !row.username;
+  button.addEventListener('click', () => void openWorldResult(row, button));
+  return button;
+}
+
+// Opening a directory result goes through the link flow, which resolves the
+// username again and previews without joining. A username can be reassigned, so
+// what comes back may not be what the list showed: that is refused and asked for
+// again rather than opened, and nothing here ever offers Join for a chat the
+// reader did not see in the list.
+async function openWorldResult(row, button) {
+  if (!row.username) return;
+  const expected = worldPeerKey(row);
+  // The resolve is a request, and the palette can move on while it is in
+  // flight: a new query, a closed palette, a different account. Anything that
+  // arrives after that must not close a newer palette or navigate in it, so the
+  // state it belongs to is captured here and checked before acting.
+  const view = state.worldSnapshot;
+  const account = signedInAccount();
+  const stillWanted = () => state.searchScope === 'public' && state.worldSnapshot === view &&
+    signedInAccount() === account && !$('#overlay').hidden;
+  button.disabled = true;
+  try {
+    const data = await api('/api/open-link', {
+      method: 'POST', body: JSON.stringify({ url: 'https://t.me/' + row.username }),
+    });
+    if (!stillWanted()) return;
+    if (!data || !data.peer) {
+      toast(t('That chat cannot be opened from here.'), true);
+      return;
+    }
+    if (data.peer !== expected) {
+      // The username now belongs to a different chat. Do not open it, and do
+      // not carry the old row's identity onto the new one.
+      toast(t('That username now belongs to a different chat. Search again to see it.'), true);
+      return;
+    }
+    closeOverlays();
+    void openPeer(data.peer, data.post || 0);
+  } catch (err) {
+    if (!stillWanted()) return;
+    toast(err && err.message ? err.message : t('That chat cannot be opened from here.'), true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function dismissSearch() {
@@ -10320,6 +10846,11 @@ function closeOverlays() {
   state.searchRequest++;
   state.searchSnapshot = null;
   searchReturn = null;
+  // The wait itself stays - it is the account's, and Telegram is still counting
+  // it down - but the timer that would resume the search does not outlive the
+  // palette. The next search re-arms it from state.worldWaitUntil.
+  if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+  state.worldWaitTimer = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
   const folderReturn = settings.open ? folderSettingsReturn : null;
@@ -10564,7 +11095,15 @@ async function loadAccountSessions(outcome = '') {
     renderAccountSessions();
   } catch (err) {
     if (isCurrent()) {
-      const error = err.message || t('Could not load active sessions.');
+      // A server or transport failure arrives in the server's own words. Some
+      // of those words are ours - "Telegram did not answer." is a sentence the
+      // interface says elsewhere and can say in the reader's language - and
+      // those stay. One that is not in the table ("File not found") is a raw
+      // system error the reader can do nothing with: they get our sentence and
+      // the raw text goes to the log a bug report can carry.
+      const ours = !!err.message && Object.prototype.hasOwnProperty.call(AR, err.message);
+      if (err.status && !ours) console.warn('active sessions: request failed', err.status, err.message);
+      const error = ours ? err.message : t('Could not load active sessions.');
       status.textContent = outcome ? outcome + ' ' + error : error;
     }
   }
@@ -10722,14 +11261,123 @@ function selectSettingsTab(id, focus = false) {
   if (focus) selected.focus({ preventScroll: true });
   if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
+  if (id === 'settings-tab-storage') void renderStorageSettings();
+  if (id === 'settings-tab-advanced') void renderAdvancedSettings();
+  else clearAdvancedSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
 }
 
+// The count line under the settings search. English has two forms and Arabic
+// has six, and "1 sections match" is the kind of wrong a test can pin as right
+// if it asserts the sentence instead of the number, so the forms live in one
+// place per language and the test drives this function for both.
+const SETTINGS_MATCH_FORMS = {
+  en: { one: '{n} section matches', other: '{n} sections match' },
+  ar: {
+    zero: 'لا أقسام مطابقة',
+    one: 'قسم واحد مطابق',
+    two: 'قسمان مطابقان',
+    few: '{n} أقسام مطابقة',
+    many: '{n} قسمًا مطابقًا',
+    other: '{n} قسم مطابق',
+  },
+};
+
+// The same for the file count, for the same reason: Arabic's dual is not "2
+// ملفات", and a count noun is the first place a two-form table shows.
+const SETTINGS_FILE_FORMS = {
+  en: { one: '1 file, {size}', other: '{n} files, {size}' },
+  ar: {
+    zero: 'لا ملفات، {size}',
+    one: 'ملف واحد، {size}',
+    two: 'ملفان، {size}',
+    few: '{n} ملفات، {size}',
+    many: '{n} ملفًا، {size}',
+    other: '{n} ملف، {size}',
+  },
+};
+
+function settingsFileCountLabel(count, size) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_FILE_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', new Intl.NumberFormat(lang).format(count)).replace('{size}', size);
+}
+
+function settingsMatchLabel(count) {
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const forms = SETTINGS_MATCH_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', String(count));
+}
+
+// Whether a section exists at all is separate from whether the search is
+// showing it: the Downloads panel only exists in the desktop bridge, and a
+// filter that un-hid it would offer a page that cannot load anything.
+function setSettingsTabAvailable(tab, available) {
+  if (!tab) return;
+  tab.dataset.available = available ? '1' : '0';
+  tab.hidden = !available;
+}
+
+// The search filters sections by their own names and by the labels of the
+// controls inside them, so a switch is found by what it says rather than by
+// where it was filed. The panel text is the index: it is the same words the
+// reader sees, so it cannot drift from them the way a hand-kept list would.
+function filterSettingsTabs(query) {
+  const tabs = $$('.settings-tab', $('#settings'));
+  const q = String(query || '').trim().toLowerCase();
+  let shown = 0;
+  for (const tab of tabs) {
+    const available = tab.dataset.available !== '0';
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    const haystack = (tab.textContent + ' ' + (panel ? panel.textContent : '')).toLowerCase();
+    const match = available && (!q || haystack.includes(q));
+    tab.hidden = !match;
+    if (match) shown += 1;
+  }
+  const count = $('#settings-search-count');
+  if (count) {
+    count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
+  }
+  if (!shown) return 0;
+  // The selected section cannot stay selected while it is filtered out, or the
+  // page would show a panel with no row in the list to explain it.
+  const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+  if (!selected || selected.hidden) {
+    const first = tabs.find(tab => !tab.hidden);
+    if (first) selectSettingsTab(first.id);
+  }
+  return shown;
+}
+
 function bindSettingsTabs() {
   const list = $('#settings [role="tablist"]');
-  $('#settings-tab-downloads').hidden = !useBridge();
+  setSettingsTabAvailable($('#settings-tab-downloads'), useBridge());
+  for (const tab of $$('.settings-tab', $('#settings'))) {
+    if (tab.dataset.available === undefined) setSettingsTabAvailable(tab, true);
+  }
+  const search = $('#settings-search');
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = '1';
+    search.addEventListener('input', () => filterSettingsTabs(search.value));
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && search.value) {
+        // Clear the filter before the dialog's own Escape closes Settings.
+        event.stopPropagation();
+        event.preventDefault();
+        search.value = '';
+        filterSettingsTabs('');
+        return;
+      }
+      if (event.key === 'Enter') {
+        const first = $$('.settings-tab', $('#settings')).find(tab => !tab.hidden);
+        if (first) { event.preventDefault(); selectSettingsTab(first.id, true); }
+      }
+    });
+  }
   const shortcutList = $('#shortcut-list');
   if (shortcutList && !shortcutList.dataset.overflowBound) {
     shortcutList.dataset.overflowBound = '1';
@@ -10781,10 +11429,152 @@ function updateShortcutOverflow() {
   cue.hidden = !more;
 }
 
+// Storage is a read-out of what this device holds, from two places that
+// already exist: the chat list the page is showing, and the download rows the
+// core keeps. Nothing here is estimated and nothing is a switch - a clear-cache
+// button that only looked like one would be worse than no button.
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  const lang = document.documentElement.lang === 'ar' ? 'ar' : 'en';
+  const number = (value) => new Intl.NumberFormat(lang).format(value);
+  let text;
+  if (n < 1024) {
+    text = t('{n} B').replace('{n}', number(n));
+  } else {
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = n / 1024, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+    const rounded = value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+    text = t('{n} {unit}').replace('{n}', number(rounded)).replace('{unit}', units[unit]);
+  }
+  return ltrIsolate(text);
+}
+
+// A Latin run inside an Arabic sentence reorders itself: the unit lands on the
+// wrong side of the number, and a version triple reads backwards. The isolate
+// keeps the run together, in its own direction, inside whatever sentence it
+// sits in.
+function ltrIsolate(text) {
+  return '\u2066' + text + '\u2069';
+}
+
+async function renderStorageSettings() {
+  const chats = $('#storage-chats');
+  const files = $('#storage-files');
+  if (!chats || !files) return;
+  // The prose around the numbers is translated here rather than in the markup:
+  // a sentence written into the page cannot be translated by a table keyed on
+  // the English it starts as, and Settings' older panels are still English in
+  // Arabic for exactly that reason.
+  const chatsHint = $('#storage-chats-hint');
+  if (chatsHint) chatsHint.textContent = t('The chats in your list that Uno has a local copy of.');
+  const filesHint = $('#storage-files-hint');
+  if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
+  chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);
+  files.textContent = t('Counting…');
+  try {
+    const data = await api('/api/downloads');
+    const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
+    const done = rows.filter((row) => row && row.state === 'done');
+    const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
+    files.textContent = done.length ? settingsFileCountLabel(done.length, formatBytes(bytes)) : t('None yet');
+  } catch {
+    // A download list that cannot be read is not a number, and saying so is
+    // better than a zero that reads as "nothing downloaded".
+    files.textContent = t('Could not read the download list.');
+  }
+}
+
+// Advanced is the page a person opens when something is wrong: the build they
+// are running, what the connection is doing, and what is cached.
+//
+// It has no copy button on purpose. A support report is copied from the Updates
+// page, through the review step that shows the allowlisted text before anything
+// reaches the clipboard; a second copy path here would hand over whatever the
+// endpoint returned, including a field nobody reviewed.
+//
+// The numbers are the open panel's, for the open profile: the account and the
+// panel are captured before the request and checked before anything is drawn,
+// so a reply that arrives after the reader moved on is dropped rather than
+// drawn under someone else's name.
+function advancedToken() {
+  return { account: signedInAccount(), scope: accountView.snapshot?.scope || '', panel: '#settings-panel-advanced' };
+}
+
+function advancedCurrent(token) {
+  return token.account && token.account === signedInAccount() &&
+    token.scope === (accountView.snapshot?.scope || '') && !accountView.changing &&
+    $('#settings').open && !$(token.panel).hidden;
+}
+
+function clearAdvancedSettings() {
+  for (const id of ['#advanced-build', '#advanced-connection', '#advanced-cache']) {
+    const node = $(id);
+    if (node) node.textContent = '…';
+  }
+}
+
+async function renderAdvancedSettings() {
+  const build = $('#advanced-build');
+  const connection = $('#advanced-connection');
+  const cache = $('#advanced-cache');
+  if (!build || !connection || !cache) return;
+  $('#advanced-build-hint').textContent = t('The version, revision and platform you are running.');
+  $('#advanced-connection-hint').textContent = t('What Uno is doing with Telegram right now.');
+  $('#advanced-cache-hint').textContent = t('Chats and peers kept in the local database.');
+  $('#advanced-copy-hint').textContent = t('A support report is on the Updates and about page, where you read it before copying it.');
+  const token = advancedToken();
+  if (!advancedCurrent(token)) return;
+  try {
+    const data = await api('/api/support-report');
+    if (!advancedCurrent(token)) return;
+    const version = data && data.version ? String(data.version) : t('unknown');
+    const revision = data && data.revision ? String(data.revision).slice(0, 7) : t('unknown');
+    const platform = data && data.platform ? String(data.platform) : t('unknown');
+    build.textContent = ltrIsolate([version, revision, platform].join(' · '));
+    connection.textContent = data && data.connection ? String(data.connection) : t('unknown');
+    const counts = (data && data.counts) || null;
+    cache.textContent = counts
+      ? t('{chats} chats, {peers} peers').replace('{chats}', String(counts.dialogs))
+        .replace('{peers}', String(counts.peers))
+      : t('Not reported');
+  } catch {
+    if (!advancedCurrent(token)) return;
+    build.textContent = t('Could not read the diagnostics.');
+    connection.textContent = t('Could not read the diagnostics.');
+    cache.textContent = t('Could not read the diagnostics.');
+  }
+}
+
+// Settings is written as markup, and a sentence written into the markup cannot
+// be translated by a table keyed on the English it starts as. So the captions
+// are walked once when the dialog opens and each one is looked up: an entry
+// makes it Arabic, and no entry leaves it exactly as written, which is why this
+// can land one panel at a time. Dynamic lines - statuses, read-outs, the about
+// block - are skipped by id, because their text belongs to whatever wrote it.
+const SETTINGS_DYNAMIC = /^(update-check-status|storage-|advanced-|support-report-|private-log-|about$)/;
+
+function translateSettingsCaptions(root) {
+  for (const node of root.querySelectorAll('p, strong, label')) {
+    if (node.children.length) continue;
+    if (node.id && SETTINGS_DYNAMIC.test(node.id)) continue;
+    if (node.closest('.about')) continue;
+    const text = node.textContent.trim();
+    if (!text) continue;
+    const translated = t(text);
+    if (translated !== text) node.textContent = translated;
+  }
+}
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  // Settings opens unfiltered: a filter left from last time would hide the
+  // section the reader was sent to.
+  const search = $('#settings-search');
+  if (search && search.value) { search.value = ''; filterSettingsTabs(''); }
   renderSettings();
+  translateSettingsCaptions(dialog);
   selectSettingsTab(tab);
   dialog.showModal();
   selectSettingsTab(tab, tab !== 'settings-tab-appearance');
@@ -11358,6 +12148,7 @@ function handleEvent(name, payload) {
       if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
       // A confirmed cursor is at least as far as provisional viewport progress.
       if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
+      confirmChannelFinalRead(payload, d);
       if (listChanged) renderDialogs();
       break;
     }
@@ -13916,7 +14707,8 @@ function bindApp() {
 
   const noteUnreadScrollIntent = (event) => {
     const view = unreadJumpView;
-    if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved || !unreadJumpCurrent(view)) return;
+    if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved ||
+        view.finalRead || !unreadJumpCurrent(view)) return;
     const box = $('#messages');
     view.scrollIntent = null;
     if (event.type === 'pointerdown') return;
@@ -13972,6 +14764,21 @@ function bindApp() {
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
   });
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
+  const readRetry = document.createElement('button');
+  readRetry.type = 'button';
+  readRetry.id = 'retry-channel-read';
+  readRetry.className = 'link-btn';
+  readRetry.hidden = true;
+  const readStatus = document.createElement('div');
+  readStatus.id = 'channel-read-status';
+  readStatus.setAttribute('role', 'status');
+  const readContext = document.createElement('div');
+  const contextLabel = $('#search-context-label');
+  contextLabel.before(readContext);
+  readContext.append(contextLabel, readStatus, readRetry);
+  readRetry.addEventListener('click', (event) => {
+    if (event.isTrusted) void submitChannelFinalRead(unreadJumpView);
+  });
   $('#search-latest').addEventListener('click', () => {
     if (!state.active || $('#search-latest').hidden) return;
     if (linkedPostView && !linkedPostCurrent(linkedPostView)) return;
@@ -14016,19 +14823,66 @@ function bindApp() {
     input.setSelectionRange(value.length, value.length);
   });
 
+  // One walk for both scopes: the rows differ, the keys do not. Returns true
+  // when it handled the key, so the caller can fall through to its own rules.
+  const walkPaletteRows = (event, rows) => {
+    const field = $('#palette-input');
+    const focused = document.activeElement;
+    const index = rows.indexOf(focused);
+    if (index < 0 && (focused !== field || event.key !== 'ArrowDown')) return false;
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = Math.min(index + 1, rows.length - 1); break;
+      case 'ArrowUp': target = index > 0 ? index - 1 : 'field'; break;
+      case 'Home': target = 0; break;
+      case 'End': target = rows.length - 1; break;
+      default: return false;
+    }
+    event.preventDefault();
+    if (target === 'field') { field.focus({ preventScroll: true }); return true; }
+    const row = rows[target];
+    if (!row) return false;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return true;
+  };
+
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
     if (state.forwardID) return;
     clearTimeout(searchTimer);
+    if (state.searchScope === 'public') {
+      // A directory query is a request to Telegram, so it waits longer than the
+      // local search and never runs on every keystroke.
+      const view = beginWorldSearch(e.target.value);
+      if (view.query.trim()) searchTimer = setTimeout(() => void runWorldSearch(), WORLD_DEBOUNCE_MS);
+      return;
+    }
     const view = beginSearch(e.target.value);
     if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
   });
+  for (const button of $$('#palette-scopes .palette-scope')) {
+    button.textContent = t(button.textContent.trim());
+    button.addEventListener('click', () => setSearchScope(button.dataset.scope));
+  }
 
   /* ArrowDown enters from the query. Home, End and modified keys keep
      their usual text-editing behavior there, and only result focus enables
      plain result navigation. */
   $('#overlay').addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    // The directory draws different rows, and walking them is the same walk:
+    // ArrowDown from the field enters the first one, Home and End reach the
+    // ends, ArrowUp from the top returns to the field. Without this the public
+    // scope could only be reached with a mouse or with Tab.
+    const world = state.worldSnapshot;
+    if (!state.forwardID && state.searchScope === 'public' && world && world.phase === 'ready') {
+      // A row with no username is disabled and cannot take focus: walking onto
+      // it would leave focus where it was and the next ArrowDown would compute
+      // the same target again.
+      walkPaletteRows(event, $$('#palette-results .palette-row').filter((row) => !row.disabled));
+      return;
+    }
     const view = state.searchSnapshot;
     if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
     const hits = $$('#palette-results .hit');

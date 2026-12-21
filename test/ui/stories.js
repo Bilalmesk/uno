@@ -54,6 +54,7 @@ function serve() {
     account: 1,
     self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'Bilalmesk', phone: '', photo_id: 0 },
     views: [],
+    hideRead: false,
     mediaRequests: [],
     mediaFail: {},
     holdMedia: {},
@@ -88,6 +89,9 @@ function serve() {
     }
     if (p === '/api/messages') {
       return json(res, 200, { messages: [], peers: { [peerSara.key]: peerSara, [peerNews.key]: peerNews }, read_outbox: 61, read_inbox: 61 });
+    }
+    if (p === '/api/ghost') {
+      return json(res, 200, { hide_online: false, hide_read: state.hideRead === true, hide_typing: false });
     }
     if (p === '/api/stories') {
       return json(res, 200, { peers: storyPeers(state.mode) });
@@ -139,6 +143,7 @@ function serve() {
       req.on('end', () => {
         const cfg = JSON.parse(body || '{}');
         if (cfg.mode) state.mode = cfg.mode;
+        if (typeof cfg.hideRead === 'boolean') state.hideRead = cfg.hideRead;
         if (cfg.account) {
           state.account = cfg.account;
           state.self = { ...state.self, id: cfg.account === 2 ? 6012345678 : 5012345678, first_name: cfg.account === 2 ? 'Second' : 'Bilal' };
@@ -271,12 +276,17 @@ function serve() {
       // difference left is the view count. The prompt has to say that, or the
       // two choices read as if they differed in something they do not.
       check('with hide read off, the prompt does not claim a difference it does not have', await page.$eval('#story-ghost-hideread', (el) => el.hidden));
-      await page.evaluate(() => { document.querySelector('#ghost-read').checked = true; });
       await page.click('#story-ghost-cancel');
+      // hide read on in the core, and Settings never opened in this page: the
+      // state the form control could not report. The note has to be there
+      // anyway, because the core is already suppressing the receipt.
+      await config({ hideRead: true });
       await page.click('#story-shelf [data-story-peer="user:17"]');
       await page.waitForSelector('#story-ghost-confirm[open]');
-      check('with hide read on, the prompt says only the view count differs', !(await page.$eval('#story-ghost-hideread', (el) => el.hidden)));
-      await page.evaluate(() => { document.querySelector('#ghost-read').checked = false; });
+      await sleep(250); // the prompt asks the core as it opens
+      check('with hide read on and Settings never opened, the note is present', !(await page.$eval('#story-ghost-hideread', (el) => el.hidden)));
+      check('and the Settings checkbox was never the source', !(await page.evaluate(() => document.querySelector('#ghost-read').checked)));
+      await config({ hideRead: false });
       await page.click('#story-ghost-cancel');
       await page.waitForFunction(() => !document.querySelector('#story-ghost-confirm').open);
       check('Cancel closes the prompt without opening a story or sending a receipt',

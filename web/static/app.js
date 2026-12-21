@@ -11974,9 +11974,18 @@ function bindSupportView(root) {
 
 /* ---------- privacy extras (ghost mode) ---------- */
 
+// The core's answer, not the form control. The checkboxes in Settings are only
+// filled when that dialog is opened, so reading them from the story prompt meant
+// a person whose hide-read is on but who had not opened Settings this session
+// got the prompt without the note - while the core still suppressed the receipt
+// on the ordinary path. This is refreshed when the prompt opens, so it is the
+// setting that applies rather than the setting that was last drawn.
+let ghostState = { hide_online: false, hide_read: false, hide_typing: false };
+
 async function loadGhost() {
   try {
     const g = await api('/api/ghost');
+    ghostState = { hide_online: !!g.hide_online, hide_read: !!g.hide_read, hide_typing: !!g.hide_typing };
     $('#ghost-online').checked = !!g.hide_online;
     $('#ghost-read').checked = !!g.hide_read;
     $('#ghost-typing').checked = !!g.hide_typing;
@@ -11993,6 +12002,7 @@ async function saveGhost() {
   };
   try {
     await api('/api/ghost', { method: 'POST', body: JSON.stringify(body) });
+    ghostState = { ...body };
   } catch (err) {
     toast(err.message, true);
     loadGhost();
@@ -14476,8 +14486,17 @@ function openStoryPrompt(peerKey, storyID, launcherKey) {
   error.textContent = '';
   for (const id of ['#story-ghost-cancel', '#story-ghost-normal', '#story-ghost-yes']) $(id).disabled = false;
   // Hide read receipts is on: both buttons then send no receipt, so the only
-  // difference left is the view count, and the prompt has to say that.
-  $('#story-ghost-hideread').hidden = !$('#ghost-read').checked;
+  // difference left is the view count, and the prompt has to say that. The
+  // answer comes from the core, and is refreshed here rather than trusted from
+  // whatever Settings last drew.
+  const noteFor = () => { $('#story-ghost-hideread').hidden = !ghostState.hide_read; };
+  noteFor();
+  api('/api/ghost').then((g) => {
+    ghostState = { hide_online: !!g.hide_online, hide_read: !!g.hide_read, hide_typing: !!g.hide_typing };
+    // Only if the same prompt is still open: a late answer must not rewrite a
+    // different story's dialog.
+    if (storyPrompt && storyPrompt.storyID === storyID) noteFor();
+  }).catch(() => {});
   if (dialog.open) dialog.close();
   dialog.showModal();
   $('#story-ghost-cancel').focus({ preventScroll: true });

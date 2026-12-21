@@ -109,6 +109,56 @@ func TestWindowsRefusesNothingWeHandIt(t *testing.T) {
 	}
 }
 
+func TestAReservedDeviceNameIsNotHandedToWindows(t *testing.T) {
+	// Windows refuses these names whatever the extension, so a film called
+	// "Nul" or a series called "Con" would fail to save after the bytes had
+	// already been fetched. The name must change here, not at the filesystem.
+	reserved := []string{"CON", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con", "Nul"}
+	for _, name := range reserved {
+		got := SafeFile(name, ".mp4")
+		if !strings.HasSuffix(got, ".mp4") {
+			t.Fatalf("SafeFile(%q) = %q lost its extension", name, got)
+		}
+		stem := strings.TrimSuffix(got, ".mp4")
+		if strings.EqualFold(stem, name) {
+			t.Fatalf("SafeFile(%q) = %q, which Windows refuses", name, got)
+		}
+		if got != "_"+name+".mp4" {
+			t.Fatalf("SafeFile(%q) = %q, want %q", name, got, "_"+name+".mp4")
+		}
+	}
+	// A name that merely starts with a reserved word is not reserved.
+	if got := SafeFile("Contact", ".mp4"); got != "Contact.mp4" {
+		t.Fatalf("SafeFile(\"Contact\") = %q, want it untouched", got)
+	}
+	if got := SafeFile("CON2", ".mp4"); got != "CON2.mp4" {
+		t.Fatalf("SafeFile(\"CON2\") = %q, want it untouched", got)
+	}
+	// The same rule reaches the series folder and the episode name.
+	if got := SeriesDir("/downloads", "CON"); got != filepath.Join("/downloads", "_CON") {
+		t.Fatalf("SeriesDir(\"CON\") = %q", got)
+	}
+	// The episode name is "NUL S01E02", whose stem is not a device name, so it
+	// is allowed as it is; only the series folder needed the prefix.
+	if got := EpisodeName("NUL", 1, 2, ".mp4"); got != "NUL S01E02.mp4" {
+		t.Fatalf("EpisodeName(\"NUL\") = %q", got)
+	}
+}
+
+func TestAControlCharacterInACaptionDoesNotReachTheFilesystem(t *testing.T) {
+	// A caption can carry an invisible control character; Windows refuses a
+	// name containing one, so it becomes a hyphen like the visible illegal ones.
+	got := SafeFile("The\x07Gift\x00", ".mp4")
+	if got != "The-Gift-.mp4" {
+		t.Fatalf("SafeFile with control characters = %q, want %q", got, "The-Gift-.mp4")
+	}
+	for _, r := range got {
+		if r < 0x20 || r == 0x7f {
+			t.Fatalf("SafeFile left a control character %q in %q", r, got)
+		}
+	}
+}
+
 func TestSeriesFolderIsSanitisedToo(t *testing.T) {
 	root := "/downloads"
 	got := SeriesDir(root, "The Gift: Season?")

@@ -284,14 +284,27 @@ try {
     # uninstall, so the cleanup the MSI guards against during an upgrade ran -
     # and the fixture noticed only a staging file. Reading the session itself is
     # the assertion that would have caught it on the day it was introduced.
-    # The two files that are the login itself. Settings are not included: the
-    # app may legitimately rewrite config.json on the way out, and a setting is
-    # not a session.
+    # Every file that is the login itself: the two at the profile root and
+    # everything under account-sessions, where an account's own session lives.
+    # Listed by walking the directory rather than by naming files, so a new file
+    # in there is covered without anyone remembering to add it. Settings are not
+    # included: the app may legitimately rewrite config.json on the way out, and
+    # a setting is not a session.
     $sessionFiles = @('session.bin', 'session.json')
+    $accountSessions = Join-Path $state 'account-sessions'
+    if (Test-Path -LiteralPath $accountSessions) {
+        $sessionFiles += @(Get-ChildItem -LiteralPath $accountSessions -File -Recurse |
+            ForEach-Object { $_.FullName.Substring($state.Length).TrimStart([char]'\', [char]'/') })
+    }
     $sessionBefore = @{}
     foreach ($name in $sessionFiles) {
         $path = Join-Path $state $name
         $sessionBefore[$name] = if (Test-Path -LiteralPath $path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash } else { '' }
+    }
+    # A file that was never there cannot be shown to survive: with both hashes
+    # empty this whole assertion would pass while proving nothing.
+    if (-not $sessionBefore['session.bin'] -or -not $sessionBefore['session.json']) {
+        throw 'The fixture seeded no session for the upgrade to preserve; the session assertion would pass without proving anything'
     }
 
     $registrationWatch = Start-RegistrationWatch $logs
@@ -318,6 +331,10 @@ try {
             throw "The upgrade changed or removed $name in the profile; a person would be signed out by an upgrade"
         }
     }
+    # Printed, not only asserted: a green run has to say the session was there
+    # and unchanged, or the next reader has to take this check on its name.
+    Write-Host ("Session survived the upgrade: {0} file(s); session.bin {1}.. -> {1}.., session.json {2}.. -> {2}.." -f
+        $sessionFiles.Count, $sessionBefore['session.bin'].Substring(0, 8), $sessionBefore['session.json'].Substring(0, 8))
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         $expected = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $Candidate) $exe)).Hash
         $actual = (Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash

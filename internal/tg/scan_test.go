@@ -23,6 +23,7 @@ func videoMessage(id int, caption string) *tg.Message {
 	}
 	return &tg.Message{
 		ID:      id,
+		PeerID:  &tg.PeerChat{ChatID: 9},
 		Message: caption,
 		Media:   &tg.MessageMediaDocument{Document: doc},
 	}
@@ -42,16 +43,16 @@ func TestAScanSurvivesAFloodWaitAndFinishes(t *testing.T) {
 	calls := 0
 	// A full page first, because a short page means the end of the history: the
 	// walk only asks for another page when it got a full one.
-	first := make([]*tg.Message, 0, scanPageSize)
+	first := make([]tg.MessageClass, 0, scanPageSize)
 	for id := scanPageSize + 5; id > 5; id-- {
 		first = append(first, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
 	}
-	pages := [][]*tg.Message{
+	pages := [][]tg.MessageClass{
 		first,
 		{videoMessage(5, "مسلسل الهيبة الحلقة 5"), videoMessage(4, "مسلسل الهيبة الحلقة 4"), videoMessage(3, "مسلسل الهيبة الحلقة 3"), videoMessage(2, "مسلسل الهيبة الحلقة 2"), videoMessage(1, "مسلسل الهيبة الحلقة 1")},
 	}
 	want := scanPageSize + 5
-	fetch := func(ctx context.Context, offsetID, minID int) ([]*tg.Message, error) {
+	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		calls++
 		if calls == 2 {
 			// The second request is throttled. The scan must wait and ask again.
@@ -109,7 +110,7 @@ func TestAScanResumesFromTheWatermark(t *testing.T) {
 	}
 	m := &Manager{st: st}
 	var sawMinID int
-	fetch := func(ctx context.Context, offsetID, minID int) ([]*tg.Message, error) {
+	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		sawMinID = minID
 		return nil, nil
 	}
@@ -118,5 +119,79 @@ func TestAScanResumesFromTheWatermark(t *testing.T) {
 	}
 	if sawMinID != 10 {
 		t.Fatalf("the scan asked from %d, want the watermark 10", sawMinID)
+	}
+}
+
+// A full Telegram page can contain entries the catalogue does not index.
+func TestVaultScanContinuesPastServiceAndEmptyRows(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &Manager{st: st}
+	peer := &tg.PeerChat{ChatID: 9}
+	first := make([]tg.MessageClass, 0, scanPageSize)
+	for id := scanPageSize + 5; id > 7; id-- {
+		msg := videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id))
+		msg.PeerID = peer
+		first = append(first, msg)
+	}
+	first = append(first, &tg.MessageService{ID: 7, PeerID: peer}, &tg.MessageEmpty{ID: 6})
+	last := videoMessage(5, "مسلسل الهيبة الحلقة 5")
+	last.PeerID = peer
+	var offsets []int
+	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		offsets = append(offsets, offsetID)
+		var raw []tg.MessageClass
+		switch offsetID {
+		case 0:
+			raw = first
+		case 6:
+			raw = []tg.MessageClass{last}
+		default:
+			t.Fatalf("unexpected request with offset %d", offsetID)
+		}
+		return vaultHistoryRows(&tg.MessagesMessages{Messages: raw})
+	}
+
+	count, err := m.scanPages(t.Context(), "chat:9", 0, fetch, nil)
+	items, readErr := st.VaultItems("chat:9")
+	found := false
+	for _, item := range items {
+		found = found || item.MsgID == last.ID
+	}
+	if err != nil || readErr != nil || count != scanPageSize-1 || !found || len(offsets) != 2 {
+		t.Fatalf("older indexed post was skipped: offsets=%v count=%d older=%v scan=%v db=%v", offsets, count, found, err, readErr)
+	}
+}
+
+func TestVaultScanKeepsWatermarkWhenFullPageDoesNotAdvance(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const old = 10
+	if err := st.SetScanWatermark("chat:9", old, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	first := make([]tg.MessageClass, 0, scanPageSize)
+	for id := old + scanPageSize; id > old; id-- {
+		first = append(first, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
+	}
+	m := &Manager{st: st}
+	calls := 0
+	count, err := m.scanPages(t.Context(), "chat:9", old, func(_ context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		calls++
+		if minID != old || (calls == 1 && offsetID != 0) || (calls == 2 && offsetID != old+1) || calls > 2 {
+			t.Fatalf("unexpected requests: calls=%d offset=%d minimum=%d", calls, offsetID, minID)
+		}
+		return first, nil // Telegram repeats page 1 instead of advancing.
+	}, nil)
+	state, readErr := st.ScanStateOf("chat:9")
+	if err == nil || readErr != nil || calls != 2 || count != scanPageSize || state.WatermarkID != old {
+		t.Fatalf("stalled scan must leave watermark unchanged: calls=%d count=%d state=%+v scan=%v store=%v",
+			calls, count, state, err, readErr)
 	}
 }

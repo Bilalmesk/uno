@@ -2785,3 +2785,17 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 @media (prefers-reduced-motion: reduce) {
   .story-shelf-rail { scroll-behavior: auto; }
 }
+
+/* The Appearance preview: two bubbles carrying the same class and the same
+   theme tokens the conversation uses, so a theme, a message size or a message
+   font chosen here is shown before it is applied to a chat. */
+.appearance-preview { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.appearance-preview figcaption { margin-bottom: 8px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.appearance-preview-body { display: grid; gap: 6px; pointer-events: none; user-select: none; }
+.appearance-preview .ap-row { display: flex; }
+.appearance-preview .ap-row.ap-out { justify-content: flex-end; }
+.appearance-preview .bubble { max-inline-size: min(320px, 84%); }
+.appearance-preview .ap-name { display: block; margin-bottom: 2px; font-size: .92em; color: var(--accent); }
+.appearance-preview .ap-time { float: inline-end; margin-inline-start: 8px; font-size: 11px; line-height: 1.4; color: var(--bubble-in-time); }
+.appearance-preview .ap-out .bubble { background: var(--bubble-out); border-color: transparent; color: var(--bubble-out-text, #fff); }
+.appearance-preview .ap-out .bubble .ap-time { color: var(--bubble-out-time, rgba(255, 255, 255, .8)); }

@@ -3,7 +3,8 @@ package tg
 import (
 	"context"
 	"encoding/json"
-	"log"
+
+	"uno/internal/diag"
 )
 
 // Ghost mode: three switches, all off by default, kept per account in the
@@ -73,6 +74,6 @@ func (m *Manager) applyGhostOnline(ctx context.Context) {
 		return
 	}
 	if _, err := m.client.API().AccountUpdateStatus(ctx, true); err != nil {
-		log.Printf("uno: could not set the status to offline: %v", err)
+		diag.LogError("uno: could not set the status to offline", err)
 	}
 }

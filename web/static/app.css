@@ -2225,6 +2225,41 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .bubble.media { padding: 4px; }
 .msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
+/* The picture's footprint before it arrives, and after it is gone: the shape of
+   the photo itself, taken from the message's own dimensions. A photo that has
+   not loaded yet is a soft blur of that shape, never a card of another size. */
+/* A shaped photo takes the column, so the height its aspect asks for has a
+   width to be derived from. Without this the box is fit-content with nothing
+   inside it and collapses to a sliver. */
+.msg .bubble.media:has(.shot.shaped) { width: min(384px, 100%); }
+.shot.shaped { aspect-ratio: var(--shot-ratio, 4 / 3); inline-size: 100%; }
+.shot.shaped img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+/* The opener is the box the picture is drawn in, so it has to fill it: a button
+   shrink-fits its content by default, which left the photo at its own width
+   inside a bubble that was already the column's - edge to edge is what the
+   photo is supposed to be. */
+.shot.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
+/* Every state of a shaped photo fills the same box: the picture is on its way,
+   it failed, or it is gone. A card of another size in place of the picture is
+   what made the bubble jump in the first place. */
+.inline-preview.shaped:not([data-state="ready"]) .inline-preview-fallback {
+  position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
+  place-content: center; padding: 0; background: var(--fill-2);
+}
+.inline-preview.shaped.missing .inline-preview-fallback {
+  background: linear-gradient(135deg, var(--fill-2), var(--fill-1));
+}
+.inline-preview-glyph { display: grid; place-items: center; color: var(--muted); }
+.inline-preview-glyph svg { inline-size: 26px; block-size: 26px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+/* The state is said in words for a reader who cannot see the shape, and never
+   as a caption on the picture. */
+.inline-preview.shaped:not([data-state="ready"]) .inline-preview-status {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+/* Top corner, not the bottom one: the time is overlaid there and a button on
+   top of it makes both unreadable. */
+.inline-preview.shaped.missing [data-retry-media] { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; }
 .inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
@@ -2903,4 +2938,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --deleted-foreground: #8a4a00;
   --deleted-background: rgba(240, 162, 74, 0.14);
   --deleted-border: rgba(138, 74, 0, 0.40);
+}
+
+/* Warm Light's muted token is too faint for small, informative text on
+   selected/hovered chat rows and on the conversation preview background. */
+[data-theme="warm-light"] :is(.row-preview:not(.typing, .draft), .row-time, .appearance-preview figcaption) {
+  color: var(--text-2);
 }

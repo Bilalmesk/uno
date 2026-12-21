@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"uno/internal/diag"
 	"uno/internal/dialogoutcome"
 	"uno/internal/store"
 )
@@ -351,7 +351,7 @@ func (m *Manager) removeDialogOnServer(ctx context.Context, api dialogActionRPC,
 		if _, err := api.ChannelsDeleteHistory(ctx, &tg.ChannelsDeleteHistoryRequest{
 			Channel: &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash},
 		}); err != nil {
-			log.Printf("uno: left %s but Telegram did not clear its history: %v", key, err)
+			diag.LogError(fmt.Sprintf("uno: left %s but Telegram did not clear its history", key), err)
 		}
 	case *tg.InputPeerUser:
 		if action == DialogLeave {

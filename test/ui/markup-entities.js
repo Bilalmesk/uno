@@ -108,10 +108,34 @@ const puppeteer = require('puppeteer-core');
     assert.equal(preview.site, 'flixprime.example');
     assert.equal(preview.title, 'FlixPrime');
 
-    const missing = await page.$eval('.msg[data-id="7703"] .missing-label', (el) => el.textContent);
-    assert.match(missing, /without its photo/, 'a media Telegram withheld names what it was');
+    // A photo Telegram withheld keeps the photo's shape: the box is still there,
+    // it says in words why it is empty, and it offers the retry. The card it used
+    // to be was a different size from the photo it stood in for, which moved the
+    // list under the reader when a file turned out to be gone.
+    const missing = await page.$eval('.msg[data-id="7703"]', (row) => {
+      const card = row.querySelector('.inline-preview');
+      const box = row.querySelector('.shot');
+      return {
+        state: card?.dataset.state || '',
+        box: Boolean(box),
+        shaped: Boolean(box && card?.classList.contains('shaped')),
+        text: card?.textContent || '',
+        retry: Boolean(row.querySelector('[data-retry-media]') && !row.querySelector('[data-retry-media]').hidden),
+        cardLabel: row.querySelector('.missing-label')?.textContent || '',
+      };
+    });
+    assert.equal(missing.state, 'missing', 'a withheld photo says its state: ' + JSON.stringify(missing));
+    assert.equal(missing.box, true, 'a withheld photo is still a photo\'s box, not a card: ' + JSON.stringify(missing));
+    // Its shape comes from the dimensions the message carries; this synthetic
+    // row has none, so the shaped case is held in media-shape.js, where the
+    // fixture declares a real size. What matters here is that the box exists and
+    // says why it is empty, on every path that draws a row.
+
+    assert.match(missing.text, /not on this device/i, 'a withheld photo names why it is empty: ' + missing.text);
+    assert.equal(missing.retry, true, 'a withheld photo offers the retry: ' + JSON.stringify(missing));
+    assert.equal(missing.cardLabel, '', 'a withheld photo is not the card it used to be');
     assert.equal(await page.$eval('.msg[data-id="7703"] .body.missing-text', () => false).catch(() => true), true,
-      'a withheld photo is a card, not the old dead line');
+      'a withheld photo is not the old dead line either');
 
     const service = await page.$eval('.msg[data-id="7704"] .service-label', (el) => el.textContent);
     assert.equal(service, 'A gift was sent here.', 'a gift service message says a gift was sent');

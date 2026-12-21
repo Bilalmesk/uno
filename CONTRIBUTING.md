@@ -14,6 +14,20 @@ Three rules, and they are about ordering rather than ownership. Every one of the
 
 A pull request that does not name its files, or that overlaps an open claim, does not get merged until it is sequenced.
 
+## Speed and smoothness come first
+
+The owner's standing rule, given on 2026-12-21 in his words: **"always put the app speed and smoothness first"**. It outranks feature work, and it is a constraint on every change rather than a note about one release.
+
+What it means when you write code here:
+
+**Nothing on a hot path gets slower for a feature.** Opening a chat, scrolling the chat list, typing in the composer and switching a folder are the hot paths. If a change touches one of them, measure it before and after and put both numbers in the pull request. A feature that costs a stutter loses to the feature not existing - not to a smaller version of the same feature, to not existing.
+
+**A new surface is measured, not only checked.** The video player is judged on the click-to-picture time, not only on whether the picture appears: how long from the click until the window is on screen, and how long until the first frame, with both numbers in the pull request. "It works" is not the bar for anything a person waits on.
+
+**A native surface must not block the thread that paints the window.** An owner-drawn menu, a system dialog or anything else Windows draws while our window is meant to keep painting belongs off the UI thread. A themed dialog that freezes the app for half a second is worse than the unthemed one it replaced, because the freeze is what a person notices first.
+
+**Track the numbers rather than remembering them.** When a change adds something a person waits on, the performance baseline includes it from the day it lands.
+
 ## Claim a branch before you push to it
 
 Before the first push to a branch, say so in a comment on [#327](https://github.com/Bilalmesk/uno/issues/327): the branch, the pull request number, and the head commit you are starting from. One line is enough.

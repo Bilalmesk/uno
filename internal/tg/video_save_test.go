@@ -238,22 +238,37 @@ func TestGroupVideoSaveRetainsChatProtection(t *testing.T) {
 	}
 }
 
-func TestAutomaticVideoNameDoesNotUseSenderBasenameAndScopesCollisions(t *testing.T) {
-	info := MediaInfo{DocID: 71, Name: "untrusted/another/clip.WEBM", Mime: "video/webm"}
-	name := automaticVideoName(info, "channel:5", 12, 89)
-	if !strings.HasPrefix(name, "Uno video 12 (") || !strings.HasSuffix(name, ".webm") || strings.Contains(name, "clip") || name != automaticVideoName(info, "channel:5", 12, 89) {
-		t.Fatalf("name not stable and neutral: %q", name)
+func TestAutomaticVideoNameKeepsTheNameAndNeverSaysVideo(t *testing.T) {
+	// The owner's rule: a download is called what the video is called. The old
+	// name was "Uno video 12 (ab12cd).mp4", which is the word he complained
+	// about and a hash a person cannot read.
+	info := MediaInfo{DocID: 71, Name: "The Gift.WEBM", Mime: "video/webm"}
+	if got := automaticVideoName(info, "channel:5", 12, 89); got != "The Gift.webm" {
+		t.Fatalf("name = %q, want %q", got, "The Gift.webm")
 	}
-	if name == automaticVideoName(info, "chat:5", 12, 89) || name == automaticVideoName(info, "channel:5", 12, 90) {
-		t.Fatal("collision across chat or account")
+	// A document with no usable name is named from its own identity, and two
+	// different unnamed videos never collide.
+	bare := MediaInfo{DocID: 72, Name: "video.mp4", Mime: "video/mp4"}
+	got := automaticVideoName(bare, "channel:5", 12, 89)
+	if strings.Contains(strings.ToLower(got), "video") || !strings.HasPrefix(got, "telegram-") || !strings.HasSuffix(got, ".mp4") {
+		t.Fatalf("nameless video = %q, want telegram-<id>.mp4", got)
 	}
-	info.Name = "not-a-format"
-	info.Mime = "video/quicktime"
-	if !strings.HasSuffix(automaticVideoName(info, "channel:5", 12, 89), ".mov") {
-		t.Fatal("did not use recognized live media type")
+	if got == automaticVideoName(bare, "chat:5", 12, 89) || got == automaticVideoName(bare, "channel:5", 12, 90) {
+		t.Fatal("nameless videos from different chats or accounts collide")
 	}
-	info.Mime = "unknown"
-	if automaticVideoName(info, "channel:5", 12, 89) != "" {
-		t.Fatal("unknown video should request a filename instead of pretending to be MP4")
+	// A name that is a path is not a name: only a plain file name is kept.
+	traversal := MediaInfo{DocID: 75, Name: "untrusted/another/clip.mp4", Mime: "video/mp4"}
+	if n := automaticVideoName(traversal, "channel:5", 12, 89); strings.Contains(n, "untrusted") || !strings.HasPrefix(n, "telegram-") {
+		t.Fatalf("path name = %q, want the identity fallback", n)
+	}
+	// An extension the client will not save is not part of the name: the words
+	// stay and the extension is the one the bytes are.
+	other := MediaInfo{DocID: 73, Name: "clip.txt", Mime: "video/quicktime"}
+	if n := automaticVideoName(other, "channel:5", 12, 89); n != "clip.mov" {
+		t.Fatalf("name = %q, want %q", n, "clip.mov")
+	}
+	unknown := MediaInfo{DocID: 74, Name: "clip.mp4", Mime: "unknown"}
+	if automaticVideoName(unknown, "channel:5", 12, 89) != "" {
+		t.Fatal("unknown video should ask for a name instead of pretending to be MP4")
 	}
 }

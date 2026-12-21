@@ -2939,3 +2939,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --deleted-background: rgba(240, 162, 74, 0.14);
   --deleted-border: rgba(138, 74, 0, 0.40);
 }
+
+/* Warm Light's muted token is too faint for small, informative text on
+   selected/hovered chat rows and on the conversation preview background. */
+[data-theme="warm-light"] :is(.row-preview:not(.typing, .draft), .row-time, .appearance-preview figcaption) {
+  color: var(--text-2);
+}

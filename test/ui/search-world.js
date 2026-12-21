@@ -488,15 +488,29 @@ const puppeteer = require('puppeteer-core');
       arm();
       await enterApp();
       const afterReconnect = { until: state.worldWaitUntil };
+      // The reverse: ending the previous account's wait must not leave the
+      // mechanism dead. The new session earns its own wait, and it is shown.
+      arm();
+      const fresh = beginWorldSearch('new account query');
+      const afterNewWait = { until: state.worldWaitUntil, phase: fresh.phase, wait: fresh.wait };
+      state.worldWaitUntil = 0;
+      clearTimeout(state.worldWaitTimer);
+      state.worldWaitTimer = null;
       state.worldWaitUntil = 0;
       clearTimeout(state.worldWaitTimer);
       state.worldWaitTimer = null;
       state.status = { ...state.status, self: { ...state.status.self, id: original } };
-      return { afterSwitch, afterReconnect, now: Date.now() };
+      return { afterSwitch, afterReconnect, afterNewWait, now: Date.now() };
     });
     assert.equal(switched.afterSwitch.until, 0, `an account switch left the previous wait behind: ${JSON.stringify(switched)}`);
     assert.equal(switched.afterSwitch.timerCleared, true, `an account switch left the previous wait timer armed: ${JSON.stringify(switched)}`);
     assert.ok(switched.afterReconnect.until > switched.now, `a reconnect with the same account dropped a wait it was still serving: ${JSON.stringify(switched)}`);
+    assert.ok(switched.afterNewWait.until > switched.now,
+      `after a switch the new account's own wait was not picked up: ${JSON.stringify(switched)}`);
+    assert.equal(switched.afterNewWait.phase, 'waiting',
+      `after a switch the new account's own wait was not shown as a wait: ${JSON.stringify(switched)}`);
+    assert.ok(switched.afterNewWait.wait >= 1,
+      `after a switch the new account's own wait had no countdown: ${JSON.stringify(switched)}`);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +

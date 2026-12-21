@@ -3258,7 +3258,10 @@ function bindChatList() {
   list.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' || event.button !== 0) return;
     const row = rowOf(event.target);
-    if (!row || event.target.closest('[data-row-archive]')) return;
+    const archive = row?.querySelector('[data-row-archive="archive"]');
+    // Eligibility belongs to the row at pointerdown, not to a dialog that may
+    // replace the Saved Messages placeholder before the finger lifts.
+    if (!archive || event.target.closest('[data-row-archive]')) return;
     // One gesture at a time. A second finger landing while a swipe is in flight
     // is ignored rather than taking over: a stray contact must not be able to
     // archive a row the first one never touched.
@@ -3291,7 +3294,7 @@ function bindChatList() {
     const { row, peer, dx, moved, scope } = swipe;
     swipe = null;
     resetSwipeRow(row);
-    if (!moved || dx > -swipeLimit) return;
+    if (event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
     // The gesture belongs to the row and the account it started on: a switch
     // mid-swipe must not archive a chat in the account now on screen.
     if (!scope || chatMenuScope() !== scope) return;
@@ -11125,6 +11128,17 @@ Object.assign(AR, {
   'The search took too long to answer. Try again.': 'استغرق البحث وقتًا طويلًا. أعد المحاولة.',
 });
 
+// The Appearance preview says what it is, and its two sample bubbles are
+// translated like every other sentence on the page.
+Object.assign(AR, {
+  'Preview': 'معاينة',
+  'Sara': 'سارة',
+  'This is how your messages look.': 'هكذا تبدو رسائلك.',
+  'And this is yours.': 'وهذه رسائلك أنت.',
+  'OLED': 'OLED (أسود)',
+  'Warm Light': 'فاتح دافئ',
+});
+
 function everywhereSnapshotCurrent(view) {
   // The same conditions the local and directory gates use: the scope, this
   // snapshot, this request, a palette still open, no forward running, and the
@@ -11771,6 +11785,7 @@ function selectSettingsTab(id, focus = false) {
   if (id === 'settings-tab-advanced') void renderAdvancedSettings();
   else clearAdvancedSettings();
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
+  if (id === 'settings-tab-appearance') renderAppearancePreview();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
   else invalidateAccountSessions();
 }
@@ -16635,3 +16650,15 @@ async function boot() {
 }
 
 boot();
+
+// The Appearance preview: two bubbles carrying the same class the chat uses, so
+// the theme, the message size and the message font reach it without this
+// function knowing anything about them. It is a picture of the settings, and
+// the settings panel says so.
+function renderAppearancePreview() {
+  const body = $('#appearance-preview-body');
+  if (!body) return;
+  body.innerHTML = `
+    <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
+    <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
+}

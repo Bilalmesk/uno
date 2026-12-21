@@ -444,6 +444,12 @@ run node test/ui/avatar.js
 start_fixture 8948 app-pinned || exit 1
 run node test/ui/pinned-banner.js http://127.0.0.1:8948/#peer=user:1
 stop_fixture
+# Saved Messages is a chat in the list before the chat itself exists: the row is
+# drawn from the account's own self peer, and must not double when the real
+# dialog arrives (#418).
+start_fixture 8949 app-saved || exit 1
+run node test/ui/saved-messages.js http://127.0.0.1:8949/#peer=user:1
+stop_fixture
 start_fixture 8913 || exit 1
 run node test/ui/document-card.js http://127.0.0.1:8913/
 run node test/ui/media-layout.js http://127.0.0.1:8913/#peer=user:1

@@ -145,7 +145,11 @@ function serve() {
     let seen = await control();
     check('the chat list offers the action and names it', seen.hidden === false && seen.label === 'Archive all chats',
       JSON.stringify({ hidden: seen.hidden, label: seen.label }));
-    check('the list shows the three unarchived chats', seen.rows.length === 3, JSON.stringify(seen.rows));
+    // The Saved Messages row is drawn above the chats before that chat exists
+    // (#418), and it is not a chat the bulk action can move.
+    check('the list shows the three unarchived chats and the Saved Messages row',
+      seen.rows.length === 4 && seen.rows[0] === 'user:5012345678' &&
+      seen.rows.slice(1).every((key) => ['user:1', 'user:2', 'user:3'].includes(key)), JSON.stringify(seen.rows));
 
     // Cancelling moves nothing: a bulk action that ignores its own question is
     // the one that loses a chat list to a stray Enter.
@@ -164,7 +168,10 @@ function serve() {
       ['user:1', 'user:2', 'user:3'].every((key) => archived.includes(`archive:${key}`)),
       JSON.stringify(archived));
     seen = await control();
-    check('the list is empty once every chat is archived', seen.rows.length === 0, JSON.stringify(seen.rows));
+    // Everything archivable is archived, so the row left is the one that is not
+    // a chat with an archive state at all.
+    check('only the Saved Messages row is left once every chat is archived',
+      seen.rows.length === 1 && seen.rows[0] === 'user:5012345678', JSON.stringify(seen.rows));
     check('the control disappears when there is nothing left to move', seen.hidden === true, JSON.stringify(seen));
     const said = await toasts();
     check('it says how many chats it moved', said.some((line) => line === 'Archived 3 chats.'), JSON.stringify(said));

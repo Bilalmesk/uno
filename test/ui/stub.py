@@ -663,7 +663,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
-             'app-unread': STATE_READY, 'app-pinned': STATE_READY,
+             'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
@@ -705,6 +705,22 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # user:2 with a read floor at 600 and the top at 640: opening
                 # it must land on 601, not the bottom.
                 return self._json({"dialogs": [UNREAD_DIALOG] + DIALOGS})
+            if MODE == 'app-saved':
+                # A signed-in account that has never saved anything: no self
+                # dialog, so the list has to draw the Saved Messages row from the
+                # account's own self peer. /test/saved-dialog then delivers the
+                # real dialog, the way the core would after the first save.
+                key = "user:%d" % SELF["id"]
+                dialogs = list(DIALOGS)
+                if STATS.get("saved_dialog"):
+                    dialogs.insert(0, {
+                        "peer": {"key": key, "kind": "user", "id": SELF["id"], "title": "Saved Messages",
+                                 "self": True, "verified": False, "photo_id": 0},
+                        "dialog": {"peer_key": key, "pinned": False, "unread": 0,
+                                   "top_message": SAVED_MESSAGE["msg_id"], "folder": 0, "order_ts": now},
+                        "last": dict(SAVED_MESSAGE),
+                    })
+                return self._json({"dialogs": dialogs})
             if MODE != 'app-live':
                 return self._json({"dialogs": DIALOGS})
             # The first list is what the app loads with. After that the chat a
@@ -1021,6 +1037,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             PENDING_STATES.append(state)
             publish("state", state)
             return self._json({"queued": len(PENDING_STATES)})
+        if route == '/test/saved-dialog':
+            # Test-only: the real Saved Messages dialog arrives, as it does after
+            # the first thing is saved into it.
+            STATS["saved_dialog"] = True
+            return self._json({"ok": True})
         if route == '/test/self-premium':
             # Test-only: flip the account's own premium flag, which is what the
             # page gates custom reactions on.

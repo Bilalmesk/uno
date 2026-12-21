@@ -113,7 +113,10 @@ const puppeteer = require('puppeteer-core');
       }
       return results;
     });
-    const keys = ['user:5','user:6'];
+    // The list draws Saved Messages above the chats that have an order, from
+    // the account's own self peer, before that chat exists (#418). This fixture
+    // signs in as id 90 and reports no self dialog, so it is the first row.
+    const keys = ['user:90','user:5','user:6'];
     assert.deepEqual(got, [
       ['latest',120,1,keys],
       ['edited preview',120,1,keys],

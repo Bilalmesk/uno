@@ -119,7 +119,10 @@ function serve() {
 
     await page.evaluate(() => { const l = document.querySelector('#chatlist'); l.scrollTop = 0; l.querySelector('.row[data-peer]').focus(); });
     const first = await state();
-    check('the list is long enough to page', first.rows === 40 && first.perScreen >= 3, JSON.stringify(first));
+    // Forty chats, plus the Saved Messages row the list draws before that chat
+    // exists (#418). It has no Telegram order of its own, so it is drawn at the
+    // top, above the chats that do: the forty are still the last forty rows.
+    check('the list is long enough to page', first.rows === 41 && first.perScreen >= 3, JSON.stringify(first));
 
     await page.keyboard.press('PageDown');
     await sleep(250);
@@ -201,13 +204,13 @@ function serve() {
     await sleep(250);
     const end = await state();
     check('Page Down at the end stops on the last row',
-      end.index === 39 && end.focused === 'user:40', JSON.stringify(end));
+      end.index === 40 && end.focused === 'user:40', JSON.stringify(end));
 
     // One row at a time is still one row at a time.
     await page.keyboard.press('ArrowUp');
     await sleep(200);
     const single = await state();
-    check('the arrow keys still move one row', single.index === 38, JSON.stringify(single));
+    check('the arrow keys still move one row', single.index === 39, JSON.stringify(single));
 
     // Home and End still go to the ends.
     await page.keyboard.press('Home');
@@ -215,7 +218,7 @@ function serve() {
     check('Home still reaches the first row', (await state()).index === 0);
     await page.keyboard.press('End');
     await sleep(200);
-    check('End still reaches the last row', (await state()).index === 39);
+    check('End still reaches the last row', (await state()).index === 40);
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

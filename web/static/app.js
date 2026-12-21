@@ -2052,6 +2052,15 @@ function renderFolderChips() {
       badge.hidden = true;
       const glyph = folderIcon(id, icon, title);
       if (glyph) chip.append(glyph);
+      else {
+        // The icon column exists whether or not this row has an icon: a folder
+        // with none keeps the same axis and height as its neighbours instead of
+        // sliding its label into the icon's place.
+        const slot = document.createElement('span');
+        slot.className = 'folder-icon-slot';
+        slot.setAttribute('aria-hidden', 'true');
+        chip.append(slot);
+      }
       chip.append(label, badge);
       return chip;
     }));

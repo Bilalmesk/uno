@@ -563,8 +563,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
 .folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+/* The row spec for the rail, in one place so the next person does not invent a
+   fourth alignment. Every row is the same box: one height, one padding, one
+   icon slot on a fixed axis, one label that starts at the same edge, and the
+   count where a count goes. The slot is drawn whether or not the folder has an
+   icon - an empty slot is what keeps a folder with no icon in the same column
+   as its neighbours instead of sliding its name into the icon's place. */
 .folder-rail .chip { min-block-size: 36px; gap: 4px; padding: 5px; padding-inline-start: 7px; border-radius: 8px; font-size: 12.5px; }
-.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 1px auto; inline-size: 2px; block-size: auto; }
+.folder-rail .chip > .folder-icon-slot { flex: none; inline-size: 13px; block-size: 16px; }
+/* The active row is the same box as its neighbours, marked by its surface and
+   one accent bar at the inline start - not by a different inset or height,
+   which is what made it look like it belonged to another list. */
+.folder-rail .chip.active { background: var(--fill-2); }
+.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 0 auto; inline-size: 2px; block-size: auto; border-radius: 2px; }
 .folder-rail .folder-icon { inline-size: 13px; }
 .folder-rail .folder-icon-default { display: inline-grid; }
 /* Reserve the capped count plus padding even in wider system fonts. A new
@@ -1364,7 +1375,11 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
   .app.reading .folder-rail { display: none; }
   /* In the compact side rail, text is more useful than a decorative icon. */
+  /* Narrower window: the icon is dropped, the icon slot is not - the label
+     stays on the same axis, so a row does not change shape when the window
+     does. */
   .folder-rail .folder-icon { display: none; }
+  .folder-rail .chip > .folder-icon-slot { inline-size: 13px; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
   .chat { display: none; }
   .app.reading .list { display: none; }

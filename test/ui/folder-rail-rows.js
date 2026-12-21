@@ -1,0 +1,128 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// The row spec for the folder rail, asserted rather than described: every row
+// is the same box, on the same axis, whether or not it has an icon and whether
+// its name is Arabic or Latin. This is the guard against a fourth alignment
+// being invented later.
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const url = process.argv[2] || 'http://127.0.0.1:8916/';
+  const dialogs = Array.from({ length: 8 }, (_, i) => ({
+    peer: { key: 'user:' + (i + 1), kind: 'user', title: 'Fixture contact ' + (i + 1) },
+    dialog: { peer_key: 'user:' + (i + 1), order_ts: 8 - i, folder: 0, unread: 2 },
+  }));
+  const filters = [
+    { id: 0 },
+    // An emoji icon, a long Arabic name.
+    { id: 21, title: 'مجلد مشروعات تجريبي طويل جدا', emoticon: '📚', include: ['user:1'] },
+    // No icon at all, a long Latin name: this row is the one that used to slide
+    // its name into the icon's place.
+    { id: 22, title: 'Independent project folder with a long name', include: ['user:2'] },
+    // A short name with no icon, so the axis is checked without a long label.
+    { id: 23, title: 'work' },
+  ];
+  try {
+    for (const [lang, width] of [['en', 1120], ['ar', 1120], ['en', 380], ['ar', 380]]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      try {
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.setViewport({ width, height: width < 900 ? 570 : 780 });
+        await page.evaluateOnNewDocument((lang) => localStorage.setItem('uno-lang', lang), lang);
+        await page.setRequestInterception(true);
+        page.on('request', req => {
+          const dest = new URL(req.url());
+          if (dest.origin !== new URL(url).origin) return req.abort();
+          if (dest.pathname !== '/api/dialogs') return req.continue();
+          return req.respond({ contentType: 'application/json', body: JSON.stringify({ dialogs, chat_folders: { filters } }) });
+        });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        await page.waitForSelector('#folders .chip', { visible: true });
+        // The rail is the side placement; the top strip is the other one and is
+        // covered by folder-presentation.js.
+        await page.click('#btn-settings');
+        await page.select('#folder-position', 'side');
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('#folder-rail .chip', { visible: true });
+        assert.deepEqual(errors, [], lang + ' ' + width + ' raised no page error');
+
+        const rows = await page.$$eval('#folder-rail .chip', (chips) => chips.map((chip) => {
+          const label = chip.querySelector('.folder-label');
+          const box = chip.getBoundingClientRect();
+          const text = label.getBoundingClientRect();
+          const icon = chip.querySelector('.folder-icon');
+          const slot = chip.querySelector('.folder-icon-slot');
+          return {
+            id: chip.dataset.folder,
+            height: Math.round(box.height),
+            x: Math.round(box.left),
+            width: Math.round(box.width),
+            labelX: Math.round(text.left),
+            labelWidth: Math.round(text.width),
+            dir: getComputedStyle(label).direction,
+            hasIconEl: !!icon,
+            hasIcon: !!icon && getComputedStyle(icon).display !== 'none',
+            hasSlot: !!slot,
+            active: chip.classList.contains('active'),
+          };
+        }));
+        const name = lang + ' ' + width;
+        assert.ok(rows.length >= 4, name + ' drew every folder: ' + rows.length);
+        assert.equal(new Set(rows.map(r => r.height)).size, 1,
+          name + ' every row is one height: ' + rows.map(r => r.height).join('/'));
+        assert.equal(new Set(rows.map(r => r.x)).size, 1,
+          name + ' every row starts at the same edge: ' + rows.map(r => r.x).join('/'));
+        assert.equal(new Set(rows.map(r => r.width)).size, 1,
+          name + ' every row is the same width: ' + rows.map(r => r.width).join('/'));
+        // The axis: the label starts at one x in every row, in both directions,
+        // with or without an icon.
+        assert.equal(new Set(rows.map(r => r.labelX)).size, 1,
+          name + ' labels start on one axis: ' + rows.map(r => r.id + '@' + r.labelX).join(' '));
+        assert.equal(new Set(rows.map(r => r.labelWidth)).size, 1,
+          name + ' labels are one width, so no row is a different shape');
+        // A row with no icon must keep the icon's place rather than take it.
+        const bare = rows.find(r => r.id === 'telegram:22');
+        const iconed = rows.find(r => r.id === 'telegram:21');
+        assert.ok(bare && iconed, name + ' both rows are drawn');
+        // Every row fills the icon column with one thing or the other - the
+        // icon when there is one, the empty slot when there is not - so the
+        // label never moves into the icon's place.
+        for (const row of rows) {
+          assert.equal(row.hasIconEl !== row.hasSlot, true,
+            name + ' ' + row.id + ' fills the icon column once, with an icon or its slot');
+        }
+        assert.equal(bare.labelX, iconed.labelX, name + ' the rows line up on one axis');
+        // Narrower than 900px the icons are hidden and every row falls back to
+        // the slot; the axis must not move when that happens.
+        if (width < 900) {
+          assert.equal(rows.every(r => r.hasIcon === false), true,
+            name + ' no icon is drawn this narrow');
+          assert.equal(new Set(rows.map(r => r.labelX)).size, 1,
+            name + ' the labels stay on one axis with the icons hidden');
+        }
+        // The applied row is the same box as its neighbours, not a different one.
+        const active = rows.filter(r => r.active);
+        assert.equal(active.length, 1, name + ' exactly one row is applied');
+        assert.equal(active[0].height, rows[0].height, name + ' the applied row is the same height');
+        assert.equal(active[0].x, rows[0].x, name + ' the applied row starts at the same edge');
+        assert.equal(active[0].width, rows[0].width, name + ' the applied row is the same width');
+        // Direction: each label aligns by its own direction inside that one axis.
+        const arabic = rows.find(r => r.id === 'telegram:21');
+        const latin = rows.find(r => r.id === 'telegram:22');
+        assert.equal(arabic.dir, 'rtl', name + ' the Arabic name runs right to left');
+        assert.equal(latin.dir, 'ltr', name + ' the Latin name runs left to right');
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('Every rail row is one box on one axis, with or without an icon, in both directions.');
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exit(1); });

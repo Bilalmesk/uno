@@ -270,6 +270,13 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const refillAsked = [];
     const missingRequests = [];
     const heldFinalReads = [];
+    // A jump held open while the account's own read cursor moves. The cursor
+    // moves by a dialog_meta, which is what the core publishes after a read
+    // elsewhere; a dialogs snapshot instead would rebuild the row entries and
+    // orphan the dialog object the jump captured.
+    const heldJump = { 'channel:810': [], 'channel:811': [], 'channel:812': [] };
+    const shapeReads = [];
+    let dialogsSnapshots = 0;
     const retryPeers = ['channel:806', 'channel:807'];
     await channel.setRequestInterception(true);
     channel.on('request', async (request) => {
@@ -282,12 +289,17 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
           heldFinalReads.push(request);
           return;
         }
-        if (['channel:803', 'channel:804', 'channel:805', 'channel:809', ...retryPeers].includes(read.peer)) {
+        if (read.peer === 'channel:812') {
+          shapeReads.push(read);
+          return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+        if (['channel:803', 'channel:804', 'channel:805', 'channel:809', 'channel:810', 'channel:811', 'channel:812', ...retryPeers].includes(read.peer)) {
           channelReads.push(read);
           return request.respond({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
         }
       }
-      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', 'channel:809', ...retryPeers].includes(key)) {
+      if (url.pathname === '/api/dialogs') dialogsSnapshots++;
+      if (url.pathname === '/api/messages' && ['channel:803', 'channel:804', 'channel:805', 'channel:809', 'channel:810', 'channel:811', 'channel:812', ...retryPeers].includes(key)) {
         const compact = key === 'channel:803';
         const around = url.searchParams.get('around');
         // A jump has to ask for the window from Telegram: the anchor it aims at
@@ -299,6 +311,19 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
         if (key === 'channel:804' && around && missingRequests.length === 1) {
           return request.respond({ status: 404, contentType: 'application/json',
             body: '{"error":"that message is no longer in the cache"}' });
+        }
+        // Held open: the test answers these after moving the cursor, so the
+        // jump is judged against a row that changed while it was in flight.
+        if (key === 'channel:810' || key === 'channel:811' || key === 'channel:812') {
+          if (around) {
+            heldJump[key].push({ request, around });
+            return;
+          }
+          return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+            messages: [792, 793, 794, 795, 796, 797, 798, 799, 800, 801].map((id) => ({
+              peer_key: key, msg_id: id, sender_key: key, ts: 1700000000, text: 'A channel post ' + id,
+              media_kind: '', media_json: '', out: false,
+            })), peers: {}, read_inbox: 500 }) });
         }
         // Telegram did not answer with the window. That is not the unread being
         // lost, and the page has to say so rather than showing the failure screen.
@@ -329,7 +354,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await channel.goto(TARGET, { waitUntil: 'networkidle2' });
     await channel.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     await channel.evaluate(() => {
-      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2], [809, 512, 5]]) {
+      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2], [809, 512, 5], [810, 801, 100], [811, 801, 100], [812, 801, 100]]) {
         const key = 'channel:' + id;
         const peer = { key, id, kind: 'channel', title: 'Unread channel ' + id, broadcast: true };
         state.peers[key] = peer;
@@ -388,6 +413,68 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       `an unanswered fetch says what happened: ${unanswered}`);
     assert.equal(await channel.$('#chat-retry'), null, 'an unanswered fetch is not the failure screen');
     assert.equal(await channelBadge(809), '5', 'an unanswered fetch does not clear the unread count');
+
+    // The read-floor guard, reached the way a live account reaches it: the jump
+    // is held open, the account's own read cursor moves by the dialog_meta the
+    // core publishes after a read elsewhere, and then the 404 arrives. The row
+    // changes in place, so the jump that is judged is the one already in flight.
+    const waitHeld = async (key, n = 1) => {
+      for (let i = 0; i < 120 && heldJump[key].length < n; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(heldJump[key].length, n,
+        `${key} asked for its window ${n} time(s): ${JSON.stringify(heldJump[key].map((h) => h.around))}`);
+    };
+    const answerHeld = (key, index, status, body) => heldJump[key][index].request.respond({
+      status, contentType: 'application/json', body: JSON.stringify(body),
+    });
+
+    // Control: the same held 404 with no cursor move is still the failure.
+    const snapshotsBefore = dialogsSnapshots;
+    await channel.click('#chatlist .row[data-peer="channel:811"]');
+    await waitHeld('channel:811');
+    await answerHeld('channel:811', 0, 404, { error: 'that message is no longer in the cache' });
+    await channel.waitForSelector('#chat-retry', { visible: true });
+    assert.equal(heldJump['channel:811'].length, 1, 'without a cursor move the jump asks once and stops');
+    assert.equal(dialogsSnapshots, snapshotsBefore,
+      'no dialogs snapshot arrived between the jump and its answer, which would have orphaned the row');
+
+    // The cursor moves to 501 while the jump at 501 is still in flight: the
+    // boundary is now behind the read cursor, so the chat opens instead of
+    // showing the failure. Deleting the floor check in openPeer brings the
+    // retry screen back and this row fails.
+    await channel.click('#chatlist .row[data-peer="channel:810"]');
+    await waitHeld('channel:810');
+    const beforeMeta = dialogsSnapshots;
+    await channel.evaluate(() => handleEvent('dialog_meta', { peer_key: 'channel:810', read_inbox: 501, unread: 100 }));
+    await answerHeld('channel:810', 0, 404, { error: 'that message is no longer in the cache' });
+    await waitHeld('channel:810', 2);
+    assert.deepEqual(heldJump['channel:810'].map((h) => h.around), ['501', '502'],
+      'the jump re-aims at the moved cursor and asks for its window');
+    await answerHeld('channel:810', 1, 200, {
+      messages: [502, 792, 793, 794].map((id) => ({
+        peer_key: 'channel:810', msg_id: id, sender_key: 'channel:810', ts: 1700000000,
+        text: 'A channel post ' + id, media_kind: '', media_json: '', out: false,
+      })), peers: {}, read_inbox: 501,
+    });
+    await channel.waitForSelector('#messages .msg[data-id="502"]', { visible: true });
+    assert.equal(await channel.$('#chat-retry'), null, 'a boundary already read opens the chat, not the failure screen');
+    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), false, 'the unread context stays open');
+    assert.equal(dialogsSnapshots, beforeMeta,
+      'the cursor moved in place: a dialogs snapshot here would rebuild the row and orphan the jump');
+
+    // The whole boundary is behind the cursor - read up to the top while the
+    // jump was in flight - so the chat opens at the newest messages, the unread
+    // context closes, and the read is confirmed instead of the failure screen.
+    await channel.click('#chatlist .row[data-peer="channel:812"]');
+    await waitHeld('channel:812');
+    await channel.evaluate(() => handleEvent('dialog_meta', { peer_key: 'channel:812', read_inbox: 801, unread: 0 }));
+    await answerHeld('channel:812', 0, 404, { error: 'that message is no longer in the cache' });
+    await channel.waitForSelector('#messages .msg[data-id="801"]', { visible: true });
+    assert.equal(await channel.$('#chat-retry'), null, 'a boundary fully behind the cursor opens the newest messages');
+    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), true, 'and the unread context closes');
+    assert.equal(heldJump['channel:812'].length, 1, 'the newest page is asked for without an anchor');
+    for (let i = 0; i < 60 && shapeReads.length < 1; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(shapeReads.length, 1, `the read is confirmed once: ${JSON.stringify(shapeReads)}`);
+    assert.equal(shapeReads[0].max_id, 801, `the read confirms the newest message the page received: ${JSON.stringify(shapeReads[0])}`);
 
     await channel.click('#chatlist .row[data-peer="channel:805"]');
     await channel.waitForSelector('#messages .msg[data-id="501"]');

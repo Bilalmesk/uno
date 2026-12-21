@@ -757,13 +757,13 @@ Object.assign(AR, {
   'That message is further back than this build can scroll. Open the chat and scroll up.': 'تلك الرسالة أبعد مما يستطيع هذا الإصدار التمرير إليه. افتح المحادثة ومرّر لأعلى.',
   'Stories': 'القصص', 'Active stories': 'القصص النشطة',
   'View this story as a ghost?': 'هل تريد عرض هذه القصة كشبح؟',
-  'As a ghost, Uno will not tell Telegram you viewed this story, the same way it hides read receipts for messages. If you react or reply to the story later, Telegram will still show that you saw it.':
-    'كشبح، لن يخبر أونو تيليجرام أنك شاهدت هذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. إذا تفاعلت مع القصة أو ردّدت عليها لاحقًا، فسيظل تيليجرام يُظهر أنك رأيتها.',
+  'In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.':
+    'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة، بالطريقة نفسها التي يخفي بها إشعارات قراءة الرسائل. لا يزال أونو ينزّل القصة من تيليجرام لعرضها. إذا تفاعلت مع القصة أو ردّدت عليها، فقد يظل تيليجرام قادرًا على اعتبارها مشاهدة.',
   'View normally': 'عرض عادي', 'View as ghost': 'العرض كشبح',
   'Close story': 'إغلاق القصة', 'Previous story': 'القصة السابقة', 'Next story': 'القصة التالية',
   'Loading story…': 'جارٍ تحميل القصة…', 'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Resume': 'استئناف', 'Pause': 'إيقاف مؤقت',
-  'Viewed as ghost — Telegram was not told.': 'عُرضت كشبح — لم يُبلَّغ تيليجرام.',
+  'Uno did not send a view receipt.': 'لم يرسل أونو إشعار مشاهدة.',
   'This story is no longer available.': 'لم تعد هذه القصة متاحة.',
   'Could not show this story.': 'تعذّر عرض هذه القصة.',
   'This story has no media to show.': 'لا تحتوي هذه القصة على وسائط لعرضها.',
@@ -14656,6 +14656,15 @@ function showStorySlide() {
     .replace('{n}', String(viewer.index + 1)).replace('{total}', String(total));
   if (viewer.index > (viewer.viewedThrough || 0)) viewer.viewedThrough = viewer.index;
   syncStorySlideButtons();
+  // A navigation button the last slide hides must not take keyboard focus out
+  // of the dialog with it.
+  const dialog = $('#story-viewer');
+  const active = document.activeElement;
+  if (dialog && (!active || active === document.body || !dialog.contains(active) ||
+      (active.closest('#story-viewer-prev') && $('#story-viewer-prev').hidden) ||
+      (active.closest('#story-viewer-next') && $('#story-viewer-next').hidden))) {
+    dialog.focus({ preventScroll: true });
+  }
   const caption = String(slide.story.caption || '').trim();
   $('#story-viewer-caption').hidden = !caption;
   $('#story-viewer-caption-text').textContent = caption;
@@ -14889,7 +14898,7 @@ async function markStorySeen(viewer, slide, token) {
     });
     if (!storyViewerCurrent(viewer, token)) return;
     if (ghost) {
-      $('#story-viewer-mode').textContent = t('Viewed as ghost — Telegram was not told.');
+      $('#story-viewer-mode').textContent = t('Uno did not send a view receipt.');
     } else if (result && Number.isSafeInteger(result.read_max_id)) {
       applyStoryViewResult(slide.peer, result.read_max_id);
     }

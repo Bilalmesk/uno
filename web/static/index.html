@@ -1015,7 +1015,7 @@
         <p id="story-ghost-who" dir="auto"></p>
       </div>
     </div>
-    <p id="story-ghost-note">As a ghost, Uno will not tell Telegram you viewed this story, the same way it hides read receipts for messages. If you react or reply to the story later, Telegram will still show that you saw it.</p>
+    <p id="story-ghost-note">In ghost mode, Uno will not send a view receipt or count a view for this story, the same way it hides read receipts for messages. Uno still downloads the story from Telegram to show it. If you react or reply to the story, Telegram can still mark it as viewed.</p>
     <p id="story-ghost-error" class="story-ghost-error" role="status" hidden></p>
     <div class="story-ghost-actions">
       <button type="button" class="ghost" id="story-ghost-cancel">Cancel</button>
@@ -1023,7 +1023,7 @@
       <button type="button" class="primary" id="story-ghost-yes">View as ghost</button>
     </div>
   </dialog>
-  <dialog id="story-viewer" class="story-viewer" aria-labelledby="story-viewer-name" aria-modal="true">
+  <dialog id="story-viewer" class="story-viewer" aria-labelledby="story-viewer-name" aria-modal="true" tabindex="-1">
     <div class="story-viewer-top">
       <div class="story-viewer-progress" id="story-viewer-progress" aria-hidden="true"></div>
       <div class="story-viewer-head">

@@ -2724,6 +2724,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .story-ghost-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; padding: 16px 20px 20px; }
 .story-viewer { width: min(100vw - 16px, 560px); height: min(100dvh - 16px, 920px); max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
 .story-viewer[open] { display: flex; flex-direction: column; }
+.story-viewer:focus { outline: none; }
 .story-viewer::backdrop { background: rgb(0 0 0 / 72%); }
 .story-viewer-top { flex: none; padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 8px; }
 .story-viewer-progress { display: flex; gap: 4px; padding: 0 2px; }

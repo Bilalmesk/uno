@@ -217,8 +217,8 @@ function serve() {
         normal: ar ? 'عرض عادي' : 'View normally',
         ghost: ar ? 'العرض كشبح' : 'View as ghost',
         cancel: ar ? 'إلغاء' : 'Cancel',
-        ghostNote: ar ? 'كشبح، لن يخبر أونو تيليجرام أنك شاهدت هذه القصة' : 'As a ghost, Uno will not tell Telegram you viewed this story',
-        ghostStatus: ar ? 'عُرضت كشبح — لم يُبلَّغ تيليجرام.' : 'Viewed as ghost — Telegram was not told.',
+        ghostNote: ar ? 'في وضع الشبح، لن يرسل أونو إشعار مشاهدة ولن يحتسب مشاهدة لهذه القصة' : 'In ghost mode, Uno will not send a view receipt or count a view for this story',
+        ghostStatus: ar ? 'لم يرسل أونو إشعار مشاهدة.' : 'Uno did not send a view receipt.',
         pause: ar ? 'إيقاف مؤقت' : 'Pause', resume: ar ? 'استئناف' : 'Resume',
         unmute: ar ? 'إلغاء كتم الصوت' : 'Unmute', mute: ar ? 'كتم الصوت' : 'Mute',
         loading: ar ? 'جارٍ تحميل القصة…' : 'Loading story…',
@@ -285,7 +285,7 @@ function serve() {
       check('the first story of a peer hides the previous button and shows next', !(await visible('#story-viewer-prev')) && (await visible('#story-viewer-next')));
       const v = await views();
       check('View as ghost posts exactly one ghost view and no normal view', v.length === 1 && v[0].peer === 'user:17' && v[0].id === 3 && v[0].ghost === true, JSON.stringify(v));
-      check('the ghost viewer says Telegram was not told', (await text('#story-viewer-mode')) === T.ghostStatus);
+      check('the ghost viewer says no view receipt was sent', (await text('#story-viewer-mode')) === T.ghostStatus);
       const beforePause = await page.$eval('#story-viewer-progress .story-seg.active i', (el) => el.style.transform);
       await sleep(350);
       await page.click('#story-viewer-pause');
@@ -322,6 +322,31 @@ function serve() {
         await page.evaluate(() => document.activeElement?.dataset?.storyPeer === 'user:17'));
 
       // 4. View normally: posts ghost=false, updates the unread ring/floor.
+      //    First on a two-story peer, advancing and going back, so it is clear
+      //    the chosen mode applies to every slide of that viewing session.
+      fx.state.views.length = 0;
+      await page.click('#story-shelf [data-story-peer="user:17"]');
+      await page.waitForSelector('#story-ghost-confirm[open]');
+      await page.click('#story-ghost-normal');
+      await page.waitForSelector('#story-viewer[open]');
+      await page.waitForSelector('#story-viewer-img:not([hidden])');
+      await page.waitForFunction(() => fetch('/test/stats').then((r) => r.json()).then((s) => s.views.length === 1));
+      await page.click('#story-viewer-next');
+      await page.waitForSelector('#story-viewer-video:not([hidden])');
+      await page.waitForFunction(() => document.querySelector('#story-viewer-video').readyState >= 2);
+      await page.waitForFunction(() => fetch('/test/stats').then((r) => r.json()).then((s) => s.views.length >= 2));
+      const focusInside = await page.evaluate(() => document.querySelector('#story-viewer').contains(document.activeElement) &&
+        document.activeElement !== document.querySelector('#story-viewer-next'));
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => !document.querySelector('#story-viewer-img').hidden && document.querySelector('#story-viewer-video').hidden);
+      await sleep(200);
+      const normalSlides = await views();
+      check('a normal viewing sends normal views for both slides (not just the first) and none on going back',
+        normalSlides.length === 2 && normalSlides.every((x) => x.peer === 'user:17' && x.ghost === false) &&
+        normalSlides[0].id === 3 && normalSlides[1].id === 4, JSON.stringify(normalSlides));
+      check('advancing to the last slide keeps keyboard focus inside the viewer so ArrowLeft still goes back', focusInside);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#story-viewer').open);
       fx.state.views.length = 0;
       await page.click('#story-shelf [data-story-peer="channel:9"]');
       await page.waitForSelector('#story-ghost-confirm[open]');

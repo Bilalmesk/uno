@@ -30,6 +30,10 @@ const puppeteer = require('puppeteer-core');
     { id: 24, title: '.' },
     { id: 25, title: '' },
     { id: 26, title: '...' },
+    // An emoji is a name someone chose. Two of them must not collapse into the
+    // same fallback, which is what a letters-and-digits-only rule did.
+    { id: 27, title: '🎬' },
+    { id: 28, title: '📚' },
   ];
   try {
     for (const [lang, width] of [['en', 1120], ['ar', 1120], ['en', 380], ['ar', 380]]) {
@@ -101,8 +105,11 @@ const puppeteer = require('puppeteer-core');
           // A row always has a name to read. A title with no letters or digits
           // in it is a placeholder, and the row says "Folder" rather than
           // showing a bare dot.
-          assert.ok(/[\p{L}\p{N}]/u.test(row.label), name + ' ' + row.id + ' has a readable name: ' + JSON.stringify(row.label));
+          assert.ok(/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(row.label), name + ' ' + row.id + ' has a readable name: ' + JSON.stringify(row.label));
           assert.notEqual(row.label.trim(), '.', name + ' ' + row.id + ' is not a bare dot');
+          if (row.id === 'telegram:27' || row.id === 'telegram:28') {
+            assert.notEqual(row.label, 'Folder', name + ' ' + row.id + ' keeps its emoji name');
+          }
         }
         assert.equal(bare.labelX, iconed.labelX, name + ' the rows line up on one axis');
         // Narrower than 900px the icons are hidden and every row falls back to

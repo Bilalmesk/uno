@@ -2010,7 +2010,11 @@ function folderIcon(id, emoticon, title = '') {
 // narrow rail without an ellipsis.
 function folderTitle(title) {
   const clean = (title || '').trim();
-  if (!/[\p{L}\p{N}]/u.test(clean)) return t('Folder');
+  if (!clean) return t('Folder');
+  // Only punctuation or invisible marks is a placeholder, not a name: "." and
+  // "..." are what a half-made folder looks like. A letter, a digit or an emoji
+  // is a name someone meant, and two emoji-only folders stay distinct.
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clean)) return t('Folder');
   return clean;
 }
 

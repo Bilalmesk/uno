@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
+	"uno/internal/dialogoutcome"
 	"uno/internal/store"
 )
 
@@ -23,6 +25,7 @@ type dialogActionFake struct {
 	onRefresh  func()
 	refreshErr bool
 	stalePin   bool
+	pinLost    error
 	failMark   bool
 	muteUntil  int
 	failNotify bool
@@ -107,6 +110,11 @@ func (f *dialogActionFake) MessagesMarkDialogUnread(_ context.Context, req *tg.M
 func (f *dialogActionFake) MessagesToggleDialogPin(_ context.Context, req *tg.MessagesToggleDialogPinRequest) (bool, error) {
 	f.calls = append(f.calls, "set pin")
 	f.match(req.Peer.(*tg.InputDialogPeer).Peer)
+	if f.pinLost != nil {
+		// The request went out and the answer never came back. The fake keeps
+		// its state, which is what a lost reply looks like from here.
+		return false, f.pinLost
+	}
 	if f.fail {
 		return false, nil
 	}
@@ -691,5 +699,44 @@ func TestDialogLeaveRefusesAGroupTheAccountOwns(t *testing.T) {
 	}
 	if rows, err := m2.st.Dialogs(); err != nil || len(rows) != 1 {
 		t.Fatalf("a failed ownership check changed the cache: %+v %v", rows, err)
+	}
+}
+
+// A reply that never arrives is not a refusal. The request went out, Telegram
+// may have applied it, and the person must be told that rather than that
+// nothing happened - and the mutation is never sent twice.
+func TestPinWithALostReplyIsUncertainNotRefused(t *testing.T) {
+	m, f := actionFixture(t, false)
+	f.pinLost = errors.New("read tcp 127.0.0.1: connection reset by peer")
+	err := m.actOnDialog(t.Context(), f, f.key, DialogUnpin)
+	outcome, ok := dialogoutcome.Of(err)
+	if !ok {
+		t.Fatalf("a lost reply carried no outcome: %v", err)
+	}
+	if outcome.Outcome != dialogoutcome.Unverified {
+		t.Fatalf("outcome = %q, want %q", outcome.Outcome, dialogoutcome.Unverified)
+	}
+	pins := 0
+	for _, call := range f.calls {
+		if call == "set pin" {
+			pins++
+		}
+	}
+	if pins != 1 {
+		t.Fatalf("the pin was sent %d times; a lost reply must never be retried", pins)
+	}
+}
+
+// A named Telegram refusal is an answer, and stays a refusal with its reason.
+func TestPinRefusedByTelegramKeepsItsReason(t *testing.T) {
+	m, f := actionFixture(t, false)
+	f.pinLost = tgerr.New(400, "PINNED_DIALOGS_TOO_MUCH")
+	err := m.actOnDialog(t.Context(), f, f.key, DialogUnpin)
+	outcome, ok := dialogoutcome.Of(err)
+	if !ok || outcome.Outcome != dialogoutcome.Refused {
+		t.Fatalf("outcome = %v (%v), want %q", outcome, ok, dialogoutcome.Refused)
+	}
+	if outcome.Reason != dialogoutcome.ReasonPinLimit {
+		t.Fatalf("reason = %q, want %q", outcome.Reason, dialogoutcome.ReasonPinLimit)
 	}
 }

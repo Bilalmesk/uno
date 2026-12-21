@@ -14153,6 +14153,18 @@ function vaultEpisodeGroups(episodes) {
   return groups.values();
 }
 
+// Normalize only the source labels recognized by the catalog parser.
+const vaultSources = new Map([
+  ['BLURAY', 'Blu-ray'], ['BRRIP', 'BRRip'], ['BDRIP', 'BDRip'],
+  ['WEBDL', 'WEB-DL'], ['WEBRIP', 'WEBRip'], ['HDTV', 'HDTV'],
+  ['DVDRIP', 'DVDRip'], ['DVDSCR', 'DVDScr'], ['REMUX', 'REMUX'],
+]);
+
+function vaultVariantMetadata(variant) {
+  const key = typeof variant.source === 'string' ? variant.source.toUpperCase().replace(/[\s._-]+/g, '') : '';
+  return { source: vaultSources.get(key) || '', hdr: variant.hdr === true };
+}
+
 function renderVault(data) {
   closeVaultMenu(false);
   const body = $('#vault-body');
@@ -14191,10 +14203,14 @@ function renderVault(data) {
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${variants.map((v) => {
                   const size = Number(v.size) > 0 ? bytes(Number(v.size)) : '';
+                  const { source, hdr } = vaultVariantMetadata(v);
+                  const facts = [v.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
                   return `<button type="button" class="vault-ep" data-msg="${esc(v.msg_id)}" data-file="${esc(v.file_id || 0)}" data-size="${esc(v.size || 0)}"
                           data-quality="${esc(v.quality || '')}" data-title="${esc(originalTitle)}"
-                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(v.quality || t('Original quality'))}${size ? ', ' + esc(size) : ''}">
+                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(facts.join(', '))}">
                     <bdi class="vault-ep-quality">${esc(v.quality || t('Original quality'))}</bdi>
+                    ${source ? `<bdi dir="ltr" class="vault-ep-source">${esc(source)}</bdi>` : ''}
+                    ${hdr ? '<bdi dir="ltr" class="vault-ep-hdr">HDR</bdi>' : ''}
                     ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
                   </button>`;
                 }).join('')}</div>

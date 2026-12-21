@@ -39,11 +39,18 @@ CLOSE = b"  # The setup window"
 # are normalised, the same substitution is applied to both sides, and the line
 # this check prints says so: a guard that quietly ignores part of its input is
 # how a guard stops meaning anything.
-VERSION = re.compile(rb"0\.1\.\d+")
+# Only the artifact filenames carry a version that a release bump changes:
+# check-release-version.py owns `dist\uno-<version>-x64.msi` and
+# `dist\Uno-Setup-<version>.exe` in this file. Normalising every 0.1.x literal
+# also normalised ones that decide behaviour - UNO_UPGRADE_FIXTURE_VERSION picks
+# which predecessor the fixture installs, and `-ne '0.1.59'` is a pinned
+# ProductVersion assertion - so a frozen job could be changed by editing a
+# number, and the audit printed "not on the release path" while passing it.
+VERSION = re.compile(rb"(?<![\w.-])(?:uno-|Uno-Setup-)(0\.1\.\d+)(?:-x64\.msi|\.exe)")
 
 
 def normalised(text):
-    return VERSION.sub(b"0.1.VERSION", text)
+    return VERSION.sub(lambda found: found.group(0).replace(found.group(1), b"0.1.VERSION"), text)
 
 
 # A top-level permissions block sets the token scope for every job at once. It
@@ -182,31 +189,81 @@ RELEASE_PREREQUISITES = {
 }
 
 # The upgrade fixture is not frozen, and that is deliberate: it is where a
-# Windows harness fix lands, and a freeze on it turned every legitimate fix red.
-# But nothing else compares it to a baseline either - the close probe never runs
-# it, it is invoked by the upgrade fixture jobs - so without something here its
-# own assertions could be deleted and the jobs would still go green. So the
-# properties it checks are named, each with the text that only exists while that
-# assertion does, and every one of them has to still be there. A harness fix may
-# rearrange the file and add assertions; it may not drop a property. Rewording
-# one is a coordinated change, and this is where that gets said.
+# Windows harness fix lands, and a byte freeze on it turned every legitimate fix
+# red. But nothing else compares it to a baseline - the close probe never runs
+# it, it is invoked once at build.yml:773 by the upgrade fixture jobs - so
+# without a guard its own assertions could be deleted and those jobs would still
+# go green. So the properties it asserts are named, each with the exact text of
+# the assertion that carries it, and every one has to still be there. Text, not a
+# function name: a name survives an emptied body. A harness fix may rearrange the
+# file and add assertions; dropping a property fails with the property named.
 FIXTURE_ASSERTIONS = {
-    "a setup run that failed is not read as success":
-        'throw "Setup exited with $($p.ExitCode); see installer logs"',
-    "the previous shell has exited":
-        'throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))"',
-    "the previous shell completed the installer's quit request":
-        'throw "The previous shell did not handle and complete the installer quit request',
-    "the legacy shell exercised WiX's force-close fallback":
-        "throw \"The legacy shell did not exercise WiX's force-close fallback",
-    "exactly one stable bundle registration survives the upgrade":
-        'throw "Expected a single stable Uno bundle entry at',
-    "the legacy setup matches the pinned release checksum":
+    'a setup run that failed is not read as success': (
+        'if ($p.ExitCode -notin 0, 3010, 1641) { throw "Setup exited with $($p.ExitCode); see installer logs" }',
+    ),
+    'the previous shell has exited': (
+        'if (-not $Previous.HasExited) { throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))" }',
+    ),
+    'no Uno process is left behind': (
+        'if ($Remaining.Count -ne 0) {',
+        'throw "Quiet setup left or launched an Uno process: $details"',
+    ),
+    "the graceful shell handled and completed the installer's quit request": (
+        'if ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {',
+        'throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"',
+    ),
+    "the legacy shell exercised WiX's force-close fallback": (
+        '} elseif ($Previous.ExitCode -ne 1 -or $handled.Success -or $waited.Success) {',
+        "throw \"The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))\"",
+    ),
+    'exactly one stable bundle registration survives the upgrade': (
+        'throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen."',
+    ),
+    'the run is a disposable runner': (
+        "if (-not $IsWindows -or -not $DisposableRunner) { throw 'Use a disposable Windows runner explicitly' }",
+    ),
+    'the runner starts empty': (
+        "throw 'The disposable runner already contains an Uno process, installation or data directory'",
+    ),
+    'the legacy setup matches the pinned release checksum': (
         "throw 'Legacy Setup does not match the pinned release checksum'",
-    "the predecessor setup matches its build manifest":
+    ),
+    'the predecessor setup matches its pinned source and build manifest': (
         "throw 'The predecessor Setup does not match the pinned helper source and build manifest'",
-    "the exact prior installation was registered":
-        "throw 'The exact helper-capable prior installation was not registered'",
+    ),
+    'the candidate is newer than the predecessor': (
+        "throw 'The candidate must be newer than the test-only predecessor Setup'",
+    ),
+    'the exact prior installation was registered once': (
+        "if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }",
+    ),
+    'the installed predecessor binaries match the manifest payloads': (
+        'throw "Installed predecessor $exe did not match the fixture payload"',
+    ),
+    'the previous version showed a window with its installed core running': (
+        "throw 'The previous version never showed a window with its installed core running'",
+    ),
+    'the previous app was still running when Setup started': (
+        "if ($running.HasExited -or $ownedCore.HasExited) { throw 'The previous app stopped before Setup was started' }",
+    ),
+    'the previous core exited': (
+        'if (-not $ownedCore.HasExited) { throw "Quiet setup left the previous Uno core running (PID $($ownedCore.Id))" }',
+    ),
+    'the previous shell trace was appended to, not rewritten': (
+        "throw 'Setup rewrote the previous shell trace instead of appending to it'",
+    ),
+    'the session, database, settings and downloads survived': (
+        'python $fixture verify $state',
+    ),
+    'the new binaries were installed': (
+        'if ($expected -ne $actual) { throw "Upgrade did not install the new $exe" }',
+    ),
+    'the core actually changed': (
+        "throw 'Previous and upgraded core unexpectedly have the same hash'",
+    ),
+    'the old helper-capable MSI is no longer registered': (
+        "if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }",
+    ),
 }
 
 JOB_KEY = re.compile(rb"(?m)^  ([A-Za-z0-9_-]+):")
@@ -304,6 +361,14 @@ added_jobs = [k for k in draft_order if k not in base_jobs]
 removed_jobs = [k for k in base_order if k not in draft_jobs]
 
 for key in changed_jobs:
+    if key in FROZEN_JOBS:
+        # Reaching here means the job differs only in the release artifact
+        # filenames, which are normalised; anything else would have failed the
+        # comparison above. It is a frozen job either way, so this line says what
+        # moved and does not call the change allowed.
+        print("Workflow job {k} differs only in the release artifact filenames, which are not a "
+              "change to what it runs.".format(k=key))
+        continue
     if key in RELEASE_PREREQUISITES:
         print("Workflow job {k} changed; it is a release prerequisite ({w}), so the change is "
               "allowed but the release still waits for it.".format(k=key, w=RELEASE_PREREQUISITES[key]))
@@ -321,18 +386,20 @@ assert not removed_jobs, "workflow job(s) removed: " + ", ".join(removed_jobs)
 # would turn every legitimate one red. What replaces the freeze is the trigger:
 # a change to either file is looked at, rather than forbidden.
 fixture = source(candidate, "test/windows/setup-upgrade.ps1").decode("utf-8", "replace")
-for property_name, marker in sorted(FIXTURE_ASSERTIONS.items()):
-    assert marker in fixture, (
-        "the upgrade fixture no longer asserts that {p}: the text that assertion fails with is "
-        "gone from the file. A harness fix may move it or add to it; dropping a property the "
-        "release relies on is not a harness fix.".format(p=property_name))
+for property_name, markers in sorted(FIXTURE_ASSERTIONS.items()):
+    for marker in markers:
+        assert marker in fixture, (
+            "the upgrade fixture no longer asserts that {p}: {t!r} is gone from the file. A harness "
+            "fix may move it or add to it; dropping a property the release relies on is not a "
+            "harness fix.".format(p=property_name, t=marker))
 print("Upgrade fixture properties that must survive a harness fix: " + "; ".join(
     sorted(FIXTURE_ASSERTIONS)))
 for source_file in ("web/static/window-close.js", "web/static/window-close.css"):
     assert source(candidate, source_file), source_file
-checked = ("the release path is frozen job by job, the upgrade fixture still asserts the "
-           "properties the release relies on, and the window-close source is present in the "
-           "candidate")
+checked = ("the release path is frozen job by job, the upgrade fixture still asserts each of the "
+           "{n} properties the release relies on, the synthetic core is watched by gate.py's trigger "
+           "because the probe builds and runs it, and the window-close source is present in the "
+           "candidate".format(n=len(FIXTURE_ASSERTIONS)))
 if not workflow_only:
     checked = "byte-identical external quit/helper, saved choices and decision map, " + checked
 print("Source audit: " + checked + ".")

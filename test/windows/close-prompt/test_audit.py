@@ -58,21 +58,26 @@ jobs:
     name: The release is published with both installers
     runs-on: ubuntu-latest
     needs: [windows, setup-ui, setup-window, manifest]
-  # A version string lives here too, as it does in the real file.
-  version-line: "0.1.65"
+  # A frozen job that carries both kinds of version-shaped literal: one the
+  # release bump owns, and ones it does not.
+  installer-upgrade-predecessor:
+    name: Builds the release the upgrade fixtures start from
+    runs-on: windows-latest
+    env:
+      UNO_UPGRADE_FIXTURE_VERSION: 0.1.58
+      UNO_UPGRADE_ARTIFACT: dist/Uno-Setup-0.1.65.exe
+    steps:
+      - name: Check the pinned product version
+        run: |
+          if ($package.Version -ne '0.1.59') { throw 'Unexpected pinned WiX ProductVersion' }
+          Get-Item dist/uno-0.1.65-x64.msi
 """
 
 
-UPGRADE_FIXTURE = """# a setup upgrade fixture, the way the repository has one
-throw "Setup exited with $($p.ExitCode); see installer logs"
-throw "Quiet setup left the previous Uno shell running (PID $($Previous.Id))"
-throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
-throw "The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))"
-throw "Expected a single stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count)"
-throw 'Legacy Setup does not match the pinned release checksum'
-throw 'The predecessor Setup does not match the pinned helper source and build manifest'
-throw 'The exact helper-capable prior installation was not registered'
-"""
+# The audit's property list is about the real fixture, so the tests copy it
+# rather than a stand-in: a stand-in proves the audit works on a file that does
+# not exist.
+REAL_FIXTURE = Path(__file__).resolve().parents[1] / "setup-upgrade.ps1"
 
 
 def bare_workflow():
@@ -101,7 +106,7 @@ class AuditNormalisation(unittest.TestCase):
         # audit.py also asserts the untouched files and the close assets, so the
         # fixture carries them the way the repository does.
         for rel, text in (
-            ("test/windows/setup-upgrade.ps1", UPGRADE_FIXTURE),
+            ("test/windows/setup-upgrade.ps1", REAL_FIXTURE.read_text(encoding="utf-8")),
             ("test/pipe/stub/main.go", "package main\n"),
             ("web/static/window-close.js", "// renderer\n"),
             ("web/static/window-close.css", "/* panel */\n"),
@@ -140,6 +145,7 @@ class AuditNormalisation(unittest.TestCase):
         )
 
     def test_a_version_only_bump_passes_and_says_what_it_normalised(self):
+        # A release bump moves the artifact filenames and nothing else.
         self.write(WORKFLOW.replace("0.1.65", "0.1.66"))
         bumped = self.commit("release: 0.1.66")
         result = self.audit(self.first, bumped)
@@ -147,8 +153,8 @@ class AuditNormalisation(unittest.TestCase):
         self.assertIn("normalised", result.stdout)
         # The counts, not just the word: a pattern that stops matching must be
         # visible as zero rather than as a quiet pass.
-        self.assertIn("normalised 1 version literals on the baseline", result.stdout)
-        self.assertIn("and 1 on the candidate", result.stdout)
+        self.assertIn("normalised 2 version literals on the baseline", result.stdout)
+        self.assertIn("and 2 on the candidate", result.stdout)
         self.assertIn("0.1.65", result.stdout)
         self.assertIn("0.1.66", result.stdout)
 
@@ -222,7 +228,8 @@ class AuditNormalisation(unittest.TestCase):
     def test_the_upgrade_fixture_may_be_rearranged(self):
         # The fixture is where a harness fix lands, so its shape is not frozen.
         # What is held is that it still asserts the properties it asserted.
-        self.write_fixture("\n".join(reversed(UPGRADE_FIXTURE.split("\n"))) + "\n# a new line\n")
+        self.write_fixture("\n".join(reversed(REAL_FIXTURE.read_text(encoding="utf-8").split("\n")))
+                           + "\n# a new line\n")
         rearranged = self.commit("rearrange the upgrade fixture")
         result = self.audit(self.first, rearranged)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -231,14 +238,70 @@ class AuditNormalisation(unittest.TestCase):
     def test_the_upgrade_fixture_may_not_drop_an_assertion(self):
         # Nothing else compares this file to a baseline: the close probe never
         # runs it. Deleting an assertion has to be caught here or nowhere.
-        dropped = [line for line in UPGRADE_FIXTURE.split("\n")
+        dropped = [line for line in REAL_FIXTURE.read_text(encoding="utf-8").split("\n")
                    if "did not handle and complete the installer quit request" not in line]
         self.write_fixture("\n".join(dropped))
         edited = self.commit("drop the quit-request assertion")
         result = self.audit(self.first, edited)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("no longer asserts that the previous shell completed the installer's quit request",
+        self.assertIn("no longer asserts that the graceful shell handled and completed the installer's quit request",
                       result.stderr)
+
+    def test_an_emptied_assertion_body_is_not_an_assertion(self):
+        # The mutation that matters: the function keeps its name and loses its
+        # body. A guard that greps for the name would pass this.
+        text = REAL_FIXTURE.read_text(encoding="utf-8")
+        start = text.index("function Assert-UpgradeShutdown(")
+        end = text.index("function Wait-UnoBundleEntry(")
+        emptied = text[:start] + "function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace, [string]$Mode) {\n}\n" + text[end:]
+        self.write_fixture(emptied)
+        edited = self.commit("empty the shutdown assertion")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no longer asserts that", result.stderr)
+        self.assertIn("no Uno process is left behind", result.stderr)
+
+    def test_the_session_verification_cannot_be_dropped(self):
+        # Deleting the line that verifies the session, database, settings and
+        # downloads survived is the change this guard exists for.
+        text = REAL_FIXTURE.read_text(encoding="utf-8")
+        self.write_fixture("\n".join(line for line in text.split("\n")
+                                     if "python $fixture verify $state" not in line))
+        edited = self.commit("drop the session verification")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the session, database, settings and downloads survived", result.stderr)
+
+    def test_a_version_shaped_literal_that_decides_behaviour_is_not_a_bump(self):
+        # UNO_UPGRADE_FIXTURE_VERSION decides which predecessor the fixture
+        # installs. Normalising it as release noise let a frozen job be changed
+        # by editing a number.
+        self.write(WORKFLOW.replace("UNO_UPGRADE_FIXTURE_VERSION: 0.1.58",
+                                    "UNO_UPGRADE_FIXTURE_VERSION: 0.1.57"))
+        edited = self.commit("retype the predecessor version")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("release-path job installer-upgrade-predecessor", result.stderr)
+
+    def test_a_pinned_version_assertion_is_not_a_bump(self):
+        self.write(WORKFLOW.replace("-ne '0.1.59'", "-ne '0.1.58'"))
+        edited = self.commit("retype the pinned product version")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("release-path job installer-upgrade-predecessor", result.stderr)
+
+    def test_a_frozen_job_is_never_reported_as_an_allowed_change(self):
+        # A release bump touches a frozen job's artifact filenames. That has to
+        # pass, and the line it prints must not call a frozen job off-path.
+        self.write(WORKFLOW.replace("0.1.65", "0.1.66"))
+        bumped = self.commit("release: 0.1.66")
+        result = self.audit(self.first, bumped)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("differs only in the release artifact filenames", result.stdout)
+        self.assertNotIn("installer-upgrade-predecessor changed", result.stdout)
+        self.assertNotIn("not on the release path", result.stdout.replace(
+            "not on the release path, so the change is allowed", "", 0) if False else result.stdout.split(
+            "differs only in the release artifact filenames")[0])
 
     def test_the_dependency_gate_may_not_be_edited(self):
         # The release now waits on the advisory gate, so a job that decides

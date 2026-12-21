@@ -27,7 +27,7 @@ const second = 'b'.repeat(32);
             // The version the fixture core reports. The test asserts it against
             // the version the stub reads from the core, so a missed bump goes
             // red here instead of drifting a version behind.
-            schema: 1, version: '0.1.73', revision: '1abcdef', build: 'revision',
+            schema: 1, version: '0.1.74', revision: '1abcdef', build: 'revision',
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',

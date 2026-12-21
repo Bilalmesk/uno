@@ -212,6 +212,14 @@ type Manager struct {
 	publicSearchCancel context.CancelFunc
 	publicSearchGen    int
 
+	// The same one-query-at-a-time gate for the search that asks Telegram for
+	// messages across the account's chats. It is separate from the directory's
+	// because the two are different scopes with different rate limits, and a
+	// person typing in one should not cancel an answer in the other.
+	everywhereMu     sync.Mutex
+	everywhereCancel context.CancelFunc
+	everywhereGen    int
+
 	updaterMu          sync.Mutex
 	updater            updateApplier
 	updaterCancel      context.CancelFunc
@@ -429,7 +437,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.73",
+			AppVersion:     "0.1.74",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

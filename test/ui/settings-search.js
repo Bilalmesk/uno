@@ -99,11 +99,36 @@ const puppeteer = require('puppeteer-core');
       '3 أقسام مطابقة', '11 قسمًا مطابقًا', '100 قسم مطابق'],
     `Arabic forms: ${JSON.stringify(forms.ar)}`);
 
+    const search = async (query) => {
+      await page.focus('#settings-search');
+      await page.keyboard.down('Control');
+      await page.keyboard.press('a');
+      await page.keyboard.up('Control');
+      await page.keyboard.sendCharacter(query);
+    };
+    const focusedTab = () => page.evaluate(() => document.activeElement.id);
+    const matches = ['settings-tab-storage', 'settings-tab-privacy', 'settings-tab-advanced'];
+    const visibleTabIds = () => page.$$eval('.settings-tab:not([hidden])', tabs => tabs.map(tab => tab.id));
+
+    await search('local');
+    assert.deepEqual(await visibleTabIds(), matches);
+    await page.keyboard.press('Enter');
+    assert.equal(await focusedTab(), matches[0]);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focusedTab(), matches[1], 'Down skips filtered-out Settings tabs');
+    await page.keyboard.press('End');
+    assert.equal(await focusedTab(), matches[2], 'End reaches the last matching tab');
+    await page.keyboard.press('Home');
+    assert.equal(await focusedTab(), matches[0]);
+
     // 4. Nothing matching is said in words, and the page does not pretend to
     // have a section selected.
     await page.evaluate(() => { const s = $('#settings-search'); s.value = ''; });
     await page.type('#settings-search', 'zzzz');
     assert.deepEqual(await shown(), [], 'a miss showed sections anyway');
+    assert.equal(await page.$$eval('#settings [role=tabpanel]:not([hidden])', nodes => nodes.length), 0);
+    assert.equal(await page.$$eval('#settings .settings-tab[aria-selected=true]', nodes => nodes.length), 0);
+    assert.equal(await page.$$eval('#settings .settings-tab[tabindex="0"]', nodes => nodes.length), 0);
     assert.match(await count(), /No settings match that/, `a miss must say so: ${await count()}`);
 
     // 5. Escape clears the filter without closing Settings; everything that
@@ -223,6 +248,25 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(reviewed.hasExtra, false, 'an unlisted field reached the reviewed report');
     assert.equal(reviewed.hasVersion, true, 'the reviewed report lost its own fields');
+
+    // Exercise actual translated panel labels, not just the direction flag.
+    await page.setViewport({ width: 390, height: 660 });
+    await page.evaluate(() => { LANG = 'ar'; applyLocale(); });
+    await page.waitForSelector('#settings [role=tablist][aria-orientation=horizontal]');
+    await search('محلي');
+    const arabicMatches = [matches[0], 'settings-tab-account', matches[1], matches[2]];
+    assert.deepEqual(await visibleTabIds(), arabicMatches, 'Arabic matches the localized panel text');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusedTab(), matches[0]);
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await focusedTab(), arabicMatches[1], 'RTL Left advances to the next visible tab');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await focusedTab(), matches[1], 'RTL Left skips the filtered tabs before Privacy');
+    await page.keyboard.press('End');
+    assert.equal(await focusedTab(), matches[2]);
+    await page.focus('#settings-search');
+    await page.keyboard.press('Escape');
+    assert.equal((await visibleTabIds()).length, all.length);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

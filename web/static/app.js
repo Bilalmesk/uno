@@ -39,6 +39,9 @@ const state = {
   // every time the palette opens, because the directory is the only search here
   // that leaves this machine.
   searchScope: 'local',
+  everywhereSnapshot: null,
+  everywhereRequest: 0,
+  everywhereWaitUntil: 0,
   worldRequest: 0,
   worldSnapshot: null,
   // The flood wait belongs to the account and the scope, not to the answer that
@@ -10365,7 +10368,7 @@ function beginSearch(query) {
 }
 
 function renderSearchResults() {
-  if (state.searchScope === 'public') return; // The public view owns the box.
+  if (state.searchScope !== 'local') return; // The remote views own the box.
   const box = $('#palette-results');
   const count = $('#palette-count');
   const view = state.searchSnapshot;
@@ -10444,7 +10447,7 @@ function openSearch(peer = null) {
   const label = peer ? t('Search cached messages in this chat') : t('Search every message you have cached');
   input.placeholder = label;
   input.setAttribute('aria-label', label);
-  if (state.searchScope === 'public') setSearchScope('local');
+  if (state.searchScope !== 'local') setSearchScope('local');
   input.focus();
   input.select();
   void runSearch(beginSearch(input.value));
@@ -10503,7 +10506,7 @@ function setSearchScope(scope) {
   // by hiding the row, because a click that arrives from a queued event or a
   // keyboard path must not turn a forward into a directory search.
   if (state.forwardID) return;
-  const next = scope === 'public' ? 'public' : 'local';
+  const next = scope === 'public' || scope === 'everywhere' ? scope : 'local';
   if (state.searchScope === next) return;
   state.searchScope = next;
   state.worldRequest++;
@@ -10515,8 +10518,8 @@ function setSearchScope(scope) {
   }
   const note = $('#palette-note');
   if (note) {
-    note.textContent = next === 'public' ? t(WORLD_SCOPE_NOTE) : '';
-    note.hidden = next !== 'public';
+    note.textContent = next === 'public' ? t(WORLD_SCOPE_NOTE) : (next === 'everywhere' ? t(EVERYWHERE_SCOPE_NOTE) : '');
+    note.hidden = next === 'local';
   }
   // The field says what it searches. In the public scope that is the directory
   // by name or username - not "every message you have cached", and not "in this
@@ -10525,13 +10528,15 @@ function setSearchScope(scope) {
   if (input) {
     const label = next === 'public'
       ? t('Type a name or @username to search Telegram’s public directory.')
-      : (state.searchPeer ? t('Search cached messages in this chat') : t('Search every message you have cached'));
+      : (next === 'everywhere'
+        ? t(EVERYWHERE_EMPTY)
+        : (state.searchPeer ? t('Search cached messages in this chat') : t('Search every message you have cached')));
     input.placeholder = label;
     input.setAttribute('aria-label', label);
   }
   // The filters narrow cached messages; in the public scope there are none.
   const filters = $('#palette-filters');
-  if (filters) filters.hidden = next === 'public';
+  if (filters) filters.hidden = next !== 'local';
   clearSearchNarrow();
   $('#palette-results').replaceChildren();
   $('#palette-count').textContent = '';
@@ -10539,6 +10544,10 @@ function setSearchScope(scope) {
   if (next === 'public') {
     beginWorldSearch(query);
     if (query.trim()) void runWorldSearch();
+  } else if (next === 'everywhere') {
+    // Nothing runs here: this scope is asked for with Enter, and a scope change
+    // is not a request to spend the account's search rate limit.
+    beginEverywhereSearch(query);
   } else if (query.trim()) {
     void runSearch(beginSearch(query));
   }
@@ -10832,6 +10841,186 @@ async function openWorldResult(row, button) {
     toast(err && err.message ? err.message : t('That chat cannot be opened from here.'), true);
   } finally {
     button.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Searching Telegram's own index of this account's chats.
+//
+// The third scope, and the only one that asks Telegram for the text of
+// messages rather than for names. That makes it the expensive one: it can be
+// rate limited per account, the account is the reader's, and a message search
+// is not something to fire on every keystroke. So it runs when the person asks
+// for it - Enter in the field - and a flood wait stops it until the wait is
+// over instead of being retried underneath it.
+
+const EVERYWHERE_SCOPE_NOTE = 'This asks Telegram for the text of your messages. It runs when you press Enter, not as you type.';
+const EVERYWHERE_EMPTY = 'Type a message to search every chat, group and channel on Telegram.';
+
+Object.assign(AR, {
+  'Messages on Telegram': 'الرسائل في تيليجرام',
+  'This asks Telegram for the text of your messages. It runs when you press Enter, not as you type.':
+    'هذا يطلب من تيليجرام نص رسائلك. يعمل عند الضغط على Enter، لا مع كل حرف تكتبه.',
+  'Type a message to search every chat, group and channel on Telegram.':
+    'اكتب نص رسالة للبحث في كل محادثاتك ومجموعاتك وقنواتك في تيليجرام.',
+  'Press Enter to search Telegram for this text.': 'اضغط Enter للبحث عن هذا النص في تيليجرام.',
+  'Nothing matched that message.': 'لا شيء يطابق هذا النص.',
+  '{n} matched but has no text to show.': '{n} نتيجة بلا نص لعرضه.',
+  '{n} more matched but has no text to show.': '{n} نتيجة أخرى بلا نص لعرضه.',
+  'Showing the first {n} messages on Telegram': 'أول {n} رسالة في تيليجرام',
+  '{n} messages on Telegram': '{n} رسالة في تيليجرام',
+  'Could not search your messages on Telegram. Try again.': 'تعذّر البحث في رسائلك على تيليجرام. أعد المحاولة.',
+  'The search took too long to answer. Try again.': 'استغرق البحث وقتًا طويلًا. أعد المحاولة.',
+});
+
+function everywhereSnapshotCurrent(view) {
+  // The same conditions the local and directory gates use: the scope, this
+  // snapshot, this request, a palette still open, no forward running, and the
+  // account that asked - an answer from the previous account must not draw.
+  return !!view && state.searchScope === 'everywhere' && state.everywhereSnapshot === view &&
+    state.everywhereRequest === view.request && !$('#overlay').hidden && !state.forwardID &&
+    view.account === signedInAccount();
+}
+
+function beginEverywhereSearch(query) {
+  const view = {
+    request: ++state.everywhereRequest, query: String(query || ''),
+    account: signedInAccount(),
+    phase: String(query || '').trim() ? 'idle' : 'idle',
+    hits: [], hidden: 0, truncated: false, wait: 0, error: '',
+  };
+  state.everywhereSnapshot = view;
+  renderEverywhereResults();
+  return view;
+}
+
+async function runEverywhereSearch() {
+  const view = state.everywhereSnapshot;
+  if (!everywhereSnapshotCurrent(view) || !view.query.trim()) return;
+  // A wait has to stop the queries, not just describe them: every extra request
+  // lengthens it, and the account that pays is the reader's.
+  if (state.everywhereWaitUntil && Date.now() < state.everywhereWaitUntil) {
+    view.phase = 'waiting';
+    view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+    renderEverywhereResults();
+    return;
+  }
+  view.phase = 'pending';
+  renderEverywhereResults();
+  const params = new URLSearchParams({ q: view.query.trim() });
+  let status = 0, data = null;
+  try {
+    const res = await fetch('/api/search/everywhere?' + params, { headers: { 'Accept': 'application/json' } });
+    status = res.status;
+    try { data = await res.json(); } catch (e) { data = null; }
+  } catch {
+    if (everywhereSnapshotCurrent(view)) { view.phase = 'failed'; renderEverywhereResults(); }
+    return;
+  }
+  if (!everywhereSnapshotCurrent(view)) return;
+  if (status === 429) {
+    // Telegram's own number, shown as a wait rather than retried in a loop.
+    const wait = Number(data && data.retry_after) || 0;
+    view.phase = 'waiting';
+    view.wait = wait;
+    state.everywhereWaitUntil = wait > 0 ? Date.now() + wait * 1000 : 0;
+    renderEverywhereResults();
+    return;
+  }
+  if (status !== 200 || !data || typeof data !== 'object') {
+    view.phase = 'failed';
+    view.error = (data && typeof data.code === 'string' && data.code) || '';
+    renderEverywhereResults();
+    return;
+  }
+  const rows = Array.isArray(data.hits) ? data.hits : (data.hits == null ? [] : null);
+  if (!rows) {
+    view.phase = 'failed';
+    renderEverywhereResults();
+    return;
+  }
+  // The same filter the local search applies, because these rows are opened the
+  // same way: a peer this page cannot address and a message id it cannot use
+  // would be a row that does nothing when clicked.
+  view.hits = rows.filter((h) => h && typeof h.peer_key === 'string' &&
+    /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+    Number.isSafeInteger(h.msg_id) && h.msg_id > 0);
+  view.hidden = Number(data.hidden) || 0;
+  view.truncated = data.truncated === true;
+  view.phase = 'ready';
+  state.everywhereWaitUntil = 0;
+  renderEverywhereResults();
+}
+
+// Each sentence is a t() literal so the Arabic table can see it.
+function everywhereErrorLine(code) {
+  switch (code) {
+    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
+    case 'search_timeout': return t('The search took too long to answer. Try again.');
+    default: return t('Could not search your messages on Telegram. Try again.');
+  }
+}
+
+function renderEverywhereResults() {
+  if (state.searchScope !== 'everywhere') return;
+  const box = $('#palette-results');
+  const count = $('#palette-count');
+  const view = state.everywhereSnapshot;
+  box.replaceChildren();
+  count.textContent = '';
+  if (!view || !view.query.trim()) {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t(EVERYWHERE_EMPTY))}</div>`;
+    return;
+  }
+  if (view.phase === 'idle') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Press Enter to search Telegram for this text.'))}</div>`;
+    return;
+  }
+  if (view.phase === 'pending') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Searching Telegram…'))}</div>`;
+    return;
+  }
+  if (view.phase === 'waiting') {
+    const line = view.wait > 0
+      ? t('Telegram asks you to wait {s}s before searching again.').replace('{s}', String(view.wait))
+      : t('Telegram is rate limiting this account. Try again shortly.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    return;
+  }
+  if (view.phase === 'failed') {
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(everywhereErrorLine(view.error))}</div>`;
+    return;
+  }
+  if (!view.hits.length) {
+    const message = view.hidden > 0
+      ? t('{n} matched but has no text to show.').replace('{n}', String(view.hidden))
+      : t('Nothing matched that message.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(message)}</div>`;
+    return;
+  }
+  // The row is the local search's row, because it is the same row: the same
+  // fields, and the same click opens the chat at the message.
+  box.innerHTML = view.hits.map((h) => `<button type="button" class="hit" data-peer="${esc(h.peer_key)}" data-message="${esc(h.msg_id)}">
+      <div class="hit-title">${esc(h.title || h.peer_key)}</div>
+      <div class="hit-meta">${esc(rowTime(h.ts))}</div>
+      <div class="hit-text">${esc(h.text)}</div>
+    </button>`).join('');
+  $$('.hit', box).forEach((button, index) => button.addEventListener('click', () => {
+    if (!everywhereSnapshotCurrent(view) || view.phase !== 'ready' || !box.contains(button)) return;
+    const hit = view.hits[index];
+    closeOverlays();
+    void openPeer(hit.peer_key, hit.msg_id);
+  }));
+  // A page, not a result set: Telegram gives no total, so the page says which
+  // part of the list it is showing rather than a count that looks like all of it.
+  count.textContent = view.truncated
+    ? t('Showing the first {n} messages on Telegram').replace('{n}', String(view.hits.length))
+    : t('{n} messages on Telegram').replace('{n}', String(view.hits.length));
+  if (view.hidden > 0) {
+    const note = document.createElement('p');
+    note.className = 'palette-note';
+    note.textContent = t('{n} more matched but has no text to show.').replace('{n}', String(view.hidden));
+    box.append(note);
   }
 }
 
@@ -11290,7 +11479,8 @@ function revealSettingsTab(list, tab) {
 function selectSettingsTab(id, focus = false) {
   const tabs = $$('.settings-tab', $('#settings'));
   const selected = tabs.find(tab => tab.id === id);
-  if (!selected || selected.hidden) return;
+  // A search with no matches explicitly clears the selection and its panel.
+  if (id !== null && (!selected || selected.hidden)) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));
@@ -11298,8 +11488,8 @@ function selectSettingsTab(id, focus = false) {
     document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
   }
   $('#settings .settings-body').scrollTop = 0;
-  if (focus) selected.focus({ preventScroll: true });
-  if ($('#settings').open) revealSettingsTab(selected.parentElement, selected);
+  if (focus && selected) selected.focus({ preventScroll: true });
+  if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
   if (id === 'settings-tab-advanced') void renderAdvancedSettings();
@@ -11382,7 +11572,10 @@ function filterSettingsTabs(query) {
   if (count) {
     count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
   }
-  if (!shown) return 0;
+  if (!shown) {
+    selectSettingsTab(null);
+    return 0;
+  }
   // The selected section cannot stay selected while it is filtered out, or the
   // page would show a panel with no row in the list to explain it.
   const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
@@ -11424,7 +11617,6 @@ function bindSettingsTabs() {
     shortcutList.addEventListener('scroll', updateShortcutOverflow, { passive: true });
     window.addEventListener('resize', updateShortcutOverflow);
   }
-  const tabs = $$('.settings-tab:not([hidden])', list);
   const compact = window.matchMedia('(max-width: 620px)');
   const setOrientation = () => list.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
   setOrientation();
@@ -11432,13 +11624,14 @@ function bindSettingsTabs() {
   // A narrower strip can hide the active tab without changing orientation.
   // Do not change the tab, reset the panel's scroll, or move keyboard focus.
   new ResizeObserver(() => {
-    if ($('#settings').open) revealSettingsTab(list, tabs.find(tab => tab.getAttribute('aria-selected') === 'true'));
+    if ($('#settings').open) revealSettingsTab(list, $('.settings-tab[aria-selected="true"]:not([hidden])', list));
   }).observe(list);
   list.addEventListener('click', event => {
     const tab = event.target.closest('.settings-tab');
     if (tab) selectSettingsTab(tab.id, true);
   });
   list.addEventListener('keydown', event => {
+    const tabs = $$('.settings-tab:not([hidden])', list);
     const index = tabs.indexOf(event.target);
     if (index === -1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let next;
@@ -15609,8 +15802,24 @@ function bindApp() {
       if (view.query.trim()) searchTimer = setTimeout(() => void runWorldSearch(), WORLD_DEBOUNCE_MS);
       return;
     }
+    if (state.searchScope === 'everywhere') {
+      // The text of a message search is a request to Telegram and can be rate
+      // limited per account. Typing only updates the field's own state; Enter
+      // is what asks.
+      beginEverywhereSearch(e.target.value);
+      return;
+    }
     const view = beginSearch(e.target.value);
     if (view.query.trim()) searchTimer = setTimeout(() => void runSearch(view), 180);
+  });
+  $('#palette-input').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (state.searchScope !== 'everywhere' || state.forwardID) return;
+    const view = state.everywhereSnapshot;
+    if (!everywhereSnapshotCurrent(view) || !view.query.trim()) return;
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    void runEverywhereSearch();
   });
   for (const button of $$('#palette-scopes .palette-scope')) {
     button.textContent = t(button.textContent.trim());
@@ -15626,6 +15835,13 @@ function bindApp() {
     // ArrowDown from the field enters the first one, Home and End reach the
     // ends, ArrowUp from the top returns to the field. Without this the public
     // scope could only be reached with a mouse or with Tab.
+    if (!state.forwardID && state.searchScope === 'everywhere') {
+      const everywhere = state.everywhereSnapshot;
+      if (everywhere && everywhere.phase === 'ready' && everywhereSnapshotCurrent(everywhere)) {
+        walkPaletteRows(event, $$('#palette-results .hit'));
+      }
+      return;
+    }
     const world = state.worldSnapshot;
     if (!state.forwardID && state.searchScope === 'public' && world && world.phase === 'ready') {
       // A row with no username is disabled and cannot take focus: walking onto

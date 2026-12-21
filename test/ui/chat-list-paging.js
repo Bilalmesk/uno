@@ -120,7 +120,8 @@ function serve() {
     await page.evaluate(() => { const l = document.querySelector('#chatlist'); l.scrollTop = 0; l.querySelector('.row[data-peer]').focus(); });
     const first = await state();
     // Forty chats, plus the Saved Messages row the list draws before that chat
-    // exists (#418). It has no Telegram order of its own, so it is the last row.
+    // exists (#418). It has no Telegram order of its own, so it is drawn at the
+    // top, above the chats that do: the forty are still the last forty rows.
     check('the list is long enough to page', first.rows === 41 && first.perScreen >= 3, JSON.stringify(first));
 
     await page.keyboard.press('PageDown');
@@ -203,7 +204,7 @@ function serve() {
     await sleep(250);
     const end = await state();
     check('Page Down at the end stops on the last row',
-      end.index === 40 && end.focused === 'user:5012345678', JSON.stringify(end));
+      end.index === 40 && end.focused === 'user:40', JSON.stringify(end));
 
     // One row at a time is still one row at a time.
     await page.keyboard.press('ArrowUp');

@@ -2855,12 +2855,17 @@ function renderDialogs() {
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const { rows, pins } = folderRows(folder, now, state.folder);
-  // It has no Telegram order to respect, so it sits after the chats that do,
-  // and on an account with no chats at all it is the first row - which is the
-  // case this exists for. A custom folder, the unread tab and the archive never
-  // receive it: the account menu is the reachable path there, and it stays.
+  // Telegram keeps Saved Messages at the top of the list, and it has no order
+  // of its own to sort by: it is drawn above the chats that do, below the pinned
+  // ones. So no pinned chat moves and no chat takes a pin slot - it is not part
+  // of the ordering, it sits above it. A custom folder, the unread tab and the
+  // archive never receive it: the account menu is the reachable path there, and
+  // it stays.
   const virtual = virtualSavedMessagesRow();
-  if (virtual) rows.push(virtual);
+  if (virtual) {
+    const firstUnpinned = rows.findIndex((d) => !d.dialog.pinned);
+    rows.splice(firstUnpinned < 0 ? rows.length : firstUnpinned, 0, virtual);
+  }
   // One control, two meanings, and the meaning is said before it is pressed:
   // the chat list archives, the Archive unarchives. It is hidden when there is
   // nothing for it to move, so it never offers an action with no target.

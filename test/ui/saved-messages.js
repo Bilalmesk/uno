@@ -47,11 +47,15 @@ const puppeteer = require('puppeteer-core');
     assert.equal(fresh.preview, 'No messages yet', `the preview says there is nothing yet: ${fresh.preview}`);
     assert.equal(fresh.archive, false, 'a row with no dialog behind it offers no archive button');
     assert.equal(fresh.menu, false, 'and no context menu: pin, mute and delete need the dialog');
-    const last = await page.evaluate(() => {
+    const above = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('#chatlist .row[data-peer]')];
-      return rows[rows.length - 1].dataset.peer;
+      const at = rows.findIndex((r) => r.dataset.peer === 'user:5012345678');
+      return { at, above: rows.slice(0, at).map((r) => r.dataset.peer),
+        pinnedAbove: rows.slice(0, at).filter((r) => r.querySelector('.pin')).length };
     });
-    assert.equal(last, SELF_KEY, `it sits after the chats that have a Telegram order: ${last}`);
+    assert.equal(above.at, above.pinnedAbove,
+      `it is the first row of the recency list, below the pins: ${JSON.stringify(above)}`);
+    assert.ok(above.at <= 1, `it is at the top of the list: ${JSON.stringify(above)}`);
 
     // 1a. The list is not empty, so it does not say it is: with nothing but
     // this row, the empty label must not be there beside it.

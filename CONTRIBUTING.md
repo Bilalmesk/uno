@@ -22,6 +22,16 @@ The reason is not ownership. Two people in one branch is how a correct fix gets 
 
 If the branch is claimed and you think it needs a change, say so on the pull request and let its owner land it, or ask for the branch to be handed over. Never force-push a branch another person has claimed.
 
+## What may merge on one green run
+
+Two kinds of change, two bars.
+
+Fixtures, harnesses and CI plumbing merge on one green run at the tree they land on. No second reader, no waiting for a review. The tree is the head that will be squashed, on the base it will land on: a run from an older base is not that run, and a base that moved under a pull request is a refresh, not a re-run.
+
+Product code waits for a review from whoever owns the area, and so does anything that changes what ships: the interface, the core, the shell, the packaging, and the workflow jobs that build, sign, publish or update. If a change is arguable either way, it is product.
+
+Both bars stand on the same floor. The run that justifies a merge is the run at the head being merged, and `--match-head-commit` takes the sha from a command rather than from memory. A cancelled or superseded run is not a verdict.
+
 ## Say so before pushing to someone else's branch
 
 If you are refreshing a branch you did not open - merging current `main` in so branch protection will accept it - announce it on the pull request first and describe it as exactly that: a merge of `main`, no content change, the owner's commits untouched, and the owner free to push over it.
@@ -42,4 +52,4 @@ Check the failed step before retrying. The probe checks the candidate commit and
 - Every change arrives as a pull request with its own test or harness row, and a new row must be able to fail: mutate the code it covers and watch the row go red before you trust it.
 - Assert the property, not the value you happen to have. A row that asked whether the interface fixture contained the current version as a literal passed whether the fixture was right or wrong, so a fixture serving `0.1.0` while the core carried `0.1.73` went unnoticed - and the About box showed it to the user. The row that fails on any hard-coded version catches it. Before trusting a row, ask what it does when the thing it guards is wrong, not whether it passes today.
 - New interface strings need Arabic in the same change; `test/ui/arabic-strings.js` enforces that none is missing.
-- Never loosen the immediate-quit assertion in `test/windows/close-prompt/verify.py`.
+- Never loosen the immediate-quit assertion in `test/windows/close-prompt/verify.py`. It is two assertions and they are not the same claim: **the shell's exit is immediate** - the helper waits on the shell's own process handle, so a shell still running when it returns is a failure - and **the core's teardown is a separate bounded assertion**, "the core is gone after the shell exits, within TIMEOUT", because observing another process's teardown once is a race rather than an assertion. Changing the shell half, or the bound on the core half, changes what this rule protects and has to be said here in the same change.

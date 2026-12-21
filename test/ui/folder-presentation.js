@@ -162,12 +162,17 @@ const puppeteer = require('puppeteer-core');
             }
             assert.ok(en.labelClipped && en.labelEllipsis === 'ellipsis',
               name + ' shows a long rail title clipped with a visible ellipsis rather than broken mid-word');
+            // Every custom folder is drawn with an icon now, emoji or not
+            // (#415), so the name shares the chip with one in both languages.
             assert.equal(ar.visibleIcon, width >= 900);
-            assert.equal(en.visibleIcon, false, 'unadorned custom folders keep the name space');
+            assert.equal(en.visibleIcon, width >= 900, 'a custom folder is drawn with an icon');
             assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, width >= 900);
           } else {
             assert.equal(en.labelLines, 1, name + ' keeps the top strip one line');
             assert.equal(ar.visibleIcon, true);
+            // The top strip is text-only for every chip - the built-in tabs
+            // included - and that is unchanged: the glyph a custom folder now
+            // always has is drawn in the rail, where the icons live.
             assert.equal(en.visibleIcon, false);
           }
           await page.focus(arabic);

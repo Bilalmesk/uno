@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gotd/td/tgerr"
+
 	"uno/internal/catalog/tmdb"
 	"uno/internal/config"
 	"uno/internal/diag"
@@ -1600,6 +1602,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 // in the local search can never reach Telegram by accident, and it never joins
 // anything - opening a result goes through the link flow, which previews.
 func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
+	servePublicSearch(w, r, s.mgr.SearchPublic)
+}
+
+func servePublicSearch(w http.ResponseWriter, r *http.Request, search func(context.Context, string) (tg.PublicSearch, error)) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusOK, tg.PublicSearch{})
@@ -1607,7 +1613,7 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	result, err := s.mgr.SearchPublic(ctx, q)
+	result, err := search(ctx, q)
 	if err != nil && tg.PublicSearchRetryable(firstCode(err)) && ctx.Err() == nil {
 		// Telegram's own network failed between data centres. That class
 		// usually answers the second time, and it is the only class worth a
@@ -1618,23 +1624,31 @@ func (s *Server) handlePublicSearch(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(400 * time.Millisecond):
 		case <-ctx.Done():
 		}
-		result, err = s.mgr.SearchPublic(ctx, q)
+		result, err = search(ctx, q)
 	}
 	if err != nil {
 		code, detail := tg.PublicSearchFailure(err)
 		if ctx.Err() != nil {
 			code, detail = tg.SearchTimeout, ""
 		}
-		// The raw error goes to the core's own log, which the diagnostics
-		// screen serves, so the next occurrence can be read afterwards. The
-		// page gets the code and the short detail and nothing else: raw text
-		// here can carry a deadline or a data centre address, and cannot be
-		// translated.
-		log.Printf("uno: public directory search failed: query=%q code=%s detail=%q err=%v", q, code, detail, err)
-		// A flood wait is a status the page acts on: it counts down and stops
-		// firing queries, which is the only thing that lets the wait expire.
+		// Diagnostics display this log unchanged. Keep only the stable category:
+		// neither the query nor upstream error text belongs in diagnostic output.
+		log.Printf("uno: public directory search failed: code=%s", code)
 		if code == tg.SearchFlood {
-			fail(w, http.StatusTooManyRequests, err)
+			response := map[string]any{"code": code}
+			d, _ := tgerr.AsFloodWait(err)
+			var wait *tg.WaitError
+			if errors.As(err, &wait) && wait.D > 0 {
+				d = wait.D
+			}
+			if d > 0 {
+				seconds := int64(d / time.Second)
+				if d%time.Second != 0 {
+					seconds++
+				}
+				response["retry_after"] = seconds
+			}
+			writeJSON(w, http.StatusTooManyRequests, response)
 			return
 		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"code": code, "detail": detail})

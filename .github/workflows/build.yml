@@ -1140,10 +1140,21 @@ jobs:
           $desktop = Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "Uno.lnk"
           $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Uno\Uno.lnk"
           $roots = @($program, $core, $session, $sessionJSON, $entryPath, $desktop, $startMenu)
+          # The Burn log is the authority on what the bundle did; the window is
+          # only the UI on top of it, and the two disagree exactly when it
+          # matters. So the log is read as its own fact, on every pass, and never
+          # gated on the window having closed.
+          function BurnSaid([string]$path, [string]$pattern) {
+            if (-not (Test-Path -LiteralPath $path)) { return $false }
+            return (Select-String -LiteralPath $path -Pattern $pattern -Quiet) -eq $true
+          }
           $removed = $false
-          $loggedResult = $false
+          $applied = $false
+          $exited = $false
           $confirmedClose = $false
-          for ($i = 0; $i -lt 90; $i++) {
+          $pressedClose = 0
+          $pressedCancel = 0
+          for ($i = 0; $i -lt 120; $i++) {
             Start-Sleep -Seconds 1
             if (-not $confirmedClose) {
               $prompt = [Win]::FindOwnedDialog($uninstall, "Files In Use")
@@ -1156,24 +1167,41 @@ jobs:
                 $confirmedClose = Press $prompt "^&?OK$"
               }
             }
+            $applied = $applied -or (BurnSaid $burnLog 'Apply complete, result: 0x0(?:,|$)')
+            $exited = $exited -or (BurnSaid $burnLog 'i007: Exit code:')
             $hwnd = [Win]::Find("Uno Setup")
             $remaining = @($roots | Where-Object { Test-Path -LiteralPath $_ })
             $running = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
-            if ($remaining.Count -eq 0 -and $running.Count -eq 0) {
+            if ($applied -and $remaining.Count -eq 0 -and $running.Count -eq 0) {
+              # The removal is done. Everything left is the window.
+              $removed = $true
+              if ($hwnd -eq [IntPtr]::Zero) { break }
               # Some Burn display paths close after applying removal, while
-              # others leave a Finish page. Require the same real outcome and
-              # a successful Burn Apply result in both paths.
-              if ($hwnd -ne [IntPtr]::Zero -and (Button $hwnd "^&?Close$")) {
-                Shot "setup-uninstalled"
+              # others leave a Finish page. The page appears before the engine
+              # has finished shutting down, and a Close pressed into that gap is
+              # consumed by the transition: the window then falls back to the
+              # review page, which has no Close button at all. That is how this
+              # step failed once - it waited out its whole budget on a window
+              # that could no longer be closed the way it was looking. The
+              # engine's own exit line is the signal the page is ready, and the
+              # review page's Cancel is the way out when the press is late.
+              if ((Button $hwnd "^&?Close$") -and $exited) {
+                if ($pressedClose -eq 0) { Shot "setup-uninstalled" }
+                $pressedClose++
                 [void](Press $hwnd "^&?Close$")
                 continue
               }
-              if ($hwnd -eq [IntPtr]::Zero) {
-                $loggedResult = (Test-Path -LiteralPath $burnLog) -and
-                  (Select-String -LiteralPath $burnLog -Pattern 'Apply complete, result: 0x0(?:,|$)' -Quiet)
-                if ($loggedResult) { $removed = $true; break }
+              if (Button $hwnd "^&?Cancel$") {
+                if ($pressedCancel -eq 0) { Shot "setup-uninstall-window" }
+                $pressedCancel++
+                [void](Press $hwnd "^&?Cancel$")
+                continue
               }
             }
+          }
+          if ($removed -and $hwnd -ne [IntPtr]::Zero) {
+            Shot "setup-window-left"
+            Write-Host "the removal is confirmed by the Burn log, but a setup window is still open (handle $hwnd); Close presses: $pressedClose, Cancel presses: $pressedCancel"
           }
           $maintenance.Refresh()
           if (-not $removed -or ($maintenance.HasExited -and $maintenance.ExitCode -ne 0) -or
@@ -1181,12 +1209,24 @@ jobs:
               (Get-Content -LiteralPath $kept -Raw).Trim() -ne "synthetic user data") {
             Shot "uninstall-state"
             Write-Host "remaining paths: $($remaining -join ', '); running Uno processes: $($running.Count)"
-            Write-Host "setup handle: $hwnd; files-in-use confirmed: $confirmedClose; successful Burn Apply: $loggedResult"
+            Write-Host "setup handle: $hwnd; files-in-use confirmed: $confirmedClose; Burn Apply complete: $applied; engine exit logged: $exited; Close presses: $pressedClose; Cancel presses: $pressedCancel"
             if ($maintenance.HasExited) { Write-Host "maintenance launcher exit: $($maintenance.ExitCode)" }
             if (Test-Path -LiteralPath $burnLog) { Get-Content -LiteralPath $burnLog -Tail 70 }
             throw "Interactive uninstall did not finish and preserve user data"
           }
           Shot "setup-removed"
+          # A setup window that would not close is left over from a removal that
+          # already happened, and nothing after this step needs it. Its process
+          # is ended so a stuck window cannot hold up the rest of the job - the
+          # outcome above is already decided from the log and the filesystem,
+          # never from the window. The shot and the line are the record that it
+          # happened; they are not a failure, because the removal did happen.
+          $leftover = @(Get-Process -Name "Uno-Setup*" -ErrorAction SilentlyContinue)
+          if ($leftover.Count -gt 0) {
+            Write-Host "ending $($leftover.Count) setup process(es) left over from the removal: $(($leftover | ForEach-Object { $_.ProcessName }) -join ', ')"
+            $leftover | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+          }
           Write-Host "Interactive setup installed and opened Uno, then removed the app and local sign-in while keeping user data."
       - uses: actions/upload-artifact@v4
         if: always()

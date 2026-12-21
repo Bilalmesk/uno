@@ -2021,14 +2021,20 @@ const RAIL_STYLES = ['native', 'editorial', 'compact'];
 function railStyle() {
   let stored = '';
   try { stored = localStorage.getItem('uno-rail-style') || ''; } catch (_) { /* private mode */ }
-  return RAIL_STYLES.includes(stored) ? stored : 'native';
+  // Nothing is chosen yet, so the rail keeps the shape it has today: a style is
+  // applied only when one has been picked, and picking it is one line here.
+  return RAIL_STYLES.includes(stored) ? stored : '';
 }
 
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
   const rail = $('#folder-rail');
-  if (rail) rail.dataset.railStyle = railStyle();
+  if (rail) {
+    const style = railStyle();
+    if (style) rail.dataset.railStyle = style;
+    else delete rail.dataset.railStyle;
+  }
   // Telegram may place All Chats after a custom folder. Preserve that order.
   const synced = state.chatFolders.filters;
   let tabs;

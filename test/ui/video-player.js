@@ -222,6 +222,26 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     await page.click('#player-close');
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
 
+    // 10. A paused video whose message loses its media closes the window. This
+    //     is the case a stale player would linger in: nothing is ticking, so the
+    //     guard cannot depend on playback events alone.
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2;
+    }, { timeout: 12000 });
+    await page.click('#player-toggle');
+    await page.waitForFunction(() => document.querySelector('#player-video').paused);
+    assert.equal((await state()).open, true, 'the window is open on a paused clip');
+    await page.evaluate(() => {
+      const row = state.messages.find((m) => m.msg_id === 412);
+      window.__unoEvent('message', { peer_key: state.active, message: { ...row, text: 'Attachment replaced', media_kind: '', media_json: '' } });
+    });
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => !!document.querySelector('#player-video').getAttribute('src')), false,
+      'a paused video whose message loses its media closes the window and drops the source');
+
     assert.deepEqual(seen, [], 'no status sentence was ever shown: ' + seen.join(', '));
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(', '));
     console.log('Video player: opens on the click with the poster, plays with no status text, transport, keyboard, RTL, close and failure recovery passed.');

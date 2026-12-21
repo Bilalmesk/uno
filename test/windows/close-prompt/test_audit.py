@@ -58,6 +58,25 @@ jobs:
     name: The release is published with both installers
     runs-on: ubuntu-latest
     needs: [windows, setup-ui, setup-window, manifest]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Publish, unless this tag already has a release
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "a release for $tag already exists; leaving it alone"
+            exit 1
+          fi
+          args=(--title "Uno ${tag#v}" --verify-tag)
+          notes="releases/$tag.md"
+          if [ ! -f "$notes" ]; then
+            echo "no notes file at $notes" >&2
+            exit 1
+          fi
+          args+=(--notes-file "$notes")
+          gh release create "$tag" "${args[@]}" \
+            dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
   # A frozen job that carries both kinds of version-shaped literal: one the
   # release bump owns, and ones it does not.
   installer-upgrade-predecessor:
@@ -358,6 +377,149 @@ class AuditNormalisation(unittest.TestCase):
         spaced = self.commit("blank line between jobs")
         result = self.audit(self.first, spaced)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_publish_job_is_frozen_again(self):
+        # It was unfrozen to repair it - the repair could not be made through a
+        # byte freeze - and it is frozen again now that the repair is in. The
+        # property list stays, as a second line behind the freeze.
+        self.write(WORKFLOW.replace("runs-on: ubuntu-latest\n    needs: [windows, setup-ui, setup-window, manifest]",
+                                    "runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: [windows, setup-ui, setup-window, manifest]", 1))
+        edited = self.commit("an edit inside the publish job")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job publish (publishes the release with both installers and the "
+                      "manifest) changed; it stays byte-identical", result.stderr)
+        self.assertIn("Publish job properties that must survive an edit", result.stdout)
+
+    def test_the_tree_that_installs_the_publish_repair_may_change_it_once(self):
+        # The one exemption, and it is named by the text of the repair rather
+        # than by a commit: a baseline whose copy of the job already refuses to
+        # publish without the notes is compared byte for byte, so the exemption
+        # cannot be used a second time.
+        repaired = ('          if [ ! -f "$notes" ]; then\n'
+                    '            echo "no notes file at $notes" >&2\n'
+                    '            exit 1\n'
+                    '          fi\n')
+        fallback = ('          if [ -f "$notes" ]; then\n'
+                    '            args+=(--notes-file "$notes")\n'
+                    '          else\n'
+                    '            echo "no notes file at $notes; using the generated notes"\n'
+                    '            args+=(--generate-notes)\n'
+                    '          fi\n')
+        self.assertIn(repaired, WORKFLOW)
+        self.write(WORKFLOW.replace(repaired, fallback, 1))
+        before = self.commit("before the repair")
+        self.write(WORKFLOW)
+        installing = self.commit("install the repair")
+        result = self.audit(before, installing)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is frozen, and this tree changes it because the baseline's copy does not yet "
+                      "carry its repair", result.stdout)
+        # And from that tree on, it is frozen: one more edit fails.
+        self.write(WORKFLOW.replace("runs-on: ubuntu-latest\n    needs: [windows, setup-ui, setup-window, manifest]",
+                                    "runs-on: ubuntu-latest\n    timeout-minutes: 10\n    needs: [windows, setup-ui, setup-window, manifest]", 1))
+        after = self.commit("a later edit to the repaired job")
+        result = self.audit(installing, after)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job publish (publishes the release with both installers and the "
+                      "manifest) changed; it stays byte-identical", result.stderr)
+
+    def test_the_publish_job_may_not_report_success_without_publishing(self):
+        # The third hole in this guard: every property present, the condition
+        # right, and the job still green over a release that was never published.
+        cases = {
+            "job level continue-on-error": (
+                "    if: startsWith(github.ref, 'refs/tags/v')\n",
+                "    if: startsWith(github.ref, 'refs/tags/v')\n    continue-on-error: true\n",
+                "sets continue-on-error"),
+            "step level continue-on-error": (
+                "        run: |\n          set -euo pipefail",
+                "        continue-on-error: true\n        run: |\n          set -euo pipefail",
+                "sets continue-on-error"),
+            "a swallowed failure with || true": (
+                "dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt",
+                "dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt || true",
+                "swallows a failure with `|| true`"),
+            "a swallowed failure with ; true": (
+                "          args+=(--notes-file \"$notes\")\n",
+                "          args+=(--notes-file \"$notes\"); true\n",
+                "swallows a failure with `; true`"),
+        }
+        for name, (old, new, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertIn(old, WORKFLOW, name)
+                self.write(WORKFLOW.replace(old, new, 1))
+                edited = self.commit(name)
+                result = self.audit(self.first, edited)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                # The named failure, not the freeze: a freeze would say only that
+                # the bytes moved, and the whole point of this check is to say
+                # what was lost. If it is deleted, this assertion fails.
+                self.assertIn("the release-path job publish " + expected, result.stderr)
+                self.write(WORKFLOW)
+                self.commit("restore the workflow")
+
+    def test_the_publish_job_may_not_stop_requiring_the_reviewed_notes(self):
+        # The defect this guard exists for: a tag with no notes file used to
+        # publish generated notes and go green over it.
+        self.write(WORKFLOW.replace('args+=(--notes-file "$notes")', 'args+=(--generate-notes)', 1))
+        edited = self.commit("fall back to generated notes")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("no longer ensures that the release is created from the reviewed notes file",
+                      result.stderr)
+
+    def test_the_publish_job_may_not_stop_attaching_the_installers(self):
+        self.write(WORKFLOW.replace("dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt",
+                                    "dist/Uno-Setup-*.exe", 1))
+        edited = self.commit("attach only the setup exe")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("both installers and the manifest are attached", result.stderr)
+
+    def test_the_publish_job_may_not_be_switched_off(self):
+        # Every property can be present in a job that never runs. `if: false` is
+        # the obvious spelling; the check names the one condition allowed, so the
+        # next spelling - `${{ false }}`, or a condition that evaluates false -
+        # fails the same way.
+        self.write(WORKFLOW.replace("    if: startsWith(github.ref, 'refs/tags/v')",
+                                    "    if: false", 1))
+        edited = self.commit("switch the publish job off")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the job runs on every version tag", result.stderr)
+
+    def test_the_publish_job_may_not_draft_or_overwrite_the_release(self):
+        for flag, reason in (("--draft", "a release is published, not drafted"),
+                             ("--prerelease", "a release is published, not marked a prerelease"),
+                             ("--clobber", "an existing release is never overwritten")):
+            with self.subTest(flag=flag):
+                self.write(WORKFLOW.replace('args=(--title "Uno ${tag#v}" --verify-tag)',
+                                            'args=(--title "Uno ${tag#v}" --verify-tag ' + flag + ')', 1))
+                edited = self.commit("add " + flag)
+                result = self.audit(self.first, edited)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(reason, result.stderr)
+                # back to the clean fixture for the next flag
+                self.write(WORKFLOW)
+                self.commit("restore the workflow")
+
+    def test_the_audit_base_may_not_fall_back_to_the_previous_commit(self):
+        # The comparison is against the branch the change lands on. A fallback to
+        # head^ audits a different question, and a frozen job could then move with
+        # the guard reporting on the commit before it.
+        self.write(WORKFLOW.replace(
+            "  # A frozen job that carries both kinds of version-shaped literal",
+            "  probe-fallback:\n"
+            "    if: github.event_name == 'pull_request'\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: $auditBase = (git rev-parse \"$head^\").Trim()\n"
+            "  # A frozen job that carries both kinds of version-shaped literal", 1))
+        edited = self.commit("fall back to the previous commit")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the audit base never falls back to the previous commit", result.stderr)
 
     def test_the_probe_jobs_may_be_added_or_absent(self):
         # The strip runs on both sides, so a push that adds the probe jobs and

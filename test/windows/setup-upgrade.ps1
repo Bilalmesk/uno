@@ -324,6 +324,12 @@ try {
 
     python $fixture verify $state
     if ($LASTEXITCODE -ne 0) { throw 'Upgrade changed synthetic session, database, settings or downloads' }
+    # MUTATION ONLY - NOT FOR MERGE. Rewrites the session after the upgrade so
+    # the assertion below has to notice it. This branch exists to prove that the
+    # session assertion can fail, which no green run can show.
+    $mutated = Join-Path $state 'session.bin'
+    Set-Content -LiteralPath $mutated -Value 'mutation: a rewrite after the upgrade' -NoNewline
+    Write-Host ("MUTATION: rewrote session.bin after the upgrade; it hashes {0}.. now" -f (Get-FileHash -LiteralPath $mutated -Algorithm SHA256).Hash.Substring(0, 8))
     $sessionAfter = @{}
     foreach ($name in $sessionFiles) {
         $path = Join-Path $state $name

@@ -1637,7 +1637,7 @@ jobs:
       # and none of that has ever been run under -race. It costs wall clock, not
       # correctness: this job goes from about two minutes to about four.
       - name: Test the core under the race detector
-        run: go test -race ./...
+        run: go test -race -v ./...
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
       # Kept as a workflow artifact, not a release asset: the download users

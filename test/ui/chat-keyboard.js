@@ -158,6 +158,15 @@ const puppeteer = require('puppeteer-core');
           dialog: { peer_key: key, unread: 0, top_message: 1, folder: 0 },
           last: { peer_key: key, msg_id: 1, ts: 1700000000, text: 'Hello' } };
       });
+      // An account that has used Saved Messages reports that dialog, so the list
+      // draws the real row rather than the one it invents before the chat exists
+      // (#418). It is the last row here, which is why the indices below still
+      // name the same chats.
+      const selfKey = 'user:' + state.status.self.id;
+      dialogs.push({ peer: { key: selfKey, id: state.status.self.id, kind: 'user',
+          title: 'Saved Messages', self: true },
+        dialog: { peer_key: selfKey, unread: 0, top_message: 0, folder: 0 },
+        last: null });
       applyDialogs({ dialogs });
       const target = list.children[55];
       const avatar = list.children[54].querySelector('.avatar');

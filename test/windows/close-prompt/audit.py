@@ -361,14 +361,19 @@ added_jobs = [k for k in draft_order if k not in base_jobs]
 removed_jobs = [k for k in base_order if k not in draft_jobs]
 
 for key in changed_jobs:
-    if key in FROZEN_JOBS:
-        # Reaching here means the job differs only in the release artifact
-        # filenames, which are normalised; anything else would have failed the
-        # comparison above. It is a frozen job either way, so this line says what
-        # moved and does not call the change allowed.
+    if normalised(draft_jobs[key]) == normalised(base_jobs[key]):
+        # A release bump moves the artifact filenames, which every job that
+        # builds, moves or names an installer carries. That is not a change to
+        # what the job runs, and it is the only reason a frozen job can appear in
+        # this list at all - anything else would have failed the comparison
+        # above. So this is said first, and it says only what moved.
         print("Workflow job {k} differs only in the release artifact filenames, which are not a "
               "change to what it runs.".format(k=key))
         continue
+    if key in FROZEN_JOBS:
+        raise AssertionError(
+            "the release-path job {k} reached the allowed-change report, which means the comparison "
+            "above let it through".format(k=key))
     if key in RELEASE_PREREQUISITES:
         print("Workflow job {k} changed; it is a release prerequisite ({w}), so the change is "
               "allowed but the release still waits for it.".format(k=key, w=RELEASE_PREREQUISITES[key]))

@@ -789,6 +789,37 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     }
     await page.evaluate(() => document.getElementById('scheme-probe')?.remove());
 
+    // Saving a photo writes a file. The viewer's save makes a blob: anchor with
+    // download set and clicks it; the document listener must leave that click to
+    // the browser rather than routing blob: to the core, which refuses it - the
+    // person saw "That link cannot be opened." and then "Photo saved." with no
+    // file on disk.
+    const downloadDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'uno-save-'));
+    const downloads = await page.createCDPSession();
+    await downloads.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir });
+    const opensBeforeSave = await page.evaluate(() => window.linkNav.requests.filter(({ path }) => path === '/api/open-link').length);
+    await page.evaluate(() => {
+      const blob = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' });
+      const a = document.createElement('a');
+      a.id = 'save-probe';
+      a.href = URL.createObjectURL(blob);
+      a.download = 'uno-photo-1.png';
+      a.hidden = true;
+      document.body.append(a);
+      a.click();
+    });
+    const wrote = async () => {
+      for (let i = 0; i < 60; i++) {
+        if (fs.readdirSync(downloadDir).some((f) => f === 'uno-photo-1.png')) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    };
+    assert.ok(await wrote(), 'a save writes the file: ' + JSON.stringify(fs.readdirSync(downloadDir)));
+    assert.equal(await page.evaluate(() => window.linkNav.requests.filter(({ path }) => path === '/api/open-link').length), opensBeforeSave,
+      'a download is the browser\'s, not a link routed to the core');
+    await page.evaluate(() => document.getElementById('save-probe')?.remove());
+
     await page.click(link(907));
     await page.evaluate(() => openPeer('channel:41'));
     await page.waitForFunction(() => window.linkNav.slowAnswered);

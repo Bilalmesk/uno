@@ -14801,6 +14801,11 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    // A link that carries download is a save, not a navigation. The browser
+    // writes the file itself; routing it to the core would cancel that and
+    // report a link that cannot be opened instead - which is what saving a
+    // photo from the viewer used to do.
+    if (a.hasAttribute('download')) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();

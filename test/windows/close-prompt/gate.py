@@ -82,13 +82,17 @@ def main():
         print(f"Windows close probe preflight: {error}", file=sys.stderr)
         return 1
 
-    print(f"Windows close probe: base={base} candidate={candidate} tree={tree}")
+    event_base = os.getenv("UNO_CLOSE_PR_BASE", "") if os.getenv("GITHUB_EVENT_NAME") == "pull_request" else ""
+    moved = f" event_base={event_base} (the merge was cut against a newer base)" if event_base and event_base != base else ""
+    print(f"Windows close probe: base={base} candidate={candidate} tree={tree}{moved}")
     if paths:
         for path in paths:
             print(f"Close path: {path!r}")
     else:
         print("No changed close path: native probe not executed.")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+        # `base` is the commit the diff and the audit are taken against, which is
+        # the merge's own first parent and may be newer than the event's base.
         print(f"base={base}\ncandidate={candidate}\ntree={tree}\nchanged={'true' if paths else 'false'}", file=out)
     return 0
 

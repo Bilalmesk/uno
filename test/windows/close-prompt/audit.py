@@ -209,7 +209,13 @@ FREEZE_REPAIR = {
     # happened. The tree that adds that precondition is this one; a baseline
     # that already carries it is compared byte for byte, so the exemption
     # cannot be used twice.
-    "installer": 'the shell was not running before the uninstall',
+    #
+    # Keyed to a marker rather than to a sentence: the first version of this
+    # exemption borrowed the failure message, and the next change to that
+    # message - a better wording, nothing more - silently put a frozen job back
+    # under byte comparison. A marker exists to be matched, so it is written to
+    # be matched, and the prose around it stays free to be read by a person.
+    "installer": '# freeze-repair: uninstall-precondition',
     # The line that refuses to publish without the reviewed notes. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes

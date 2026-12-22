@@ -262,9 +262,13 @@ jobs:
             throw 'The Windows close probe exited cleanly but did not write its result'
           }
           if ($code -eq 0) {
-            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $candidate --baseline-source $base --candidate-source $head
+            # The proof is told both binaries: the one the cases ran on, and the
+            # one that ships. They are different files by design - the shipped
+            # artifact has no debugger to drive - so the proof names each by
+            # digest and refuses to let them be confused.
+            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $shipped --executed-shell $candidate --cargo-lock shell/Cargo.lock --baseline-source $base --candidate-source $head
             if ($LASTEXITCODE -ne 0) { throw 'No complete native close proof for the current-run production shell' }
-            Write-Host "Verified uno-shell artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT)"
+            Write-Host "Native close proof: the eleven cases ran on the probe build of $head; the artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT) was recorded by digest and was not executed"
             'executed=true' >> $env:GITHUB_OUTPUT
           }
           exit $code

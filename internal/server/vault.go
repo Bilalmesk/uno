@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,6 +147,123 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"download": dl})
+}
+
+// A whole season at one quality, which the Vault only allowed one episode at a
+// time. GET answers what it would cost and what is not there; POST queues the
+// episodes that are not saved yet. Nothing starts on GET, and a POST never
+// resets a download that is already part-done: EnqueueDownload keeps what it
+// finds, so pressing it twice costs nothing.
+type bulkSeason struct {
+	Peer    string `json:"peer"`
+	Series  string `json:"series"`
+	Season  int    `json:"season"`
+	Quality string `json:"quality"`
+}
+
+func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
+	var req bulkSeason
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		req = bulkSeason{Peer: q.Get("peer"), Series: q.Get("series"), Quality: q.Get("quality")}
+		if season, err := strconv.Atoi(q.Get("season")); err == nil {
+			req.Season = season
+		}
+	} else if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Peer == "" || req.Series == "" || req.Season < 0 || req.Season > 999 || req.Quality == "" {
+		fail(w, http.StatusBadRequest, errors.New("peer, series, season and quality are required"))
+		return
+	}
+	episodes, err := s.st.SeasonEpisodes(req.Peer, req.Series, req.Season, req.Quality)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not read this season. Try again."))
+		return
+	}
+	if len(episodes) == 0 {
+		fail(w, http.StatusNotFound, errors.New("No episodes of this season are indexed at that quality. Refresh the Vault and try again."))
+		return
+	}
+	saved := map[string]bool{}
+	if queue, err := s.st.Downloads(); err == nil {
+		for _, dl := range queue {
+			if dl.State == store.DownloadDone {
+				saved[dl.MediaID+"|"+dl.Variant] = true
+			}
+		}
+	}
+	gaps, err := s.st.MissingEpisodes(req.Peer, req.Series)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not read this season. Try again."))
+		return
+	}
+	missing := []int{}
+	for _, gap := range gaps {
+		if gap.Season == req.Season {
+			missing = gap.Missing
+		}
+	}
+	type bulkLine struct {
+		MsgID   int    `json:"msg_id"`
+		Episode int    `json:"episode"`
+		Quality string `json:"quality"`
+		Size    int64  `json:"size"`
+		Title   string `json:"title"`
+		Saved   bool   `json:"saved"`
+		Queued  int64  `json:"queued_id,omitempty"`
+	}
+	lines := make([]bulkLine, 0, len(episodes))
+	var toQueue, queuedBytes int64
+	for _, e := range episodes {
+		line := bulkLine{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Size: e.Size, Title: e.Title}
+		line.Saved = saved[MediaID(req.Peer, e.MsgID)+"|"+req.Quality]
+		if !line.Saved {
+			toQueue++
+			queuedBytes += e.Size
+		}
+		lines = append(lines, line)
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes,
+		})
+		return
+	}
+	dir := filepath.Join(s.dir, "downloads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	for i := range lines {
+		if lines[i].Saved {
+			continue
+		}
+		ep := episodes[i]
+		if ep.FileID <= 0 || ep.Size <= 0 {
+			continue
+		}
+		name := download.SafeName(ep.Title)
+		if name == "" {
+			name = fmt.Sprintf("%d", ep.MsgID)
+		}
+		target := download.Path(dir, MediaID(req.Peer, ep.MsgID), ep.FileID, name, req.Quality)
+		if !strings.HasPrefix(target, dir+string(filepath.Separator)) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			continue
+		}
+		id, err := s.st.EnqueueDownload(store.Download{
+			MediaID: MediaID(req.Peer, ep.MsgID), Variant: req.Quality, FileID: ep.FileID,
+			PeerKey: req.Peer, MsgID: ep.MsgID, Size: ep.Size, FileName: name, Path: target,
+		})
+		if err == nil {
+			lines[i].Queued = id
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"episodes": lines, "missing": missing, "queued": toQueue, "bytes": queuedBytes})
 }
 
 // handleDownloads lists the queue so the window can draw it.

@@ -2066,6 +2066,78 @@ mod permission_tests {
 mod asset_serving {
     use super::*;
 
+    /// The references the page makes to files, in any of the three spellings an
+    /// HTML attribute may use: double-quoted, single-quoted, unquoted.
+    ///
+    /// A scan that reads only double quotes is the same defect it is meant to
+    /// catch - a reference nobody sees, a file nobody serves, a build that stays
+    /// green - so a reference it cannot parse is an error carrying its line
+    /// rather than something to skip.
+    fn page_references(page: &str) -> Result<Vec<String>, String> {
+        let mut found = Vec::new();
+        let bytes = page.as_bytes();
+        let mut index = 0;
+        // Scanning bytes, not chars: a slice at an arbitrary byte would panic on
+        // the Arabic in this page. The names are ASCII, so an index that points
+        // at one is always a char boundary and the value can be sliced safely.
+        while index < bytes.len() {
+            let (name, width) = if bytes.len() - index >= 5
+                && bytes[index..index + 5].eq_ignore_ascii_case(b"href=")
+            {
+                ("href", 5)
+            } else if bytes.len() - index >= 4 && bytes[index..index + 4].eq_ignore_ascii_case(b"src=")
+            {
+                ("src", 4)
+            } else {
+                index += 1;
+                continue;
+            };
+            let at_boundary =
+                index == 0 || matches!(bytes[index - 1], b' ' | b'\t' | b'\n' | b'\r' | b'<');
+            if !at_boundary {
+                index += width;
+                continue;
+            }
+            let after = &page[index + width..];
+            let (value, consumed) = match read_attribute_value(after) {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    let line = page[..index].matches('\n').count() + 1;
+                    return Err(format!("{name}= at line {line}: {reason}"));
+                }
+            };
+            found.push(value.to_string());
+            index += width + consumed;
+        }
+        Ok(found)
+    }
+
+    /// One attribute value, and how many bytes of `after` it used.
+    fn read_attribute_value(after: &str) -> Result<(&str, usize), &'static str> {
+        let trimmed = after.trim_start();
+        let skipped = after.len() - trimmed.len();
+        let mut chars = trimmed.char_indices();
+        match chars.next() {
+            Some((_, quote @ ('"' | '\''))) => {
+                let body = &trimmed[1..];
+                match body.find(quote) {
+                    Some(end) => Ok((&body[..end], skipped + 1 + end + 1)),
+                    None => Err("an attribute value opens a quote that never closes"),
+                }
+            }
+            Some(_) => {
+                let end = trimmed
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(trimmed.len());
+                if end == 0 {
+                    return Err("an attribute value is empty");
+                }
+                Ok((&trimmed[..end], skipped + end))
+            }
+            None => Err("an attribute has no value"),
+        }
+    }
+
     /// Every file the page asks for by name has to be one the shell can serve.
     ///
     /// The page is embedded in the binary, so a reference to a file that
@@ -2077,41 +2149,42 @@ mod asset_serving {
     #[test]
     fn the_page_asks_for_nothing_the_shell_cannot_serve() {
         let page = std::str::from_utf8(INDEX_HTML).expect("index.html is utf-8");
+        let references = page_references(page).unwrap_or_else(|reason| panic!("{reason}"));
         let mut missing: Vec<String> = Vec::new();
-        for attribute in ["src=\"", "href=\""] {
-            let mut rest = page;
-            while let Some(start) = rest.find(attribute) {
-                let after = &rest[start + attribute.len()..];
-                let end = match after.find('"') {
-                    Some(end) => end,
-                    None => break,
-                };
-                let url = &after[..end];
-                rest = &after[end..];
-                // Data URLs, absolute URLs and fragments are not files in the
-                // binary, so they are not this test's business.
-                if url.is_empty()
-                    || url.starts_with("data:")
-                    || url.starts_with("http:")
-                    || url.starts_with("https:")
-                    || url.starts_with('#')
-                {
-                    continue;
-                }
-                let path = if url.starts_with('/') {
-                    url.to_string()
-                } else {
-                    format!("/{url}")
-                };
-                let path = path.split(['?', '#']).next().unwrap_or("").to_string();
-                if asset(&path).is_none() {
-                    missing.push(format!("{attribute}{url}\""));
-                }
+        for url in references {
+            // Data URLs, absolute URLs and fragments are not files in the
+            // binary, so they are not this test's business.
+            if url.is_empty()
+                || url.starts_with("data:")
+                || url.starts_with("http:")
+                || url.starts_with("https:")
+                || url.starts_with('#')
+            {
+                continue;
+            }
+            let path = if url.starts_with('/') {
+                url.clone()
+            } else {
+                format!("/{url}")
+            };
+            let path = path.split(['?', '#']).next().unwrap_or("").to_string();
+            if asset(&path).is_none() {
+                missing.push(url);
             }
         }
         assert!(
             missing.is_empty(),
             "index.html asks for files the shell cannot serve, so they are absent from every shipped build: {missing:?}"
         );
+    }
+
+    /// The scanner itself, on the spellings that are easy to miss.
+    #[test]
+    fn the_scanner_reads_every_attribute_spelling() {
+        let page = "<link href='/a.css'><script src=\"/b.js\"></script><img src=c.png><img data-x=\"src=/no.png\">";
+        assert_eq!(page_references(page), Ok(vec!["/a.css".into(), "/b.js".into(), "c.png".into()]));
+        // A reference that cannot be parsed is an error, not a skip.
+        assert!(page_references("<link href=>").is_err());
+        assert!(page_references("<link href=\"unclosed>").is_err());
     }
 }

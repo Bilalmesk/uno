@@ -1945,9 +1945,15 @@ jobs:
   # run whose gates were all green. It ties the installer hashes to the commit
   # and the run, which is what "this release came from that build" rests on.
   manifest:
+    # freeze-repair: manifest-needs-mic-probe
+    #
+    # The microphone probe is a release gate or it is a report. Before this, a red
+    # probe stopped nothing: the manifest - and therefore publish - did not wait
+    # for it. The repair is keyed to the marker above so improving the wording
+    # cannot put the job back under byte comparison.
     name: The release manifest names the commit and the hashes
     runs-on: ubuntu-latest
-    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit]
+    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit, mic-probe]
     steps:
       - uses: actions/download-artifact@v4
         with:

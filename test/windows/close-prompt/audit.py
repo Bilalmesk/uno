@@ -224,6 +224,9 @@ FREEZE_REPAIR = {
     # under byte comparison. A marker exists to be matched, so it is written to
     # be matched, and the prose around it stays free to be read by a person.
     "installer": '# freeze-repair: uninstall-precondition',
+    # Reviewed in #540, which added the microphone probe, and here, which makes
+    # the release wait for it: a probe that cannot stop a release is a report.
+    "manifest": '# freeze-repair: manifest-needs-mic-probe',
     # The line that refuses to publish without the reviewed notes. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes

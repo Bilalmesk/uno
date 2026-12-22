@@ -1856,8 +1856,30 @@ jobs:
           cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-control
           if ($LASTEXITCODE -ne 0) { throw 'the control shell failed to build' }
           New-Item -ItemType Directory -Force -Path out/control | Out-Null
-          python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-control/release/uno-shell.exe') --shell-sha "${{ github.sha }}+no-permission-policy" --out out/control --expect no-audio --execute
-          if ($LASTEXITCODE -ne 0) {
+          # The control gets the candidate's policy, for the candidate's reason.
+          # A control that could not ask the page is a fact about the runner -
+          # the debugger or the document never came up - and failing the release
+          # on it is exactly what the retry above exists to prevent. Only
+          # 'harness' is retried, once, and the attempt count is written down so
+          # a retried run does not read as a first-time pass. Everything else is
+          # a result: a control that recorded, or that hung where a refusal was
+          # expected, is a fact about the build and is not retried.
+          $attempt = 0
+          $why = 'none'
+          while ($true) {
+            $attempt++
+            python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-control/release/uno-shell.exe') --shell-sha "${{ github.sha }}+no-permission-policy" --out out/control --expect no-audio --execute
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            $why = 'unknown'
+            if (Test-Path 'out/control/mic-probe.json') {
+              $probe = Get-Content -LiteralPath 'out/control/mic-probe.json' -Raw | ConvertFrom-Json
+              if ($probe.outcome) { $why = $probe.outcome }
+            }
+            if ($why -ne 'harness' -or $attempt -ge 2) { break }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "The control could not ask the page on attempt $attempt (harness), so it ran once more."
+          }
+          if ($code -ne 0) {
             # The artifact is a token download away, and the run page should not
             # need one. Say why it failed where the failure is read.
             $why = 'the control failed and left no artifact'
@@ -1868,10 +1890,10 @@ jobs:
               if ($probe.connect_attempts) { $why = "$why connect=$($probe.connect_attempts -join ' | ')" }
               if ($probe.listener_at_failure) { $why = "$why listening=$($probe.listener_at_failure -replace '\s+', ' ')" }
             }
-            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### The microphone control failed`n`n``````$why``````"
-            throw "the control did not behave as a control: $why"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### The microphone control failed on attempt $attempt`n`n``````$why``````"
+            throw "the control did not behave as a control: $why (after $attempt attempt(s))"
           }
-          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Mic probe: the built shell records; the same tree without the permission policy does not."
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Mic probe: the built shell records; the same tree without the permission policy does not (control attempt(s): $attempt)."
       - name: Keep the probe's evidence
         if: always()
         uses: actions/upload-artifact@v4

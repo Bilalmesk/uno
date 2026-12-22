@@ -266,6 +266,11 @@ class AuditNormalisation(unittest.TestCase):
         marked = with_marker.replace(
             "    needs: [windows, setup-ui, setup-window]",
             "    needs: [windows, setup-ui, setup-window, mic-probe]")
+        # Both replacements are asserted, because either one silently not
+        # applying would leave this case green while testing nothing: without
+        # the marker there is no exemption to prove load-bearing, and without
+        # the needs change there is no change to exempt.
+        self.assertNotEqual(marked, with_marker, "the fixture's manifest needs line moved; fix this case")
         self.write(marked)
         allowed = self.commit("wait for the probe, with the marker")
         result = self.audit(self.first, allowed)
@@ -273,7 +278,9 @@ class AuditNormalisation(unittest.TestCase):
         self.assertIn("manifest-needs-mic-probe", result.stdout)
 
         # Same change, marker deleted.
-        self.write(marked.replace("    # freeze-repair: manifest-needs-mic-probe\n", ""))
+        without_marker = marked.replace("    # freeze-repair: manifest-needs-mic-probe\n", "")
+        self.assertNotEqual(without_marker, marked, "the marker line moved; fix this case")
+        self.write(without_marker)
         unmarked = self.commit("drop the marker")
         refused = self.audit(allowed, unmarked)
         self.assertNotEqual(refused.returncode, 0, refused.stdout)

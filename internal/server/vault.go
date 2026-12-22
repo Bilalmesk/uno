@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"uno/internal/bulkplan"
 	"uno/internal/download"
 	"uno/internal/store"
 )
@@ -205,26 +206,13 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 			missing = gap.Missing
 		}
 	}
-	type bulkLine struct {
-		MsgID   int    `json:"msg_id"`
-		Episode int    `json:"episode"`
-		Quality string `json:"quality"`
-		Size    int64  `json:"size"`
-		Title   string `json:"title"`
-		Saved   bool   `json:"saved"`
-		Queued  int64  `json:"queued_id,omitempty"`
-	}
-	lines := make([]bulkLine, 0, len(episodes))
-	var toQueue, queuedBytes int64
+	planned := make([]bulkplan.Episode, 0, len(episodes))
 	for _, e := range episodes {
-		line := bulkLine{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Size: e.Size, Title: e.Title}
-		line.Saved = saved[MediaID(req.Peer, e.MsgID)+"|"+req.Quality]
-		if !line.Saved {
-			toQueue++
-			queuedBytes += e.Size
-		}
-		lines = append(lines, line)
+		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID})
 	}
+	lines, toQueue, queuedBytes := bulkplan.Plan(planned,
+		func(id string) bool { return saved[id+"|"+req.Quality] },
+		func(msgID int) string { return MediaID(req.Peer, msgID) })
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes,
@@ -237,33 +225,38 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range lines {
-		if lines[i].Saved {
+		if lines[i].Saved || lines[i].Unavailable {
 			continue
 		}
 		ep := episodes[i]
-		if ep.FileID <= 0 || ep.Size <= 0 {
-			continue
-		}
 		name := download.SafeName(ep.Title)
 		if name == "" {
 			name = fmt.Sprintf("%d", ep.MsgID)
 		}
 		target := download.Path(dir, MediaID(req.Peer, ep.MsgID), ep.FileID, name, req.Quality)
 		if !strings.HasPrefix(target, dir+string(filepath.Separator)) {
+			lines[i].Failed = true
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			lines[i].Failed = true
 			continue
 		}
 		id, err := s.st.EnqueueDownload(store.Download{
 			MediaID: MediaID(req.Peer, ep.MsgID), Variant: req.Quality, FileID: ep.FileID,
 			PeerKey: req.Peer, MsgID: ep.MsgID, Size: ep.Size, FileName: name, Path: target,
 		})
-		if err == nil {
-			lines[i].Queued = id
+		if err != nil {
+			lines[i].Failed = true
+			continue
 		}
+		lines[i].Queued = id
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"episodes": lines, "missing": missing, "queued": toQueue, "bytes": queuedBytes})
+	summary := bulkplan.Summarise(lines)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"episodes": lines, "missing": missing, "queued": summary.Queued,
+		"bytes": summary.Bytes, "failed": summary.Failed, "unavailable": summary.Unavailable,
+	})
 }
 
 // handleDownloads lists the queue so the window can draw it.

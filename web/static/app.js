@@ -728,6 +728,7 @@ Object.assign(AR, {
   'Telegram refused the directory search.': 'رفض تيليجرام البحث في الدليل.',
   'Telegram could not look up that username.': 'تعذّر على تيليجرام البحث عن اسم المستخدم هذا.',
   'The directory search failed.': 'فشل البحث في الدليل.',
+  'Telegram is asking you to wait before searching again.': 'يطلب تيليجرام الانتظار قبل البحث مرة أخرى.',
   'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
   'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
@@ -12024,12 +12025,19 @@ function worldErrorLine(code, detail) {
   // The plain sentence first, the technical token after it in brackets, so the
   // line still reads as English and still names the cause in a screenshot.
   const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
+  // Every case carries the code, not only the named ones. A failure that says
+  // "failed" and nothing else is unreadable in a screenshot and undiagnosable
+  // afterwards, which is what turned three different faults into one sentence.
   switch (code) {
-    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
-    case 'search_timeout': return t('The directory took too long to answer. Try again.');
+    case 'search_offline': return withDetail(t('Telegram is not connected yet. Try again in a moment.'));
+    case 'search_timeout': return withDetail(t('The directory took too long to answer. Try again.'));
     case 'search_no_answer': return withDetail(t('Telegram did not answer the directory request. Try again in a moment.'));
     case 'search_refused': return withDetail(t('Telegram refused the directory search.'));
     case 'search_username': return withDetail(t('Telegram could not look up that username.'));
+    // A wait is not a failure: the request was fine and the account is being
+    // asked to stop for a while. It used to fall through to "the search failed",
+    // which is the one answer that tells the person nothing they can act on.
+    case 'search_flood': return withDetail(t('Telegram is asking you to wait before searching again.'));
     default: return withDetail(t('The directory search failed.'));
   }
 }

@@ -1389,6 +1389,7 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
           }
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
@@ -1414,6 +1415,18 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\shots\pipe.png")
+          $g.Dispose(); $bmp.Dispose()
+          # The same window at a narrow width, because the four files that were
+          # never served include a divider and a stored chat-list width: the wide
+          # picture alone cannot say whether the narrow layout still holds.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 40, 40, 480, 720, 0x0040)
+          Start-Sleep -Seconds 3
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp2.Save("$PWD\shots\pipe-narrow.png")
+          $g2.Dispose(); $bmp2.Dispose()
           Write-Host "--- app log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 }
           $ok = $true

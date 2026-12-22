@@ -572,6 +572,10 @@ run node test/ui/chat-row-swipe.js
 # Self-contained: it serves web/static itself. A long chat list answers Page Up
 # and Page Down with a screenful, and the arrows still move one row.
 run node test/ui/chat-list-paging.js
+# Self-contained: it serves web/static itself. A read confirmation survives the
+# chat-list reply that was already in flight, moves the cursor so the next
+# arrival counts once, and takes the unread divider with it.
+run node test/ui/unread-read-confirm.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js

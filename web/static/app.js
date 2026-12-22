@@ -13797,50 +13797,13 @@ function handleEvent(name, payload) {
       break;
     }
     case 'dialog_meta': {
-      const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
-      if (!d) break;
-      if (payload.provisional_read) {
-        // Viewport progress from an unread jump, local only: it never moves the
-        // confirmed cursor or the badge. Telegram's own read update (the plain
-        // dialog_meta below) is the only thing that clears or recounts unread.
-        if (!signedInAccount() || accountView.changing) break;
-        if (telegramCursor(payload.read_provisional) &&
-            payload.read_provisional > (d.read_provisional || 0)) {
-          d.read_provisional = payload.read_provisional;
-        }
-        break;
+      // A confirmation that lands while a whole snapshot is in flight is
+      // recorded, because the snapshot rebuilds every row from the reply and
+      // would otherwise put back the count it read before the read happened.
+      if (!payload?.provisional_read && pendingDialogSnapshot?.current()) {
+        pendingDialogSnapshot.reads.push(payload);
       }
-      if (payload.read_through != null) {
-        const limit = payload.read_through;
-        if (!signedInAccount() || accountView.changing || !telegramCursor(limit) ||
-            (d.top_message <= 2147483647 && d.top_message > limit) ||
-            (state.active === payload.peer_key && state.messages.some(m =>
-              m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647))) break;
-        // Older builds used local placeholder IDs as real dialog cursors.
-        if (d.top_message > 2147483647) d.top_message = limit;
-        if (d.read_inbox > 2147483647) d.read_inbox = 0;
-      }
-      if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
-      const readBefore = d.read_inbox || 0;
-      // A cursor advance still retires notifications. Only a change visible
-      // in the list or its filters needs to reconcile the rows.
-      let listChanged = false;
-      for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
-        if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
-        d[name] = payload[name];
-        if (name !== 'read_inbox') listChanged = true;
-      }
-      if (Object.hasOwn(payload, 'pinned_message')) {
-        d.pinned_message = payload.pinned_message;
-        if (state.active === payload.peer_key) renderPinnedBar();
-      }
-      // The core has confirmed the read cursor, which is the only thing that
-      // makes the toast stale. A navigation that never loaded changes nothing.
-      if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
-      // A confirmed cursor is at least as far as provisional viewport progress.
-      if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
-      confirmChannelFinalRead(payload, d);
-      if (listChanged) renderDialogs();
+      applyDialogMeta(payload);
       break;
     }
     case 'service_added':
@@ -14157,6 +14120,73 @@ function flushUnknownChatRefresh(job) {
   void fetchDialogSnapshot(current).then(finish, () => finish(false));
 }
 
+// applyDialogMeta applies one confirmed change to a chat row: a read cursor, an
+// unread count, a folder, a mute or a pin. It is applied from the event and
+// again from a snapshot that was already in flight when the event landed, so it
+// has to be idempotent: every field is compared before it is written.
+function applyDialogMeta(payload) {
+  const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
+  if (!d) return;
+  if (payload.provisional_read) {
+    // Viewport progress from an unread jump, local only: it never moves the
+    // confirmed cursor or the badge. Telegram's own read update (the plain
+    // dialog_meta below) is the only thing that clears or recounts unread.
+    if (!signedInAccount() || accountView.changing) return;
+    if (telegramCursor(payload.read_provisional) &&
+        payload.read_provisional > (d.read_provisional || 0)) {
+      d.read_provisional = payload.read_provisional;
+    }
+    return;
+  }
+  // A message can arrive between the read and its confirmation, which puts our
+  // copy of the chat past the confirmed cursor. The confirmation still owns the
+  // cursor: dropping it whole is what made the badge ratchet, because every
+  // later arrival was counted against a cursor that never moved. It does not
+  // own the count for messages past its limit where the page counted those
+  // arrivals as unread, so there the count stands until Telegram reports one.
+  let countedPastLimit = false;
+  if (payload.read_through != null) {
+    const limit = payload.read_through;
+    if (!signedInAccount() || accountView.changing || !telegramCursor(limit)) return;
+    // Older builds used local placeholder IDs as real dialog cursors.
+    if (d.top_message > 2147483647) d.top_message = limit;
+    if (d.read_inbox > 2147483647) d.read_inbox = 0;
+    countedPastLimit = state.active !== payload.peer_key
+      ? d.top_message > limit
+      : state.searchTarget > 0 && state.messages.some(m =>
+        m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647);
+  }
+  if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
+  const readBefore = d.read_inbox || 0;
+  // A cursor advance still retires notifications. Only a change visible
+  // in the list or its filters needs to reconcile the rows.
+  let listChanged = false;
+  for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
+    if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
+    if (name === 'unread' && countedPastLimit) continue;
+    d[name] = payload[name];
+    if (name !== 'read_inbox') listChanged = true;
+  }
+  if (Object.hasOwn(payload, 'pinned_message')) {
+    d.pinned_message = payload.pinned_message;
+    if (state.active === payload.peer_key) renderPinnedBar();
+  }
+  // The core has confirmed the read cursor, which is the only thing that
+  // makes the toast stale. A navigation that never loaded changes nothing.
+  if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
+  // A confirmed cursor is at least as far as provisional viewport progress.
+  if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
+  confirmChannelFinalRead(payload, d);
+  if (listChanged) renderDialogs();
+  // The divider above the first unread message is drawn from the chat's own
+  // cursor, which only the history reply used to write. A confirmed read is the
+  // same fact, so the divider follows it instead of staying where it was.
+  if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
+    state.readInbox = d.read_inbox;
+    renderMessages();
+  }
+}
+
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
@@ -14220,14 +14250,17 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current() || !stillCurrent()) return false;
-  const request = { current, changes: [] };
+  const request = { current, changes: [], reads: [] };
   pendingDialogSnapshot = request;
   try {
     const data = await api('/api/dialogs');
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
     // A reply can contain the same arrival; top_message makes replay idempotent.
-    // Replay edits that arrived after this read was requested over its snapshot.
+    // Replay edits that arrived after this read was requested over its snapshot,
+    // and every read confirmation: a read is authoritative and the reply was
+    // built before it.
     applyDialogs(data, request.changes);
+    for (const meta of request.reads) applyDialogMeta(meta);
     return true;
   } catch (err) {
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;

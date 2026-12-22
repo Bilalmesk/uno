@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
-      shoot-docs.js|site-screenshots.js|unread-boundary.js) continue ;;
+      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -342,6 +342,7 @@ run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/overflow.test.js
 run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/shared-media-work.js
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1

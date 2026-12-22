@@ -320,6 +320,101 @@ const CAPTURE = () => {
     check('nothing was uploaded by the failed start',
       (await uploads()).length === uploadsBeforeFailedStart, `${(await uploads()).length} upload(s)`);
 
+    // 6. The window between pressing record and the microphone opening. The
+    //    session is only current once the grant resolves, so a second press in
+    //    that window used to open a second microphone and leave the first one
+    //    with nothing holding it: no bar, no timer, no way to give it back. The
+    //    grant is not instant even when the answer is an immediate allow.
+    await page.evaluate(() => {
+      window.__tracks = [];
+      window.__grants = [];
+      window.__requests = 0;
+      navigator.mediaDevices.getUserMedia = () => {
+        window.__requests += 1;
+        return new Promise((resolve) => {
+          window.__grants.push(() => {
+            const track = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+            window.__tracks.push(track);
+            resolve({ getTracks: () => [track] });
+          });
+        });
+      };
+      window.MediaRecorder = class {
+        static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus'; }
+        constructor(stream, options) { this.mimeType = (options && options.mimeType) || ''; this.state = 'inactive'; this.listeners = {}; }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        start() { this.state = 'recording'; }
+        stop() { this.state = 'inactive'; }
+      };
+    });
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      if (row) row.click();
+    });
+    await sleep(400);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(150);
+    const firstRequests = await page.evaluate(() => window.__requests);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(200);
+    const requestsAfterSecondPress = await page.evaluate(() => window.__requests);
+    check('a second start while the first is still opening asks for no second microphone',
+      firstRequests === 1 && requestsAfterSecondPress === 1,
+      `${firstRequests} request(s) then ${requestsAfterSecondPress}`);
+    await page.evaluate(() => window.__grants[0]());
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    check('the recording that was already opening still starts',
+      await page.evaluate(() => document.querySelector('#voice-time').textContent === '0:00'),
+      'the timer was not painted, so the recording did not start');
+    check('exactly one microphone was opened',
+      await page.evaluate(() => window.__tracks.length === 1), 'more than one track exists');
+    await page.evaluate(() => document.querySelector('#voice-cancel').click());
+    await sleep(300);
+    check('cancelling that recording releases its microphone',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+
+    // A cancel that arrives while the microphone is still opening is handled in
+    // start() - the grant is released the moment it lands - but it cannot be
+    // reached from the interface: the bar, and with it the cancel control, only
+    // appears once the grant has resolved. It is defence for a direct caller,
+    // and it is not asserted here rather than being asserted through a door the
+    // page does not have.
+
+    // 7. A permission request that never settles. The user-visible property is
+    //    not the abandoned start - nothing is on screen to see - but that the
+    //    button works again afterwards. The stub counts its calls, so a second
+    //    click that produces a second call is the assertion; without clearing
+    //    the in-flight state the second click does nothing at all.
+    await page.evaluate(() => {
+      window.__tracks = [];
+      window.__grants = [];
+      window.__requests = 0;
+      navigator.mediaDevices.getUserMedia = () => {
+        window.__requests += 1;
+        return new Promise((resolve) => {
+          window.__grants.push(() => {
+            const track = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+            window.__tracks.push(track);
+            resolve({ getTracks: () => [track] });
+          });
+        });
+      };
+    });
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    // Past the page's own bound. Twelve seconds plus a margin for the timer.
+    await sleep(13500);
+    const afterBound = await page.evaluate(() => window.__requests);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(400);
+    const afterSecondClick = await page.evaluate(() => window.__requests);
+    check('after a hung grant the button asks for the microphone again',
+      afterBound === 1 && afterSecondClick === 2, `${afterBound} then ${afterSecondClick} request(s)`);
+    await page.evaluate(() => window.__grants[0] && window.__grants[0]());
+    await sleep(400);
+    check('the stream that arrives after the bound is stopped, not dropped',
+      await page.evaluate(() => window.__tracks.length === 1 && window.__tracks.every((track) => track.stopped)),
+      JSON.stringify(await page.evaluate(() => ({ tracks: window.__tracks.length, stopped: window.__tracks.map((t) => t.stopped) }))));
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

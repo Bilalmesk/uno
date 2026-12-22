@@ -10439,6 +10439,41 @@ let voiceInputPresent = false;
 // where the browser can actually record; the row still needs the core to report
 // voice support before it draws a mic, so a build or a machine without capture
 // shows no button rather than one that does nothing.
+// How long a permission request may take before the start is abandoned. A
+// prompt that is never answered, or a runtime that never settles the request,
+// would otherwise leave `pending` set forever and the button refusing every
+// start until the page is reloaded - a microphone that never works again in
+// that session is the same user-visible failure as no microphone at all.
+const VOICE_START_TIMEOUT_MS = 12000;
+
+// getUserMedia with a bound. A stream that arrives after the bound is stopped
+// rather than dropped: the person asked to record and then stopped waiting, and
+// a track nobody holds is a lit indicator with no recording behind it.
+function microphoneWithin(ms) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('the microphone did not answer in time'));
+    }, ms);
+    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      if (settled) {
+        try { stream.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(stream);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 function installVoiceCapture() {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
   const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
@@ -10451,6 +10486,12 @@ function installVoiceCapture() {
   // one's chat, while releasing the second one's microphone. A session now carries
   // its own state, and nothing a later session does can reach an earlier one.
   let current = null;
+  // A start that has not finished is state of its own. `current` is only set once
+  // the microphone has opened, so a second start inside that window used to open a
+  // second microphone and leave the first one with nothing holding it: no bar, no
+  // timer, no way to give it back. The grant is not instant even when the answer is
+  // an immediate allow, because the runtime still has to bring capture up.
+  let pending = null;
   const release = (session) => {
     try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
     session.stream = null;
@@ -10461,9 +10502,31 @@ function installVoiceCapture() {
       // not open the microphone in the first place.
       const destination = attachmentTarget();
       if (!destination) throw new Error('no conversation to record into');
-      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination };
-      const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // One recording at a time, including the one that is still opening. The
+      // second press is refused rather than queued: a queue would start a
+      // recording the person is no longer waiting for.
+      if (pending || current) throw new Error('a recording is already running');
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false };
+      pending = session;
+      let acquired;
+      try {
+        acquired = await microphoneWithin(VOICE_START_TIMEOUT_MS);
+      } catch (error) {
+        // Cleared here and below, so a refused permission cannot leave the button
+        // permanently unable to start anything.
+        pending = null;
+        throw error;
+      }
+      pending = null;
       session.stream = acquired;
+      if (session.cancelled) {
+        // Cancelled while the grant was in flight. The microphone opened after the
+        // person asked it to stop, so it is released here and nothing is recorded;
+        // discarding the result without stopping it is how an indicator stays lit
+        // with no recording behind it.
+        release(session);
+        return null;
+      }
       try {
         const type = pickType();
         const recorder = new MediaRecorder(acquired, type ? { mimeType: type } : undefined);
@@ -10507,9 +10570,15 @@ function installVoiceCapture() {
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
-      // the microphone is released and no file is ever created.
+      // the microphone is released and no file is ever created. A start that is
+      // still waiting for the microphone is cancelled too, and its grant is
+      // released by start() the moment it arrives - the interface cannot reach
+      // that today, because the bar and its cancel control only appear once the
+      // grant has resolved, so this is defence for a caller that can.
       const session = current;
+      const inFlight = pending;
       current = null;
+      if (inFlight) inFlight.cancelled = true;
       if (!session) return;
       try { if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop(); } catch (e) { /* already stopped */ }
       session.chunks = [];

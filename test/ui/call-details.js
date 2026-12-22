@@ -35,7 +35,11 @@ async function open(browser, { lang, theme, viewport } = {}) {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   if (lang) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-lang', value), lang);
-  if (theme) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-theme', value), theme);
+  if (theme) await page.evaluateOnNewDocument((value) => {
+    localStorage.setItem('uno-theme', value);
+    // Chosen, not defaulted, so the one-time move of the old default stays out of it.
+    localStorage.setItem('uno-theme-followed-default', '1');
+  }, theme);
   await page.goto(`http://127.0.0.1:${PORT}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
   // A narrow window may show one pane at a time, so the list row is opened by
   // the deep link rather than by a click that has nothing visible to hit.

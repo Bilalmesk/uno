@@ -129,6 +129,8 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => {
       localStorage.setItem('uno-lang', 'ar');
       localStorage.setItem('uno-theme', 'telegram-dark');
+      // Chosen, not defaulted, so the one-time move of the old default stays out of it.
+      localStorage.setItem('uno-theme-followed-default', '1');
     });
     await page.setViewport({ width: 340, height: 490 });
     await page.reload({ waitUntil: 'networkidle2' });

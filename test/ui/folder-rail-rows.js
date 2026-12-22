@@ -206,8 +206,13 @@ const puppeteer = require('puppeteer-core');
         const box = await page.$eval('#folders', (el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
         assert.ok(box.scroll > box.client, 'more folders than fit makes the list scroll: ' + JSON.stringify(box));
         assert.equal(await cardsOverSettings(page), 0, 'no card is drawn over the settings button when the rail overflows');
-        await page.$eval('#folders', (el) => { el.scrollTop = el.scrollHeight; });
-        const scrolled = await page.$eval('#folders', (el) => Math.round(el.scrollTop));
+        // Set and read in one evaluate: the app redraws the chips on live
+        // updates, and a redraw between two round trips would reset the scroll
+        // and make a scrollable list look unscrollable.
+        const scrolled = await page.$eval('#folders', (el) => {
+          el.scrollTop = el.scrollHeight;
+          return Math.round(el.scrollTop);
+        });
         assert.ok(scrolled > 0, 'the overflowing list actually scrolls, scrollTop ' + scrolled);
         const last = await page.evaluate(() => {
           const el = document.querySelector('#folders');
@@ -223,6 +228,16 @@ const puppeteer = require('puppeteer-core');
           };
         });
         assert.equal(last.visible, true, 'scrolling reaches the last card: ' + JSON.stringify(last));
+        // A resize is not a choice: the rail keeps the position the person put
+        // it in instead of snapping back to the applied folder.
+        const before = await page.$eval('#folders', (el) => Math.round(el.scrollTop));
+        await page.setViewport({ width: 1120, height: 560 });
+        await new Promise((r) => setTimeout(r, 150));
+        await page.setViewport({ width: 1120, height: 620 });
+        await new Promise((r) => setTimeout(r, 150));
+        const after = await page.$eval('#folders', (el) => Math.round(el.scrollTop));
+        assert.ok(after > 0 && Math.abs(after - before) <= 8,
+          'the rail keeps its scroll position across a resize: before ' + before + ', after ' + after);
         assert.equal(last.overButton, false, 'the last card stays clear of the settings button: ' + JSON.stringify(last));
         assert.deepEqual(errors, [], 'an overflowing rail raises no page error');
       } finally { await context.close(); }

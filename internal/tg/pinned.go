@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/gotd/td/tg"
 )
@@ -91,7 +92,13 @@ func (m *Manager) applyPinUpdate(key string, pinned bool, ids []int) error {
 		// the end of it when the chat pins nothing else: a chat with two pins
 		// would lose the indicator while a message is still pinned, which is a
 		// banner that lies about the conversation.
-		if remaining, known := m.pinnedFromChat(context.Background(), key); known && remaining > 0 {
+		// A Telegram call made from the update dispatcher has to be bounded: a
+		// hang here stalls every update queued behind it. Small metadata read,
+		// and the no-answer path already leaves the banner alone.
+		askCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		remaining, known := m.pinnedFromChat(askCtx, key)
+		cancel()
+		if known && remaining > 0 {
 			id = remaining
 			if err := m.st.SetDialogPinnedMessage(key, id); err != nil {
 				return err

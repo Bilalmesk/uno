@@ -28,7 +28,7 @@ const scope = '73'.repeat(16);
     const page = await browser.newPage();
     await page.setViewport({ width: 385, height: 720, deviceScaleFactor: 1.5 });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#btn-attach', { visible: true });
+    await page.waitForSelector('#btn-plus', { visible: true });
     await page.evaluate((size, chunk, stage, scope) => {
       window.flow = { mode: 'limit', traffic: [], issues: [], received: 0 };
       accountView.snapshot = { scope };
@@ -100,6 +100,7 @@ const scope = '73'.repeat(16);
       // Drive the chooser rather than racing a synthetic change against its
       // real cancel event, which clears the review's captured destination.
       const waiting = page.waitForFileChooser();
+      if (!(await page.$eval('#attach-menu', el => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-attach');
       await (await waiting).accept([localPath]);
       await page.waitForSelector('#attachment-review[open]');

@@ -68,6 +68,8 @@ const puppeteer = require('puppeteer-core');
       await page.type('#composer', 'Preserve this caption');
       async function choose(button, localFile) {
         const waiting = page.waitForFileChooser();
+        // Every chooser now hangs off the plus menu.
+        if (button === '#btn-attach' && !(await page.$eval('#attach-menu', el => !el.hidden))) await page.click('#btn-plus');
         await page.click(button);
         await (await waiting).accept([localFile]);
       }

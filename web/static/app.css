@@ -1107,24 +1107,67 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A locked composer has to look locked: the bar promises "Join to post". */
 #composer:disabled { opacity: .55; cursor: not-allowed; }
 #btn-send:disabled { opacity: .45; cursor: not-allowed; }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
+.composer > :is(#btn-plus, #btn-emoji) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
+.composer > :is(#btn-plus, #btn-emoji):hover { background: var(--panel-2); }
+.composer > :is(#btn-plus, #btn-emoji) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
   pointer-events: none;
 }
 .composer > :is(.icon-btn, .send) { flex: none; }
+/* One attach control, as the redesign's row has: a plus that opens the three
+   things you can send and the silent-send switch. The switch used to be a
+   button of its own, which is a state dressed as an action and took a slot the
+   reference gives to the field. */
+.attach-menu {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: 236px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: var(--popup-shadow);
+  z-index: 30;
+}
+.attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: start;
+}
+.attach-menu button:hover,
+.attach-menu button:focus-visible { background: var(--fill-2); }
+.attach-menu button svg { inline-size: 20px; block-size: 20px; flex: none; color: var(--text-2); }
+.attach-menu #btn-silent[aria-checked="true"] { background: var(--accent-soft); }
+.attach-menu #btn-silent[aria-checked="true"]::after {
+  content: "";
+  margin-inline-start: auto;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.attach-sep { block-size: 1px; margin: 5px 4px; background: var(--line-soft); }
+
 .composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 
@@ -1438,7 +1481,20 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .attachment-review .modal-body { gap: 9px; }
 }
 
-.update-notice { position: fixed; inset-block-end: 72px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
+/* One corner stack holds the update notice and the toasts, in that order, so
+   the two can never be drawn on top of each other. The bottom offset lives
+   here once; nothing else in this file may pick its own number. */
+.corner-stack {
+  --corner-stack-bottom: 96px;
+  position: fixed; inset-block-end: var(--corner-stack-bottom); inset-inline-end: 18px;
+  z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  inline-size: min(390px, calc(100vw - 36px));
+  /* The column is wider than its contents. It must not swallow clicks in the
+     corner it spans: only the notice and the toasts themselves take them. */
+  pointer-events: none;
+}
+.corner-stack > * { pointer-events: auto; }
+.update-notice { max-inline-size: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 9px; }
 .update-details { color: var(--text); padding: 0; }
 .update-details > header {
@@ -1466,7 +1522,14 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   background: color-mix(in srgb, var(--accent) 7%, var(--panel));
 }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
-.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+/* Inside the corner stack, so a toast sits above the update notice instead of
+   across it, and both stay above the composer row: the row carries the emoji
+   and the send button at this corner now, and a toast that covers a control is
+   a toast that blocks the thing a person was about to do. */
+/* A toast is a sentence, not a control: it must never take the click meant for
+   the thing under it. */
+.toasts, .toast { pointer-events: none; }
+.toasts { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }
 .toast.bad { border-color: var(--error-border); color: var(--error-fg); }
 
@@ -1574,7 +1637,7 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .emoji-pop {
   position: absolute;
   inset-block-end: calc(100% + 8px);
-  inset-inline-start: var(--composer-pad);
+  inset-inline-end: var(--composer-pad);
   inline-size: min(322px, calc(100% - 2 * var(--composer-pad)));
   max-block-size: min(232px, calc(100vh - 214px));
   overflow-y: auto;

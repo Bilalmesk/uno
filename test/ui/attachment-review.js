@@ -28,10 +28,11 @@ const puppeteer = require('puppeteer-core');
       });
     });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#btn-attach', { visible: true });
+    await page.waitForSelector('#btn-plus', { visible: true });
 
     async function choose() {
       const waiting = page.waitForFileChooser();
+      if (!(await page.$eval('#attach-menu', el => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-attach');
       await (await waiting).accept([file]);
       await page.waitForSelector('#attachment-review[open]');
@@ -67,6 +68,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#composer', el => el.value), '');
 
     const waiting = page.waitForFileChooser();
+    if (!(await page.$eval('#attach-menu', el => !el.hidden))) await page.click('#btn-plus');
     await page.click('#btn-attach');
     const picker = await waiting;
     await page.evaluate(() => { void openPeer('user:2'); });

@@ -48,8 +48,8 @@ function contrast(a, b) {
       await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
       await page.waitForSelector('#composer', { visible: true });
       assert.equal(await page.$eval('html', node => node.dir), lang === 'ar' ? 'rtl' : 'ltr');
-      assert.equal(await page.$eval('#btn-attach', el => el.getAttribute('aria-label')),
-        lang === 'ar' ? 'إرفاق ملف' : 'Attach a file');
+      const plusLabel = await page.$eval('#btn-plus', el => el.getAttribute('aria-label'));
+      assert.equal(plusLabel, lang === 'ar' ? 'إرفاق' : 'Attach', 'the plus is labelled in the interface language');
       assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-label')),
         lang === 'ar' ? 'الرموز التعبيرية' : 'Emoji');
       const observations = await page.evaluate(() => {
@@ -60,9 +60,7 @@ function contrast(a, b) {
           return bg === 'rgba(0, 0, 0, 0)' ? style('.composer').backgroundColor : bg;
         };
         const pairs = [
-          ['attachment button', style('#btn-attach').color, toolBackground('#btn-attach'), 3],
-          ['audio button', style('#btn-audio').color, toolBackground('#btn-audio'), 3],
-          ['silent button', style('#btn-silent').color, toolBackground('#btn-silent'), 3],
+          ['plus button', style('#btn-plus').color, toolBackground('#btn-plus'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ['settings button', style('#btn-settings').color, style('.rail').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
@@ -86,11 +84,11 @@ function contrast(a, b) {
         }
         const inline = {};
         const box = q('.composer').getBoundingClientRect();
-        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-attach', '#btn-audio', '#btn-silent']) {
+        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-plus']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
           if (id === '#composer') inline['editor has room'] = rect.width >= 100;
-          if (['#btn-emoji', '#btn-attach', '#btn-audio', '#btn-silent'].includes(id)) {
+          if (['#btn-emoji', '#btn-plus'].includes(id)) {
             const button = q(id);
             const minimum = innerWidth > 460 ? 48 : 46;
             inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
@@ -120,60 +118,76 @@ function contrast(a, b) {
       for (const [label, seen] of Object.entries(observations.inline)) {
         if (!seen) failures.push(`${theme} ${width}px ${label} is outside the composer or viewport`);
       }
-      // Backwards from the editor the composer's own controls come in reverse
-      // order: the silent mode sits beside the audio button, not after it.
+      // The row is drawn as plus, editor, emoji, send, and the keyboard walk is
+      // the same order in both directions.
       await page.focus('#composer');
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('Tab');
-      await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-audio');
-      const [outline, backdrop] = await page.$eval('#btn-audio', el =>
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-plus');
+      const [outline, backdrop] = await page.$eval('#btn-plus', el =>
         [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.composer')).backgroundColor]);
       assert.ok(contrast(outline, backdrop) >= 3, 'keyboard outline must stand out from the composer');
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('Tab');
-      await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach');
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('Tab');
-      await page.keyboard.up('Shift');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
-      // One more hop leaves the composer: the walk is the mirror of what is on
-      // screen, and the whole control set has to be in it, not just the two
-      // buttons nearest the editor.
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
       assert.equal(await page.evaluate(() =>
         Boolean(document.activeElement.closest('.composer'))), false,
       'shift-tab past the first composer control leaves the composer');
-      // Forwards, the same set in the other direction: the editor leads to the
-      // send button, which is where a person typing expects it.
       await page.focus('#composer');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-send');
 
-      // The existing attachment harness exercises the native chooser and
-      // review. Count its opening here without accessing any local files, from
-      // the attach button, which the walk above has already left behind.
-      await page.focus('#btn-attach');
+      // The plus opens a menu, and each item opens its own native chooser.
+      // Count the openings here without touching any local file.
       await page.$eval('#file', el => { el.click = () => { window.composerChooserOpens = (window.composerChooserOpens || 0) + 1; }; });
       await page.$eval('#audio-file', el => { el.click = () => { window.composerAudioOpens = (window.composerAudioOpens || 0) + 1; }; });
+      await page.focus('#btn-plus');
       await page.keyboard.press('Enter');
-      assert.equal(await page.evaluate(() => window.composerChooserOpens), 1);
-      await page.focus('#btn-audio');
+      assert.equal(await page.$eval('#attach-menu', el => el.hidden), false, 'the plus opens the menu');
+      assert.equal(await page.$eval('#btn-plus', el => el.getAttribute('aria-expanded')), 'true');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-attach', 'the first item takes focus');
+      const menuPairs = await page.evaluate(() => {
+        const menu = document.querySelector('#attach-menu');
+        const backdrop = getComputedStyle(menu).backgroundColor;
+        return [...menu.querySelectorAll('button')].map(b => [b.id, getComputedStyle(b).color, backdrop]);
+      });
+      for (const [id, fg, bg] of menuPairs) {
+        const ratio = contrast(fg, bg);
+        if (ratio < 4.5) failures.push(`${theme} ${width}px ${id} menu label: ${ratio.toFixed(2)}:1, expected 4.5:1`);
+      }
       await page.keyboard.press('Enter');
-      assert.equal(await page.evaluate(() => window.composerAudioOpens), 1);
-      const attachEdge = await page.$eval('#btn-attach', el => {
+      assert.equal(await page.evaluate(() => window.composerChooserOpens), 1, 'Photo or video opens the chooser');
+      assert.equal(await page.$eval('#file', el => el.getAttribute('accept')), 'image/*,video/*');
+      assert.equal(await page.$eval('#attach-menu', el => el.hidden), true, 'choosing closes the menu');
+      await page.focus('#btn-plus');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-audio');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => window.composerAudioOpens), 1, 'Music opens the audio chooser');
+      // Silent send is a state inside the menu, not a button in the row.
+      await page.focus('#btn-plus');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('End');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#btn-silent', el => el.getAttribute('aria-checked')), 'true');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#btn-silent', el => el.getAttribute('aria-checked')), 'false');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#attach-menu', el => el.hidden), true, 'escape closes the menu');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-plus', 'escape returns focus to the plus');
+      const plusEdge = await page.$eval('#btn-plus', el => {
         const r = el.getBoundingClientRect();
         return { x: r.right - 2, y: r.top + r.height / 2 };
       });
-      await page.mouse.click(attachEdge.x, attachEdge.y);
-      assert.equal(await page.evaluate(() => window.composerChooserOpens), 2);
+      await page.mouse.click(plusEdge.x, plusEdge.y);
+      assert.equal(await page.$eval('#attach-menu', el => el.hidden), false, 'a click on the edge opens it');
+      await page.keyboard.press('Escape');
       assert.deepEqual(uploads, [], 'opening the chooser never sends or uploads');
       assert.equal(await page.evaluate(() => devicePixelRatio), deviceScaleFactor);
 
@@ -199,6 +213,8 @@ function contrast(a, b) {
       await page.keyboard.press('Home');
       assert.deepEqual(await cursor(), first);
       await page.keyboard.press('Tab');
+      // Tab out of the picker lands in the editor: the picker's tiles sit before
+      // the editor in the document, whatever order the row is drawn in.
       assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#btn-emoji');
@@ -209,11 +225,9 @@ function contrast(a, b) {
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      // The control before the emoji button is the silent toggle, not the audio
-      // button: #310 added btn-silent between btn-audio and the emoji button, so
-      // a Shift+Tab out of the picker lands there first. This row was written
-      // against the order before that button existed.
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-silent');
+      // Shift+Tab out of the picker walks back past the editor's own controls to
+      // the plus, which is the first control in the row.
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-plus');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#composer');
       await page.$eval('#composer', el => el.setSelectionRange(2, 9));

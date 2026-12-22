@@ -627,7 +627,7 @@ jobs:
           )
           foreach ($file in $keep + $purge) { Set-Content -LiteralPath $file -Value 'synthetic' }
 
-          # Both processes running, so the uninstall has to close them itself.
+          # freeze-repair: uninstall-precondition
           # Both processes running, so the uninstall has to close them itself.
           # This waits for the app rather than sleeping at it: a fixed sleep is
           # either longer than the app needs or shorter than it needs, and it

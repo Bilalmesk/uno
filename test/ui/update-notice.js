@@ -209,6 +209,50 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.56');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement.id === 'update-check');
+    // The update notice and the toast stack share one corner. Before this
+    // column existed, both were fixed at the same inset and a toast drew
+    // straight across "An update is ready. Restart to install it." - muting a
+    // chat while an update waits is an ordinary pair. Neither may cover the
+    // other, in either direction and at either width.
+    for (const lang of ['en', 'ar']) {
+      for (const width of [900, 420]) {
+        const stackPage = await b.newPage();
+        try {
+          await stackPage.setViewport({ width, height: 800 });
+          await stackPage.setRequestInterception(true);
+          stackPage.on('request', async (request) => {
+            const p = new URL(request.url()).pathname;
+            let body;
+            if (p === '/api/about') body = { name: 'Uno', version: '0.1.50' };
+            else if (p === '/api/updates/latest') body = { current: '0.1.50', available: { version: '0.1.51', notes: summaryNotes, url: 'https://example.invalid/' } };
+            else if (p === '/api/updates/current') body = { version: '0.1.50', notes: summaryNotes };
+            else return request.continue();
+            await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+          });
+          await stackPage.evaluateOnNewDocument(l => { localStorage.clear(); localStorage.setItem('uno-lang', l); }, lang);
+          await stackPage.goto(process.argv[2], { waitUntil: 'networkidle2' });
+          await stackPage.waitForSelector('#update-notice', { visible: true });
+          for (const kind of ['a toast', 'a catch-up toast']) {
+            const rects = await stackPage.evaluate((k) => {
+              document.querySelector('#toasts').replaceChildren();
+              if (k === 'a toast') toast('Chat muted');
+              else handleEvent('notice', { kind: 'catch-up-fallback', outcome: 'partial', text: 'raw server text must not be displayed' });
+              const notice = document.querySelector('#update-notice').getBoundingClientRect();
+              const el = document.querySelector('#toasts .toast');
+              if (!el) return { missing: true };
+              const t = el.getBoundingClientRect();
+              return { noticeTop: notice.top, noticeBottom: notice.bottom, toastTop: t.top, toastBottom: t.bottom };
+            }, kind);
+            assert.equal(rects.missing, undefined, `${lang}@${width}: ${kind} must be drawn with the update notice up`);
+            const overlaps = Math.min(rects.noticeBottom, rects.toastBottom) - Math.max(rects.noticeTop, rects.toastTop);
+            assert.ok(overlaps <= 0.5,
+              `${lang}@${width}: ${kind} must not cover the update notice, notice ${rects.noticeTop}-${rects.noticeBottom} toast ${rects.toastTop}-${rects.toastBottom}`);
+            assert.ok(rects.toastTop >= rects.noticeBottom - 0.5,
+              `${lang}@${width}: ${kind} must sit under the update notice in the corner stack, notice ${rects.noticeTop}-${rects.noticeBottom} toast ${rects.toastTop}-${rects.toastBottom}`);
+          }
+        } finally { await stackPage.close(); }
+      }
+    }
     console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests and keyboard return focus passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

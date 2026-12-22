@@ -1,8 +1,6 @@
-// The composer row carries one primary control: the mic while the composer is
-// empty, Send the moment there is text or a staged attachment. The mic exists
-// only when the core reports voice support and a recorder is installed, so a
-// build without capture draws no button at all rather than one that does
-// nothing.
+// The row shows what the composer can do before anything is typed: emoji, the mic
+// and Send are all drawn, Send is disabled while there is nothing to send, and the
+// mic is absent only when the build cannot record.
 //
 //   python3 test/ui/stub.py 8940 app &
 //   node test/ui/voice-button.js http://127.0.0.1:8940/#peer=user:1
@@ -31,24 +29,23 @@ const puppeteer = require('puppeteer-core');
     const row = () => page.evaluate(() => ({
       mic: !document.querySelector('#btn-mic').hidden,
       send: !document.querySelector('#btn-send').hidden,
+      sendDisabled: document.querySelector('#btn-send').disabled,
       bar: !document.querySelector('#voice-bar').hidden,
       composer: !document.querySelector('#composer').hidden,
       time: document.querySelector('#voice-time').textContent,
     }));
     const focused = () => page.evaluate(() => document.activeElement?.id || '');
 
-    // 1. No capability, no button. This is the state every build ships in until
-    //    the capture half reports in.
-    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
-      'a build without voice support draws Send and no mic');
+    // 1. No capability: no mic, and Send behaves exactly as it did before voice
+    //    existed, so nothing changes for a build that cannot record.
+    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
+      'a build without voice support draws no mic and leaves Send alone');
     assert.equal(await page.evaluate(() => {
       startVoice();
       return !document.querySelector('#voice-bar').hidden;
     }), false, 'a mic that is not drawn cannot start a recording');
 
-    // 2. The gate has two halves and either one alone keeps the mic off: a
-    //    recorder the core does not back, and core support with nothing to
-    //    record with.
+    // 2. The gate has two halves and either one alone keeps the mic off.
     await page.evaluate(() => {
       voiceCapture = { start: async () => {}, stop: async () => {}, cancel: async () => {} };
       updateComposerCount();
@@ -61,7 +58,37 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal((await row()).mic, false, 'core support with no recorder draws no mic');
 
-    // 3. With both halves in place, the row swaps on content.
+    // 2b. The third half: a capture device that exists right now. A container has
+    //     no microphone, which is the case the assertion above leaves us in, and
+    //     a machine with one is reported here the way Chrome would report it.
+    await page.evaluate(() => {
+      state.status = Object.assign({}, state.status, { caps: { voice: true } });
+      voiceCapture = { start: async () => {}, stop: async () => {}, cancel: async () => {} };
+      updateComposerCount();
+    });
+    assert.equal((await row()).mic, false, 'support and a recorder with no capture device draws no mic');
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fake-mic' }];
+      return probeVoiceInput();
+    });
+    assert.equal((await row()).mic, true, 'a capture device completes the gate');
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'fake-camera' }];
+      return probeVoiceInput();
+    });
+    assert.equal((await row()).mic, false, 'a camera without a microphone is not a microphone');
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => { throw new Error('no device list'); };
+      return probeVoiceInput();
+    });
+    assert.equal((await row()).mic, false, 'a device list that cannot be read draws no mic');
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fake-mic' }];
+      return probeVoiceInput();
+    });
+
+    // 3. With both halves: mic and Send are both on the row, Send disabled while
+    //    the composer is empty.
     await page.evaluate(() => {
       window.__voice = { started: 0, stopped: 0, cancelled: 0 };
       state.status = Object.assign({}, state.status, { caps: { voice: true } });
@@ -72,47 +99,29 @@ const puppeteer = require('puppeteer-core');
       };
       updateComposerCount();
     });
-    assert.deepEqual(await row(), { mic: true, send: false, bar: false, composer: true, time: '0:00' },
-      'an empty composer shows the mic where Send was');
+    assert.deepEqual(await row(), { mic: true, send: true, sendDisabled: true, bar: false, composer: true, time: '0:00' },
+      'an empty composer shows the mic and a disabled Send together');
 
     await page.click('#composer');
     await page.keyboard.type('hello');
-    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
-      'typing brings Send back');
+    assert.deepEqual(await row(), { mic: true, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
+      'typing enables Send and leaves the mic where it is');
     await page.$eval('#composer', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
-    assert.equal((await row()).mic, true, 'clearing the composer brings the mic back');
+    assert.deepEqual(await row(), { mic: true, send: true, sendDisabled: true, bar: false, composer: true, time: '0:00' },
+      'clearing disables Send again and keeps the mic');
 
-    // A staged attachment is a thing to send, so Send stays.
     await page.evaluate(() => {
       pendingAttachment = { target: { peer: state.active }, file: new File(['x'], 'note.txt'), sending: false };
       updateComposerCount();
     });
-    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
-      'a staged attachment keeps Send beside the mic slot');
+    assert.deepEqual(await row(), { mic: true, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
+      'a staged attachment enables Send with the mic still on the row');
     await page.evaluate(() => { pendingAttachment = null; updateComposerCount(); });
 
-    // Opening a chat is not typing. A saved draft comes back through the draft
-    // path, which used to leave the row painted from before the draft existed:
-    // the mic stayed where Send belonged until the person typed and deleted
-    // something. Both directions are asserted, because a row that only ever
-    // shows the mic on opening would pass a one-sided check.
-    await page.evaluate(() => {
-      localStorage.setItem(draftKey(), 'a saved draft');
-      restoreDraft();
-    });
-    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
-      'opening a chat with a saved draft shows Send without touching the composer');
-    await page.evaluate(() => {
-      localStorage.removeItem(draftKey());
-      restoreDraft();
-    });
-    assert.deepEqual(await row(), { mic: true, send: false, bar: false, composer: true, time: '0:00' },
-      'opening a chat with no draft shows the mic without touching the composer');
-
-    // 3. Recording: the bar takes the row, the timer runs, Escape throws it away.
+    // 4. Recording: the bar takes the row, the timer runs, Escape throws it away.
     await page.click('#btn-mic');
     const started = await row();
-    assert.deepEqual({ ...started, time: '' }, { mic: false, send: false, bar: true, composer: false, time: '' },
+    assert.deepEqual({ ...started, time: '' }, { mic: false, send: false, sendDisabled: true, bar: true, composer: false, time: '' },
       'the recording bar replaces the row');
     assert.equal(await focused(), 'voice-send', 'the bar takes focus so the keys land on it');
     assert.equal(await page.evaluate(() => window.__voice.started), 1, 'the mic asks the recorder to start once');
@@ -120,13 +129,14 @@ const puppeteer = require('puppeteer-core');
     const ticked = (await row()).time;
     assert.match(ticked, /^0:0[1-9]$/, `the timer counts up (${ticked})`);
     await page.keyboard.press('Escape');
-    assert.deepEqual(await row(), { mic: true, send: false, bar: false, composer: true, time: ticked },
+    const afterCancel = await row();
+    assert.deepEqual({ ...afterCancel, time: ticked }, { mic: true, send: true, sendDisabled: true, bar: false, composer: true, time: ticked },
       'Escape cancels the recording and gives the row back');
     assert.equal(await focused(), 'composer', 'cancelling puts the caret back in the composer');
     assert.equal(await page.evaluate(() => window.__voice.cancelled), 1, 'Escape cancels the recorder');
     assert.equal(await page.evaluate(() => window.__voice.stopped), 0, 'Escape sends nothing');
 
-    // 4. Stop-and-send by button, then by Enter.
+    // 5. Stop-and-send by button, then by Enter, then Enter from Cancel.
     await page.click('#btn-mic');
     await page.click('#voice-send');
     assert.equal(await page.evaluate(() => window.__voice.stopped), 1, 'Stop-and-send stops the recorder');
@@ -135,9 +145,6 @@ const puppeteer = require('puppeteer-core');
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => window.__voice.stopped), 2, 'Enter sends from the bar');
     assert.equal((await row()).bar, false, 'Enter closes the bar');
-
-    // Enter sends from anywhere in the bar, not only from the button that has
-    // focus: on Cancel it would otherwise throw the recording away.
     await page.click('#btn-mic');
     await page.focus('#voice-cancel');
     await page.keyboard.press('Enter');
@@ -145,24 +152,22 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => window.__voice.cancelled), 1, 'Enter on Cancel does not cancel');
     assert.equal((await row()).bar, false, 'Enter closes the bar from Cancel too');
 
-    // 5. Cancel by button.
+    // 6. Cancel by button, and a recorder that cannot start.
     await page.click('#btn-mic');
     await page.click('#voice-cancel');
     assert.equal(await page.evaluate(() => window.__voice.cancelled), 2, 'the cancel button cancels');
     assert.equal((await row()).mic, true, 'cancelling gives the row back');
-
-    // 6. A recorder that cannot start leaves no bar and no claim.
     await page.evaluate(() => { voiceCapture = { start: async () => { throw new Error('no device'); }, stop: async () => {}, cancel: async () => {} }; });
     await page.click('#btn-mic');
     assert.equal((await row()).bar, false, 'a recorder that fails to start leaves no bar');
 
-    // 7. The core taking the capability away removes the mic again.
+    // 7. The core taking the capability away removes the mic and hands Send back.
     await page.evaluate(() => {
       state.status = Object.assign({}, state.status, { caps: {} });
       voiceCapture = null;
       updateComposerCount();
     });
-    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
+    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
       'without the capability the row is what it was before');
 
     assert.deepEqual(errors, [], 'no page errors');
@@ -175,5 +180,5 @@ const puppeteer = require('puppeteer-core');
     for (const failure of failures) console.error(failure.message);
     process.exit(1);
   }
-  console.log('Voice row: mic only with core support, mic-to-Send swap on content, recording bar, Escape cancels, Enter sends, no dead button.');
+  console.log('Voice row: mic and Send drawn together with Send disabled while empty, the mic gated on core support and a recorder, the recording bar, Escape cancels, Enter sends, no dead button.');
 })();

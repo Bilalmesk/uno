@@ -696,7 +696,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
-            return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
+            return self._json({'caps': {'voice': True},
+             'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,

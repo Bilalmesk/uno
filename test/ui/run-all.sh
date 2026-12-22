@@ -566,6 +566,11 @@ run node test/ui/settings-shortcuts.js
 # shell stamped into itself, not the core's "dev", and a page with no stamp, an
 # unknown stamp or a commit without a date each fall back the way they should.
 run node test/ui/build-stamp.js
+# Self-contained: it serves web/static itself. A voice note recorded in a chat
+# reaches the upload API addressed to that chat, a note is never posted into a
+# chat the person navigated to, and a recorder that cannot be built releases the
+# microphone instead of leaving it open. Only capture is stubbed.
+run node test/ui/voice-send.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js

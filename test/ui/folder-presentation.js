@@ -222,6 +222,86 @@ const puppeteer = require('puppeteer-core');
         await context.close();
       }
     }
+    // --text-meta is derived, so the derivation itself is checked per theme
+    // rather than once: every theme the app ships must clear 4.6:1 against its
+    // own --bg-2. A palette edit that breaks one fails here instead of quietly
+    // shipping a low-contrast count.
+    {
+      const themes = ['telegram-dark', 'telegram-light', 'daylight', 'uno', 'midnight',
+        'graphite', 'parchment', 'tideline', 'fern', 'uno-mint', 'cinema', 'oled', 'warm-light'];
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      try {
+        await page.setViewport({ width: 1120, height: 780 });
+        await page.evaluateOnNewDocument(theme => {
+          localStorage.setItem('uno-lang', 'en');
+          localStorage.setItem('uno-theme', theme);
+          localStorage.setItem('uno-theme-followed-default', '1');
+        }, themes[0]);
+        await page.setRequestInterception(true);
+        page.on('request', req => {
+          const dest = new URL(req.url());
+          if (dest.origin !== new URL(url).origin) return req.abort();
+          if (dest.pathname !== '/api/dialogs') return req.continue();
+          return req.respond({ contentType: 'application/json', body: JSON.stringify({
+            dialogs, chat_folders: { filters },
+          }) });
+        });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        await page.waitForSelector(arabic, { visible: true });
+        const measured = [];
+        for (const theme of themes) {
+          const row = await page.evaluate(name => {
+            document.documentElement.dataset.theme = name;
+            const cs = getComputedStyle(document.documentElement);
+            const meta = cs.getPropertyValue('--text-meta').trim();
+            const bg = cs.getPropertyValue('--bg-2').trim();
+            const toRgb = value => {
+              const hex = value.replace('#', '');
+              const full = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
+              return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16) / 255);
+            };
+            const channel = c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+            const luminance = value => {
+              const [r, g, b] = toRgb(value).map(channel);
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const a = luminance(meta), b = luminance(bg);
+            const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            // The count must actually use the token, not merely have it defined.
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--text-meta)';
+            document.body.append(probe);
+            const tokenColor = getComputedStyle(probe).color;
+            probe.remove();
+            const badge = document.querySelector('#folders [data-folder="telegram:12"] .folder-badge');
+            const badgeColor = badge ? getComputedStyle(badge).color : null;
+            const activeBadge = document.querySelector('#folders .chip.active .folder-badge');
+            const activeColor = activeBadge ? getComputedStyle(activeBadge).color : null;
+            const textProbe = document.createElement('span');
+            textProbe.style.color = 'var(--text)';
+            document.body.append(textProbe);
+            const textColor = getComputedStyle(textProbe).color;
+            textProbe.remove();
+            return { theme: name, meta, bg, ratio, tokenColor, badgeColor, activeColor, textColor };
+          }, theme);
+          measured.push(row);
+        }
+        const table = measured.map(m => m.theme + ' ' + m.meta + ' on ' + m.bg + ' ' + m.ratio.toFixed(2));
+        for (const m of measured) {
+          assert.ok(m.ratio >= 4.6, '--text-meta clears 4.6:1 against --bg-2 in ' + m.theme +
+            ' (measured ' + m.ratio.toFixed(2) + '); table: ' + table.join('; '));
+          assert.equal(m.badgeColor, m.tokenColor, m.theme + ' paints the folder count with --text-meta');
+          if (m.activeColor) {
+            assert.equal(m.activeColor, m.textColor,
+              m.theme + " paints the selected row's count with the row's own text colour");
+          }
+        }
+        console.log('--text-meta per theme: ' + table.join('; '));
+      } finally {
+        await context.close();
+      }
+    }
     console.log('Folder contrast, layout, mixed directions, unread counts and keyboard focus passed.');
   } finally {
     await browser.close();

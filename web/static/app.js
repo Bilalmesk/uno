@@ -326,6 +326,8 @@ const AR = {
   'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
   'Recent': 'الأحدث', 'Faces': 'الوجوه', 'Hands and hearts': 'الأيدي والقلوب',
   'Things': 'الأشياء', 'No emoji found': 'لا توجد رموز مطابقة', 'Skin tone': 'لون البشرة',
+  'Default': 'افتراضي', 'Light': 'فاتح', 'Light medium': 'فاتح متوسط',
+  'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
   'Attach': 'إرفاق',
   'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
   'Photo or video': 'صورة أو فيديو', 'Music': 'موسيقى',
@@ -5232,6 +5234,10 @@ const EMOJI = EMOJI_GROUPS.flatMap((group) => group.items);
 // selector, which is why the selector is stripped first.
 const EMOJI_TONED = new Set(['\u{1F44D}', '\u{1F44E}', '\u{1F44C}', '\u{270C}\u{FE0F}', '\u{1F91E}', '\u{1F91F}', '\u{1F918}', '\u{1F44A}', '\u{270A}', '\u{1F91B}', '\u{1F91C}', '\u{1F44F}', '\u{1F64C}', '\u{1F450}', '\u{1F932}', '\u{1F91D}', '\u{1F64F}', '\u{1F4AA}']);
 const EMOJI_TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
+// Each tone needs its own name. Six buttons all called "Skin tone" are six
+// identical controls to a screen reader, and on a platform with no colour emoji
+// font they draw as six identical boxes. The order is the array's.
+const EMOJI_TONE_NAMES = ['Default', 'Light', 'Light medium', 'Medium', 'Medium dark', 'Dark'];
 // The shortcode table is declared further down the file, so the name map is
 // built on first use rather than at load time.
 let emojiNameMap = null;
@@ -5277,13 +5283,16 @@ function paintEmoji() {
   const strip = $('#emoji-tabs');
   strip.hidden = searching;
   strip.innerHTML = tabs.map((tab) =>
-    `<button type="button" role="tab" tabindex="-1" data-emoji-tab="${tab.id}" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
+    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
   const items = searching ? emojiMatches(emojiQuery) : (tabs.find((tab) => tab.id === emojiTab)?.items || []);
   $('#emoji-body').innerHTML = items.length
     ? items.map((char) => `<button type="button" tabindex="-1" data-emoji="${esc(char)}" aria-label="${esc((emojiNames().get(char) || []).slice(0, 3).join(', ') || char)}">${esc(tonedEmoji(char))}</button>`).join('')
     : `<p class="emoji-empty">${esc(t('No emoji found'))}</p>`;
-  $('#emoji-foot').innerHTML = EMOJI_TONES.map((tone, index) =>
-    `<button type="button" data-emoji-tone="${index}" aria-pressed="${String(tone === emojiTone)}" aria-label="${esc(t('Skin tone'))}" title="${esc(t('Skin tone'))}">\u270B${tone}</button>`).join('');
+  const foot = $('#emoji-foot');
+  foot.setAttribute('role', 'group');
+  foot.setAttribute('aria-label', t('Skin tone'));
+  foot.innerHTML = EMOJI_TONES.map((tone, index) =>
+    `<button type="button" data-emoji-tone="${index}" aria-pressed="${String(tone === emojiTone)}" aria-label="${esc(t(EMOJI_TONE_NAMES[index]))}" title="${esc(t(EMOJI_TONE_NAMES[index]))}">\u270B${tone}</button>`).join('');
 }
 
 // A shortcode is the emoji's name between colons, typed where a word starts:
@@ -5442,6 +5451,39 @@ function renderEmoji() {
   // emoji; Tab leaves the entire picker.
   pop.addEventListener('keydown', (event) => {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const tab = event.target.closest('[data-emoji-tab]');
+    if (tab) {
+      // One category is in the Tab order at a time and the arrows move between
+      // them without leaving the strip, so a keyboard user is not stuck on the
+      // category the picker happened to open on. Down enters the grid and Up
+      // from its top row comes back here.
+      const strip = $('#emoji-tabs');
+      const tabs = [...strip.querySelectorAll('[data-emoji-tab]')];
+      const at = tabs.indexOf(tab);
+      const step = getComputedStyle(strip).direction === 'rtl' ? -1 : 1;
+      let to;
+      switch (event.key) {
+        case 'Home': to = 0; break;
+        case 'End': to = tabs.length - 1; break;
+        case 'ArrowRight': to = at + step; break;
+        case 'ArrowLeft': to = at - step; break;
+        case 'ArrowDown':
+          event.preventDefault();
+          emojiButtons()[0]?.focus();
+          return;
+        default: return;
+      }
+      const wanted = tabs[to];
+      if (!wanted) return;
+      event.preventDefault();
+      emojiTab = wanted.dataset.emojiTab;
+      emojiQuery = '';
+      $('#emoji-search').value = '';
+      paintEmoji();
+      [...$('#emoji-tabs').querySelectorAll('[data-emoji-tab]')]
+        .find((el) => el.dataset.emojiTab === emojiTab)?.focus();
+      return;
+    }
     const buttons = emojiButtons();
     const i = buttons.indexOf(event.target);
     if (i < 0) return;
@@ -5462,6 +5504,11 @@ function renderEmoji() {
     // Don't wrap a horizontal move onto another row.
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
         buttons[next]?.offsetTop !== event.target.offsetTop) return;
+    // Up out of the top row belongs to the category strip, not to nothing.
+    if (event.key === 'ArrowUp' && next < 0) {
+      $('#emoji-tabs [aria-selected="true"]')?.focus();
+      return;
+    }
     buttons[next]?.focus();
   });
 }

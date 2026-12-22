@@ -234,10 +234,19 @@ function contrast(a, b) {
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      // Shift+Tab from the grid walks back into the picker's own search field,
-      // which is the control before the grid in the panel.
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'emoji-search');
+      // Shift+Tab from the grid walks back to the category strip, which is one
+      // tab stop on the open category, and again into the picker's own search
+      // field above it.
+      const backStep = await page.evaluate(() => ({
+        tab: document.activeElement.dataset?.emojiTab || '',
+        selected: document.activeElement.getAttribute?.('aria-selected') || '',
+      }));
+      assert.ok(backStep.tab && backStep.selected === 'true', `Shift+Tab from the grid lands on the open category tab (${backStep.tab || 'none'})`);
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), false, 'the picker stays open while focus is inside it');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'emoji-search');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#composer');

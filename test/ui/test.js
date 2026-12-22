@@ -118,6 +118,33 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const facesCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
   check('with no history it opens on Faces, with a full grid', emptyTab === 'faces' && facesCount >= 90, `${emptyTab}: ${facesCount} tiles`);
 
+  // Keyboard: the strip is one tab stop on the open category and the arrows move
+  // between categories, so a keyboard user is not stuck on the one it opened on.
+  const stripStops = await page.$$eval('#emoji-tabs [data-emoji-tab]', (els) => els.filter((el) => el.tabIndex === 0).map((el) => el.dataset.emojiTab));
+  check('the strip is a single tab stop, on the open category', stripStops.length === 1 && stripStops[0] === emptyTab, stripStops.join(',') || 'none');
+  await page.focus('#emoji-tabs [aria-selected="true"]');
+  await page.keyboard.press('ArrowRight');
+  const afterRight = await page.evaluate(() => ({
+    tab: document.querySelector('#emoji-tabs [aria-selected="true"]')?.dataset.emojiTab,
+    focused: document.activeElement?.dataset?.emojiTab || '',
+  }));
+  const stripOrder = await page.$$eval('#emoji-tabs [data-emoji-tab]', (els) => els.map((el) => el.dataset.emojiTab));
+  const nextTab = stripOrder[stripOrder.indexOf(emptyTab) + 1];
+  check('an arrow moves to the next category and keeps focus on it', nextTab && afterRight.tab === nextTab && afterRight.focused === nextTab, `${afterRight.tab} / focused ${afterRight.focused}, wanted ${nextTab}`);
+  await page.keyboard.press('Home');
+  const afterHome = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  check('Home returns to the first category', afterHome === 'faces', afterHome);
+  await page.keyboard.press('ArrowDown');
+  const inGrid = await page.evaluate(() => document.activeElement?.dataset?.emoji || '');
+  await page.keyboard.press('ArrowUp');
+  const backOnStrip = await page.evaluate(() => document.activeElement?.dataset?.emojiTab || '');
+  check('Down enters the grid and Up out of its top row returns to the strip', inGrid.length > 0 && backOnStrip === 'faces', `${inGrid ? 'tile' : 'no tile'} / ${backOnStrip || 'nowhere'}`);
+
+  // Six tone buttons have to be six different controls, not six "Skin tone".
+  const toneNames = await page.$$eval('#emoji-foot [data-emoji-tone]', (els) => els.map((el) => el.getAttribute('aria-label')));
+  const toneGroup = await page.$eval('#emoji-foot', (el) => `${el.getAttribute('role')}:${el.getAttribute('aria-label')}`);
+  check('the six tones are named and sit in a labelled group', toneNames.length === 6 && new Set(toneNames).size === 6 && toneGroup === 'group:Skin tone', `${toneNames.join(' / ')} in ${toneGroup}`);
+
   // Fire lives in Things, so the tab switch is part of the path. Then the tile
   // that was clicked has to be the value that lands.
   await page.click('#emoji-tabs [data-emoji-tab="things"]');

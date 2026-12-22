@@ -941,6 +941,15 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 /* Back out of the archive section from its header. */
 .archive-back { flex: none; }
 html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
+
+/* Two chevrons that were never mirrored: the way back to the chat list in a
+   narrow window, and the glyph that collapses the rail. Both sit at the start
+   edge in Arabic, so both have to point the other way - the archive chevrons
+   above already do, and leaving these two out made them point into the content
+   they were meant to leave. A chevron's bounding box is the same either way, so
+   the harness asks for the transform rather than for geometry. */
+html[dir="rtl"] #chat-back svg,
+html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .pin { color: var(--muted); width: 13px; height: 13px; }
 .muted-icon { color: var(--muted); width: 13px; height: 13px; flex: none; }
 .verified { width: 13px; height: 13px; color: var(--accent); }

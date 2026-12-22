@@ -184,6 +184,8 @@ run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+# Desktop pane resize; narrow layout remains a single reading surface.
+run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -204,6 +206,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
@@ -337,6 +342,10 @@ start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+# A whole season at one quality: priced before anything is queued, and the
+# answer counts what happened rather than what was planned (#495).
+run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
 stop_fixture
 
 start_fixture 8942 || exit 1
@@ -480,6 +489,11 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# The one-time move of the old default palette. Every other theme harness opts
+# out of it by setting the marker, so this is the only place the move itself is
+# driven: a fresh install, the old default following once, a chosen palette left
+# alone, and going back sticking.
+run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js

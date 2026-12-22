@@ -40,7 +40,9 @@ function contrast(a, b) {
       });
       await page.evaluateOnNewDocument((lang, theme) => {
         localStorage.setItem('uno-lang', lang);
+        // Chosen, not defaulted, so the one-time move of the old default stays out of it.
         localStorage.setItem('uno-theme', theme);
+        localStorage.setItem('uno-theme-followed-default', '1');
         localStorage.setItem('uno-draft:user:1', 'A replace B');
       }, lang, theme);
       await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });

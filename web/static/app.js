@@ -96,6 +96,17 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Indexed here': 'المفهرس هنا',
+  'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
+  'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
+  'Showing indexed posts before a scan has finished.': 'تُعرض المنشورات المفهرسة قبل اكتمال الفحص.',
+  'Indexed posts': 'المنشورات المفهرسة',
+  'Indexed variants': 'النُسخ المفهرسة',
+  'Known size total': 'إجمالي الأحجام المعروفة',
+  'Variants with unknown size': 'النُسخ مجهولة الحجم',
+  'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
+  'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
+  'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -468,6 +479,15 @@ const AR = {
   'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
   'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
+  'Reading the season…': 'جارٍ قراءة الموسم…',
+  'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
+  'not available': 'غير متاحة', 'Missing': 'الناقص',
+  'Queue them': 'أضفها إلى قائمة التنزيل', 'queued': 'في قائمة التنزيل',
+  'could not be queued': 'تعذّرت إضافتها',
+  'Uno could not read this season.': 'تعذّر على Uno قراءة هذا الموسم.',
+  'Uno could not queue this season.': 'تعذّر على Uno إضافة هذا الموسم إلى قائمة التنزيل.',
+  'The quality changed. The season was priced again - check the new total.': 'تغيّرت الجودة. أُعيد حساب الموسم - تحقّق من الإجمالي الجديد.',
   'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
@@ -482,6 +502,7 @@ const AR = {
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
+  'Uno Mint': 'نعناع أونو', 'Cinema': 'سينما',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Message font': 'خط الرسائل',
   'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل حروف فقاعات الرسائل على هذا الجهاز فقط. تبقى الشيفرة بخطها الثابت.',
@@ -641,6 +662,7 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Resize chat list': 'تغيير عرض قائمة المحادثات', '{width} pixels': '{width} بكسل',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',
@@ -2003,6 +2025,21 @@ function folderIcon(id, emoticon, title = '') {
   return glyph;
 }
 
+// What a folder is called in the rail. A title with no letters or digits in it
+// is not a name: a folder titled "." or "..." is a placeholder someone left
+// behind, and it used to be drawn as a bare dot - a row with no name at all.
+// It gets the same short fallback as an empty one, short enough to fit the
+// narrow rail without an ellipsis.
+function folderTitle(title) {
+  const clean = (title || '').trim();
+  if (!clean) return t('Folder');
+  // Only punctuation or invisible marks is a placeholder, not a name: "." and
+  // "..." are what a half-made folder looks like. A letter, a digit or an emoji
+  // is a name someone meant, and two emoji-only folders stay distinct.
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clean)) return t('Folder');
+  return clean;
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
@@ -2013,7 +2050,7 @@ function renderFolderChips() {
   if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
-      : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
+      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '']);
     if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
@@ -9370,6 +9407,8 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  // The Vault is the index of the peer it was opened for.
+  if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
@@ -13054,6 +13093,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        if (vaultIndexView) closeVault();
         clearStoriesView();
         invalidateAccountSessions();
         cancelUnknownChatRefresh();
@@ -14093,13 +14133,98 @@ async function openLink(raw, origin = document.activeElement) {
 // come from it. Everything here is a read of /api/vault plus two actions, so a
 // channel nobody has scanned shows an empty state rather than a spinner.
 const vaultState = { peer: '', data: null, request: 0 };
+let vaultIndexView = null;
+let vaultIndexScan = null;
+
+function vaultIndexCurrent(view) {
+  return !!view?.peer && view === vaultIndexView && !$('#vault').hidden && !accountView.changing &&
+    view.peer === vaultState.peer && view.scope === chatMenuScope() && view.owner === signedInAccount();
+}
+
+function vaultIndexMatchesScan(view, scan) {
+  return !!view && !!scan && view.peer === scan.peer && view.scope === scan.scope && view.owner === scan.owner;
+}
+
+function renderVaultIndex() {
+  const view = vaultIndexView;
+  const expanded = vaultIndexCurrent(view) && view.expanded;
+  $('#vault-index-toggle').setAttribute('aria-expanded', String(expanded));
+  $('#vault-index-panel').hidden = !expanded;
+  const summary = expanded && view.data;
+  $('#vault-index-status').textContent = !expanded ? '' :
+    vaultIndexMatchesScan(view, vaultIndexScan) ? t('Waiting for the channel scan to finish…') :
+    view.pending ? t('Reading the Vault index…') :
+    view.failed ? t('Uno could not read the Vault index.') :
+    summary && !summary.scan_completed && !summary.indexed_posts ? t('No scan has finished for this channel yet.') :
+    summary && !summary.scan_completed ? t('Showing indexed posts before a scan has finished.') :
+    summary && !summary.indexed_posts ? t('No posts are indexed here.') : '';
+  $('#vault-index-retry').hidden = !expanded || !view.failed;
+  // An unscanned empty result is not evidence of an empty scanned index.
+  const data = summary && (summary.scan_completed || summary.indexed_posts > 0) && summary;
+  $('#vault-index-totals').hidden = !data;
+  const number = data && new Intl.NumberFormat(dateLocale());
+  $('#vault-index-posts').textContent = data ? number.format(data.indexed_posts) : '';
+  $('#vault-index-variants').textContent = data ? number.format(data.indexed_variants) : '';
+  $('#vault-index-unknown').textContent = data ? number.format(data.unknown_size_variants) : '';
+  $('#vault-index-bytes').textContent = data ? vaultIndexSize(data.known_bytes) : '';
+}
+
+function vaultIndexSize(n) {
+  // Same powers of 1024 as the Vault's file rows, with localized digits/units.
+  const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit: units[i], maximumFractionDigits: n < 10 && i > 0 ? 1 : 0,
+  }).format(n);
+}
+
+async function requestVaultIndex(view) {
+  if (!vaultIndexCurrent(view) || !view.expanded || view.pending || view.data ||
+      vaultIndexMatchesScan(view, vaultIndexScan)) return;
+  const receipt = {};
+  view.pending = receipt;
+  view.failed = false;
+  renderVaultIndex();
+  const current = () => vaultIndexCurrent(view) && view.pending === receipt;
+  try {
+    const data = await api(`/api/vault/stats?peer=${encodeURIComponent(view.peer)}`);
+    if (!current() || !view.expanded) return;
+    if (!data || typeof data.scan_completed !== 'boolean' ||
+        !['indexed_posts', 'indexed_variants', 'known_bytes', 'unknown_size_variants']
+        .every(key => Number.isInteger(data[key]) && data[key] >= 0)) throw new Error();
+    view.data = data;
+  } catch (_) {
+    if (current() && view.expanded) view.failed = true;
+  } finally {
+    if (current()) {
+      view.pending = null;
+      if (view.expanded) renderVaultIndex();
+    }
+  }
+}
+
+function toggleVaultIndex() {
+  const view = vaultIndexView;
+  if (!vaultIndexCurrent(view)) return;
+  view.expanded = !view.expanded;
+  // A quick re-open shares the same pending read. A reply to a panel that
+  // stays collapsed is discarded instead of updating hidden content.
+  renderVaultIndex();
+  if (view.expanded) void requestVaultIndex(view);
+}
 
 async function openVault(peer) {
   const box = $('#vault');
   if (!box) return;
   closeVaultMenu(false);
   vaultState.peer = peer || state.active || '';
+  vaultIndexView = {
+    peer: vaultState.peer, scope: chatMenuScope(), owner: signedInAccount(),
+    expanded: false, data: null, pending: null, failed: false,
+  };
   box.hidden = false;
+  renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
   $('#vault-sub').textContent = 'Reading what this channel posted…';
   $('#vault-body').innerHTML = '';
@@ -14111,6 +14236,8 @@ function closeVault() {
   closeVaultMenu(false);
   const box = $('#vault');
   if (box) box.hidden = true;
+  vaultIndexView = null;
+  renderVaultIndex();
   ++vaultState.request;
 }
 
@@ -14165,6 +14292,126 @@ function vaultVariantMetadata(variant) {
   return { source: vaultSources.get(key) || '', hdr: variant.hdr === true };
 }
 
+/* ---------- a whole season at one quality ---------- */
+
+// The qualities this season actually has, so the picker offers what can be
+// queued rather than a fixed list that may not exist here.
+function vaultSeasonQualities(season) {
+  const seen = [];
+  for (const group of vaultEpisodeGroups(season.episodes)) {
+    for (const v of group) {
+      const q = v.quality || '';
+      if (q && !seen.includes(q)) seen.push(q);
+    }
+  }
+  return seen;
+}
+
+// The row a person uses to take the whole season: pick the quality, see what it
+// costs and what is not there, then commit. Nothing is queued until the second
+// press.
+function vaultSeasonBulkRow(series, season) {
+  // A film is one file: it has no episode numbers, so there is nothing to take
+  // a season of, and the row it already has is the whole action. Offering the
+  // button here would be a control that exists to fail.
+  const episodes = (season.episodes || []).filter((v) => Number(v.episode) > 0);
+  if (!episodes.length) return '';
+  const qualities = vaultSeasonQualities(season);
+  if (!qualities.length) return '';
+  const options = qualities.map((q) => `<option value="${esc(q)}">${esc(q)}</option>`).join('');
+  return `<div class="vault-season-actions">
+    <label class="vault-season-quality"><span>${esc(t('Quality'))}</span>
+      <select class="vault-bulk-quality" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${options}</select>
+    </label>
+    <button type="button" class="ghost vault-bulk" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${esc(t('Download season'))}</button>
+  </div>
+  <div class="vault-bulk-panel" hidden></div>`;
+}
+
+function vaultBulkPanel(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-panel') || null;
+}
+
+function vaultBulkQuality(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-quality')?.value || '';
+}
+
+async function vaultBulkPreview(button) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  const season = Number(button.dataset.seasonN || 0);
+  const quality = vaultBulkQuality(button);
+  panel.hidden = false;
+  panel.setAttribute('aria-busy', 'true');
+  panel.textContent = t('Reading the season…');
+  try {
+    const query = `peer=${encodeURIComponent(vaultState.peer)}&series=${encodeURIComponent(button.dataset.series || '')}` +
+      `&season=${season}&quality=${encodeURIComponent(quality)}`;
+    const data = await api(`/api/vault/bulk?${query}`);
+    const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+    const saved = episodes.filter((e) => e.saved).length;
+    const unavailable = episodes.filter((e) => e.unavailable).length;
+    const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
+    const facts = [
+      `${Number(data.to_queue || 0)} ${t('to download')}`,
+      Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
+      saved ? `${saved} ${t('already saved')}` : '',
+      unavailable ? `${unavailable} ${t('not available')}` : '',
+      missing ? `${t('Missing')}: ${missing}` : '',
+    ].filter(Boolean);
+    panel.replaceChildren();
+    const line = document.createElement('p');
+    line.className = 'vault-bulk-facts';
+    line.textContent = facts.join(' · ');
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.className = 'ghost vault-bulk-confirm';
+    confirm.textContent = t('Queue them');
+    confirm.dataset.series = button.dataset.series || '';
+    confirm.dataset.seasonN = String(season);
+    // The quality the total belongs to travels with the button, so the queue can
+    // never use a different one from the one that was priced.
+    confirm.dataset.quality = quality;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ghost vault-bulk-cancel';
+    cancel.textContent = t('Cancel');
+    const actions = document.createElement('div');
+    actions.className = 'vault-bulk-actions';
+    actions.append(confirm, cancel);
+    panel.append(line, actions);
+    panel.setAttribute('aria-busy', 'false');
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not read this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
+async function vaultBulkQueue(button, quality) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api('/api/vault/bulk', { method: 'POST', body: JSON.stringify({
+      peer: vaultState.peer, series: button.dataset.series || '',
+      season: Number(button.dataset.seasonN || 0), quality,
+    }) });
+    const failed = Array.isArray(data.failed) ? data.failed : [];
+    // Say what happened, not what was planned: nine of twelve is nine, and the
+    // three that did not go in are counted rather than swallowed.
+    panel.textContent = `${Number(data.queued || 0)} ${t('queued')}` +
+      (Number(data.bytes || 0) > 0 ? ` · ${bytes(Number(data.bytes))}` : '') +
+      (failed.length ? ` · ${failed.length} ${t('could not be queued')}` : '');
+    panel.setAttribute('aria-busy', 'false');
+    // The queue list is redrawn from the same message, not by reloading the
+    // whole vault: reloading would wipe the answer the person just asked for.
+    void refreshDownloads();
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not queue this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
 function renderVault(data) {
   closeVaultMenu(false);
   const body = $('#vault-body');
@@ -14195,6 +14442,7 @@ function renderVault(data) {
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
           <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>
+          ${vaultSeasonBulkRow(s, season)}
           <div class="vault-eps">
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
@@ -16003,20 +16251,38 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
+  $('#vault-index-retry').addEventListener('click', () => {
+    $('#vault-index-toggle').focus();
+    void requestVaultIndex(vaultIndexView);
+  });
   const vaultScan = $('#vault-scan');
   if (vaultScan) {
     vaultScan.addEventListener('click', async () => {
-      if (!vaultState.peer) return;
+      const view = vaultIndexView;
+      if (!vaultIndexCurrent(view) || !view.peer || vaultIndexScan) return;
+      vaultIndexScan = { peer: view.peer, scope: view.scope, owner: view.owner };
+      view.pending = view.data = null;
+      view.failed = false;
+      renderVaultIndex();
+      const scan = vaultIndexScan;
+      const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
       $('#vault-sub').textContent = 'Reading this channel…';
       try {
-        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: vaultState.peer }) });
-        $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
-        await refreshVault();
+        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
+        if (current()) {
+          $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
+          await refreshVault();
+        }
       } catch (err) {
-        $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+        if (current()) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+      } finally {
+        const refreshIndex = current() && vaultIndexView.expanded;
+        vaultIndexScan = null;
+        vaultScan.disabled = false;
+        if (refreshIndex) void requestVaultIndex(vaultIndexView);
       }
-      vaultScan.disabled = false;
     });
   }
   const vaultBody = $('#vault-body');
@@ -16024,6 +16290,36 @@ function bindApp() {
     vaultBody.addEventListener('click', (ev) => {
       const lookup = ev.target.closest('.vault-tmdb-open');
       if (lookup) { showTMDBLookup(lookup); return; }
+      // A whole season: price it first, queue it only on the second press.
+      const bulk = ev.target.closest('.vault-bulk');
+      if (bulk) {
+        ev.preventDefault();
+        vaultBulkPreview(bulk);
+        return;
+      }
+      const confirm = ev.target.closest('.vault-bulk-confirm');
+      if (confirm) {
+        ev.preventDefault();
+        const season = confirm.closest('.vault-season');
+        const picked = season?.querySelector('.vault-bulk-quality')?.value || '';
+        const priced = confirm.dataset.quality || '';
+        if (picked !== priced) {
+          // The picker moved after the price was shown. Price the new quality
+          // rather than queue a set whose cost nobody has seen.
+          const bulkButton = season?.querySelector('.vault-bulk');
+          if (bulkButton) vaultBulkPreview(bulkButton);
+          return;
+        }
+        vaultBulkQueue(confirm, priced);
+        return;
+      }
+      const cancel = ev.target.closest('.vault-bulk-cancel');
+      if (cancel) {
+        ev.preventDefault();
+        const panel = vaultBulkPanel(cancel);
+        if (panel) { panel.hidden = true; panel.replaceChildren(); }
+        return;
+      }
       const btn = ev.target.closest && ev.target.closest('.vault-ep');
       if (!btn) return;
       ev.preventDefault();
@@ -16098,9 +16394,21 @@ function bindApp() {
   // A narrow open chat can temporarily hide the folder strip. Reveal the
   // focused chip if there is one; otherwise reveal the selected folder when
   // the chat list returns. Never scroll keyboard focus back out of view.
+  // A resize is not a choice. Revealing the selected folder on every resize
+  // threw away the position the person had scrolled the rail to - every window
+  // resize, every chat opening or closing - and snapped it back to the applied
+  // folder. So the selected folder is revealed only when the strip itself
+  // comes back after being hidden, and keyboard focus that is already inside
+  // the strip is always followed.
+  let foldersShown = folders.getClientRects().length > 0;
   new ResizeObserver(() => {
+    const shown = folders.getClientRects().length > 0;
+    const cameBack = shown && !foldersShown;
+    foldersShown = shown;
+    if (!shown) return;
     const focused = document.activeElement;
-    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+    if (focused?.parentElement === folders && focused.matches('.chip')) revealFolderChip(folders, focused);
+    else if (cameBack) revealFolderChip(folders);
   }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
@@ -16696,8 +17004,24 @@ function bindApp() {
     });
   }
 
-  const savedTheme = localStorage.getItem(profileKey('uno-theme')) || 'telegram-dark';
+  // Uno Mint is the palette the redesign is read in, so a fresh install starts
+  // there. An account that never chose a theme is sitting on the old default, so
+  // it follows once; a stored choice is otherwise untouched, and the marker means
+  // a person who goes back to the old default stays there.
+  const THEME_DEFAULT = 'uno-mint';
+  const LEGACY_THEME_DEFAULT = 'telegram-dark';
+  const followedDefault = profileKey('uno-theme-followed-default');
+  let savedTheme = localStorage.getItem(profileKey('uno-theme'));
+  if (!savedTheme) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+  } else if (savedTheme === LEGACY_THEME_DEFAULT && !localStorage.getItem(followedDefault)) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+    localStorage.setItem(followedDefault, '1');
+  }
   document.documentElement.dataset.theme = savedTheme;
+  $('#theme').value = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {
     document.documentElement.dataset.theme = e.target.value;
@@ -16924,6 +17248,7 @@ function openAccountSwitcher(origin) {
 function setAccountSwitchBusy(busy) {
   if (busy) {
     if (videoIntent) stopVideoWait(videoIntent);
+    if (vaultIndexView) closeVault();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();

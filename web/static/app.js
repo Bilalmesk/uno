@@ -328,6 +328,8 @@ const AR = {
   'Things': 'الأشياء', 'No emoji found': 'لا توجد رموز مطابقة', 'Skin tone': 'لون البشرة',
   'Default': 'افتراضي', 'Light': 'فاتح', 'Light medium': 'فاتح متوسط',
   'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
+  'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
+  'Send the voice message': 'إرسال الرسالة الصوتية',
   'Attach': 'إرفاق',
   'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
   'Photo or video': 'صورة أو فيديو', 'Music': 'موسيقى',
@@ -5217,6 +5219,11 @@ function restoreDraft() {
   // that no longer fit are dropped here rather than drawn on this draft.
   setComposerFormat(draftFormatOf(state.active, box.value));
   renderComposerMirror();
+  // The row is painted from here as well as from the count: opening a chat with
+  // a saved draft restores the text without the person touching the composer,
+  // and a row that waits for a keystroke would show the wrong control until
+  // they typed and deleted something.
+  updateComposerCount();
 }
 
 // The picker's own data: a local set, grouped the way the tabs draw it. No
@@ -10297,6 +10304,91 @@ function messageTextUnits(text) {
   return String(text || '').length;
 }
 
+/* ---------- voice notes ---------- */
+// The row carries one primary control: the mic while the composer is empty, Send
+// the moment there is text or a staged attachment. The mic is drawn only when
+// the core reports voice support and a recorder is installed, so a build without
+// capture shows no button rather than one that records nothing.
+//
+// The capture half installs itself in voiceCapture: { start, stop, cancel }.
+// The core reports what it can do as a capabilities object on /api/state, which
+// the page keeps at state.status: `caps: { voice: true }`, absent or empty when
+// nothing is supported. Video calls will want the same seam.
+let voiceCapture = null;
+let voiceRecording = null;   // { startedAt, tick }
+
+function voiceCapable() {
+  return state.status?.caps?.voice === true && !!voiceCapture && !!state.active;
+}
+
+function composerHasContent() {
+  return $('#composer').value.trim().length > 0 || !!pendingAttachment;
+}
+
+function paintComposerControls() {
+  const mic = $('#btn-mic');
+  const send = $('#btn-send');
+  const bar = $('#voice-bar');
+  if (!mic || !send || !bar) return;
+  const recording = !!voiceRecording;
+  const capable = voiceCapable();
+  const content = composerHasContent();
+  bar.hidden = !recording;
+  mic.hidden = recording || !capable || content;
+  send.hidden = recording || (capable && !content);
+  // The editor and the rest of the row step aside for the recording bar.
+  for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
+    const el = $(id);
+    if (el) el.hidden = recording;
+  }
+  const labels = {
+    '#btn-mic': 'Record a voice message',
+    '#voice-cancel': 'Cancel recording',
+    '#voice-send': 'Send the voice message',
+  };
+  for (const [id, key] of Object.entries(labels)) {
+    const el = $(id);
+    if (!el) continue;
+    el.title = t(key);
+    el.setAttribute('aria-label', t(key));
+  }
+}
+
+function paintVoiceTimer() {
+  const out = $('#voice-time');
+  if (!out || !voiceRecording) return;
+  const seconds = Math.floor((Date.now() - voiceRecording.startedAt) / 1000);
+  out.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+async function startVoice() {
+  if (voiceRecording || !voiceCapable()) return;
+  try {
+    await voiceCapture.start();
+  } catch (error) {
+    return;
+  }
+  voiceRecording = { startedAt: Date.now(), tick: setInterval(paintVoiceTimer, 200) };
+  $('#voice-time').textContent = '0:00';
+  paintComposerControls();
+  $('#voice-send').focus();
+}
+
+async function finishVoice(send) {
+  const recording = voiceRecording;
+  if (!recording) return;
+  clearInterval(recording.tick);
+  voiceRecording = null;
+  paintComposerControls();
+  try {
+    if (send) await voiceCapture.stop();
+    else await voiceCapture.cancel();
+  } catch (error) {
+    // A recorder that cannot stop leaves the row as it was, claiming nothing.
+  }
+  $('#composer').focus();
+}
+
 // updateComposerCount shows the quiet counter only near the limit and marks
 // the overflow state the Send handler also refuses.
 function updateComposerCount() {
@@ -10314,6 +10406,7 @@ function updateComposerCount() {
     send.setAttribute('aria-disabled', String(over));
     send.title = over ? t('Message is too long') : t('Send (Enter)');
   }
+  paintComposerControls();
 }
 
 async function sendMessage() {
@@ -16760,6 +16853,23 @@ function bindApp() {
     if (!e.repeat) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
+  $('#btn-mic').addEventListener('click', () => { startVoice(); });
+  $('#voice-cancel').addEventListener('click', () => { finishVoice(false); });
+  $('#voice-send').addEventListener('click', () => { finishVoice(true); });
+  // The bar owns the keys while it is up: Escape throws the recording away,
+  // Enter sends it, and neither reaches the editor underneath.
+  $('#voice-bar').addEventListener('keydown', (event) => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      finishVoice(false);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      finishVoice(true);
+    }
+  });
   $('#btn-emoji').addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('#emoji-pop');

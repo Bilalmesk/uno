@@ -1195,6 +1195,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer-mirror .fmt-spoiler { background: var(--panel-2); border-radius: 4px; color: transparent; }
 .composer-mirror .fmt-quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 6px; color: var(--text-2); }
 .composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* The recording bar takes the whole row: a timer, Cancel and Stop-and-send,
+   with the editor and the other controls out of the way while it runs. */
+.voice-bar { display: flex; align-items: center; gap: 10px; flex: 1; padding: 0 4px 0 10px; }
+.voice-bar[hidden] { display: none; }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-time { font-variant-numeric: tabular-nums; font-size: 15px; min-width: 44px; }
+/* Stop-and-send sits at the reading end, where Send sits in the row. */
+.voice-bar #voice-send { margin-inline-start: auto; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
+
 .send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 /* The counter only appears near the ceiling: a quiet number beside Send that

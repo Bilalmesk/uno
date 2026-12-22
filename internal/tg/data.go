@@ -2629,6 +2629,58 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	return nil
 }
 
+// onWebPage resolves a link preview that was still being generated when the
+// message arrived.
+//
+// Telegram sends the finished webpage on its own: the update carries the page and
+// nothing else - no peer and no message id - so the address is the only thing that
+// ties it to the messages waiting for it. Without this the card sits on its
+// loading state forever, because the preview it was promised never arrives
+// through any other door.
+func (m *Manager) onWebPage(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+	if update == nil {
+		return nil
+	}
+	page, ok := update.Webpage.(*tg.WebPage)
+	if !ok || page == nil || page.URL == "" {
+		return nil
+	}
+	waiting, err := m.st.PendingPageMessages(page.URL)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	users, chats := entitiesToSlices(e)
+	m.absorbEntities(users, chats)
+	// The same fields an incoming preview fills: what the card draws and the
+	// address it links to. The picture is the card's own half.
+	resolved, err := json.Marshal(MediaInfo{Kind: "page", Name: page.Title, Mime: page.SiteName, URL: page.URL})
+	if err != nil {
+		return err
+	}
+	for _, pending := range waiting {
+		_, applied, err := m.st.UpdateMessagePage(pending.PeerKey, pending.MsgID, func(string) (string, error) {
+			return string(resolved), nil
+		})
+		if err != nil {
+			return err
+		}
+		if !applied {
+			// Deleted, or its media changed, between the read and the write.
+			continue
+		}
+		saved, err := m.st.GetMessage(pending.PeerKey, pending.MsgID)
+		if err != nil {
+			continue
+		}
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{
+			"peer_key": pending.PeerKey,
+			"message":  saved,
+			"edited":   true,
+		}})
+	}
+	return nil
+}
+
 func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.MessageClass) error {
 	msg, ok := mc.(*tg.Message)
 	if !ok {

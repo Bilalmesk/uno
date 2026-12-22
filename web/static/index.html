@@ -11,6 +11,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235b8cff'/%3E%3Cpath d='M18 22h28v16a6 6 0 0 1-6 6H30l-8 8v-8h-4z' fill='%230b0d12'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/app.css" />
 <link rel="stylesheet" href="/window-close.css" />
+<link rel="stylesheet" href="/shell-layout.css" />
 </head>
 <body>
   <!-- The app's own title bar: the window is frameless, so this is the only
@@ -137,7 +138,10 @@
       <button class="rail-avatar" id="btn-me" title="Account" aria-label="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
-    <aside class="list">
+    <aside id="chat-list-pane" class="list">
+      <div id="chat-list-divider" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-controls="chat-list-pane" aria-label="Resize chat list" aria-valuemin="240"
+        aria-valuemax="544" aria-valuenow="320"></div>
       <header class="list-head">
         <div class="list-title">
           <!-- Reading the archive shows a way back; hidden the rest of the time. -->
@@ -1161,5 +1165,6 @@
   <script src="/window-close.js"></script>
   <script src="/updates.js"></script>
   <script src="/app.js"></script>
+  <script src="/shell-layout.js"></script>
 </body>
 </html>

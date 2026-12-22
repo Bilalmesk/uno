@@ -662,6 +662,7 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Resize chat list': 'تغيير عرض قائمة المحادثات', '{width} pixels': '{width} بكسل',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',

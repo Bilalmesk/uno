@@ -13,6 +13,16 @@
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
 <link rel="stylesheet" href="/shell-layout.css" />
+  <!-- The scripts are deferred and in the head so the browser starts fetching
+       them while it is still parsing the page, and runs them in this order once
+       the document is parsed. At the end of the body they were discovered late,
+       and the first painted chat list waited for the round trip. Order is the
+       dependency order and does not change. -->
+  <script src="/shared-media.js" defer></script>
+  <script src="/window-close.js" defer></script>
+  <script src="/updates.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/shell-layout.js" defer></script>
 </head>
 <body>
   <!-- The app's own title bar: the window is frameless, so this is the only
@@ -1219,10 +1229,5 @@
       <button type="button" id="window-close-quit">Quit Uno</button>
     </div>
   </dialog>
-  <script src="/shared-media.js" defer></script>
-  <script src="/window-close.js" defer></script>
-  <script src="/updates.js" defer></script>
-  <script src="/app.js" defer></script>
-  <script src="/shell-layout.js" defer></script>
 </body>
 </html>

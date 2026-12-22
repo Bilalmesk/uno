@@ -16394,9 +16394,21 @@ function bindApp() {
   // A narrow open chat can temporarily hide the folder strip. Reveal the
   // focused chip if there is one; otherwise reveal the selected folder when
   // the chat list returns. Never scroll keyboard focus back out of view.
+  // A resize is not a choice. Revealing the selected folder on every resize
+  // threw away the position the person had scrolled the rail to - every window
+  // resize, every chat opening or closing - and snapped it back to the applied
+  // folder. So the selected folder is revealed only when the strip itself
+  // comes back after being hidden, and keyboard focus that is already inside
+  // the strip is always followed.
+  let foldersShown = folders.getClientRects().length > 0;
   new ResizeObserver(() => {
+    const shown = folders.getClientRects().length > 0;
+    const cameBack = shown && !foldersShown;
+    foldersShown = shown;
+    if (!shown) return;
     const focused = document.activeElement;
-    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+    if (focused?.parentElement === folders && focused.matches('.chip')) revealFolderChip(folders, focused);
+    else if (cameBack) revealFolderChip(folders);
   }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');

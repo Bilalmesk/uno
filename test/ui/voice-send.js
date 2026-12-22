@@ -236,7 +236,70 @@ const CAPTURE = () => {
     check('the microphone is released when the recording is discarded',
       await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
 
-    // 4. A recorder that cannot be built must not leave the microphone open.
+    // 4. Two sessions that overlap. The first is stopping when the second
+    //    starts, which is the window a shared closure cannot survive: its stop
+    //    handler would read the second session's chunks and send them to the
+    //    first session's chat, and release the second session's microphone.
+    //    Each session's state has to be its own, so the assertion is that the
+    //    two are disjoint - not that some guard refused the second start.
+    await page.evaluate(() => {
+      window.__sessions = [];
+      window.MediaRecorder = class {
+        static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus'; }
+        constructor(stream, options) {
+          this.mimeType = (options && options.mimeType) || '';
+          this.state = 'inactive';
+          this.listeners = {};
+          this.index = window.__sessions.length;
+          window.__sessions.push(this);
+        }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        start() { this.state = 'recording'; }
+        // Deferred on purpose: the harness decides when each event arrives.
+        stop() { this.state = 'inactive'; }
+        data(bytes) {
+          const blob = new Blob([new Uint8Array(bytes)], { type: this.mimeType });
+          (this.listeners.dataavailable || []).forEach((fn) => fn({ data: blob }));
+        }
+        end() { (this.listeners.stop || []).forEach((fn) => fn({})); }
+      };
+    });
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      if (row) row.click();
+    });
+    await sleep(400);
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await page.evaluate(() => document.querySelector('#voice-send').click());
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:2"]');
+      if (row) row.click();
+    });
+    await sleep(300);
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await page.evaluate(() => window.__sessions[1].data([1, 2, 3, 4, 5]));
+    await page.evaluate(() => window.__sessions[0].end());
+    await sleep(500);
+    await page.evaluate(() => document.querySelector('#voice-send').click());
+    await sleep(300);
+    await page.evaluate(() => window.__sessions[1].end());
+    await sleep(800);
+    const overlap = await uploads();
+    check('an overlapping pair of sessions sends one note per session that had audio',
+      overlap.length === 2, `${overlap.length} upload(s)`);
+    check('the note that had audio is sent, with its own bytes',
+      overlap[1] && overlap[1].fileSize === 5, String(overlap[1] && overlap[1].fileSize));
+    check('it goes to the chat the second session recorded in',
+      overlap[1] && overlap[1].fields.peer === 'user:2', String(overlap[1] && overlap[1].fields.peer));
+    check('the first session sends none of the second session audio',
+      overlap[0] && overlap[0].fileSize !== 5, String(overlap[0] && overlap[0].fileSize));
+    check('both microphones are released',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+
+    // 5. A recorder that cannot be built must not leave the microphone open.
+    const uploadsBeforeFailedStart = (await uploads()).length;
     await page.evaluate(() => {
       window.MediaRecorder = class { constructor() { throw new Error('no encoder'); } };
     });
@@ -255,7 +318,7 @@ const CAPTURE = () => {
     check('a recorder that throws releases the microphone',
       await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
     check('nothing was uploaded by the failed start',
-      (await uploads()).length === 1, `${(await uploads()).length} upload(s)`);
+      (await uploads()).length === uploadsBeforeFailedStart, `${(await uploads()).length} upload(s)`);
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

@@ -562,6 +562,10 @@ run node test/ui/chat-list-paging.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. The About box names the build the
+# shell stamped into itself, not the core's "dev", and a page with no stamp, an
+# unknown stamp or a commit without a date each fall back the way they should.
+run node test/ui/build-stamp.js
 # Self-contained: it serves web/static itself. A voice note recorded in a chat
 # reaches the upload API addressed to that chat, a note is never posted into a
 # chat the person navigated to, and a recorder that cannot be built releases the

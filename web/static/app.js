@@ -10519,11 +10519,10 @@ function installVoiceCapture() {
       }
       pending = null;
       session.stream = acquired;
-      if (session.cancelled) {
-        // Cancelled while the grant was in flight. The microphone opened after the
-        // person asked it to stop, so it is released here and nothing is recorded;
-        // discarding the result without stopping it is how an indicator stays lit
-        // with no recording behind it.
+      if (session.cancelled || !isAttachmentTarget(session.target)) {
+        // A grant can arrive after Cancel or after the conversation changed.
+        // Release it before constructing a recorder; neither the old chat nor
+        // the new one should start recording from this expired request.
         release(session);
         return null;
       }
@@ -10697,7 +10696,8 @@ function paintVoiceTimer() {
 async function startVoice() {
   if (voiceRecording || !voiceCapable()) return;
   try {
-    await voiceCapture.start();
+    // A discarded grant resolves normally after releasing its own tracks.
+    if (await voiceCapture.start() === null) return;
   } catch (error) {
     return;
   }

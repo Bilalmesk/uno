@@ -415,6 +415,60 @@ const CAPTURE = () => {
       await page.evaluate(() => window.__tracks.length === 1 && window.__tracks.every((track) => track.stopped)),
       JSON.stringify(await page.evaluate(() => ({ tracks: window.__tracks.length, stopped: window.__tracks.map((t) => t.stopped) }))));
 
+    // 8. Complete the previous retry, then navigate while a fresh grant is
+    // held. A stream delivered for the old view is not permission to start in
+    // the new one, even transiently.
+    await page.evaluate(() => window.__grants[1]());
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden);
+    await page.click('#voice-cancel');
+    await page.waitForFunction(() => document.querySelector('#voice-bar').hidden);
+    const uploadsBeforeStaleGrant = (await uploads()).length;
+    await page.evaluate(() => {
+      window.__late = { constructed: 0, started: 0, timers: 0, focus: [] };
+      const LateRecorder = window.MediaRecorder;
+      window.MediaRecorder = class extends LateRecorder {
+        constructor(...args) { super(...args); window.__late.constructed++; }
+        start() { window.__late.started++; super.start(); }
+      };
+      const originalInterval = window.setInterval;
+      window.setInterval = (callback, ...args) => {
+        if (callback === paintVoiceTimer) window.__late.timers++;
+        return originalInterval.call(window, callback, ...args);
+      };
+    });
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => window.__grants.length === 3);
+    await page.click('#chatlist .row[data-peer="user:2"]');
+    await page.waitForFunction(() => state.active === 'user:2' && attachmentTarget()?.peer === 'user:2');
+    await page.focus('#btn-peer-profile');
+    await page.evaluate(() => {
+      document.addEventListener('focusin', event => window.__late.focus.push(event.target.id));
+      window.__grants[2]();
+    });
+    await page.waitForFunction(() => window.__tracks[2]?.stopped);
+    // Wait through the promise continuations and subsequent focus/repaint.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const stale = await page.evaluate(() => ({
+      ...window.__late,
+      hidden: document.querySelector('#voice-bar').hidden,
+      active: document.activeElement.id,
+    }));
+    check('a grant for the departed chat releases its stream without constructing or starting a recorder',
+      stale.constructed === 0 && stale.started === 0, JSON.stringify(stale));
+    check('a stale grant leaves the new chat focus, timer, and composer untouched',
+      stale.hidden && stale.active === 'btn-peer-profile' && stale.focus.length === 0 && stale.timers === 0,
+      JSON.stringify(stale));
+    check('a stale grant never uploads', (await uploads()).length === uploadsBeforeStaleGrant);
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => window.__grants.length === 4);
+    await page.evaluate(() => window.__grants[3]());
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden);
+    await page.click('#voice-cancel');
+    await page.waitForFunction(() => window.__tracks[3]?.stopped);
+    check('the new chat can record and cancel after a stale grant',
+      await page.evaluate(() => window.__late.started === 1 && document.querySelector('#voice-bar').hidden),
+      JSON.stringify(await page.evaluate(() => window.__late)));
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

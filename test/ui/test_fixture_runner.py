@@ -142,6 +142,12 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         env.pop("ORDER", None)
         env.pop("SEND_MODE", None)
         env.pop("BASH_ENV", None)
+        # The shard settings belong to the job that runs the real list. Inherited
+        # here they filter this test's own fixtures out of the run, and then the
+        # harness that is supposed to fail never runs - the test passes on a run
+        # that executed nothing, which is the hole it exists to catch.
+        for key in ("SHARD_INDEX", "SHARD_COUNT", "PORT_BASE"):
+            env.pop(key, None)
         if bash_startup is not None:
             startup = self.path / "bash-startup"
             startup.write_text(bash_startup)
@@ -318,7 +324,13 @@ kill() {{
         self.assertEqual(self.modes.read_text().splitlines(), self.expected_modes)
         timings = [line for line in output.splitlines() if line.startswith("harness time: ")]
         self.assertEqual(len(timings), len(self.expected))
-        self.assertTrue(any("group=0 mode=none port=0 test/ui/avatar.js" in line for line in timings))
+        # The timing line carries the shard now, between the port and the harness,
+        # so this asserts the fields it is about rather than one exact spelling of
+        # the whole line.
+        self.assertTrue(any(
+            "group=0" in line and "mode=none" in line and "port=0" in line
+            and line.rstrip().endswith("test/ui/avatar.js")
+            for line in timings), timings)
         ports = set()
         for line in self.trace.read_text().splitlines():
             port, pid = map(int, line.split())

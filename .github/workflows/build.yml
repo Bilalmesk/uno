@@ -627,22 +627,35 @@ jobs:
           )
           foreach ($file in $keep + $purge) { Set-Content -LiteralPath $file -Value 'synthetic' }
 
+          # freeze-repair: uninstall-precondition
           # Both processes running, so the uninstall has to close them itself.
+          # This waits for the app rather than sleeping at it: a fixed sleep is
+          # either longer than the app needs or shorter than it needs, and it
+          # cannot tell the difference between an app that started and one that
+          # did not. The wait starts false - neither process is known to be
+          # running - and ends true, and reaching the ceiling is a failure rather
+          # than permission to carry on.
           $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
-          Start-Sleep -Seconds 8
           Write-Host "started the app, pid $($shell.Id)"
+          $pollMs = 100
+          $startCeiling = [DateTime]::Now.AddSeconds(45)
+          $live = @()
+          while ([DateTime]::Now -lt $startCeiling) {
+            $live = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (($live | Where-Object { $_.Name -eq 'uno-shell' }) -and ($live | Where-Object { $_.Name -eq 'uno' })) { break }
+            Start-Sleep -Milliseconds $pollMs
+          }
 
           # Before uninstalling anything, prove there is something to close. A
           # run where the app never finished starting also ends with zero
           # surviving processes, and "the uninstall closed both" would then be a
           # claim about a launch that never happened. Both are named, so the
           # failure says which one is missing.
-          $live = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
           if (-not ($live | Where-Object { $_.Name -eq 'uno-shell' })) {
-            throw "the shell was not running before the uninstall, so nothing here would prove the uninstall closed it"
+            throw "the shell was not running within 45 s of starting it (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
           }
           if (-not ($live | Where-Object { $_.Name -eq 'uno' })) {
-            throw "the shell's core was not running before the uninstall, so nothing here would prove the uninstall closed it"
+            throw "the shell's core was not running within 45 s of starting the shell (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
           }
           Write-Host "before the uninstall: $(($live | ForEach-Object { "$($_.Name) pid $($_.Id)" }) -join ', ')"
 
@@ -723,7 +736,11 @@ jobs:
             $ok = $false
           } else {
             $goneAt = [DateTime]::Now
-            Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later" -f `
+            # The granularity is printed with the number: the loop polls every
+            # 250 ms, so the figure is an upper bound on the wait rather than a
+            # measurement of it, and a reader who is not told that will read it as
+            # one - which already happened once on this PR.
+            Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later (polled every 250 ms, so this is an upper bound)" -f `
               $uninstallReturned, $goneAt, [int](($goneAt - $uninstallReturned).TotalMilliseconds))
           }
           if (-not $ok) { exit 1 }
@@ -1409,8 +1426,12 @@ jobs:
           if-no-files-found: ignore
 
   harness:
-    name: The interface is exercised, not just compiled
+    name: The interface is exercised, not just compiled (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -1425,17 +1446,45 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
           SHOT_DIR: ${{ github.workspace }}/shots
+          # Each shard runs every third registered harness. On its own runner it
+          # needs no port offset; PORT_BASE is there for running two shards on
+          # one machine.
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: 3
         run: |
           mkdir -p shots
           bash test/ui/run-all.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: harness-screenshots
+          name: harness-screenshots-${{ matrix.shard }}
           path: |
             shots/*.png
           retention-days: 7
           if-no-files-found: ignore
+
+  # One required check for the release gate: every shard must pass, and the
+  # gate's name does not change when the shard count does.
+  harness-gate:
+    name: The interface is exercised, not just compiled
+    runs-on: ubuntu-latest
+    needs: harness
+    # Without this the gate is skipped when a shard fails, and a skipped required
+    # check is accepted by branch protection: the check that carries the release
+    # gate's name could never report a failure. `always()` makes it run whatever
+    # the shards did, and the step turns anything but success into a failure.
+    if: always()
+    steps:
+      - name: Every shard passed
+        shell: bash
+        env:
+          SHARDS: ${{ needs.harness.result }}
+        run: |
+          if [ "$SHARDS" != "success" ]; then
+            echo "the interface shards did not all pass: $SHARDS"
+            exit 1
+          fi
+          echo "all interface shards passed"
 
   launch:
     name: The installed app starts and talks to its core

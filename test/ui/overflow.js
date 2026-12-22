@@ -1,0 +1,64 @@
+// Measuring overflow in either direction.
+//
+// scrollWidth does not report overflow that leaves a box on the left, so in a
+// right-to-left layout a long word sitting outside its container measures as
+// fitting. Every check built on scrollWidth/clientWidth is therefore blind in
+// Arabic: it asserts the English case and silently passes the Arabic one.
+//
+// This measures the union of the rects inside an element against the element's
+// own box, on both axes, which is the same question in either direction.
+//
+// Usage from a harness:
+//   const { overflow } = require('./overflow');
+//   const m = await overflow(page, '#settings');
+//   assert.equal(m.overflow, false, `#settings overflows: ${JSON.stringify(m)}`);
+
+// Runs in the page. Kept as a plain function so page.$eval can serialize it.
+function measure(el, tolerance) {
+  const box = el.getBoundingClientRect();
+  const rects = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (rect.width || rect.height) rects.push(rect);
+    }
+  }
+  // Replaced elements have no text rect, and they clip just as visibly.
+  for (const child of el.querySelectorAll('img, svg, input, textarea, button')) {
+    const rect = child.getBoundingClientRect();
+    if (rect.width || rect.height) rects.push(rect);
+  }
+  if (!rects.length) {
+    return { overflow: false, rects: 0, left: 0, right: 0, top: 0, bottom: 0 };
+  }
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const rect of rects) {
+    left = Math.min(left, rect.left);
+    right = Math.max(right, rect.right);
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  // How far the content sticks out on each side, in pixels. Positive means it
+  // left the box on that side, whichever side that is in this direction.
+  const out = {
+    left: Math.round(box.left - left),
+    right: Math.round(right - box.right),
+    top: Math.round(box.top - top),
+    bottom: Math.round(bottom - box.bottom),
+  };
+  return {
+    overflow: out.left > tolerance || out.right > tolerance || out.top > tolerance || out.bottom > tolerance,
+    rects: rects.length,
+    ...out,
+  };
+}
+
+async function overflow(page, selector, tolerance = 1) {
+  return page.$eval(selector, measure, tolerance);
+}
+
+module.exports = { overflow, measure };

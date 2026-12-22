@@ -34,7 +34,9 @@ const puppeteer = require('puppeteer-core');
         await page.setViewport({ width, height: width < 900 ? 570 : 780 });
         await page.evaluateOnNewDocument((lang, theme) => {
           localStorage.setItem('uno-lang', lang);
+          // Chosen, not defaulted, so the one-time move of the old default stays out of it.
           localStorage.setItem('uno-theme', theme);
+          localStorage.setItem('uno-theme-followed-default', '1');
         }, lang, theme);
         await page.setRequestInterception(true);
         page.on('request', req => {
@@ -66,7 +68,13 @@ const puppeteer = require('puppeteer-core');
             const on = getComputedStyle(chip, '::before');
             const inline = chip.getBoundingClientRect();
             const b = badge.getBoundingClientRect(), t = label.getBoundingClientRect();
-            const rgb = value => value.match(/[\d.]+/g).map(Number);
+            // Chrome resolves a color-mix() to color(srgb r g b) with channels
+            // in 0..1, so those are scaled before anything compares them with a
+            // colour read from another element.
+            const rgb = value => {
+              const nums = value.match(/[\d.]+/g).map(Number);
+              return value.startsWith('color(') ? nums.map((v, i) => (i < 3 ? v * 255 : v)) : nums;
+            };
             const base = rgb(getComputedStyle(document.querySelector(chip.closest('.folder-rail') ? '.rail' : '.list')).backgroundColor);
             const comp = (front, back) => front.slice(0, 3).map((v, i) => v * (front[3] ?? 1) + back[i] * (1 - (front[3] ?? 1)));
             const l = color => color
@@ -145,7 +153,8 @@ const puppeteer = require('puppeteer-core');
           assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge', el => el.hidden), true);
           for (const m of [ar, en]) {
             assert.ok(m.target.every(n => n >= 24), name + ' keeps an adequate target');
-            assert.ok(m.labelContrast >= 4.5 && m.badgeContrast >= 4.5, name + ' keeps text contrast');
+            assert.ok(m.labelContrast >= 4.5 && m.badgeContrast >= 4.5,
+              name + ' keeps text contrast ' + JSON.stringify({ label: m.labelContrast, badge: m.badgeContrast }));
             assert.equal(m.scrollWidth, width, name + ' does not introduce page overflow');
           }
           assert.ok(ar.marker && ar.markerContrast >= 3 && !en.marker, name + ' distinguishes the applied filter beyond a color tint');

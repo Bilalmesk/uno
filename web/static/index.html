@@ -1,5 +1,5 @@
 ﻿<!doctype html>
-<html lang="en" data-theme="telegram-dark">
+<html lang="en" data-theme="uno-mint">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/app.css" />
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
+<link rel="stylesheet" href="/shell-layout.css" />
 </head>
 <body>
   <!-- The app's own title bar: the window is frameless, so this is the only
@@ -138,7 +139,10 @@
       <button class="rail-avatar" id="btn-me" title="Account" aria-label="Account"><span class="premium-chip" id="premium-chip" hidden>Premium</span></button>
     </nav>
 
-    <aside class="list">
+    <aside id="chat-list-pane" class="list">
+      <div id="chat-list-divider" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-controls="chat-list-pane" aria-label="Resize chat list" aria-valuemin="240"
+        aria-valuemax="544" aria-valuenow="320"></div>
       <header class="list-head">
         <div class="list-title">
           <!-- Reading the archive shows a way back; hidden the rest of the time. -->
@@ -509,6 +513,8 @@
             <option value="fern">Fern</option>
             <option value="oled">OLED</option>
             <option value="warm-light">Warm Light</option>
+            <option value="uno-mint">Uno Mint</option>
+            <option value="cinema">Cinema</option>
           </select>
         </div>
           <div class="setting-row">
@@ -1179,5 +1185,6 @@
   <script src="/window-close.js"></script>
   <script src="/updates.js"></script>
   <script src="/app.js"></script>
+  <script src="/shell-layout.js"></script>
 </body>
 </html>

@@ -204,7 +204,7 @@ func TestUnpinLookupPublishesOnlyAnAuthoritativeCurrentResult(t *testing.T) {
 					}
 				case "retire":
 					m.mu.Lock()
-					m.self = &tg.User{ID: 42}
+					m.self = &Self{ID: 42}
 					m.mu.Unlock()
 				case "cancel":
 					cancel()

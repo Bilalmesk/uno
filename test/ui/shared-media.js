@@ -153,7 +153,7 @@ async function run(browser, lang) {
 }
 
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium',
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
     headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
     await run(browser, 'en');

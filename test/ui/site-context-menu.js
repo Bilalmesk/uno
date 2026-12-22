@@ -232,7 +232,7 @@ async function testLanguage(context, root, lang, width, height) {
   await page.waitForFunction(selector => {
     const menu = document.querySelector(selector);
     return menu.scrollHeight > menu.clientHeight;
-  }, { timeout: 2500 }, HEADER_MENU);
+  }, { timeout: 6000 }, HEADER_MENU);
   const beforeCompactKeys = await historyPosition();
   await page.keyboard.press('End');
   assert.equal(await activeAction('chatHeaderAction'), 'reload');

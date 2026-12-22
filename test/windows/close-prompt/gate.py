@@ -41,9 +41,22 @@ def gate(event, expected, *, before="", pr_base="", pr_head="", cwd=None):
     if commit != expected:
         raise ValueError("The checkout is not the event's exact candidate")
     if event == "pull_request":
-        if not (valid_sha(pr_base) and valid_sha(pr_head) and parents == [pr_base, pr_head]):
+        if not (valid_sha(pr_base) and valid_sha(pr_head) and len(parents) == 2 and parents[1] == pr_head):
             raise ValueError("The candidate is not the proposed merge of the event's base and head")
-        base = pr_base
+        # GitHub writes the test merge against the base branch as it stands when
+        # the merge ref is cut, which can be later than the base the event
+        # carried: on a busy main the two differ and this refused a merge that
+        # was exactly right, leaving the probe with no result file at all. A
+        # first parent that descends from the event's base is the same question
+        # asked of a slightly newer base, and that first parent is the tree the
+        # probe actually tested, so the diff and the audit use it.
+        if parents[0] != pr_base:
+            descendant = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", pr_base, parents[0]], cwd=cwd,
+            )
+            if descendant.returncode != 0:
+                raise ValueError("The candidate's base does not descend from the event's base")
+        base = parents[0]
     elif event == "push":
         if not valid_sha(before):
             raise ValueError("The main push did not provide an exact previous SHA")
@@ -69,13 +82,17 @@ def main():
         print(f"Windows close probe preflight: {error}", file=sys.stderr)
         return 1
 
-    print(f"Windows close probe: base={base} candidate={candidate} tree={tree}")
+    event_base = os.getenv("UNO_CLOSE_PR_BASE", "") if os.getenv("GITHUB_EVENT_NAME") == "pull_request" else ""
+    moved = f" event_base={event_base} (the merge was cut against a newer base)" if event_base and event_base != base else ""
+    print(f"Windows close probe: base={base} candidate={candidate} tree={tree}{moved}")
     if paths:
         for path in paths:
             print(f"Close path: {path!r}")
     else:
         print("No changed close path: native probe not executed.")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+        # `base` is the commit the diff and the audit are taken against, which is
+        # the merge's own first parent and may be newer than the event's base.
         print(f"base={base}\ncandidate={candidate}\ntree={tree}\nchanged={'true' if paths else 'false'}", file=out)
     return 0
 

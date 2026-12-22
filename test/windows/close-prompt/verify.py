@@ -762,7 +762,11 @@ def main():
     ))
     require(other.returncode == 0, "a pre-existing Uno or inaccessible process check makes the session unsafe")
     a.out.mkdir(parents=True, exist_ok=True)
+    # The commit the candidate was diffed and audited against. It is the merge's
+    # own first parent, which can be newer than the event's base, and a failure
+    # months from now has to be reproducible without guessing which tree ran.
     results = {"baseline_source": a.baseline_sha, "candidate_source": a.candidate_sha,
+               "candidate_base": os.environ.get("UNO_CLOSE_AUDIT_BASE_SHA", ""),
                "baseline_exe_sha256": sha(base), "candidate_exe_sha256": sha(candidate), "cases": {}}
     win = Win()
     with tempfile.TemporaryDirectory(prefix="uno-close-proof-", ignore_cleanup_errors=True) as folder:

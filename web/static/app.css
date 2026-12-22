@@ -1905,6 +1905,18 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-head-actions { display: flex; align-items: center; gap: 8px; }
 .vault-sub { padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
 .vault-index { padding: 0 18px 10px; font-size: 12.5px; }
+#vault-index-toggle::after {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 8px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  vertical-align: 0.18em;
+  transform: rotate(45deg);
+}
+#vault-index-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
 .vault-index-panel { margin-block-start: 6px; padding: 8px 10px; background: var(--fill-2); border-radius: 8px; }
 .vault-index-panel p { color: var(--text-2); margin: 0; }
 .vault-index-panel p:empty { display: none; }

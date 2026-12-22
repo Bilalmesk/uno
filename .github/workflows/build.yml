@@ -1624,6 +1624,100 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  window-media:
+    # The packaged window is the only place the real answer to "does this window
+    # have a mouse" exists: a browser reports what its own launch says, and every
+    # hover affordance in the page depends on what the shell's webview reports. A
+    # window that says it has no hover with a fine pointer would show what should
+    # be hidden, and no browser test can see that. The shell opens a loopback
+    # DevTools port when the probe asks for one, so the page is asked directly.
+    # The release path does not wait for this job: it measures Windows WebView2,
+    # it does not gate a build.
+    name: The installed window says what a mouse is
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Install quietly
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.76.exe") -ArgumentList "/quiet" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
+      - name: Ask the installed window what a mouse is
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
+          Get-Process -Name "uno-shell*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $port = 19222
+          $env:UNO_DEV_PROBE = "1"
+          $env:UNO_DEV_PROBE_PORT = "$port"
+          $proc = Start-Process -FilePath $exe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
+          Start-Sleep -Seconds 5
+          $targets = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            try { $targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json" -TimeoutSec 5) } catch { $targets = $null }
+            if ($targets) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $targets) {
+            Write-Error "the installed app opened no DevTools endpoint on port $port, so the window could not be asked"
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            exit 1
+          }
+          $page = @($targets | Where-Object { $_.type -eq "page" -and $_.webSocketDebuggerUrl })[0]
+          if (-not $page) {
+            Write-Error "the DevTools endpoint listed no page"
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            exit 1
+          }
+          $expression = "JSON.stringify({hover: matchMedia('(hover: hover)').matches, hoverNone: matchMedia('(hover: none)').matches, coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(pointer: fine)').matches, anyHover: matchMedia('(any-hover: hover)').matches})"
+          $ask = @{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $expression; returnByValue = $true } } | ConvertTo-Json -Depth 6 -Compress
+          $value = $null
+          for ($attempt = 1; $attempt -le 3 -and -not $value; $attempt++) {
+            $socket = [System.Net.WebSockets.ClientWebSocket]::new()
+            $timeout = [Threading.CancellationTokenSource]::new(20000)
+            try {
+              $socket.ConnectAsync([Uri]$page.webSocketDebuggerUrl, $timeout.Token).GetAwaiter().GetResult()
+              $bytes = [Text.Encoding]::UTF8.GetBytes($ask)
+              $socket.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $timeout.Token).GetAwaiter().GetResult()
+              $buffer = New-Object byte[] 65536
+              $text = [Text.StringBuilder]::new()
+              do {
+                $chunk = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $timeout.Token).GetAwaiter().GetResult()
+                [void]$text.Append([Text.Encoding]::UTF8.GetString($buffer, 0, $chunk.Count))
+              } while (-not $chunk.EndOfMessage)
+              $reply = $text.ToString() | ConvertFrom-Json
+              $value = $reply.result.result.value
+              if (-not $value) { Write-Host "attempt ${attempt}: the page answered without a value: $($text.ToString())" }
+            } catch {
+              Write-Host "attempt ${attempt}: $($_.Exception.Message)"
+            } finally {
+              $socket.Dispose()
+              $timeout.Dispose()
+            }
+            if (-not $value) { Start-Sleep -Seconds 2 }
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          if (-not $value) { Write-Error "the installed window never answered what a mouse is"; exit 1 }
+          Write-Host "the installed window reports: $value"
+          $seen = $value | ConvertFrom-Json
+          if ($seen.hover -and $seen.fine) {
+            Write-Host "a window with a mouse: hover affordances work and the archive button stays out of the way until it is needed"
+          } elseif ($seen.hoverNone -and $seen.fine) {
+            Write-Host "a window with no hover but a fine pointer: this is the case that put the archive button beside every chat, and the page now keeps it out of the way"
+          } else {
+            Write-Host "the window reports something else; read the line above before drawing a conclusion"
+          }
   linux:
     name: Linux core
     runs-on: ubuntu-latest

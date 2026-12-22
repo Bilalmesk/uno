@@ -205,6 +205,8 @@ type Manager struct {
 	// extends the throttle.
 	gate download.Gate
 
+	vaultScans vaultScanRegistry // one scan per peer in this account
+
 	// One public directory query at a time. A new search cancels the one in
 	// flight, and publicSearchGen is what stops a cancelled older call from
 	// clearing the cancel of the search that replaced it.

@@ -153,6 +153,14 @@ async function testLanguage(context, root, lang, width, height) {
       const rect = button.getBoundingClientRect();
       const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       if (center?.closest('button') !== button) errors.push('blocked message menu');
+      const quoted = history.querySelectorAll('.msg > .bubble:has(> .quote)');
+      if (!quoted.length) errors.push('missing quoted bubble');
+      for (const bubble of quoted) {
+        const box = bubble.getBoundingClientRect();
+        if (box.left < bounds.left - 1 || box.right > bounds.right + 1) {
+          errors.push('quoted bubble outside history');
+        }
+      }
       if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
       for (const button of document.querySelectorAll('.chat-head button')) {
         // The back control only exists below the breakpoint; a control that is
@@ -213,8 +221,15 @@ async function testLanguage(context, root, lang, width, height) {
   // A short window clips the action list. Move focus with actual keys and
   // require the popup (not the document or chat history) to follow it.
   const compact = { width: lang === 'ar' ? 380 : 600, height: 480 };
+  // Resize closes this menu. Wait for that event as well as the dimensions
+  // before reopening; innerWidth can change before its resize handler runs.
+  await page.evaluate(() => {
+    window.__compactPopupResizeSeen = false;
+    window.addEventListener('resize', () => { window.__compactPopupResizeSeen = true; }, { once: true });
+  });
   await page.setViewport(compact);
-  await page.waitForFunction(({ width, height }) => innerWidth === width && innerHeight === height, {}, compact);
+  await page.waitForFunction(({ width, height }) =>
+    window.__compactPopupResizeSeen && innerWidth === width && innerHeight === height, {}, compact);
   // Constrain the real list so overflow is deterministic across fonts and DPI.
   await page.$eval(HEADER_MENU, menu => { menu.style.maxBlockSize = '110px'; });
   const historyPosition = () => page.evaluate(() =>

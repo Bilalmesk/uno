@@ -50,6 +50,13 @@ const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
 const WINDOW_CLOSE_CSS: &[u8] = include_bytes!("../../web/static/window-close.css");
+// The page has always asked for these four and the shell has never served them:
+// the shared-media viewer and the desktop chat-list width were in the tree, in
+// every harness that serves web/static from disk, and in nothing that shipped.
+const SHARED_MEDIA_CSS: &[u8] = include_bytes!("../../web/static/shared-media.css");
+const SHARED_MEDIA_JS: &[u8] = include_bytes!("../../web/static/shared-media.js");
+const SHELL_LAYOUT_CSS: &[u8] = include_bytes!("../../web/static/shell-layout.css");
+const SHELL_LAYOUT_JS: &[u8] = include_bytes!("../../web/static/shell-layout.js");
 const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
 const TMDB_SVG: &[u8] = include_bytes!("../../web/static/tmdb-logo.svg");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
@@ -91,6 +98,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/updates.js" => Some(("text/javascript", UPDATES_JS)),
         "/window-close.css" => Some(("text/css", WINDOW_CLOSE_CSS)),
         "/window-close.js" => Some(("text/javascript", WINDOW_CLOSE_JS)),
+        "/shared-media.css" => Some(("text/css", SHARED_MEDIA_CSS)),
+        "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
+        "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
+        "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
         "/tmdb-logo.svg" => Some(("image/svg+xml", TMDB_SVG)),
         "/mark.png" => Some(("image/png", MARK_PNG)),
         "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
@@ -165,6 +176,51 @@ fn developer_close_answer() -> Option<bool> {
     }
 }
 
+/// The language a probe launch asks the page to start in, when it asks at all.
+///
+/// Every right-to-left harness in the tree serves the page from disk, so the
+/// window the packaged binary renders had only ever been photographed in
+/// English. The language is a localStorage key the page reads once, before it
+/// draws, so the only way to set it from outside is before the page's own
+/// script runs - which is what the seed below is for.
+///
+/// Two gates, and the second is what keeps this out of a normal launch:
+/// UNO_DEV_PROBE has to say this launch is a probe, and only the two languages
+/// the page knows are recognised. The value is compared against that list and
+/// never interpolated, so no environment text can reach the script.
+fn probe_language(probe: bool, value: Option<&str>) -> Option<&'static str> {
+    if !probe {
+        return None;
+    }
+    match value.map(str::trim) {
+        Some("ar") => Some("ar"),
+        Some("en") => Some("en"),
+        _ => None,
+    }
+}
+
+/// The script that seeds the page's own language key before any of its script
+/// runs, or nothing at all when this launch is not a probe.
+///
+/// It is wrapped because a document that has no storage must not stop the page
+/// from starting: a launch that cannot store the preference is an English
+/// window, not a broken one.
+fn probe_language_script(language: Option<&str>) -> String {
+    match language {
+        Some(tag) => {
+            format!("try {{ localStorage.setItem('uno-lang', '{tag}'); }} catch (e) {{}}")
+        }
+        None => String::new(),
+    }
+}
+
+/// Read only on a launch that is already a probe, so a normal launch reads
+/// neither variable and seeds nothing.
+fn developer_probe_language() -> Option<&'static str> {
+    let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
+    probe_language(probe, std::env::var("UNO_DEV_PROBE_LANG").ok().as_deref())
+}
+
 /// The WebView2 flags the close probe needs, when the probe asks for them.
 ///
 /// WebView2 opens a debugger only when the flag is on the browser process
@@ -183,7 +239,7 @@ fn developer_close_answer() -> Option<bool> {
 /// no shipped build turns on: the release binary has no code path that can open
 /// a port, whatever its environment says.
 #[cfg(feature = "probe")]
-fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
+fn probe_browser_args(probe: bool, port: Option<&str>, media: bool) -> Option<String> {
     if !probe {
         return None;
     }
@@ -191,15 +247,30 @@ fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     if port == 0 {
         return None;
     }
-    Some(format!(
-        "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-    ))
+    let mut args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
+    // A synthetic microphone, so a recording can be made on a runner that has no
+    // sound card. Only the device is faked and never the decision:
+    // --use-fake-ui-for-media-stream answers the permission prompt inside the
+    // runtime rather than through the host's handler, so a build whose handler
+    // had been deleted could still pass. Whether the shell answered is the one
+    // thing this probe exists to find out.
+    if media {
+        args.push_str(" --use-fake-device-for-media-stream");
+    }
+    Some(args)
+}
+
+/// Whether the run wants the synthetic microphone. Read only by a build that
+/// carries the debugger, so a shipped binary has no code path that reads it.
+#[cfg(feature = "probe")]
+fn media_probe_requested(value: Option<&str>) -> bool {
+    value == Some("1")
 }
 
 /// Without the `probe` feature there is no debugger to ask for.
 #[cfg(not(feature = "probe"))]
 #[allow(dead_code)]
-fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
+fn probe_browser_args(_probe: bool, _port: Option<&str>, _media: bool) -> Option<String> {
     None
 }
 
@@ -209,7 +280,8 @@ fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn developer_probe_args() -> Option<String> {
     let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
-    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
+    let media = media_probe_requested(std::env::var("UNO_DEV_PROBE_MEDIA").ok().as_deref());
+    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref(), media)
 }
 
 #[cfg(not(feature = "probe"))]
@@ -1104,6 +1176,16 @@ fn main() {
     let close_document_epoch = Arc::new(AtomicU64::new(0));
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
+    // The Arabic picture of the packaged window. A probe launch may ask the page
+    // to start in a language and a normal one may not, so the tag is resolved
+    // once, written to the log before it is used - a run that was meant to be
+    // Arabic says so in its log instead of being noticed in the picture - and
+    // turned into the seed the page reads before it draws.
+    let language_tag = developer_probe_language();
+    if let Some(tag) = language_tag {
+        log_line(&format!("probe: the page starts in '{tag}'"));
+    }
+    let language_seed = probe_language_script(language_tag);
     let mut webview_builder = WebViewBuilder::new();
     // with_additional_browser_args is a Windows extension trait in wry, so both
     // the call and the line that announces it are Windows-only. The flags
@@ -1165,10 +1247,11 @@ fn main() {
             // Handed to the page before any of its own script runs, not added to
             // the URL: the query carries the IPC token and nothing else, and the
             // close-proof fixture refuses any page whose query is not that token
-            // alone. The values are hex, digits and an @, so no escaping is
-            // needed here.
-            "window.__unoBuild = '{}@{}';",
-            BUILD_COMMIT, BUILD_DATE
+            // alone. The values are hex, digits and an @, and the language seed
+            // is built from a fixed list of two tags, so no escaping is needed
+            // here.
+            "window.__unoBuild = '{}@{}';{}",
+            BUILD_COMMIT, BUILD_DATE, language_seed
         ))
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
@@ -1828,27 +1911,28 @@ mod tests {
     // debugger on a machine nobody asked for one on.
     #[test]
     fn a_normal_launch_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(false, None), None);
-        assert_eq!(probe_browser_args(false, Some("")), None);
-        assert_eq!(probe_browser_args(false, Some("0")), None);
-        assert_eq!(probe_browser_args(false, Some("not-a-port")), None);
-        assert_eq!(probe_browser_args(false, Some("70000")), None);
+        assert_eq!(probe_browser_args(false, None, false), None);
+        assert_eq!(probe_browser_args(false, Some(""), false), None);
+        assert_eq!(probe_browser_args(false, Some("0"), false), None);
+        assert_eq!(probe_browser_args(false, Some("not-a-port"), false), None);
+        assert_eq!(probe_browser_args(false, Some("70000"), false), None);
         // A port on its own is not a probe launch.
-        assert_eq!(probe_browser_args(false, Some("19011")), None);
+        assert_eq!(probe_browser_args(false, Some("19011"), false), None);
     }
 
     #[test]
     fn a_probe_flag_without_a_port_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(true, None), None);
-        assert_eq!(probe_browser_args(true, Some("")), None);
-        assert_eq!(probe_browser_args(true, Some("0")), None);
-        assert_eq!(probe_browser_args(true, Some("not-a-port")), None);
+        assert_eq!(probe_browser_args(true, None, false), None);
+        assert_eq!(probe_browser_args(true, Some(""), false), None);
+        assert_eq!(probe_browser_args(true, Some("0"), false), None);
+        assert_eq!(probe_browser_args(true, Some("not-a-port"), false), None);
     }
 
     #[test]
     #[cfg(feature = "probe")]
     fn a_probe_launch_asks_for_a_loopback_debugger() {
-        let args = probe_browser_args(true, Some("19011")).expect("both switches open the debugger");
+        let args = probe_browser_args(true, Some("19011"), false)
+            .expect("both switches open the debugger");
         assert_eq!(
             args,
             "--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1"
@@ -1856,7 +1940,7 @@ mod tests {
         assert!(!args.contains("0.0.0.0"));
         assert!(args.contains("--remote-debugging-address=127.0.0.1"));
         assert_eq!(
-            probe_browser_args(true, Some(" 19011 ")).as_deref(),
+            probe_browser_args(true, Some(" 19011 "), false).as_deref(),
             Some("--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1")
         );
     }
@@ -1867,8 +1951,44 @@ mod tests {
     #[test]
     #[cfg(not(feature = "probe"))]
     fn a_build_without_the_probe_feature_cannot_open_a_debugger() {
-        assert_eq!(probe_browser_args(true, Some("19011")), None);
+        assert_eq!(probe_browser_args(true, Some("19011"), false), None);
         assert_eq!(developer_probe_args(), None);
+    }
+
+    // The language seed exists so the packaged window can be photographed in
+    // Arabic, and it must not exist on a launch nobody asked to be a probe: a
+    // normal launch reads neither variable and seeds nothing.
+    #[test]
+    fn a_normal_launch_seeds_no_language() {
+        assert_eq!(probe_language(false, Some("ar")), None);
+        assert_eq!(probe_language(false, None), None);
+        assert_eq!(probe_language_script(probe_language(false, Some("ar"))), "");
+    }
+
+    // A probe launch may only ask for a language the page knows, and the value
+    // is compared rather than pasted into the script the page runs first.
+    #[test]
+    fn a_probe_launch_seeds_only_a_language_the_page_knows() {
+        assert_eq!(probe_language(true, Some("ar")), Some("ar"));
+        assert_eq!(probe_language(true, Some(" en ")), Some("en"));
+        assert_eq!(probe_language(true, None), None);
+        assert_eq!(probe_language(true, Some("")), None);
+        assert_eq!(probe_language(true, Some("AR")), None);
+        assert_eq!(probe_language(true, Some("ar'; alert(1); //")), None);
+    }
+
+    // The seed has to write the key the page reads before it draws, and it has
+    // to be the plain name: the page looks up a per-profile key only once an
+    // account is active, which is never the case for a window that is just
+    // starting.
+    #[test]
+    fn the_language_seed_writes_the_key_the_page_reads() {
+        let script = probe_language_script(probe_language(true, Some("ar")));
+        assert_eq!(
+            script,
+            "try { localStorage.setItem('uno-lang', 'ar'); } catch (e) {}"
+        );
+        assert!(script.contains("'uno-lang'"));
     }
 
     // The close button is the only way most people leave. Choosing "no" to the
@@ -2048,5 +2168,158 @@ mod permission_tests {
                 "{page}"
             );
         }
+    }
+}
+
+/// The probe's own arguments, which decide what the Windows run can prove.
+#[cfg(all(test, feature = "probe"))]
+mod probe_args_tests {
+    use super::*;
+
+    #[test]
+    fn the_media_probe_fakes_the_device_and_never_the_decision() {
+        let args = probe_browser_args(true, Some("9222"), true).unwrap();
+        assert!(args.contains("--remote-debugging-port=9222"), "{args}");
+        assert!(args.contains("--use-fake-device-for-media-stream"), "{args}");
+        assert!(
+            !args.contains("--use-fake-ui-for-media-stream"),
+            "the fake UI answers the permission inside the runtime rather than through the handler, so a build without the handler could still pass: {args}"
+        );
+    }
+
+    #[test]
+    fn a_run_without_the_media_flag_gets_no_fake_device() {
+        let args = probe_browser_args(true, Some("9222"), false).unwrap();
+        assert!(!args.contains("use-fake-device"), "{args}");
+        assert!(media_probe_requested(Some("1")));
+        assert!(!media_probe_requested(Some("0")));
+        assert!(!media_probe_requested(None));
+    }
+}
+
+#[cfg(test)]
+mod asset_serving {
+    use super::*;
+
+    /// The references the page makes to files, in any of the three spellings an
+    /// HTML attribute may use: double-quoted, single-quoted, unquoted.
+    ///
+    /// A scan that reads only double quotes is the same defect it is meant to
+    /// catch - a reference nobody sees, a file nobody serves, a build that stays
+    /// green - so a reference it cannot parse is an error carrying its line
+    /// rather than something to skip.
+    fn page_references(page: &str) -> Result<Vec<String>, String> {
+        let mut found = Vec::new();
+        let bytes = page.as_bytes();
+        let mut index = 0;
+        // Scanning bytes, not chars: a slice at an arbitrary byte would panic on
+        // the Arabic in this page. The names are ASCII, so an index that points
+        // at one is always a char boundary and the value can be sliced safely.
+        while index < bytes.len() {
+            let (name, width) = if bytes.len() - index >= 5
+                && bytes[index..index + 5].eq_ignore_ascii_case(b"href=")
+            {
+                ("href", 5)
+            } else if bytes.len() - index >= 4 && bytes[index..index + 4].eq_ignore_ascii_case(b"src=")
+            {
+                ("src", 4)
+            } else {
+                index += 1;
+                continue;
+            };
+            let at_boundary =
+                index == 0 || matches!(bytes[index - 1], b' ' | b'\t' | b'\n' | b'\r' | b'<');
+            if !at_boundary {
+                index += width;
+                continue;
+            }
+            let after = &page[index + width..];
+            let (value, consumed) = match read_attribute_value(after) {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    let line = page[..index].matches('\n').count() + 1;
+                    return Err(format!("{name}= at line {line}: {reason}"));
+                }
+            };
+            found.push(value.to_string());
+            index += width + consumed;
+        }
+        Ok(found)
+    }
+
+    /// One attribute value, and how many bytes of `after` it used.
+    fn read_attribute_value(after: &str) -> Result<(&str, usize), &'static str> {
+        let trimmed = after.trim_start();
+        let skipped = after.len() - trimmed.len();
+        let mut chars = trimmed.char_indices();
+        match chars.next() {
+            Some((_, quote @ ('"' | '\''))) => {
+                let body = &trimmed[1..];
+                match body.find(quote) {
+                    Some(end) => Ok((&body[..end], skipped + 1 + end + 1)),
+                    None => Err("an attribute value opens a quote that never closes"),
+                }
+            }
+            Some(_) => {
+                let end = trimmed
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(trimmed.len());
+                if end == 0 {
+                    return Err("an attribute value is empty");
+                }
+                Ok((&trimmed[..end], skipped + end))
+            }
+            None => Err("an attribute has no value"),
+        }
+    }
+
+    /// Every file the page asks for by name has to be one the shell can serve.
+    ///
+    /// The page is embedded in the binary, so a reference to a file that
+    /// `asset()` does not answer is not a broken link a browser shows: the
+    /// request comes back empty and the feature is simply absent in the shipped
+    /// app, while every harness that serves `web/static` from disk sees it work.
+    /// That is exactly how the shared-media viewer and the desktop chat-list
+    /// width shipped missing for as long as they did.
+    #[test]
+    fn the_page_asks_for_nothing_the_shell_cannot_serve() {
+        let page = std::str::from_utf8(INDEX_HTML).expect("index.html is utf-8");
+        let references = page_references(page).unwrap_or_else(|reason| panic!("{reason}"));
+        let mut missing: Vec<String> = Vec::new();
+        for url in references {
+            // Data URLs, absolute URLs and fragments are not files in the
+            // binary, so they are not this test's business.
+            if url.is_empty()
+                || url.starts_with("data:")
+                || url.starts_with("http:")
+                || url.starts_with("https:")
+                || url.starts_with('#')
+            {
+                continue;
+            }
+            let path = if url.starts_with('/') {
+                url.clone()
+            } else {
+                format!("/{url}")
+            };
+            let path = path.split(['?', '#']).next().unwrap_or("").to_string();
+            if asset(&path).is_none() {
+                missing.push(url);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "index.html asks for files the shell cannot serve, so they are absent from every shipped build: {missing:?}"
+        );
+    }
+
+    /// The scanner itself, on the spellings that are easy to miss.
+    #[test]
+    fn the_scanner_reads_every_attribute_spelling() {
+        let page = "<link href='/a.css'><script src=\"/b.js\"></script><img src=c.png><img data-x=\"src=/no.png\">";
+        assert_eq!(page_references(page), Ok(vec!["/a.css".into(), "/b.js".into(), "c.png".into()]));
+        // A reference that cannot be parsed is an error, not a skip.
+        assert!(page_references("<link href=>").is_err());
+        assert!(page_references("<link href=\"unclosed>").is_err());
     }
 }

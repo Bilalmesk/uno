@@ -144,6 +144,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("DELETE /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("POST /api/vault/tmdb/search", s.handleTMDBSearch)
 	s.mux.HandleFunc("GET /api/vault", s.handleVault)
+	s.mux.HandleFunc("GET /api/vault/stats", s.handleVaultIndexStats)
 	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
 	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)
 	// One season at one quality: GET prices it, POST queues it.

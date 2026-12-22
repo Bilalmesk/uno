@@ -58,9 +58,24 @@ class CloseGate(unittest.TestCase):
             gate("pull_request", self.head, pr_base=self.base, pr_head=self.head, cwd=self.repo)
 
     def test_pr_rejects_stale_or_swapped_parents(self):
-        for base, head in ((self.first, self.head), (self.base, self.first), (self.head, self.base)):
+        for base, head in ((self.base, self.first), (self.head, self.base)):
             with self.subTest(base=base, head=head), self.assertRaisesRegex(ValueError, "not the proposed merge"):
                 gate("pull_request", self.candidate, pr_base=base, pr_head=head, cwd=self.repo)
+
+    def test_pr_accepts_a_merge_cut_against_a_newer_base_that_descends_from_the_events(self):
+        # The race that left the probe with no result file: the event carried
+        # the older base, GitHub cut the merge against the newer main. Same
+        # question, newer base, and the tree that was tested is the first parent.
+        self.assertEqual(
+            gate("pull_request", self.candidate, pr_base=self.first, pr_head=self.head, cwd=self.repo),
+            (self.base, self.candidate, self.tree, ["web/static/app.css"]),
+        )
+
+    def test_pr_rejects_a_base_that_does_not_descend_from_the_events(self):
+        # The head is not an ancestor of the merge's first parent, so this is
+        # not a newer base at all: it is a different one.
+        with self.assertRaisesRegex(ValueError, "does not descend"):
+            gate("pull_request", self.candidate, pr_base=self.head, pr_head=self.head, cwd=self.repo)
 
     def test_push_filters_from_previous_tip_even_across_multiple_commits(self):
         self.commit("docs/readme.md", "unrelated push tail")

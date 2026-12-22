@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $gracefulRevision = 'e8258b17e95c24bc056bc93218605bad1832371f'
 $gracefulVersion = [version]'0.1.58'
+$legacyVersion = [version]'0.1.49'
 
 function Get-UnoProcesses {
     Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue
@@ -136,6 +137,48 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
         Write-Host ("Uninstall entry after {0} poll(s), {1:N1}s" -f $polls, $waited.Elapsed.TotalSeconds)
     }
 }
+function Wait-PredecessorRegistered([version]$Version, [string]$Label) {
+    # The upgrade only has something to upgrade over if the predecessor is
+    # registered and its cached bundle is still on disk: Burn runs the previous
+    # bundle's Package Cache copy for the related-bundle uninstall, and when that
+    # file is gone the upgrade finishes with no Uno entry at all. That is what
+    # the legacy arm kept reporting three steps later as "no Uno uninstall entry
+    # at all", on two unrelated branches, and then passing on a re-run.
+    #
+    # So the state the upgrade depends on is asserted here, before the upgrade,
+    # and a missing piece is a setup failure that names the piece.
+    $deadline = (Get-Date).AddSeconds(120)
+    $entry = @()
+    $cachePath = $null
+    while ((Get-Date) -lt $deadline) {
+        $entry = @(Get-UnoEntries | Where-Object {
+            $_.DisplayVersion -eq $Version.ToString() -and $_.BundleCachePath })
+        if ($entry.Count -eq 1 -and (Test-Path -LiteralPath $entry[0].BundleCachePath)) {
+            $cachePath = $entry[0].BundleCachePath
+            break
+        }
+        Start-Sleep -Seconds 2
+    }
+    $everything = @(Get-UnoEntries)
+    $allSeen = if ($everything.Count -eq 0) {
+        'no Uno uninstall entry at all'
+    } else {
+        ($everything | ForEach-Object {
+            "DisplayName=$($_.DisplayName); DisplayVersion=$($_.DisplayVersion); BundleCachePath=$($_.BundleCachePath)"
+        }) -join ' | '
+    }
+    if ($entry.Count -ne 1) {
+        Write-Host "SETUP FAILED: the $Label predecessor at $Version is not registered exactly once; saw $($entry.Count) matching entries - $allSeen"
+        throw "Setup: the $Label predecessor at $Version was not registered before the upgrade (saw $($entry.Count) matching entries - $allSeen)."
+    }
+    if (-not $cachePath) {
+        Write-Host "SETUP FAILED: the $Label predecessor at $Version is registered but its cached bundle is missing: $($entry[0].BundleCachePath) - $allSeen"
+        throw "Setup: the $Label predecessor at $Version has no cached bundle on disk at $($entry[0].BundleCachePath), so the upgrade would have nothing to replace."
+    }
+    Write-Host "the $Label predecessor $Version is registered, with its cached bundle at $cachePath"
+    return $entry
+}
+
 function Start-RegistryAudit {
     # The watcher can say when an Uno entry disappeared, but not who removed it,
     # and the candidates have all been wrong so far: the predecessor plans the
@@ -342,6 +385,11 @@ if ($Mode -eq 'legacy') {
         throw 'Legacy Setup does not match the pinned release checksum'
     }
     Invoke-Bundle $old (Join-Path $logs 'previous.log')
+    # The legacy arm used to discover this state instead of asserting it: the
+    # upgrade ran whatever the previous bundle had left behind, and a lost
+    # registration surfaced only after the upgrade as "no Uno uninstall entry at
+    # all".
+    Wait-PredecessorRegistered $legacyVersion 'legacy'
 } else {
     if (-not $Predecessor) { throw 'A verified helper-capable predecessor Setup is required' }
     $old = (Resolve-Path -LiteralPath $Predecessor).Path
@@ -356,8 +404,7 @@ if ($Mode -eq 'legacy') {
     # Bundle over bundle, which is the shape every user upgrades in: nobody has
     # a helper-capable MSI installed, they have the Setup exe.
     Invoke-Bundle $old (Join-Path $logs 'previous.log')
-    $oldEntries = @(Get-UnoEntries | Where-Object { $_.DisplayVersion -eq $manifest.version })
-    if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }
+    $oldEntries = @(Wait-PredecessorRegistered $gracefulVersion 'helper-capable')
     foreach ($exe in @('uno.exe', 'uno-shell.exe')) {
         if ((Get-FileHash -LiteralPath (Join-Path $program $exe)).Hash -ne $manifest.payloads.$exe) {
             throw "Installed predecessor $exe did not match the fixture payload"
@@ -509,7 +556,10 @@ try {
     # current install and has to fail; a success is a downgrade, and it is the
     # exact trade this change would otherwise make - a double removal swapped
     # for a silent one. The current registration has to survive the attempt.
-    $older = if ($Mode -eq 'legacy') { $old } else { $Predecessor }
+    # Every arm has an older Setup to run over the current install: the
+    # published release or the pinned legacy one is the older bundle, and the
+    # graceful arm's is the built predecessor.
+    $older = if ($Predecessor) { $Predecessor } else { $old }
     if ($older) {
         $refusalLog = Join-Path $logs 'downgrade.log'
         $refusalExit = Invoke-BundleExpectingRefusal $older $refusalLog

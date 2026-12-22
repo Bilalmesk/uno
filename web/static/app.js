@@ -162,7 +162,7 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة.',
+  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable. The unpatched transport can contact Google’s public STUN service and is blocked.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة. قد يتصل إصدار النقل غير المعدّل بخدمة STUN العامة من Google ولذلك فهو محظور.',
   'Archived chats': 'المحادثات المؤرشفة',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
@@ -4549,7 +4549,7 @@ function showOutgoingCall(video) {
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
   $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.');
+  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable. The unpatched transport can contact Google’s public STUN service and is blocked.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');

@@ -107,7 +107,7 @@ client, not a live account.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| One-to-one voice and video calls | part | Experimental outgoing direct calls from the conversation header. Confirm before capture, mute the microphone, toggle the camera or hang up. Direct calls can reveal your IP address to the other person. No incoming calls or Telegram relay fallback. Local synthetic media tests do not cover a live Telegram call. |
+| One-to-one voice and video calls | part | Draft only; ordinary builds refuse outgoing calls until a transport opt-out is verified and approved. The unpatched gotd transport can contact Google's public STUN service during connection setup. The isolated prototype removes its built-in public fallback while retaining Telegram-issued endpoints. Direct calls can reveal your IP address to the peer and may fail on restrictive networks. No incoming calls or Telegram reflector relay fallback; native Windows and live-call validation are outstanding. |
 | Group calls | missing | |
 | Stories | missing | Feed, viewer, posting |
 

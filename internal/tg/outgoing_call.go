@@ -24,6 +24,12 @@ var (
 
 // One outgoing call per signed-in manager. The UI knows only its own random
 // request ID. Telegram call handles and signaling data stay in the core.
+type outgoingCallClient interface {
+	Request(context.Context, tg.InputUserClass) (*calls.Conn, error)
+	Handle(context.Context, *tg.UpdatePhoneCall) error
+	HandleSignalingData(context.Context, *tg.UpdatePhoneCallSignalingData) error
+}
+
 type outgoingCall struct {
 	id, account string
 	user        tg.InputUser
@@ -33,7 +39,7 @@ type outgoingCall struct {
 	hub         *Hub
 	media       *callMedia
 	rpc         tg.Invoker
-	client      *calls.Client
+	client      outgoingCallClient
 	input       atomic.Pointer[tg.InputPhoneCall]
 	remoteEnded atomic.Bool
 	signals     chan *tg.UpdatePhoneCallSignalingData
@@ -48,6 +54,11 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 }
 
 func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
+	// Until the dependency's opt-out has been verified, ordinary builds
+	// must not reach media capture in the core or dial a remote peer.
+	if !callTransportEnabled {
+		return "", ErrCallUnavailable
+	}
 	peer, err := m.st.GetPeer(key)
 	if err != nil {
 		return "", ErrCallUnavailable
@@ -66,7 +77,7 @@ func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string
 	lifetime, cancel := context.WithCancel(m.runContext)
 	c := &outgoingCall{id: id, account: account, ctx: lifetime, stop: cancel, hub: m.hub,
 		user: user, video: video, rpc: m.client.API().Invoker(), signals: make(chan *tg.UpdatePhoneCallSignalingData, 64)}
-	c.client = calls.NewClient(tg.NewClient(c), calls.Options{})
+	c.client = newOutgoingCallClient(tg.NewClient(c))
 	m.outgoing = c
 	m.mu.Unlock()
 
@@ -173,6 +184,11 @@ func (c *outgoingCall) run() {
 		phase = "failed"
 		return
 	case <-c.media.ready:
+	}
+	// Cancellation and readiness may both be selectable. Cancellation
+	// already observed before readiness always takes precedence over dialing.
+	if c.ctx.Err() != nil {
+		return
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 42*time.Second)
 	conn, err := c.client.Request(ctx, &c.user)

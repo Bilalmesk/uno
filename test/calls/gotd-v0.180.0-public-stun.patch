@@ -1,0 +1,323 @@
+diff --git a/telegram/calls/call.go b/telegram/calls/call.go
+index ef813cd..4d9e6d7 100644
+--- a/telegram/calls/call.go
++++ b/telegram/calls/call.go
+@@ -18,9 +18,10 @@ import (
+ // Wire it to the update dispatcher with Register (or forward updates manually
+ // via Handle and HandleSignalingData).
+ type Client struct {
+-	api  *tg.Client
+-	log  log.Helper
+-	rand io.Reader
++	api               *tg.Client
++	log               log.Helper
++	rand              io.Reader
++	disablePublicSTUN bool
+ 
+ 	onIncoming func(*IncomingCall)
+ 
+@@ -47,9 +48,10 @@ type call struct {
+ func NewClient(api *tg.Client, opts Options) *Client {
+ 	opts.setDefaults()
+ 	return &Client{
+-		api:  api,
+-		log:  log.For(opts.Logger),
+-		rand: opts.Random,
++		api:               api,
++		log:               log.For(opts.Logger),
++		rand:              opts.Random,
++		disablePublicSTUN: opts.DisablePublicSTUN,
+ 	}
+ }
+ 
+@@ -233,11 +235,17 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
+ 	return c.startCall(cl, key, obj.Connections)
+ }
+ 
++func (c *Client) newCallConn(isCaller bool) *Conn {
++	conn := newConn(isCaller, c.log)
++	conn.disablePublicSTUN = c.disablePublicSTUN
++	return conn
++}
++
+ // startCall sets up the media connection and signaling, opens the transport and
+ // starts the handshake.
+ func (c *Client) startCall(cl *call, key []byte, conns []tg.PhoneConnectionClass) (*Conn, error) {
+ 	ctx := context.Background()
+-	conn := newConn(cl.isCaller, c.log)
++	conn := c.newCallConn(cl.isCaller)
+ 	sig := newSignalingEncryption(key, cl.isCaller)
+ 
+ 	conn.emit = func(payload []byte) {
+diff --git a/telegram/calls/connection.go b/telegram/calls/connection.go
+index d415def..9fadf5f 100644
+--- a/telegram/calls/connection.go
++++ b/telegram/calls/connection.go
+@@ -38,6 +38,8 @@ type Conn struct {
+ 	// a full handshake over a pion virtual network; nil in production.
+ 	net transport.Net
+ 
++	disablePublicSTUN bool
++
+ 	api      *webrtc.API
+ 	gatherer *webrtc.ICEGatherer
+ 	ice      *webrtc.ICETransport
+@@ -135,12 +137,9 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
+ 	}
+ 
+ 	se := buildSettingEngine()
+-	servers := iceServers(conns)
+ 	if c.net != nil {
+-		// Test transport: route over the virtual network and gather only its
+-		// host candidates (no reachable STUN).
++		// Test transport: route over the virtual network.
+ 		se.SetNet(c.net)
+-		servers = nil
+ 	}
+ 
+ 	c.api = webrtc.NewAPI(
+@@ -149,7 +148,7 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
+ 		webrtc.WithSettingEngine(se),
+ 	)
+ 
+-	c.gatherer, err = c.api.NewICEGatherer(webrtc.ICEGatherOptions{ICEServers: servers})
++	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(conns))
+ 	if err != nil {
+ 		return errors.Wrap(err, "new ice gatherer")
+ 	}
+@@ -644,9 +643,18 @@ func candidateType(t pion.CandidateType) (webrtc.ICECandidateType, error) {
+ 	}
+ }
+ 
+-// iceServers builds the STUN/TURN server list from the call's reflector
+-// endpoints, plus public STUN fallbacks.
+-func iceServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
++// iceGatherOptions is also exercised without the virtual-network override.
++func (c *Conn) iceGatherOptions(conns []tg.PhoneConnectionClass) webrtc.ICEGatherOptions {
++	if c.net != nil {
++		// The existing virtual-network tests gather host candidates only.
++		return webrtc.ICEGatherOptions{}
++	}
++	return webrtc.ICEGatherOptions{ICEServers: iceServers(conns, c.disablePublicSTUN)}
++}
++
++// iceServers builds the STUN/TURN list from Telegram-issued endpoints and,
++// unless explicitly disabled, the existing public STUN fallbacks.
++func iceServers(conns []tg.PhoneConnectionClass, disablePublicSTUN bool) []webrtc.ICEServer {
+ 	var servers []webrtc.ICEServer
+ 	for _, conn := range conns {
+ 		w, ok := conn.(*tg.PhoneConnectionWebrtc)
+@@ -674,10 +682,12 @@ func iceServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
+ 			}
+ 		}
+ 	}
+-	servers = append(servers,
+-		webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
+-		webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
+-	)
++	if !disablePublicSTUN {
++		servers = append(servers,
++			webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
++			webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
++		)
++	}
+ 	return servers
+ }
+ 
+diff --git a/telegram/calls/helpers_test.go b/telegram/calls/helpers_test.go
+index feb48f8..ee510f5 100644
+--- a/telegram/calls/helpers_test.go
++++ b/telegram/calls/helpers_test.go
+@@ -80,7 +80,7 @@ func TestICEServers(t *testing.T) {
+ 		},
+ 		&tg.PhoneConnection{}, // non-webrtc, ignored
+ 	}
+-	servers := iceServers(conns)
++	servers := iceServers(conns, false)
+ 	var turn, stun, google bool
+ 	for _, s := range servers {
+ 		for _, u := range s.URLs {
+diff --git a/telegram/calls/options.go b/telegram/calls/options.go
+index 3c673da..9df5de1 100644
+--- a/telegram/calls/options.go
++++ b/telegram/calls/options.go
+@@ -13,6 +13,9 @@ type Options struct {
+ 	Logger log.Logger
+ 	// Random is the entropy source for DH exponents. Defaults to crypto/rand.
+ 	Random io.Reader
++	// DisablePublicSTUN omits the built-in public STUN fallback from 1:1
++	// calls. Telegram-provided ICE endpoints are retained, even if empty.
++	DisablePublicSTUN bool
+ }
+ 
+ func (o *Options) setDefaults() {
+diff --git a/telegram/calls/public_stun_network_test.go b/telegram/calls/public_stun_network_test.go
+new file mode 100644
+index 0000000..3a6a047
+--- /dev/null
++++ b/telegram/calls/public_stun_network_test.go
+@@ -0,0 +1,110 @@
++package calls
++
++import (
++	"context"
++	"encoding/binary"
++	"net"
++	"os"
++	"testing"
++	"time"
++
++	"github.com/gotd/td/tg"
++	"github.com/pion/webrtc/v4"
++)
++
++// The runner invokes this only in a fresh network namespace, with a local
++// DNS sink, a dummy interface, and no default route. It deliberately uses
++// Conn.open, NOT the virtual network path.
++func TestPublicSTUNOptOutNetwork(t *testing.T) {
++	if os.Getenv("UNO_ISOLATED_CALL_TEST") != "1" {
++		t.Skip("run test/calls/verify.sh --network in an isolated namespace")
++	}
++	dns, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer dns.Close()
++	sink, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("192.0.2.10")})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer sink.Close()
++	port := sink.LocalAddr().(*net.UDPAddr).Port
++
++	// Positive control for DNS observation: the namespace's resolver must
++	// actually query the local sink. No packet can leave the namespace.
++	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
++	_, _ = net.DefaultResolver.LookupIPAddr(ctx, "uno-stun-probe.invalid.")
++	cancel()
++	buf := make([]byte, 2048)
++	_ = dns.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
++	queries := 0
++	for {
++		_, _, err := dns.ReadFromUDP(buf)
++		if err != nil {
++			if e, ok := err.(net.Error); !ok || !e.Timeout() {
++				t.Fatal(err)
++			}
++			break
++		}
++		queries++
++	}
++	if queries == 0 {
++		t.Fatal("resolver did not use the isolated DNS sink")
++	}
++	t.Logf("DNS positive control: observed %d queries", queries)
++
++	gather := func(endpoints []tg.PhoneConnectionClass) {
++		t.Helper()
++		conn := NewClient(nil, Options{DisablePublicSTUN: true}).newCallConn(true)
++		if conn.net != nil {
++			t.Fatal("virtual network would invalidate the test")
++		}
++		defer conn.Close()
++		if err := conn.open(endpoints); err != nil {
++			t.Fatal(err)
++		}
++		deadline := time.Now().Add(30 * time.Second)
++		for conn.gatherer.State() != webrtc.ICEGathererStateComplete {
++			if time.Now().After(deadline) {
++				t.Fatal("ICE gathering did not finish")
++			}
++			time.Sleep(20 * time.Millisecond)
++		}
++		candidates, err := conn.gatherer.GetLocalCandidates()
++		if err != nil || len(candidates) == 0 {
++			t.Fatalf("no host candidates on isolated interface: %v", err)
++		}
++	}
++
++	// No configured endpoint: gather only host candidates.
++	gather(nil)
++	_ = sink.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
++	if _, _, err := sink.ReadFromUDP(buf); err == nil {
++		t.Fatal("unexpected UDP traffic with an empty server list")
++	} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
++		t.Fatal(err)
++	}
++
++	// Positive control: the explicitly issued IP is contacted. The sink
++	// intentionally does not answer, so this also exercises failure of STUN.
++	gather([]tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{
++		Stun: true, IP: "192.0.2.10", Port: port,
++	}})
++	_ = sink.SetReadDeadline(time.Now().Add(time.Second))
++	n, _, err := sink.ReadFromUDP(buf)
++	if err != nil || n < 20 || binary.BigEndian.Uint32(buf[4:8]) != 0x2112a442 {
++		t.Fatalf("expected controlled STUN request, n=%d err=%v", n, err)
++	}
++	t.Log("observed STUN UDP at the supplied endpoint; no response was supplied")
++
++	// No DNS queries are needed for these numeric endpoints. A fallback to
++	// the built-in public hostnames would hit this sink even with no route.
++	_ = dns.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
++	if n, _, err := dns.ReadFromUDP(buf); err == nil {
++		t.Fatalf("unexpected DNS query (%d bytes)", n)
++	} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
++		t.Fatal(err)
++	}
++	t.Log("observed zero DNS requests for empty/unreachable server cases")
++}
+diff --git a/telegram/calls/public_stun_optout_test.go b/telegram/calls/public_stun_optout_test.go
+new file mode 100644
+index 0000000..1ed35eb
+--- /dev/null
++++ b/telegram/calls/public_stun_optout_test.go
+@@ -0,0 +1,48 @@
++package calls
++
++import (
++	"reflect"
++	"testing"
++
++	"github.com/gotd/td/tg"
++	"github.com/pion/webrtc/v4"
++)
++
++// Exercise the exact options passed to NewICEGatherer, without the existing
++// virtual-network test shortcut that always clears the server list.
++func TestPublicSTUNOptOut(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		conns []tg.PhoneConnectionClass
++		want []webrtc.ICEServer
++	}{
++		{name: "empty"},
++		{name: "unsupported reflector", conns: []tg.PhoneConnectionClass{&tg.PhoneConnection{}}},
++		{name: "TURN only", conns: []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{
++			Turn: true, IP: "192.0.2.10", Port: 3478, Username: "fixture", Password: "secret",
++		}}, want: []webrtc.ICEServer{{URLs: []string{"turn:192.0.2.10:3478?transport=udp"}, Username: "fixture", Credential: "secret"}}},
++		{name: "STUN IPv4 and IPv6", conns: []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{
++			Stun: true, IP: "192.0.2.10", Ipv6: "2001:db8::10", Port: 3478,
++		}}, want: []webrtc.ICEServer{{URLs: []string{"stun:192.0.2.10:3478"}}, {URLs: []string{"stun:[2001:db8::10]:3478"}}}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			client := NewClient(nil, Options{DisablePublicSTUN: true})
++			conn := client.newCallConn(true)
++			if conn.net != nil {
++				t.Fatal("must exercise production network configuration")
++			}
++			got := conn.iceGatherOptions(tc.conns).ICEServers
++			if !reflect.DeepEqual(got, tc.want) {
++				t.Fatalf("opt-out servers = %#v; want %#v", got, tc.want)
++			}
++			// Compatibility for other gotd callers who do not opt out.
++			defaults := NewClient(nil, Options{}).newCallConn(true).iceGatherOptions(tc.conns).ICEServers
++			wantDefault := append(append([]webrtc.ICEServer(nil), tc.want...),
++				webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
++				webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}})
++			if !reflect.DeepEqual(defaults, wantDefault) {
++				t.Fatalf("default servers = %#v; want %#v", defaults, wantDefault)
++			}
++		})
++	}
++}

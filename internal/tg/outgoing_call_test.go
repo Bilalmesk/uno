@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram/calls"
 	"github.com/gotd/td/tg"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -182,5 +183,53 @@ func TestCallMediaRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type noDialFixture struct{ requests int }
+
+func (f *noDialFixture) Request(context.Context, tg.InputUserClass) (*calls.Conn, error) {
+	f.requests++
+	return nil, errors.New("synthetic dial")
+}
+
+func (*noDialFixture) Handle(context.Context, *tg.UpdatePhoneCall) error { return nil }
+
+func (*noDialFixture) HandleSignalingData(context.Context, *tg.UpdatePhoneCallSignalingData) error {
+	return nil
+}
+
+func TestCancelledCallNeverDialsWhenMediaBecomesReady(t *testing.T) {
+	// Both events are ready when run enters the select. Repeat so a
+	// regression cannot hide behind select's randomized branch choice.
+	for range 100 {
+		ctx, stop := context.WithCancel(t.Context())
+		client := &noDialFixture{}
+		c := &outgoingCall{
+			id: "attempt", account: "42", ctx: ctx, stop: stop, hub: NewHub(),
+			media: &callMedia{ready: make(chan struct{}, 1)}, client: client,
+		}
+		m := &Manager{outgoing: c}
+		m.EndOutgoingCall(c.id, c.account)
+		c.media.ready <- struct{}{}
+		c.run()
+		if client.requests != 0 {
+			t.Fatal("dialed after cancellation before local media readiness")
+		}
+	}
+}
+
+func TestReadyCallReachesSyntheticDial(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	client := &noDialFixture{}
+	c := &outgoingCall{
+		id: "attempt", account: "42", ctx: ctx, stop: stop, hub: NewHub(),
+		media: &callMedia{ready: make(chan struct{}, 1)}, client: client,
+	}
+	c.media.ready <- struct{}{}
+	c.run()
+	if client.requests != 1 {
+		t.Fatalf("expected exactly one synthetic dial, got %d", client.requests)
 	}
 }

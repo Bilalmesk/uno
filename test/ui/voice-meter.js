@@ -82,6 +82,22 @@ const sine = (amplitude) => `Array.from({length: 1024}, (_, i) => ${amplitude} *
     check('the meter is not drawn while nothing is recording', drawn.hiddenWithBar === true);
   }
 
+  // 2b. A flat meter must be diagnosable: "muted microphone" and "the meter is
+  // broken" look identical as a drawn floor, and only one is the person's to fix.
+  const unreadable = await page.evaluate(() => {
+    window.__unoVoice.unavailable();
+    const meter = document.querySelector('#voice-meter');
+    const said = { text: meter.textContent.trim(), bars: meter.querySelectorAll('i').length, cls: meter.classList.contains('unavailable') };
+    window.__unoVoice.paint(Array.from({ length: 28 }, () => 0.2));
+    return { said, after: { bars: meter.querySelectorAll('i').length, text: meter.textContent.trim(), cls: meter.classList.contains('unavailable') } };
+  });
+  check('a level that cannot be read says so in words',
+    unreadable.said.bars === 0 && unreadable.said.text.length > 0 && unreadable.said.cls,
+    `${unreadable.said.bars} bars, "${unreadable.said.text}"`);
+  check('a level that arrives clears the message',
+    unreadable.after.bars > 0 && unreadable.after.text === '' && !unreadable.after.cls,
+    `${unreadable.after.bars} bars, "${unreadable.after.text}"`);
+
   // 3. Theme and direction: the bars take the theme's accent, and in Arabic they
   // run from the right, which is the inline start in that direction.
   const themed = await page.evaluate(() => {

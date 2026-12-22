@@ -1405,6 +1405,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
    out in the row's own direction rather than in physical order. */
 .voice-meter { display: flex; align-items: center; gap: 2px; flex: 1; max-width: 140px; height: 22px; color: var(--accent); }
 .voice-meter i { display: block; flex: 1 1 0; min-width: 1px; border-radius: 1px; background: currentColor; opacity: .9; }
+/* A level that could not be read says so in words: a drawn floor would be
+   indistinguishable from a muted microphone, and only one of those is the
+   person's to fix. */
+.voice-meter.unavailable { color: var(--text-2); font-size: 12px; align-items: center; }
 /* Stop-and-send sits at the reading end, where Send sits in the row. */
 .voice-bar #voice-send { margin-inline-start: auto; }
 @keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

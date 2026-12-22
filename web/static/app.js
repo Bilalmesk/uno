@@ -330,6 +330,7 @@ const AR = {
   'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
   'Folders': 'المجلدات', 'Expand folders': 'توسيع المجلدات', 'Collapse folders': 'طيّ المجلدات',
   'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
+  'The level cannot be read': 'لا يمكن قراءة المستوى',
   'Send the voice message': 'إرسال الرسالة الصوتية',
   'Attach': 'إرفاق',
   'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
@@ -10459,16 +10460,32 @@ function voiceMeterShape(levels) {
 function paintVoiceMeter(levels) {
   const meter = $('#voice-meter');
   if (!meter) return;
+  meter.classList.remove('unavailable');
+  meter.removeAttribute('title');
   let html = '';
   for (const height of voiceMeterShape(levels)) html += `<i style="height:${height}%"></i>`;
   meter.innerHTML = html;
+}
+// A flat meter has two possible causes and they look identical: the microphone
+// is muted or dead, or the meter never got a buffer at all. Only the first is
+// the person's to fix, so the second says so in words instead of drawing a
+// floor that would read as silence.
+function paintVoiceMeterUnavailable() {
+  const meter = $('#voice-meter');
+  if (!meter) return;
+  meter.classList.add('unavailable');
+  meter.textContent = t('The level cannot be read');
+  meter.title = t('The level cannot be read');
 }
 // The analyser reads the same stream the recorder is writing, so the meter cannot
 // disagree with the recording. If the runtime has no analyser the recording goes
 // ahead and the meter stays flat, rather than showing a level nothing measured.
 function startVoiceMeter(session) {
   const Context = window.AudioContext || window.webkitAudioContext;
-  if (!Context || !session.stream) return;
+  if (!Context || !session.stream) {
+    paintVoiceMeterUnavailable();
+    return;
+  }
   try {
     const ctx = new Context();
     const source = ctx.createMediaStreamSource(session.stream);
@@ -10490,13 +10507,16 @@ function startVoiceMeter(session) {
       }, 60),
     };
   } catch (e) {
+    // No analyser on this runtime: the recording continues and the bar says the
+    // level cannot be read, rather than showing a silence nobody measured.
     session.meter = null;
+    paintVoiceMeterUnavailable();
   }
 }
 // The harness reads the same two functions the meter uses, so the mapping is
 // tested as a number rather than by looking at pixels: a louder signal must read
 // higher and silence must read flat, whatever the drawing does with it.
-window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter };
+window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable };
 function stopVoiceMeter(session) {
   const meter = session.meter;
   session.meter = null;

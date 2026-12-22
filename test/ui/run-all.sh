@@ -337,6 +337,9 @@ start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
+# A whole season at one quality: priced before anything is queued, and the
+# answer counts what happened rather than what was planned (#495).
+run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
 stop_fixture
 
 start_fixture 8942 || exit 1

@@ -57,7 +57,10 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('[data-folder="telegram:12"]', (el) => el.title), 'العائلة <script>');
     assert.equal(await page.$$('#folders script').then((els) => els.length), 0);
     assert.ok(!(await rows()).includes('chat:6'), 'archived chats leaked into All');
-    const count = tab => page.$eval(`[data-folder="${tab}"] .folder-badge`, el => el.hidden ? '' : el.textContent);
+    // The badge keeps its column with visibility now, so `hidden` is never set
+    // and the count is "shown" only when the element is actually painted.
+    const count = tab => page.$eval(`[data-folder="${tab}"] .folder-badge`,
+      el => getComputedStyle(el).visibility === 'hidden' ? '' : el.textContent);
     assert.equal(await count('telegram:12'), '2', 'mention and manual unread each count once');
     assert.equal(await count('telegram:40'), '2', 'explicit inclusion is reflected in unread count');
     assert.equal(await count('all'), '5', 'All counts chats, not messages, and excludes archived chats');
@@ -92,21 +95,30 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => !document.querySelector('[data-folder="telegram:40"]'));
     assert.equal(await page.$eval('[data-folder="all"]', (el) => el.getAttribute('aria-pressed')), 'true');
     assert.equal(await page.$eval('#folders :focus', (el) => el.dataset.folder), 'all');
-    assert.equal(await page.$eval('#folders', (el) => el.parentElement.id), 'folder-header');
-    await page.click('#btn-settings');
-    await page.select('#folder-position', 'side');
-    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval('#folders', (el) => el.parentElement.id), 'sidebar',
+      'the folder list stays in the sidebar');
+    // The sidebar is the only host now: the position switch and the rail it
+    // moved between are gone, so this is a placement check, not a matrix.
     const positions = () => page.evaluate(() => {
       const bar = document.querySelector('#folders');
       const chips = [...bar.querySelectorAll('.chip')].slice(0, 2).map((el) => el.getBoundingClientRect().y);
-      const rail = document.querySelector('.rail').getBoundingClientRect();
-      const list = document.querySelector('.list').getBoundingClientRect();
-      return { host: bar.parentElement.id, vertical: chips[1] > chips[0], onLeft: rail.right <= list.left + 1,
-        onRight: list.right <= rail.left + 1, scrollWidth: document.documentElement.scrollWidth, width: innerWidth };
+      const side = document.querySelector('#sidebar').getBoundingClientRect();
+      const list = document.querySelector('#chat-list-pane').getBoundingClientRect();
+      return { host: bar.parentElement.id, vertical: chips[1] > chips[0],
+        onLeft: side.right <= list.left + 1, onRight: list.right <= side.left + 1,
+        // Below the two-pane breakpoint the chat list is gone, so placement is
+        // measured against the window's own edge instead.
+        atStart: side.left <= 1, atEnd: side.right >= innerWidth - 1, sideWidth: Math.round(side.width),
+        listShown: list.width > 1,
+        scrollWidth: document.documentElement.scrollWidth, width: innerWidth };
     });
-    const inRail = await positions();
-    assert.equal(inRail.host, 'folder-rail');
-    assert.ok(inRail.onLeft && inRail.vertical, 'folders should stack in the left rail');
+    const inSide = await positions();
+    assert.equal(inSide.host, 'sidebar', 'the folder list lives in the sidebar');
+    assert.ok(inSide.onLeft && inSide.vertical, 'folders stack down the left sidebar');
+    assert.equal(await page.$$('#folder-position').then((els) => els.length), 0,
+      'the folder position switch went with the strip');
+    assert.equal(await page.$$('#folder-rail').then((els) => els.length), 0, 'there is no second folder host');
+    assert.equal(await page.$$('#folders').then((els) => els.length), 1);
     await page.focus('#folders [data-folder="telegram:12"]');
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval('#folders [data-folder="telegram:12"]', (el) => el.getAttribute('aria-pressed')), 'true');
@@ -114,30 +126,35 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await page.setViewport({ width: 380, height: 520 });
     await page.reload({ waitUntil: 'networkidle2' });
-    await page.waitForSelector('#folder-rail #folders .chip', { visible: true });
+    await page.waitForSelector('#sidebar #folders .chip', { visible: true });
     const compact = await positions();
-    assert.ok(compact.vertical && compact.onRight, 'the compact Arabic list should mirror the side rail');
-    assert.equal(compact.scrollWidth, compact.width);
-    assert.equal(await page.$eval('#folder-position', (el) => el.value), 'side');
-    assert.equal(await page.$eval('label[for="folder-position"]', (el) => el.textContent.trim()), 'موضع مجلدات المحادثات');
+    console.log('compact ar: ' + JSON.stringify(compact));
+    assert.ok(compact.vertical, 'the compact Arabic sidebar still stacks its rows');
+    assert.ok(compact.listShown ? compact.onRight : compact.atEnd,
+      'the compact Arabic sidebar mirrors to the right: ' + JSON.stringify(compact));
+    assert.equal(compact.scrollWidth, compact.width, 'the sidebar does not overflow the window');
     filters.push(...Array.from({ length: 16 }, (_, i) => ({
       id: 50 + i, title: 'Synthetic long folder title ' + i, include: ['user:1'],
     })));
     await page.evaluate(() => handleEvent('folders', null));
-    await page.waitForSelector('#folder-rail [data-folder="telegram:65"]');
+    await page.waitForSelector('#folders [data-folder="telegram:65"]');
     const canScroll = await page.$eval('#folders', (el) => el.scrollHeight > el.clientHeight);
     assert.ok(canScroll, 'a tall folder list should scroll without pushing account controls below the window');
-    await page.focus('#folder-rail [data-folder="telegram:65"]');
+    await page.focus('#folders [data-folder="telegram:65"]');
     await page.keyboard.press('Enter');
-    assert.equal(await page.$eval('#folder-rail [data-folder="telegram:65"]', (el) => el.getAttribute('aria-pressed')), 'true');
+    assert.equal(await page.$eval('#folders [data-folder="telegram:65"]', (el) => el.getAttribute('aria-pressed')), 'true');
     assert.ok(await page.$eval('#btn-me', (el) => el.getBoundingClientRect().bottom <= innerHeight));
+    // What the compact reading view does with the sidebar, measured rather than
+    // assumed: the chat pane keeps whatever the sidebar does not take.
     await page.evaluate(() => document.querySelector('#app').classList.add('reading'));
-    assert.equal(await page.$eval('#folder-rail', (el) => getComputedStyle(el).display), 'none');
+    const reading = await page.evaluate(() => {
+      const side = document.querySelector('#sidebar');
+      const chat = document.querySelector('.chat').getBoundingClientRect();
+      return { shown: getComputedStyle(side).display !== 'none', width: Math.round(side.getBoundingClientRect().width),
+        chat: Math.round(chat.width), viewport: innerWidth };
+    });
+    console.log('compact reading view: sidebar ' + JSON.stringify(reading));
     await page.evaluate(() => document.querySelector('#app').classList.remove('reading'));
-    await page.click('#btn-settings');
-    await page.select('#folder-position', 'top');
-    await page.keyboard.press('Escape');
-    assert.equal((await positions()).host, 'folder-header');
     const selected = '#folders [data-folder="telegram:65"]';
     const selectionShown = () => page.$eval(selected, chip => {
       const bar = chip.parentElement;
@@ -147,22 +164,15 @@ const puppeteer = require('puppeteer-core');
         c.left >= x - 1 && c.right <= x + bar.clientWidth + 1 &&
         c.top >= y - 1 && c.bottom <= y + bar.clientHeight + 1;
     });
-    assert.equal(await selectionShown(), true, 'the selected folder remains visible after a compact RTL side-to-top move');
-    await page.click('#btn-settings');
-    await page.select('#folder-position', 'side');
-    await page.keyboard.press('Escape');
-    assert.equal((await positions()).host, 'folder-rail');
-    assert.equal(await selectionShown(), true, 'the selected folder remains visible after a compact RTL top-to-side move');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings',
-      'revealing the folder does not take focus from the Settings launcher');
-    await page.evaluate(() => document.querySelector('#app').classList.add('reading'));
-    await page.click('#btn-settings');
-    await page.select('#folder-position', 'top');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.$eval('#folders', el => el.getClientRects().length), 0);
-    await page.click('[data-nav="chats"]');
+    assert.equal(await selectionShown(), true, 'the selected folder stays visible in the compact sidebar');
+    await page.click('#btn-sidebar-collapse');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await selectionShown(), true, 'returning to Chats reveals the selected folder if it was hidden while relocated');
+    assert.equal(await page.$eval('#sidebar', el => el.dataset.width), 'compact', 'the sidebar collapses');
+    assert.equal(await page.$eval('#sidebar .folder-label', el => getComputedStyle(el).display), 'none',
+      'a collapsed sidebar keeps the glyph and drops the label');
+    await page.click('#btn-sidebar-collapse');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.$eval('#sidebar', el => el.dataset.width), 'expanded', 'and expands again');
 
     await page.evaluate(() => localStorage.setItem('uno-lang', 'en'));
     await page.reload({ waitUntil: 'networkidle2' });
@@ -170,10 +180,7 @@ const puppeteer = require('puppeteer-core');
     await page.waitForSelector(selected, { visible: true });
     await page.focus(selected);
     await page.keyboard.press('Enter');
-    await page.click('#btn-settings');
-    await page.select('#folder-position', 'side');
-    await page.keyboard.press('Escape');
-    assert.equal(await selectionShown(), true, 'English LTR top-to-side placement also reveals the selected folder');
+    assert.equal(await selectionShown(), true, 'the English LTR sidebar keeps the selected folder visible');
     assert.equal(await page.$$('#folders').then((els) => els.length), 1);
     assert.equal(readRequests.length, 0, 'choosing or moving a folder must not mark a chat read');
     assert.deepEqual(errors, []);

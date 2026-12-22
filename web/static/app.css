@@ -564,6 +564,10 @@ a { color: var(--accent); }
 
 /* app shell */
 .app { display: grid; grid-template-columns: 68px 336px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* The sidebar's width, in one place: the grid column and the sidebar itself
+   must never disagree, or the sidebar paints over the chat list. */
+.app { --uno-sidebar-width: 184px; }
+.app[data-sidebar="compact"] { --uno-sidebar-width: 60px; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
@@ -1732,10 +1736,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 60px 1fr; }
-  .app[data-folder-position="side"] { grid-template-columns: 112px minmax(0, 1fr); }
-  .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
-  .app.reading .folder-rail { display: none; }
+  /* The column follows the sidebar's own width. A fixed 60px here left the
+     chat list under a 184px sidebar by 124px whenever it was expanded. */
+  .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
   /* In the compact side rail, text is more useful than a decorative icon. */
   /* Narrower window: the icon is dropped, the icon slot is not - the label
      stays on the same axis, so a row does not change shape when the window

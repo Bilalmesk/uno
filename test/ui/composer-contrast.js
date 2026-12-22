@@ -62,7 +62,7 @@ function contrast(a, b) {
         const pairs = [
           ['plus button', style('#btn-plus').color, toolBackground('#btn-plus'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
-          ['settings button', style('#btn-settings').color, style('.rail').backgroundColor, 3],
+          ['settings button', style('#btn-settings').color, style('.sidebar').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
           ['attachment recipient', style('.attachment-target').color, style('#attachment-review').backgroundColor, 4.5],
         ];

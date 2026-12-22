@@ -4,7 +4,7 @@
 
 @media (min-width: 901px) {
   #app {
-    --uno-shell-rail-current: var(--uno-rail-desktop-width, 68px);
+    --uno-shell-rail-current: var(--uno-sidebar-width, 184px);
     --uno-chat-list-min: 240px;
     --uno-chat-list-max: 544px;
     --uno-conversation-min: 360px;
@@ -14,8 +14,8 @@
           calc(100% - var(--uno-shell-rail-current) - var(--uno-conversation-min))))
       minmax(0, 1fr);
   }
-  #app[data-folder-position="side"] {
-    --uno-shell-rail-current: var(--uno-rail-desktop-width, 130px);
+  #app[data-sidebar="compact"] {
+    --uno-sidebar-width: 60px;
   }
   #app > .list { position: relative; }
   #chat-list-divider {

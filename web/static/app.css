@@ -594,6 +594,140 @@ a { color: var(--accent); }
 .search-field svg { width: 17px; height: 17px; }
 kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line); color: var(--muted); }
 
+/* The sidebar is one list at two widths. Expanded gives each row a 20px icon, a
+   flexible label and a fixed count column; compact keeps the same order as icons
+   and shows the name and count on hover or keyboard focus. Only the folder list
+   scrolls: Settings and the account stay pinned at the bottom. */
+.sidebar {
+  --uno-sidebar-row: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: var(--uno-sidebar-width, 184px);
+  min-block-size: 0;
+  padding: 12px 10px 10px;
+  background: var(--bg-2);
+  border-inline-end: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+.sidebar[data-width="compact"] { --uno-sidebar-width: 60px; padding-inline: 6px; align-items: center; }
+.sidebar-head { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 0 2px 10px; }
+.sidebar-logo { inline-size: 28px; block-size: 28px; flex: none; border-radius: 9px; background: url(mark.png) center / cover no-repeat; }
+.sidebar-wordmark { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+.sidebar-collapse { margin-inline-start: auto; }
+.sidebar-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; padding: 2px 6px 6px; }
+.sidebar-section { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sidebar-spacer { flex: 1; }
+.sidebar-sep { inline-size: 100%; block-size: 1px; background: var(--line-soft); margin: 6px 0; }
+.sidebar-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: start;
+}
+.sidebar-row svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.sidebar-row:hover { background: var(--panel); }
+.sidebar-account { grid-template-columns: 30px minmax(0, 1fr) auto; position: relative; }
+.sidebar-avatar { inline-size: 30px; block-size: 30px; border-radius: 50%; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 12px; font-weight: 650; color: var(--text-2); overflow: hidden; }
+.sidebar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sidebar-switch { inline-size: 16px; block-size: 16px; color: var(--muted); }
+.sidebar[data-width="compact"] :is(.sidebar-wordmark, .sidebar-label, .sidebar-section, .sidebar-add, .sidebar-name, .sidebar-switch) { display: none; }
+.sidebar[data-width="compact"] .sidebar-head { justify-content: center; padding-bottom: 12px; }
+.sidebar[data-width="compact"] .sidebar-collapse { display: none; }
+.sidebar[data-width="compact"] .sidebar-section-head { display: none; }
+.sidebar[data-width="compact"] .sidebar-row { grid-template-columns: 1fr; place-items: center; inline-size: 44px; padding: 0; }
+
+/* The folder list. Rows when expanded, icon-only buttons when compact, with the
+   name and unread count on hover or focus so nothing is lost by collapsing. */
+.folder-list { display: flex; flex-direction: column; gap: 2px; inline-size: 100%; min-block-size: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.folder-list .chip {
+  --folder-marker: var(--control-focus, var(--accent));
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  text-align: start;
+  transition: background .16s;
+}
+.folder-list .chip:hover { background: var(--panel); }
+.folder-list .chip.active { background: var(--accent-soft); font-weight: 700; transition: none; }
+.folder-list .chip.active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 8px;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: var(--folder-marker);
+}
+/* The icon, the label and the count keep fixed columns whether or not the folder
+   has an icon of its own, so a built-in folder never collapses its name into the
+   icon slot. */
+.folder-list .chip svg { grid-column: 1; grid-row: 1; }
+.folder-list .chip .folder-label { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-list .chip .folder-badge { grid-column: 3; grid-row: 1; }
+.folder-list .chip .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-list .chip .folder-icon svg { inline-size: 20px; block-size: 20px; }
+/* The built-in glyphs are the app's own drawings; the strip hid them and the
+   side rail showed them. The sidebar is the rail now, so it shows them. */
+.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--muted); }
+.folder-list .chip.active .folder-icon-default { color: var(--accent); }
+.folder-list .chip .folder-badge { min-inline-size: 18px; font-size: 12px; font-weight: 650; color: var(--muted); text-align: end; }
+.folder-list .chip.active .folder-badge { color: var(--accent); }
+.folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.folder-tip { display: none; }
+
+.sidebar[data-width="compact"] .folder-list { align-items: center; overflow-x: visible; }
+.sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
+.sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
+.sidebar[data-width="compact"] .folder-list .chip .folder-label,
+.sidebar[data-width="compact"] .folder-list .chip .folder-badge { display: none; }
+.sidebar[data-width="compact"] .folder-list .chip[data-unread="1"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebar[data-width="compact"] .folder-list .chip:is(:hover, :focus-visible) .folder-tip {
+  display: block;
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
+  z-index: 70;
+  pointer-events: none;
+}
+
 /* Folders are filters. Keep names, unread counts and the selected marker
    separately legible instead of relying on tint or on the title's direction. */
 .folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
@@ -633,6 +767,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
+/* In the sidebar the count is drawn: the design gives every row a fixed count
+   column, and a folder list without its numbers cannot answer the question it is
+   there for. The tab strip kept the count for the screen reader only. */
+.folder-list .chip .folder-badge {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  display: inline-block;
+}
+
 /* The count is not drawn: AyuGram's folder-counter removal takes the number out
    of the tab. The element keeps its text and its hidden flag, so a screen reader
    still hears the count in the chip's name and the harnesses that read the count
@@ -651,9 +798,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   white-space: nowrap;
 }
 
-/* One set of folder buttons, whichever side of the chat list hosts it. */
-.app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
-.app[data-folder-position="side"] .rail { min-block-size: 0; }
 .folder-rail { display: flex; inline-size: 100%; min-block-size: 0; flex: 0 1 auto; padding-inline: 6px; }
 .folder-rail .folders {
   flex: 1;

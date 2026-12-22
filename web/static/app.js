@@ -3331,8 +3331,11 @@ function renderDialogs() {
   // The first time real rows are on screen, record when that happened. This is
   // the number the start-up assertion reads: it is measured in the page, where
   // the person's wait actually is, and not from the outside where the window
-  // appearing says nothing about what is painted inside it.
-  if (!window.__unoFirstPaintMs) {
+  // appearing says nothing about what is painted inside it. The rows are part
+  // of the condition, not just the call: a render with no dialogs paints an
+  // empty list, and recording that moment would understate the wait this
+  // number is meant to bound.
+  if (!window.__unoFirstPaintMs && state.dialogs.length) {
     window.__unoFirstPaintMs = Math.round(performance.now());
     document.documentElement.dataset.firstPaintMs = String(window.__unoFirstPaintMs);
   }

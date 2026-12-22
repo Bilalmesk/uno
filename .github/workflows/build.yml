@@ -1385,11 +1385,6 @@ jobs:
             if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
           }
           if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the shell never showed a window"; exit 1 }
-          # An explicit size rather than the runner's screen: a maximised window is
-          # as tall as the screen, and the taskbar covers the bottom of it, which is
-          # where the composer sits. Both pictures are taken at a height the whole
-          # window fits in, so nothing is hidden behind the taskbar in either.
-          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
           Start-Sleep -Seconds 6
           # Open the first chat the way a person does, so the photo in it is
           # asked for. A click that misses fails the gate rather than passing
@@ -1405,7 +1400,13 @@ jobs:
           }
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
-          Start-Sleep -Seconds 1
+          # An explicit size rather than the runner's screen: a maximised window is
+          # as tall as the screen, and the taskbar covers the bottom of it, which is
+          # where the composer sits. Both pictures are taken at a height the whole
+          # window fits in, so nothing is hidden behind the taskbar in either.
+          # After Add-Type, because [M] does not exist until it runs.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
+          Start-Sleep -Seconds 2
           # The chat list now starts after the sidebar and is the width the page
           # gives it: the divider was never served before, so this window used to
           # lay out without it and 150 landed on the first chat. With the real

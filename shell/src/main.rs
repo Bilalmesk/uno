@@ -83,6 +83,25 @@ enum UserEvent {
     Quit,
 }
 
+/// The language a probe build starts in, and nothing for any other build.
+///
+/// The packaged app keeps its language in localStorage, so photographing the real
+/// binary in Arabic needs something that runs before the page does. This is that
+/// something, and it is reachable only from a probe launch: `probe` is
+/// `UNO_DEV_PROBE=1`, which no normal start sets.
+fn probe_language_script(probe: bool, requested: Option<&str>) -> String {
+    if !probe {
+        return String::new();
+    }
+    match requested {
+        Some("ar") => "try{localStorage.setItem('uno-lang','ar')}catch(e){}".to_string(),
+        Some("en") => "try{localStorage.setItem('uno-lang','en')}catch(e){}".to_string(),
+        // An unknown value is not guessed at: the probe starts in whatever the
+        // profile already had, which is the behaviour without this flag at all.
+        _ => String::new(),
+    }
+}
+
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/" | "/index.html" => Some(("text/html", INDEX_HTML)),
@@ -1183,8 +1202,14 @@ fn main() {
             // close-proof fixture refuses any page whose query is not that token
             // alone. The values are hex, digits and an @, so no escaping is
             // needed here.
-            "window.__unoBuild = '{}@{}';",
-            BUILD_COMMIT, BUILD_DATE
+            "window.__unoBuild = '{}@{}';{}",
+            BUILD_COMMIT,
+            BUILD_DATE,
+            // A probe build can start in a language, because the packaged app's
+            // language lives in localStorage and there is no other way to
+            // photograph the real binary in Arabic. A normal launch never reads
+            // this: the value is only ever produced when UNO_DEV_PROBE=1.
+            probe_language_script(probe, std::env::var("UNO_DEV_PROBE_LANG").ok().as_deref())
         ))
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
@@ -2091,5 +2116,27 @@ mod probe_args_tests {
         assert!(media_probe_requested(Some("1")));
         assert!(!media_probe_requested(Some("0")));
         assert!(!media_probe_requested(None));
+    }
+}
+
+#[cfg(test)]
+mod probe_language {
+    use super::*;
+
+    #[test]
+    fn a_normal_launch_never_sets_a_language() {
+        // The flag is a probe affordance. A build that is not a probe must ignore
+        // it even when the variable is set in the environment.
+        assert_eq!(probe_language_script(false, Some("ar")), "");
+        assert_eq!(probe_language_script(false, None), "");
+    }
+
+    #[test]
+    fn a_probe_build_sets_only_the_two_languages_it_knows() {
+        assert!(probe_language_script(true, Some("ar")).contains("'ar'"));
+        assert!(probe_language_script(true, Some("en")).contains("'en'"));
+        assert_eq!(probe_language_script(true, Some("fr")), "");
+        assert_eq!(probe_language_script(true, Some("")), "");
+        assert_eq!(probe_language_script(true, None), "");
     }
 }

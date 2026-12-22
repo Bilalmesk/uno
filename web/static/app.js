@@ -10439,80 +10439,156 @@ let voiceInputPresent = false;
 // where the browser can actually record; the row still needs the core to report
 // voice support before it draws a mic, so a build or a machine without capture
 // shows no button rather than one that does nothing.
+// How long a permission request may take before the start is abandoned. A
+// prompt that is never answered, or a runtime that never settles the request,
+// would otherwise leave `pending` set forever and the button refusing every
+// start until the page is reloaded - a microphone that never works again in
+// that session is the same user-visible failure as no microphone at all.
+const VOICE_START_TIMEOUT_MS = 12000;
+
+// getUserMedia with a bound. A stream that arrives after the bound is stopped
+// rather than dropped: the person asked to record and then stopped waiting, and
+// a track nobody holds is a lit indicator with no recording behind it.
+function microphoneWithin(ms) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('the microphone did not answer in time'));
+    }, ms);
+    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      if (settled) {
+        try { stream.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(stream);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 function installVoiceCapture() {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
-  let stream = null;
-  let recorder = null;
-  let chunks = [];
-  let startedAt = 0;
-  // The destination, bound before the microphone opens. A recording belongs to
-  // the chat it was started in: reading the destination when Send is pressed
-  // would post the note wherever the person had navigated to by then.
-  let target = null;
-  const stopTracks = () => {
-    try { stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
-    stream = null;
-  };
   const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
     .find((type) => { try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; } }) || '';
+  // Everything a recording owns lives on the session that owns it: its stream, its
+  // recorder, its chunks, its start time and its destination. Keeping any of them
+  // beside the recorder - in this closure - meant a second recording that began
+  // while the first was stopping rewrote them, and the first one's stop handler
+  // then built its blob from the second one's chunks and sent it to the first
+  // one's chat, while releasing the second one's microphone. A session now carries
+  // its own state, and nothing a later session does can reach an earlier one.
+  let current = null;
+  // A start that has not finished is state of its own. `current` is only set once
+  // the microphone has opened, so a second start inside that window used to open a
+  // second microphone and leave the first one with nothing holding it: no bar, no
+  // timer, no way to give it back. The grant is not instant even when the answer is
+  // an immediate allow, because the runtime still has to bring capture up.
+  let pending = null;
+  const release = (session) => {
+    try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+    session.stream = null;
+  };
   voiceCapture = {
     async start() {
       // No destination, no recording: a note that cannot be sent anywhere must
       // not open the microphone in the first place.
-      target = attachmentTarget();
-      if (!target) throw new Error('no conversation to record into');
-      const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream = acquired;
+      const destination = attachmentTarget();
+      if (!destination) throw new Error('no conversation to record into');
+      // One recording at a time, including the one that is still opening. The
+      // second press is refused rather than queued: a queue would start a
+      // recording the person is no longer waiting for.
+      if (pending || current) throw new Error('a recording is already running');
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false };
+      pending = session;
+      let acquired;
+      try {
+        acquired = await microphoneWithin(VOICE_START_TIMEOUT_MS);
+      } catch (error) {
+        // Cleared here and below, so a refused permission cannot leave the button
+        // permanently unable to start anything.
+        pending = null;
+        throw error;
+      }
+      pending = null;
+      session.stream = acquired;
+      if (session.cancelled || !isAttachmentTarget(session.target)) {
+        // A grant can arrive after Cancel or after the conversation changed.
+        // Release it before constructing a recorder; neither the old chat nor
+        // the new one should start recording from this expired request.
+        release(session);
+        return null;
+      }
       try {
         const type = pickType();
-        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        chunks = [];
-        recorder.addEventListener('dataavailable', (event) => { if (event.data && event.data.size) chunks.push(event.data); });
+        const recorder = new MediaRecorder(acquired, type ? { mimeType: type } : undefined);
+        session.recorder = recorder;
+        recorder.addEventListener('dataavailable', (event) => {
+          if (event.data && event.data.size) session.chunks.push(event.data);
+        });
         recorder.start();
-        startedAt = Date.now();
+        session.startedAt = Date.now();
       } catch (error) {
         // The microphone is already open here. A recorder that cannot be built or
         // started must not leave it open: the person granted capture to an app
         // that would otherwise hold it with no bar to cancel and no way to give it
         // back.
-        recorder = null;
-        chunks = [];
-        target = null;
-        stopTracks();
+        release(session);
         throw error;
       }
+      current = session;
+      return session;
     },
     stop() {
-      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      const destination = target;
-      target = null;
+      // The session is taken off `current` before anything asynchronous happens,
+      // so the handler below closes over this session and cannot see a later one.
+      const session = current;
+      current = null;
+      if (!session) return Promise.resolve(null);
+      const seconds = Math.max(1, Math.round((Date.now() - session.startedAt) / 1000));
       return new Promise((resolve) => {
-        if (!recorder) { stopTracks(); resolve(null); return; }
+        const recorder = session.recorder;
+        if (!recorder) { release(session); resolve(null); return; }
         const type = recorder.mimeType || 'audio/webm';
         recorder.addEventListener('stop', () => {
-          const blob = new Blob(chunks, { type });
-          chunks = [];
-          recorder = null;
-          stopTracks();
+          const blob = new Blob(session.chunks, { type });
+          session.chunks = [];
+          session.recorder = null;
+          release(session);
           resolve(blob);
         }, { once: true });
-        try { recorder.stop(); } catch (e) { stopTracks(); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, destination));
+        try { recorder.stop(); } catch (e) { release(session); resolve(null); }
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
-      // the microphone is released and no file is ever created.
-      try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* already stopped */ }
-      chunks = [];
-      recorder = null;
-      target = null;
-      stopTracks();
+      // the microphone is released and no file is ever created. A start that is
+      // still waiting for the microphone is cancelled too, and its grant is
+      // released by start() the moment it arrives - the interface cannot reach
+      // that today, because the bar and its cancel control only appear once the
+      // grant has resolved, so this is defence for a caller that can.
+      const session = current;
+      const inFlight = pending;
+      current = null;
+      if (inFlight) inFlight.cancelled = true;
+      if (!session) return;
+      try { if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop(); } catch (e) { /* already stopped */ }
+      session.chunks = [];
+      session.recorder = null;
+      release(session);
     },
     // Whether the chat this recording was bound to is still the live one. The
     // row asks on every repaint, so a person who leaves the chat mid-recording
     // hears about it then rather than at send time.
     destinationCurrent() {
-      return !!target && isAttachmentTarget(target);
+      return !!current && isAttachmentTarget(current.target);
     },
   };
 }
@@ -10620,7 +10696,12 @@ function paintVoiceTimer() {
 async function startVoice() {
   if (voiceRecording || !voiceCapable()) return;
   try {
-    await voiceCapture.start();
+    // The destination can change while the permission prompt is open, and a
+    // grant that resolves into a different chat must not start a recording: the
+    // recorder would run in the chat the person left, with its timer and focus
+    // following it there. A discarded grant resolves normally after releasing
+    // its own tracks, so it is told apart by its answer rather than by an error.
+    if (await voiceCapture.start() === null) return;
   } catch (error) {
     return;
   }
@@ -17175,7 +17256,10 @@ function bindApp() {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      finishVoice(true);
+      // Enter does what the control in front of the person does. On Cancel that
+      // is cancelling: sending from a focused Cancel button threw away a
+      // recording the person was trying to keep.
+      finishVoice(event.target?.id !== 'voice-cancel');
     }
   });
   $('#btn-emoji').addEventListener('click', (e) => {

@@ -33,6 +33,8 @@ function contrast(a, b) {
       ['parchment', 'ورق دافئ', 'light'],
       ['tideline', 'أزرق البحر', 'dark'],
       ['fern', 'أخضر السرخس', 'dark'],
+      ['uno-mint', 'نعناع أونو', 'dark'],
+      ['cinema', 'سينما', 'dark'],
     ]) {
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
@@ -78,8 +80,8 @@ function contrast(a, b) {
         console.log(theme + ' ' + label + ': ' + ratio.toFixed(2) + ':1');
       }
     }
-    assert.equal(baseColors.size, 3);
+    assert.equal(baseColors.size, 5);
     await page.close();
-    console.log('Theme choices persist; all three palettes and labels are distinct and available in Arabic.');
+    console.log('Theme choices persist; all five palettes and labels are distinct and available in Arabic.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

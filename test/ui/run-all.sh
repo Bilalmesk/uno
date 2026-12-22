@@ -206,6 +206,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
@@ -486,6 +489,11 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# The one-time move of the old default palette. Every other theme harness opts
+# out of it by setting the marker, so this is the only place the move itself is
+# driven: a fresh install, the old default following once, a chosen palette left
+# alone, and going back sticking.
+run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js

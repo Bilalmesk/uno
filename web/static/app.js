@@ -502,6 +502,7 @@ const AR = {
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
+  'Uno Mint': 'نعناع أونو', 'Cinema': 'سينما',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Message font': 'خط الرسائل',
   'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل حروف فقاعات الرسائل على هذا الجهاز فقط. تبقى الشيفرة بخطها الثابت.',
@@ -2024,6 +2025,21 @@ function folderIcon(id, emoticon, title = '') {
   return glyph;
 }
 
+// What a folder is called in the rail. A title with no letters or digits in it
+// is not a name: a folder titled "." or "..." is a placeholder someone left
+// behind, and it used to be drawn as a bare dot - a row with no name at all.
+// It gets the same short fallback as an empty one, short enough to fit the
+// narrow rail without an ellipsis.
+function folderTitle(title) {
+  const clean = (title || '').trim();
+  if (!clean) return t('Folder');
+  // Only punctuation or invisible marks is a placeholder, not a name: "." and
+  // "..." are what a half-made folder looks like. A letter, a digit or an emoji
+  // is a name someone meant, and two emoji-only folders stay distinct.
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clean)) return t('Folder');
+  return clean;
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
@@ -2034,7 +2050,7 @@ function renderFolderChips() {
   if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
-      : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
+      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '']);
     if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
@@ -16976,8 +16992,24 @@ function bindApp() {
     });
   }
 
-  const savedTheme = localStorage.getItem(profileKey('uno-theme')) || 'telegram-dark';
+  // Uno Mint is the palette the redesign is read in, so a fresh install starts
+  // there. An account that never chose a theme is sitting on the old default, so
+  // it follows once; a stored choice is otherwise untouched, and the marker means
+  // a person who goes back to the old default stays there.
+  const THEME_DEFAULT = 'uno-mint';
+  const LEGACY_THEME_DEFAULT = 'telegram-dark';
+  const followedDefault = profileKey('uno-theme-followed-default');
+  let savedTheme = localStorage.getItem(profileKey('uno-theme'));
+  if (!savedTheme) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+  } else if (savedTheme === LEGACY_THEME_DEFAULT && !localStorage.getItem(followedDefault)) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+    localStorage.setItem(followedDefault, '1');
+  }
   document.documentElement.dataset.theme = savedTheme;
+  $('#theme').value = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {
     document.documentElement.dataset.theme = e.target.value;

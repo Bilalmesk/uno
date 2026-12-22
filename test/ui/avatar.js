@@ -130,7 +130,9 @@ const server = http.createServer((req, res) => {
       assert.equal(sizes.fit, 'cover', 'crop the picture rather than stretching it');
     }
     await checkRailAvatar();
-    await page.click('#btn-me');
+    // The row's centre is the avatar image itself, and Puppeteer refuses a point
+    // covered by an <img>. Dispatch on the row: nothing outside it covers it.
+    await page.$eval('#btn-me', el => el.click());
     await page.waitForFunction(() => {
       const avatar = document.querySelector('#account .avatar img');
       return avatar && avatar.complete && avatar.naturalWidth > 0;

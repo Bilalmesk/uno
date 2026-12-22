@@ -62,12 +62,11 @@ const puppeteer = require('puppeteer-core');
         await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
       }
       await page.click('#btn-settings');
-      await page.keyboard.press('Enter');
-      await page.waitForSelector('#settings-tab-downloads', {visible:true});
+      // No stray Enter: Settings opens with focus on its close button, so an Enter
+      // here dismisses the dialog instead of choosing a section.
       assert.equal(await page.evaluate(route => requests.some(r => r.path === route), route), false,
         'opening unrelated settings never sends a native downloads request');
-      await page.focus('#settings-tab-downloads');
-      await page.keyboard.press('Enter');
+      await page.click('#settings-tab-downloads');
       await page.waitForSelector('#download-preferences', {visible:true});
       assert.equal(await page.$eval('#download-always-ask', e => e.checked), true);
       assert.equal(await page.$eval('#download-folder-name', e => e.textContent),
@@ -108,6 +107,12 @@ const puppeteer = require('puppeteer-core');
         'settings must not fetch or save any received video');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#btn-settings', e => e === document.activeElement), true);
+      // The back-press that reached Settings left the conversation, so go back
+      // into it before driving the message's own control.
+      if (await page.evaluate(() => !document.querySelector('#app').classList.contains('reading'))) {
+        await page.click('#chatlist [data-peer="user:1"]');
+        await page.waitForSelector('.msg[data-id="12"] [data-video-save]', { visible: true });
+      }
       await press('.msg[data-id="12"] [data-video-save]', 'Enter');
       await page.waitForFunction(() => requests.some(r => r.path === '/api/video/save'));
       const saves = await page.evaluate(() => requests.filter(r=>r.path === '/api/video/save')

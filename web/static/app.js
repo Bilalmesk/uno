@@ -313,6 +313,9 @@ const AR = {
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Attach': 'إرفاق',
+  'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
+  'Photo or video': 'صورة أو فيديو', 'Music': 'موسيقى',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
@@ -16546,9 +16549,65 @@ function bindApp() {
   }
   document.addEventListener('focusin', dismissOutsideEmoji);
   document.addEventListener('click', dismissOutsideEmoji);
+  // One plus opens the three ways to send a file, and the silent switch, which
+  // is a state rather than an action and so lives inside the menu.
+  const attachMenu = $('#attach-menu');
+  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]')];
+  function closeAttachMenu(restoreFocus) {
+    if (attachMenu.hidden) return;
+    attachMenu.hidden = true;
+    $('#btn-plus').setAttribute('aria-expanded', 'false');
+    if (restoreFocus) $('#btn-plus').focus();
+  }
+  function openAttachMenu() {
+    attachMenu.hidden = false;
+    $('#btn-plus').setAttribute('aria-expanded', 'true');
+    attachItems()[0]?.focus({ preventScroll: true });
+  }
+  $('#btn-plus').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (attachMenu.hidden) openAttachMenu();
+    else closeAttachMenu(true);
+  });
+  document.addEventListener('click', (event) => {
+    if (!attachMenu.hidden && !attachMenu.contains(event.target) && !$('#btn-plus').contains(event.target)) closeAttachMenu(false);
+  });
+  attachMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); closeAttachMenu(true); return; }
+    const items = attachItems();
+    const at = items.indexOf(document.activeElement);
+    if (at < 0) return;
+    if (event.key === 'Tab') {
+      // Tab leaves the menu rather than walking into a list that is about
+      // to close; the editor is what comes next in the row.
+      event.preventDefault();
+      closeAttachMenu(false);
+      (event.shiftKey ? $('#btn-plus') : $('#composer')).focus();
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      items[event.key === 'Home' ? 0 : items.length - 1].focus({ preventScroll: true });
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
+    items[next].focus({ preventScroll: true });
+  });
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();
-    if (attachmentPicker) $('#file').click();
+    if (!attachmentPicker) return;
+    $('#file').accept = 'image/*,video/*';
+    $('#file').click();
+    closeAttachMenu(false);
+  });
+  $('#btn-attach-file').addEventListener('click', () => {
+    attachmentPicker = attachmentTarget();
+    if (!attachmentPicker) return;
+    $('#file').accept = '';
+    $('#file').click();
+    closeAttachMenu(false);
   });
   $('#file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
@@ -16560,12 +16619,16 @@ function bindApp() {
   $('#file').addEventListener('cancel', () => { attachmentPicker = null; });
   $('#btn-audio').addEventListener('click', () => {
     audioPicker = attachmentTarget();
-    if (audioPicker) $('#audio-file').click();
+    if (!audioPicker) return;
+    $('#audio-file').click();
+    closeAttachMenu(false);
   });
   $('#btn-silent').addEventListener('click', () => {
     state.silent = !state.silent;
-    $('#btn-silent').setAttribute('aria-pressed', String(state.silent));
+    $('#btn-silent').setAttribute('aria-checked', String(state.silent));
     $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
+    if (state.silent) $('#btn-silent').dataset.on = '1';
+    else delete $('#btn-silent').dataset.on;
   });
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];

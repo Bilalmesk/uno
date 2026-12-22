@@ -1110,21 +1110,64 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
+.composer > :is(#btn-plus, #btn-emoji) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
+.composer > :is(#btn-plus, #btn-emoji):hover { background: var(--panel-2); }
+.composer > :is(#btn-plus, #btn-emoji) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
   pointer-events: none;
 }
 .composer > :is(.icon-btn, .send) { flex: none; }
+/* One attach control, as the redesign's row has: a plus that opens the three
+   things you can send and the silent-send switch. The switch used to be a
+   button of its own, which is a state dressed as an action and took a slot the
+   reference gives to the field. */
+.attach-menu {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: 236px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: var(--popup-shadow);
+  z-index: 30;
+}
+.attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: start;
+}
+.attach-menu button:hover,
+.attach-menu button:focus-visible { background: var(--fill-2); }
+.attach-menu button svg { inline-size: 20px; block-size: 20px; flex: none; color: var(--text-2); }
+.attach-menu #btn-silent[aria-checked="true"] { background: var(--accent-soft); }
+.attach-menu #btn-silent[aria-checked="true"]::after {
+  content: "";
+  margin-inline-start: auto;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.attach-sep { block-size: 1px; margin: 5px 4px; background: var(--line-soft); }
+
 .composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 
@@ -1574,7 +1617,7 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .emoji-pop {
   position: absolute;
   inset-block-end: calc(100% + 8px);
-  inset-inline-start: var(--composer-pad);
+  inset-inline-end: var(--composer-pad);
   inline-size: min(322px, calc(100% - 2 * var(--composer-pad)));
   max-block-size: min(232px, calc(100vh - 214px));
   overflow-y: auto;

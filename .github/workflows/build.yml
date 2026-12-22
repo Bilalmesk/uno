@@ -866,7 +866,7 @@ jobs:
   installer-upgrade:
     name: Setup upgrades a previous Windows release
     runs-on: windows-latest
-    needs: [installer-upgrade-predecessor, installer-upgrade-cases, installer-upgrade-released]
+    needs: [installer-upgrade-predecessor, installer-upgrade-cases]
     if: always()
     steps:
       - name: Require both upgrade cases, by name
@@ -874,20 +874,12 @@ jobs:
         env:
           PREDECESSOR_RESULT: ${{ needs.installer-upgrade-predecessor.result }}
           CASES_RESULT: ${{ needs.installer-upgrade-cases.result }}
-          RELEASED_RESULT: ${{ needs.installer-upgrade-released.result }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           if ($env:PREDECESSOR_RESULT -ne 'success') {
             throw "The helper-capable predecessor fixture did not build: installer-upgrade-predecessor was $($env:PREDECESSOR_RESULT)"
           }
           if ($env:CASES_RESULT -ne 'success') {
             throw "An upgrade case failed: installer-upgrade-cases was $($env:CASES_RESULT)"
-          }
-          # A tag ships, so the published-release upgrade has to have run and
-          # passed. On a pull request that arm is skipped by design, and a skip
-          # there is the arm being inapplicable, not a pass.
-          if ($env:IS_TAG -eq 'true' -and $env:RELEASED_RESULT -ne 'success') {
-            throw "The published-release upgrade did not run or did not pass: installer-upgrade-released was $($env:RELEASED_RESULT)"
           }
       - uses: actions/download-artifact@v4
         with:

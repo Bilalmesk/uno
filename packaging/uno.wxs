@@ -8,7 +8,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.77" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.78" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <!-- Install the new product before removing the old one. Keep the
          UnoSession component GUID and registry key path stable across versions:
          its uninstall-only file removals must not run on a shared component

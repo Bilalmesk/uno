@@ -569,6 +569,122 @@ fn is_internal(url: &str) -> bool {
     }
 }
 
+/// What the shell answers when a page asks WebView2 for a device or a
+/// capability. Kept apart from the COM handler below so the rule itself can be
+/// tested without a webview.
+///
+/// Our own page may have the microphone. Everything else is denied, including
+/// for our own page: the camera, notifications, geolocation, clipboard reads,
+/// MIDI, sensors, and any permission a later runtime adds.
+///
+/// The microphone is the only permission the interface asks for today, for a
+/// voice note. The camera is denied on purpose: there is no call surface, so
+/// nothing on screen would show a camera being used, and a permission for a
+/// surface that does not exist is an open door with no owner. It comes back in
+/// the change that lands the call surface, where it can be tested both ways.
+#[cfg(windows)]
+fn permission_decision(
+    uri: &str,
+    kind: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_KIND,
+) -> webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
+    };
+    // `is_internal` counts a blank page as ours, because a blank page cannot
+    // navigate anywhere. A blank origin asking for the microphone is a different
+    // question, and the answer to that one is no.
+    let ours = !uri.is_empty() && uri != "about:blank" && is_internal(uri);
+    if ours && kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+    } else {
+        COREWEBVIEW2_PERMISSION_STATE_DENY
+    }
+}
+
+/// Answers WebView2's permission requests for the life of the webview.
+///
+/// This exists because nothing else does. wry 0.47 registers a permission
+/// handler only when its clipboard attribute is on, and the shell leaves that
+/// off, so without this every request falls to WebView2's default. Microsoft
+/// documents that default as "the default browser behavior is used, which
+/// normally prompts users for decision", and this shell has no prompt to show;
+/// MicrosoftEdge/WebView2Feedback#1462 also reports `PermissionRequested` not
+/// firing for the microphone at all. What the runtime does with a microphone
+/// request in a host that never answers is therefore not something that can be
+/// read off the code, which is why the answer is decided here instead of left to
+/// a default we cannot observe. wry gains a permission hook of its own in 0.57,
+/// so this can go away when the shell moves there.
+///
+/// A failure to reach the controller leaves the microphone hidden rather than
+/// falling back to the default: the page finds no capture device,
+/// `voiceCapable()` returns false and the button never appears. A microphone that
+/// works on some machines and not others reports as "sometimes it doesn't work"
+/// and cannot be reproduced, which is worse than one that never appears.
+#[cfg(windows)]
+fn install_permission_policy(webview: &wry::WebView) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs2,
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
+    use windows::core::{Interface, PWSTR};
+    use windows::Win32::System::WinRT::EventRegistrationToken;
+    use wry::WebViewExtWindows;
+
+    let core = match unsafe { webview.controller().CoreWebView2() } {
+        Ok(core) => core,
+        Err(err) => {
+            log_line(&format!(
+                "permission: the webview controller is out of reach, so the microphone stays hidden: {err}"
+            ));
+            return;
+        }
+    };
+    let handler = PermissionRequestedEventHandler::create(Box::new(
+        |_sender, args: Option<ICoreWebView2PermissionRequestedEventArgs>| {
+            let Some(args) = args else { return Ok(()) };
+            unsafe {
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                let mut uri = PWSTR::null();
+                args.PermissionKind(&mut kind)?;
+                args.Uri(&mut uri)?;
+                // A URI that cannot be read comes back empty, which the rule
+                // already answers with deny.
+                let asked_from = take_pwstr(uri);
+                let state = permission_decision(&asked_from, kind);
+                args.SetState(state)?;
+                // Handled stops WebView2 from showing a prompt of its own after
+                // the answer has already been given. It is on the second revision
+                // of the event args, which a runtime too old to have it will not
+                // cast to; there the state alone is the answer.
+                if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                    let _ = args2.SetHandled(true);
+                }
+                log_line(&format!(
+                    "permission: {} kind {} for {}",
+                    if state == COREWEBVIEW2_PERMISSION_STATE_ALLOW {
+                        "allowed"
+                    } else {
+                        "denied"
+                    },
+                    kind.0,
+                    asked_from
+                ));
+            }
+            Ok(())
+        },
+    ));
+    let mut token = EventRegistrationToken::default();
+    if let Err(err) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
+        // Nothing in the shell can deny a request without a handler, so this is
+        // written down as a fault rather than worked around.
+        log_line(&format!(
+            "permission: the webview refused the handler, so requests fall to its default: {err}"
+        ));
+    }
+}
+
 fn is_external_web(url: &str) -> bool {
     // Web links open in the browser; mail and phone links open their own app.
     // The app's own pages are not external, and a lookalike host is.
@@ -1299,6 +1415,11 @@ fn main() {
         .build(&window)
         .expect("webview");
 
+    // Before the page can ask for anything, so the answer is ours and not a
+    // default nobody can see.
+    #[cfg(windows)]
+    install_permission_policy(&webview);
+
     // The tray is how Uno keeps running after the window goes away, and where
     // the close behaviour can be changed later.
     let mut action = load_close_action();
@@ -1846,5 +1967,86 @@ mod tests {
         assert!(!is_external_web("https://uno.localhost/index.html"));
         assert!(!is_external_web("uno://localhost/index.html"));
         assert!(!is_external_web("javascript:alert(1)"));
+    }
+}
+
+/// The permission rule on its own: no webview, no COM call, just the answer.
+///
+/// The deny side is the half worth having. The shell already refuses to load any
+/// page but its own, so a foreign origin cannot reach the webview through the
+/// front door, and the handler's deny branch is what covers anything that gets in
+/// another way. That means the deny branch cannot be exercised end to end through
+/// the shell today, so it is tested here where it can be.
+#[cfg(all(test, windows))]
+mod permission_tests {
+    use super::permission_decision;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    };
+
+    const OURS: [&str; 3] = [
+        "uno://localhost/index.html?t=abc",
+        "http://uno.localhost/index.html?t=abc",
+        "https://uno.localhost/index.html?t=abc",
+    ];
+
+    #[test]
+    fn our_page_may_use_the_microphone() {
+        for page in OURS {
+            assert_eq!(
+                permission_decision(page, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE),
+                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                "{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn our_page_may_use_nothing_else() {
+        // The camera is here because there is no call surface yet, and a
+        // permission for a surface that does not exist is an open door. The last
+        // kind does not exist yet either, so a runtime that adds one gets denied
+        // without anyone remembering to come back here.
+        for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+            COREWEBVIEW2_PERMISSION_KIND(4242),
+        ] {
+            assert_eq!(
+                permission_decision(OURS[0], kind),
+                COREWEBVIEW2_PERMISSION_STATE_DENY,
+                "kind {}",
+                kind.0
+            );
+        }
+    }
+
+    #[test]
+    fn another_page_may_use_nothing() {
+        for page in [
+            "https://example.com/",
+            "http://uno.localhost.attacker.tld/",
+            "uno://localhost.attacker.tld/",
+            "https://user@attacker.tld/uno.localhost",
+            "http://uno.localhost:8080/",
+            "about:blank",
+            "",
+        ] {
+            assert_eq!(
+                permission_decision(page, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE),
+                COREWEBVIEW2_PERMISSION_STATE_DENY,
+                "{page}"
+            );
+            assert_eq!(
+                permission_decision(page, COREWEBVIEW2_PERMISSION_KIND_CAMERA),
+                COREWEBVIEW2_PERMISSION_STATE_DENY,
+                "{page}"
+            );
+        }
     }
 }

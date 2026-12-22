@@ -167,7 +167,8 @@ type Manager struct {
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
 	// where the chat itself is asked.
-	pinSource pinSource
+	pinSource  pinSource
+	pinLookups map[string]*int // active requests only, guarded by mu
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and

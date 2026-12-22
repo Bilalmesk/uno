@@ -5,13 +5,21 @@ name: strings
 # all: on 9064cae9 the interface job was cancelled at its "Run the interface
 # harnesses" step while test/ui/arabic-strings.js was failing 4/5 by hand, and
 # the only green on that head was a CodeQL run named after the pull request.
-# This check never cancels, so the string table is answered for every head.
+# This check never cancels, and the group is one per head rather than one per
+# pull request: GitHub keeps a single pending run per group and a later arrival
+# replaces it, so a per-pull-request group would still drop the verdict for a
+# head pushed while another was queued. Per head, every head that reaches this
+# workflow keeps its own run. A pull request opened from a fork never fires the
+# push event here, so its head is covered by the pull_request run alone.
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:

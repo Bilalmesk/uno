@@ -43,6 +43,11 @@ sha = close_verify.sha
 # listened to: what matters is that bytes arrive, not how many.
 RECORD_MS = 900
 
+# How long a permission request may go unanswered before the probe calls it a
+# hang. The page itself bounds it, because a promise that never settles cannot be
+# told apart from a slow one by anything outside the page.
+GRANT_TIMEOUT_MS = 15000
+
 # Everything the page is asked, in one expression, so the answer is one object
 # rather than four round trips that can disagree with each other.
 PROBE_JS = """
@@ -52,7 +57,21 @@ PROBE_JS = """
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     answer.audio_inputs = devices.filter(d => d.kind === 'audioinput').length;
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    // A build with no permission handler never settles this promise: nothing
+    // answers the request, so there is no grant and no refusal, only a wait.
+    // Without a bound inside the page that wait outlives every bound outside it,
+    // and the probe reports a harness fault instead of the fact it found. A
+    // timeout here is an answer - the permission was never answered.
+    const bound = (promise, ms, message) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => {
+        const error = new Error(message);
+        error.name = 'TimeoutError';
+        reject(error);
+      }, ms)),
+    ]);
+    const stream = await bound(navigator.mediaDevices.getUserMedia({audio: true}), %d,
+      'the permission was never answered');
     const chunks = [];
     const recorder = new MediaRecorder(stream);
     recorder.ondataavailable = event => { if (event.data && event.data.size) chunks.push(event.data); };
@@ -74,7 +93,7 @@ PROBE_JS = """
   answer.elapsed_ms = Math.round(performance.now() - started);
   return answer;
 })()
-""" % RECORD_MS
+""" % (RECORD_MS, GRANT_TIMEOUT_MS)
 
 
 def record_launch(results, app, fixture):
@@ -248,6 +267,8 @@ def judge(expect, answer):
 
 
 def code_for(error):
+    if error.startswith("TimeoutError"):
+        return "hung"
     if error.startswith("NotAllowedError") or error.startswith("SecurityError"):
         return "permission_denied"
     if error.startswith("NotFoundError") or error.startswith("OverconstrainedError"):

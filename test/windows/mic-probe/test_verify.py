@@ -73,6 +73,18 @@ class Judge(unittest.TestCase):
         self.assertIn("hang", detail)
         self.assertEqual(code, "hung", detail)
 
+    def test_the_control_passes_when_the_permission_is_never_answered(self):
+        # The page bounds the grant itself, so a build with no handler answers
+        # "TimeoutError: the permission was never answered" instead of leaving the
+        # probe to time out and call it a harness fault. That answer is a PASS for
+        # the control: the build could not record, which is what it must show.
+        verdict, detail, code = mic_probe.judge("no-audio", {
+            "audio_inputs": 1, "bytes": 0,
+            "error": "TimeoutError: the permission was never answered",
+            "tracks_stopped": False})
+        self.assertEqual(verdict, "PASS", detail)
+        self.assertEqual(code, "hung", detail)
+
     def test_the_mask_hides_the_token_and_keeps_the_evidence(self):
         # A redactor deletes evidence by design, so it is tested against a line
         # that carries both a real token and the fields a diagnosis needs. The

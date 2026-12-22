@@ -3328,6 +3328,14 @@ function renderDialogs() {
   const snapshot = { account, scope, folder: state.folder, day, byKey,
     selected: previous?.selected, tab: previous?.tab };
   renderedDialogs.set(list.firstElementChild, snapshot);
+  // The first time real rows are on screen, record when that happened. This is
+  // the number the start-up assertion reads: it is measured in the page, where
+  // the person's wait actually is, and not from the outside where the window
+  // appearing says nothing about what is painted inside it.
+  if (!window.__unoFirstPaintMs) {
+    window.__unoFirstPaintMs = Math.round(performance.now());
+    document.documentElement.dataset.firstPaintMs = String(window.__unoFirstPaintMs);
+  }
   markSelectedChat(snapshot, byKey.get(state.active)?.node);
   const tab = byKey.get(tabKey).node;
   markChatTabStop(snapshot, tab);

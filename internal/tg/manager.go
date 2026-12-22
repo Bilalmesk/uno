@@ -191,6 +191,16 @@ type Manager struct {
 	emojiFlight sync.Mutex
 	emoji       map[int64]MediaInfo
 
+	// stickerMu guards the three sticker maps. stickers holds the documents
+	// of every pack listed this session, keyed by document id; stickerSet
+	// remembers which pack a document came from, so an expired file reference
+	// can be refreshed by listing that pack again; stickerPacks holds the
+	// access hash of each installed pack, so the page can name one by id.
+	stickerMu    sync.Mutex
+	stickers     map[int64]MediaInfo
+	stickerSet   map[int64]int64
+	stickerPacks map[int64]int64
+
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
 	synthMu   sync.Mutex
@@ -318,12 +328,12 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:                       m.state,
-		Error:                       m.err,
-		Self:                        m.self,
-		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:                  m.cfg.DeviceName,
+		State:      m.state,
+		Error:      m.err,
+		Self:       m.self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own

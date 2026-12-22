@@ -354,8 +354,16 @@
             <button type="button" class="icon-btn small" id="voice-cancel" title="Cancel recording" aria-label="Cancel recording"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
             <button type="button" class="send" id="voice-send" title="Send the voice message" aria-label="Send the voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg></button>
           </div>
+          <div class="sticker-pop" id="sticker-pop" tabindex="-1" role="dialog" aria-label="Stickers" hidden>
+            <div class="sticker-body" id="sticker-body" role="tabpanel" tabindex="-1"></div>
+            <p class="sticker-status" id="sticker-status" role="status" aria-live="polite" hidden></p>
+            <div class="sticker-packs" id="sticker-packs" role="tablist" aria-label="Sticker packs"></div>
+          </div>
           <button type="button" class="icon-btn" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-sticker" aria-controls="sticker-pop" aria-expanded="false" title="Stickers" aria-label="Stickers">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7.6L14.6 20H6a2 2 0 0 1-2-2z"/><path d="M20 13.6h-3.9A1.5 1.5 0 0 0 14.6 15v5"/></svg>
           </button>
           <button type="button" class="send" id="btn-mic" title="Record a voice message" aria-label="Record a voice message" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>

@@ -86,6 +86,9 @@ type Status struct {
 	// CanCall reports whether Telegram offered a phone call as the next way to
 	// deliver the code.
 	CanCall bool `json:"can_call,omitempty"`
+	// OutgoingCallsReady advertises the build hold to the signed-in UI.
+	// It is deliberately unrelated to phone-based sign-in (CanCall).
+	OutgoingCallsReady bool `json:"outgoing_calls_ready,omitempty"`
 	// PasswordHint is the hint the account owner set for the two-step password.
 	PasswordHint string `json:"password_hint,omitempty"`
 	Phone        string `json:"phone,omitempty"`
@@ -285,6 +288,7 @@ func (m *Manager) Status() Status {
 		CodeChannel:                 m.codeChannel,
 		CodeLength:                  m.codeLength,
 		CanCall:                     m.canCall,
+		OutgoingCallsReady:          callTransportEnabled && m.state == StateReady && m.self != nil,
 		PasswordHint:                m.passwordHint,
 		Phone:                       m.phone,
 		LastSyncAt:                  m.lastSyncAt,

@@ -89,7 +89,10 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
     assert.equal(await page.$('[data-nav="search"]'), null);
     const beforeBack = readRequests.length;
-    await page.click('#folders .chip.active');
+    // Below the breakpoint the sidebar is hidden with the list, so the way back
+    // is the chat header's back control, not the folder list.
+    assert.equal(await page.$eval('#chat-back', el => getComputedStyle(el).display !== 'none'), true);
+    await page.click('#chat-back');
     assert.notEqual(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
     assert.equal(await focused(), rows.at(-2));
     assert.equal(await active(), rows.at(-2));

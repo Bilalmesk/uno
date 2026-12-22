@@ -116,8 +116,11 @@ const puppeteer = require('puppeteer-core');
             name + ' the sidebar still draws every row icon this narrow');
           assert.equal(new Set(rows.map(r => r.labelX)).size, 1,
             name + ' the labels stay on one axis this narrow');
+          // Below 520 the window decides the width, so the sidebar renders
+          // compact there whatever the stored preference says.
           const sidebar = await page.$eval('#sidebar', (el) => Math.round(el.getBoundingClientRect().width));
-          assert.equal(sidebar, 184, name + ' the sidebar keeps its width until it is collapsed');
+          assert.equal(sidebar, width < 520 ? 60 : 184,
+            name + ' the sidebar width follows the window below 520 and the choice above it');
         }
         // The applied row is the same box as its neighbours, not a different one.
         const active = rows.filter(r => r.active);

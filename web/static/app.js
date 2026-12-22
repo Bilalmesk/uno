@@ -5219,6 +5219,11 @@ function restoreDraft() {
   // that no longer fit are dropped here rather than drawn on this draft.
   setComposerFormat(draftFormatOf(state.active, box.value));
   renderComposerMirror();
+  // The row is painted from here as well as from the count: opening a chat with
+  // a saved draft restores the text without the person touching the composer,
+  // and a row that waits for a keystroke would show the wrong control until
+  // they typed and deleted something.
+  updateComposerCount();
 }
 
 // The picker's own data: a local set, grouped the way the tabs draw it. No

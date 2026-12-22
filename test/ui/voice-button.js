@@ -91,6 +91,24 @@ const puppeteer = require('puppeteer-core');
       'a staged attachment keeps Send beside the mic slot');
     await page.evaluate(() => { pendingAttachment = null; updateComposerCount(); });
 
+    // Opening a chat is not typing. A saved draft comes back through the draft
+    // path, which used to leave the row painted from before the draft existed:
+    // the mic stayed where Send belonged until the person typed and deleted
+    // something. Both directions are asserted, because a row that only ever
+    // shows the mic on opening would pass a one-sided check.
+    await page.evaluate(() => {
+      localStorage.setItem(draftKey(), 'a saved draft');
+      restoreDraft();
+    });
+    assert.deepEqual(await row(), { mic: false, send: true, bar: false, composer: true, time: '0:00' },
+      'opening a chat with a saved draft shows Send without touching the composer');
+    await page.evaluate(() => {
+      localStorage.removeItem(draftKey());
+      restoreDraft();
+    });
+    assert.deepEqual(await row(), { mic: true, send: false, bar: false, composer: true, time: '0:00' },
+      'opening a chat with no draft shows the mic without touching the composer');
+
     // 3. Recording: the bar takes the row, the timer runs, Escape throws it away.
     await page.click('#btn-mic');
     const started = await row();

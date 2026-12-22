@@ -204,6 +204,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
@@ -337,6 +340,10 @@ start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+# A whole season at one quality: priced before anything is queued, and the
+# answer counts what happened rather than what was planned (#495).
+run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
 stop_fixture
 
 start_fixture 8942 || exit 1

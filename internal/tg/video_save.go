@@ -2,7 +2,6 @@ package tg
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,9 +79,12 @@ func (m *Manager) SaveVideo(ctx context.Context, peerKey string, id int, target 
 	return nativeexport.WriteAutomaticVideo(ctx, target.Path, automaticVideoName(info, peerKey, id, self.ID), info.Size, fetch)
 }
 
-// Automatic export does not use the renderer's suggested extension or the
-// sender's basename. A stable suffix separates equal message IDs in different
-// chats/accounts without including their IDs in the saved filename.
+// Automatic export names the file what the video is called. It does not use the
+// renderer's suggested extension, and it never calls the file "video": a folder
+// of files called video.mp4 is a folder a person cannot use. A document that
+// arrived with no usable name - or with one of the placeholders a chat client
+// gives an unnamed video - is named from its own identity instead, so two
+// different unnamed videos never collide.
 func automaticVideoName(info MediaInfo, key string, id int, account int64) string {
 	ext := strings.ToLower(filepath.Ext(info.Name))
 	switch ext {
@@ -109,8 +111,20 @@ func automaticVideoName(info MediaInfo, key string, id int, account int64) strin
 			return ""
 		}
 	}
-	hash := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%d:%d", account, key, id, info.DocID)))
-	return fmt.Sprintf("Uno video %d (%x)%s", id, hash[:6], ext)
+	identity := fmt.Sprintf("%d:%s:%d:%d", account, key, id, info.DocID)
+	arriving := strings.TrimSpace(info.Name)
+	// A name with a separator in it is not a name, it is a path someone else
+	// wrote. Only a plain file name is kept; anything else is treated as
+	// unnamed and named from the document's own identity.
+	if strings.ContainsAny(arriving, "/\\") || arriving == "." || arriving == ".." {
+		arriving = ""
+	}
+	// An extension the client refuses to save is not a name to keep: take the
+	// part of the name in front of it and give it the extension the bytes are.
+	if arriving != "" && !strings.EqualFold(filepath.Ext(arriving), ext) {
+		arriving = strings.TrimSuffix(arriving, filepath.Ext(arriving))
+	}
+	return download.PlainName(arriving, identity, ext)
 }
 
 func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, key string, id int, documentID, selfID int64) (MediaInfo, error) {

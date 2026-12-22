@@ -150,3 +150,17 @@ func TestParseRefusesToGuessFromNothing(t *testing.T) {
 		}
 	}
 }
+
+// Dot found this one on #403: a resolution after a dash was read as the end of
+// an episode range, so "S01E07 - 720p" stored a pack ending at episode 720.
+// The quality stays metadata and the pack stays one episode.
+func TestParseLatinEpisodeDoesNotReadResolutionAsPack(t *testing.T) {
+	for _, quality := range []string{"720p", "1080p", "4k"} {
+		t.Run(quality, func(t *testing.T) {
+			got := Parse("Example Show S01E07 - "+quality, "")
+			if got.Kind != KindEpisode || got.Season != 1 || got.Episode != 7 || got.EpisodeEnd != 0 || got.Quality != quality || got.Title != "Example Show" {
+				t.Fatalf("got %+v, want Example Show, S01E07 only, %s", got, quality)
+			}
+		})
+	}
+}

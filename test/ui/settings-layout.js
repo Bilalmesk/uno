@@ -12,6 +12,14 @@ const puppeteer = require('puppeteer-core');
       await page.setViewport({ width, height });
       await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+            // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
       assert.equal(await page.$eval('#settings', node => node.scrollWidth <= node.clientWidth), true);
@@ -103,9 +111,19 @@ const puppeteer = require('puppeteer-core');
       await page.setViewport({ width: start, height: 700 });
       await page.evaluateOnNewDocument((lang, theme) => {
         localStorage.setItem('uno-lang', lang);
+        // Chosen, not defaulted, so the one-time move of the old default stays out of it.
         localStorage.setItem('uno-theme', theme);
+        localStorage.setItem('uno-theme-followed-default', '1');
       }, lang, theme);
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+            // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await page.click('#btn-settings');
       await page.click('#settings-tab-vault');
       await page.type('#tmdb-credential', 'synthetic resize draft');
@@ -138,7 +156,21 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-tab-updates');
       assert.equal(await page.$eval('#settings-panel-updates', el => el.hidden), false);
       await page.keyboard.press('Escape');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
+      // The browser's own focus restore for a closed <dialog> lands on a later
+      // frame, and this flow resizes the window while Settings is open, which
+      // re-renders the sidebar. Wait for the focus rather than reading it in the
+      // same tick: what matters is that it arrives at the control that opened it.
+      await page.waitForFunction(() => ['btn-settings', 'chat-back'].includes(document.activeElement.id), { timeout: 2000 });
+      // The rule: closing Settings returns focus to the control that opened it,
+      // and when that control is not on screen - the sidebar is hidden here,
+      // because this flow resized into reading view with the dialog open - to the
+      // defined replacement, which is the way back to the list.
+      const focus = await page.evaluate(() => ({
+        active: document.activeElement.id,
+        gearShown: document.getElementById('btn-settings').getBoundingClientRect().width > 0,
+      }));
+      assert.equal(focus.active, focus.gearShown ? 'btn-settings' : 'chat-back',
+        'closing Settings returns focus to its opener, or to the defined replacement');
       await context.close();
     }
     console.log('Settings layout passed at desktop and compact widths, including RTL, section navigation, and visible selected tabs after resize.');

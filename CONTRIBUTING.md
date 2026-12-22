@@ -14,6 +14,20 @@ Three rules, and they are about ordering rather than ownership. Every one of the
 
 A pull request that does not name its files, or that overlaps an open claim, does not get merged until it is sequenced.
 
+## Speed and smoothness come first
+
+The owner's standing rule, given on 2026-12-21 in his words: **"always put the app speed and smoothness first"**. It outranks feature work, and it is a constraint on every change rather than a note about one release.
+
+What it means when you write code here:
+
+**Nothing on a hot path gets slower for a feature.** Opening a chat, scrolling the chat list, typing in the composer and switching a folder are the hot paths. If a change touches one of them, measure it before and after and put both numbers in the pull request. A feature that costs a stutter loses to the feature not existing - not to a smaller version of the same feature, to not existing.
+
+**A new surface is measured, not only checked.** The video player is judged on the click-to-picture time, not only on whether the picture appears: how long from the click until the window is on screen, and how long until the first frame, with both numbers in the pull request. "It works" is not the bar for anything a person waits on.
+
+**A native surface must not block the message pump.** An owner-drawn menu, a system dialog or anything else Windows draws while our window is meant to keep painting has to leave the pump free: move the expensive non-UI work off it, marshal WebView2 and window work back to the thread that owns the WebView2 (its UI STA - WebView2 calls are not thread-safe and must not be moved off it), and defer modal work until the callback has returned. A themed dialog that freezes the app for half a second is worse than the unthemed one it replaced, because the freeze is what a person notices first.
+
+**Track the numbers rather than remembering them.** When a change adds something a person waits on, the performance baseline includes it from the day it lands.
+
 ## Claim a branch before you push to it
 
 Before the first push to a branch, say so in a comment on [#327](https://github.com/Bilalmesk/uno/issues/327): the branch, the pull request number, and the head commit you are starting from. One line is enough.
@@ -52,4 +66,8 @@ Jobs off the release path may change, and the log names each one and says the ch
 - Every change arrives as a pull request with its own test or harness row, and a new row must be able to fail: mutate the code it covers and watch the row go red before you trust it.
 - Assert the property, not the value you happen to have. A row that asked whether the interface fixture contained the current version as a literal passed whether the fixture was right or wrong, so a fixture serving `0.1.0` while the core carried `0.1.73` went unnoticed - and the About box showed it to the user. The row that fails on any hard-coded version catches it. Before trusting a row, ask what it does when the thing it guards is wrong, not whether it passes today.
 - New interface strings need Arabic in the same change; `test/ui/arabic-strings.js` enforces that none is missing.
+- A harness is only worth what its failure modes are, and one that exercises a single run of something says nothing about its lifecycle. `test/ui/voice-send.js` proved a voice note reaching the upload API and never started a second recording while the first was stopping - so a shared closure that handed one session's bytes to another session's send passed it, and reached main. A test that starts two overlapping sessions and asserts their state is disjoint is the row that catches that class; a guard test that asserts the second start was refused is not, because it passes the moment the guard exists and says nothing about whether the state is still shared.
+
 - Never loosen the immediate-quit assertion in `test/windows/close-prompt/verify.py`. It is two assertions and they are not the same claim: **the shell's exit is immediate** - the helper waits on the shell's own process handle, so a shell still running when it returns is a failure - and **the core's teardown is a separate bounded assertion**, "the core is gone after the shell exits, within TIMEOUT", because observing another process's teardown once is a race rather than an assertion. Changing the shell half, or the bound on the core half, changes what this rule protects and has to be said here in the same change.
+- **A bound comes from the worst legitimate case, not from a warm run.** A 2500 ms wait that a warm page met comfortably failed on a cold first paint, and the row was red for a reason that had nothing to do with the code it guarded. Pick the bound from the slowest honest case, and record the observed time beside it in a comment, so the next person who has to move it is working from data instead of a guess.
+- **Nothing that belongs to a machine is ever staged.** A clone of the repository nested inside the working tree is a whole second copy of it, `.git` and all, and `git add -A` is exactly how that - and whatever sits beside it - reaches a public commit. Add the paths you changed, by name. [scripts/hooks/pre-commit](scripts/hooks/pre-commit) refuses a staged nested repository, a session file, an environment file, a database or a key; turn it on once per clone with `git config core.hooksPath scripts/hooks`.

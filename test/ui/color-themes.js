@@ -33,7 +33,18 @@ function contrast(a, b) {
       ['parchment', 'ورق دافئ', 'light'],
       ['tideline', 'أزرق البحر', 'dark'],
       ['fern', 'أخضر السرخس', 'dark'],
+      ['uno-mint', 'نعناع أونو', 'dark'],
+      ['cinema', 'سينما', 'dark'],
     ]) {
+      // Reading view below 900 hides the sidebar and the gear on it: go back to
+      // the list first, then open Settings, which is the path a person takes.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
       assert.equal(await page.$eval('#theme option[value="' + theme + '"]', el => el.textContent.trim()), label);
@@ -78,8 +89,8 @@ function contrast(a, b) {
         console.log(theme + ' ' + label + ': ' + ratio.toFixed(2) + ':1');
       }
     }
-    assert.equal(baseColors.size, 3);
+    assert.equal(baseColors.size, 5);
     await page.close();
-    console.log('Theme choices persist; all three palettes and labels are distinct and available in Arabic.');
+    console.log('Theme choices persist; all five palettes and labels are distinct and available in Arabic.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

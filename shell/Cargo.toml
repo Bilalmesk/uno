@@ -1,10 +1,17 @@
 [package]
 name = "uno-shell"
-version = "0.1.75"
+version = "0.1.76"
 edition = "2021"
 authors = ["Bilal <Bilalmesk@users.noreply.github.com>"]
 license = "GPL-3.0"
 description = "Native window host for the Uno Telegram client"
+
+[features]
+# The close probe's WebView2 debugger. Off in every shipped build: an
+# environment variable is something anyone running as the same user can set, and
+# a DevTools port on the page that holds the session is not something a release
+# binary should be able to open at all. The probe's own CI job builds with it on.
+probe = []
 
 [dependencies]
 tao = "0.30"
@@ -19,7 +26,11 @@ getrandom = "0.2"
 # crate is already in the tree through wry, so this is a direct dependency on
 # the same version rather than a new one.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Notifications", "implement"] }
+windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Notifications", "implement"] }
+# wry 0.47 has no permission hook, so the shell answers WebView2's permission
+# requests itself. This is the version wry already pulls in, so it adds no crate
+# to the build; it only names one that was already there.
+webview2-com = "0.33"
 # The implement macro's generated code names windows_core directly, so the
 # crate has to be a dependency of its own and not only a re-export of `windows`.
 windows-core = "0.58"

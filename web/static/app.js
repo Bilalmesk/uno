@@ -96,6 +96,27 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
+  'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
+  'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
+  'This channel is already scanning. Wait for it to finish and try again.': 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.',
+  'Posts indexed in this scan: {count}.': 'عدد المنشورات التي فُهرست في هذا الفحص: {count}.',
+  'Index saved through message {id}. Indexed series: {count}.': 'حُفظ الفهرس حتى الرسالة {id}. عدد المسلسلات المفهرسة: {count}.',
+  'Last scan finished. Indexed series: {count}.': 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: {count}.',
+  'Indexed series so far: {count}. Select Scan channel to continue.': 'عدد المسلسلات المفهرسة حتى الآن: {count}. اختر «فحص القناة» للمتابعة.',
+  'Nothing indexed here yet. Select Scan channel.': 'لم تُفهرس أي منشورات هنا بعد. اختر «فحص القناة».',
+  'No series in this index yet.': 'لا توجد مسلسلات في هذا الفهرس بعد.',
+  'Indexed here': 'المفهرس هنا',
+  'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
+  'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
+  'Showing indexed posts before a scan has finished.': 'تُعرض المنشورات المفهرسة قبل اكتمال الفحص.',
+  'Indexed posts': 'المنشورات المفهرسة',
+  'Indexed variants': 'النُسخ المفهرسة',
+  'Known size total': 'إجمالي الأحجام المعروفة',
+  'Variants with unknown size': 'النُسخ مجهولة الحجم',
+  'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
+  'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
+  'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -302,6 +323,17 @@ const AR = {
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
+  'Recent': 'الأحدث', 'Faces': 'الوجوه', 'Hands and hearts': 'الأيدي والقلوب',
+  'Things': 'الأشياء', 'No emoji found': 'لا توجد رموز مطابقة', 'Skin tone': 'لون البشرة',
+  'Default': 'افتراضي', 'Light': 'فاتح', 'Light medium': 'فاتح متوسط',
+  'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
+  'Folders': 'المجلدات', 'Expand folders': 'توسيع المجلدات', 'Collapse folders': 'طيّ المجلدات',
+  'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
+  'Send the voice message': 'إرسال الرسالة الصوتية',
+  'Attach': 'إرفاق',
+  'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
+  'Photo or video': 'صورة أو فيديو', 'Music': 'موسيقى',
   'Caption (optional)': 'تعليق (اختياري)', 'Add file': 'إضافة ملف',
   'Replace file': 'استبدال الملف', 'Remove file': 'إزالة الملف',
   'No file selected': 'لم يُحدد ملف', 'Choose a file to review it before sending.': 'اختر ملفًا لمراجعته قبل الإرسال.',
@@ -330,6 +362,8 @@ const AR = {
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
+  'The conversation changed. The recording was discarded.': 'تغيّرت المحادثة. تم تجاهل التسجيل.',
+  'The conversation changed. The voice note was not sent.': 'تغيّرت المحادثة. لم تُرسل الرسالة الصوتية.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
   'Selected message actions': 'إجراءات الرسائل المحددة', 'Select message': 'تحديد الرسالة',
@@ -346,6 +380,13 @@ const AR = {
   'Sending without sound': 'يُرسل دون صوت',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Shared media': 'الوسائط المشتركة',
+  'Close shared media': 'إغلاق الوسائط المشتركة',
+  'Loaded in this chat': 'محمّلة في هذه المحادثة',
+  'Unknown date': 'تاريخ غير معروف',
+  'Show in chat': 'عرض في المحادثة',
+  'No items from loaded messages.': 'لا توجد عناصر في الرسائل المحمّلة.',
+  'Showing the newest 80 items from loaded messages.': 'تُعرض أحدث ٨٠ عنصرًا في الرسائل المحمّلة.',
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
@@ -468,6 +509,15 @@ const AR = {
   'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
   'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
+  'Reading the season…': 'جارٍ قراءة الموسم…',
+  'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
+  'not available': 'غير متاحة', 'Missing': 'الناقص',
+  'Queue them': 'أضفها إلى قائمة التنزيل', 'queued': 'في قائمة التنزيل',
+  'could not be queued': 'تعذّرت إضافتها',
+  'Uno could not read this season.': 'تعذّر على Uno قراءة هذا الموسم.',
+  'Uno could not queue this season.': 'تعذّر على Uno إضافة هذا الموسم إلى قائمة التنزيل.',
+  'The quality changed. The season was priced again - check the new total.': 'تغيّرت الجودة. أُعيد حساب الموسم - تحقّق من الإجمالي الجديد.',
   'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
@@ -482,6 +532,7 @@ const AR = {
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
+  'Uno Mint': 'نعناع أونو', 'Cinema': 'سينما',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Message font': 'خط الرسائل',
   'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل حروف فقاعات الرسائل على هذا الجهاز فقط. تبقى الشيفرة بخطها الثابت.',
@@ -533,6 +584,20 @@ const AR = {
   "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.": 'هل تريد مغادرة {name}؟ سيحاول أونو مسح سجل المجموعة والوسائط المنزّلة من حسابك.',
   'Chat updated, but the list did not refresh.': 'تم تحديث المحادثة، لكن لم يتم تحديث القائمة.',
   'Could not confirm the update. Check the chat list before trying again.': 'تعذّر تأكيد التحديث. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Telegram refused: this account has reached its limit of pinned chats.': 'رفض تيليجرام: وصل هذا الحساب إلى الحد الأقصى للمحادثات المثبّتة.',
+  'Telegram refused: a chat with a person needs a message before it can be pinned.': 'رفض تيليجرام: تحتاج المحادثة مع شخص إلى رسالة واحدة على الأقل قبل تثبيتها.',
+  'Telegram refused: you are no longer in that chat.': 'رفض تيليجرام: لم تعد عضوًا في تلك المحادثة.',
+  'Telegram refused: that chat no longer exists.': 'رفض تيليجرام: تلك المحادثة لم تعد موجودة.',
+  'Telegram refused: you need to be an admin in that chat to do this.': 'رفض تيليجرام: يجب أن تكون مشرفًا في تلك المحادثة لفعل ذلك.',
+  'Telegram refused: you cannot change that chat.': 'رفض تيليجرام: لا يمكنك تغيير تلك المحادثة.',
+  'Telegram refused to pin this chat.': 'رفض تيليجرام تثبيت هذه المحادثة.',
+  'Telegram refused that change.': 'رفض تيليجرام هذا التغيير.',
+  'Uno could not confirm that change. Check the chat list before trying again.': 'تعذّر على أونو تأكيد هذا التغيير. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Telegram asked to wait {seconds} seconds before trying this again.': 'طلب تيليجرام الانتظار {seconds} ثانية قبل المحاولة مجددًا.',
+  'Telegram refused to unpin this chat.': 'رفض تيليجرام إلغاء تثبيت هذه المحادثة.',
+  'Uno could not confirm whether the chat was pinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كانت المحادثة قد ثُبّتت. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.': 'تعذّر على أونو تأكيد ما إذا كان تثبيت المحادثة قد أُلغي. تحقّق من قائمة المحادثات قبل المحاولة مجددًا.',
+  'The chat could not be read, so nothing was changed. Try again.': 'تعذّرت قراءة المحادثة، لذلك لم يتغيّر شيء. حاول مرة أخرى.',
   'Deleted Account': 'حساب محذوف',
   'No chats here yet.': 'لا توجد محادثات هنا بعد.', 'Unnamed': 'بدون اسم',
   'No archived chats.': 'لا توجد محادثات مؤرشفة.',
@@ -611,6 +676,8 @@ const AR = {
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Seek in the video': 'التقدّم داخل الفيديو',
+  'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
+  'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
@@ -625,6 +692,7 @@ const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
 // Read-only profile strings sit together rather than in the message actions.
 Object.assign(AR, {
+  'Resize chat list': 'تغيير عرض قائمة المحادثات', '{width} pixels': '{width} بكسل',
   'Theme': 'المظهر', 'Colour scheme for the whole window.': 'نظام الألوان للنافذة بأكملها.',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Streamer mode': 'وضع البثّ', 'Wider message bubbles': 'فقاعات رسائل أعرض',
@@ -1644,6 +1712,11 @@ function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
+  // What a chat action that did not confirm actually knows: Telegram refused
+  // it, it may have gone through, or nothing was attempted. The sentence alone
+  // cannot say which, and the person reading it needs that difference.
+  if (typeof body?.outcome === 'string') err.outcome = body.outcome;
+  if (typeof body?.reason === 'string') err.reason = body.reason;
   if (body?.not_sent === true) err.notSent = true;
   if (Number.isSafeInteger(body?.limit_bytes) && body.limit_bytes > 0 && body.limit_bytes <= MAX_LARGE_UPLOAD) {
     err.limitBytes = body.limit_bytes;
@@ -1878,23 +1951,34 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 
 // Moving or showing the strip must not hide the currently applied filter.
 function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
-  const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
-  revealStripItem(bar, chip, { axis });
+  // The list is one column in the sidebar, at both widths.
+  revealStripItem(bar, chip, { axis: 'vertical' });
 }
 
-function setFolderPosition(position) {
-  const side = position === 'side';
-  const rail = $('#folder-rail');
-  const folders = $('#folders');
-  const host = side ? rail : $('#folder-header');
-  if (folders.parentElement !== host) {
-    host.append(folders);
-    folders.scrollTop = 0;
-    folders.scrollLeft = 0;
+// The sidebar is one list at two widths. The header is the collapse control, and
+// the width is remembered per profile. A window that still holds the old
+// side-rail setting opens expanded: the strip above the chat list is gone, so
+// there is nothing left for that setting to mean.
+function setSidebarWidth(width, { remember = false } = {}) {
+  const compact = width === 'compact';
+  const sidebar = $('#sidebar');
+  if (sidebar) sidebar.dataset.width = compact ? 'compact' : 'expanded';
+  const app = $('#app');
+  if (app) app.dataset.sidebar = compact ? 'compact' : 'expanded';
+  const section = $('.sidebar-section');
+  if (section) section.textContent = t('Folders');
+  const head = $('#btn-sidebar-collapse');
+  if (head) {
+    head.setAttribute('aria-expanded', String(!compact));
+    head.title = compact ? t('Expand folders') : t('Collapse folders');
+    head.setAttribute('aria-label', head.title);
   }
-  rail.hidden = !side;
-  $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealFolderChip(folders);
+  if (remember) {
+    try { localStorage.setItem(profileKey('uno-sidebar-width'), compact ? 'compact' : 'expanded'); }
+    catch (e) { /* keep this window's choice */ }
+  }
+  paintFolderTabs();
+  revealFolderChip($('#folders'));
 }
 
 // Static line icons for the side rail when Telegram did not supply an emoji.
@@ -1982,6 +2066,21 @@ function folderIcon(id, emoticon, title = '') {
   return glyph;
 }
 
+// What a folder is called in the rail. A title with no letters or digits in it
+// is not a name: a folder titled "." or "..." is a placeholder someone left
+// behind, and it used to be drawn as a bare dot - a row with no name at all.
+// It gets the same short fallback as an empty one, short enough to fit the
+// narrow rail without an ellipsis.
+function folderTitle(title) {
+  const clean = (title || '').trim();
+  if (!clean) return t('Folder');
+  // Only punctuation or invisible marks is a placeholder, not a name: "." and
+  // "..." are what a half-made folder looks like. A letter, a digit or an emoji
+  // is a name someone meant, and two emoji-only folders stay distinct.
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clean)) return t('Folder');
+  return clean;
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
@@ -1992,7 +2091,7 @@ function renderFolderChips() {
   if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
-      : ['telegram:' + f.id, f.title || t('Telegram folder'), f.emoticon || '']);
+      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '']);
     if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
@@ -2029,13 +2128,22 @@ function renderFolderChips() {
       badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
+      // Compact draws the name and the count on hover or focus: the same words
+      // the expanded row shows, so collapsing loses no information.
+      const tip = document.createElement('span');
+      tip.className = 'folder-tip';
+      tip.setAttribute('aria-hidden', 'true');
       const glyph = folderIcon(id, icon, title);
       if (glyph) chip.append(glyph);
-      chip.append(label, badge);
+      chip.append(label, badge, tip);
       return chip;
     }));
     bar.dataset.layout = layout;
     bar.scrollLeft = scroll;
+    // One row is in the Tab order and the arrows move between them, the same
+    // pattern the emoji categories use: a list of twelve folders is not twelve
+    // Tab stops before the chat list.
+    paintFolderTabs();
     if (focused) {
       const chips = $$('.chip', bar);
       (chips.find((chip) => chip.dataset.folder === focused)
@@ -2059,12 +2167,59 @@ function renderFolderChips() {
     chip.setAttribute('aria-pressed', String(active));
     const badge = chip.querySelector('.folder-badge');
     const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
-    badge.hidden = !count;
+    // The badge keeps its column whether or not this folder has unreads: the
+    // column is fixed so the labels end on one axis, and a hidden element would
+    // take its space with it.
+    badge.hidden = false;
+    badge.style.visibility = count ? '' : 'hidden';
     const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
     if (count && badge.textContent !== display) badge.textContent = display;
+    chip.dataset.unread = count ? '1' : '0';
+    const tip = chip.querySelector('.folder-tip');
+    const tipText = count ? `${chip.title} · ${numbers.format(count)}` : chip.title;
+    if (tip && tip.textContent !== tipText) tip.textContent = tipText;
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+}
+
+// One folder row is the list's Tab stop, and the arrows move between rows in the
+// reading direction. Home and End jump to the ends, Shift+F10 opens the row's menu
+// where a keyboard has no right-click, and the selected row keeps the stop so the
+// Tab order does not move under the reader when the filter changes.
+function paintFolderTabs() {
+  const bar = $('#folders');
+  if (!bar) return;
+  const chips = $$('.chip', bar);
+  if (!chips.length) return;
+  const active = chips.find((chip) => chip.dataset.folder === state.folder) || chips[0];
+  for (const chip of chips) chip.tabIndex = chip === active ? 0 : -1;
+}
+
+function folderListKeydown(event) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const bar = $('#folders');
+  const chip = event.target.closest('.chip');
+  if (!bar || !chip) return;
+  // Shift+F10 and the context-menu key belong to bindFolderMenu's own handler.
+  if (event.shiftKey) return;
+  const chips = $$('.chip', bar);
+  const at = chips.indexOf(chip);
+  const step = getComputedStyle(bar).direction === 'rtl' ? -1 : 1;
+  let to;
+  switch (event.key) {
+    case 'ArrowDown': to = at + 1; break;
+    case 'ArrowUp': to = at - 1; break;
+    case 'ArrowRight': to = at + step; break;
+    case 'ArrowLeft': to = at - step; break;
+    case 'Home': to = 0; break;
+    case 'End': to = chips.length - 1; break;
+    default: return;
+  }
+  const next = chips[to];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
 }
 
 let folderMenuTarget = null;
@@ -2334,6 +2489,7 @@ function bindFolderMenu() {
       event.preventDefault();
     }
   });
+  bar.addEventListener('keydown', folderListKeydown);
   menu.addEventListener('click', event => {
     const button = event.target.closest('[data-folder-action]');
     if (!event.isTrusted || !button) return;
@@ -2352,7 +2508,9 @@ function bindFolderMenu() {
       // Use its identity, not its DOM node, to return to the same folder.
       folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
-      $('#folder-position').focus();
+      // The position switch is gone with the strip: the sidebar's width is its own
+      // control, so this lands on the first control of the dialog that is left.
+      ($('#settings-close') || $('#settings')).focus();
     }
   });
   menu.addEventListener('keydown', event => {
@@ -3823,10 +3981,57 @@ async function runChatMenuAction(action) {
     }
     await fetchDialogSnapshot(current);
   } catch (err) {
-    if (current()) toast(t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.'), true);
+    if (current()) {
+      // An uncertain pin is not a failure: it is red only when the core says
+      // Telegram refused it or that nothing was attempted.
+      const uncertain = err?.outcome === 'unverified';
+      toast(dialogActionFailureCopy(action, err, confirmed), !uncertain);
+      // The list is the one place that can settle it, so it is refreshed once
+      // rather than left showing a state nobody confirmed.
+      if (uncertain) await fetchDialogSnapshot(current);
+    }
   } finally {
     pendingChatMenuActions.delete(actionKey);
   }
+}
+
+// A chat action that did not confirm is one of three different pieces of news,
+// and the generic sentence this replaced told a person none of them: whether
+// Telegram refused it, whether it may have gone through, or whether nothing was
+// attempted. The reason comes from the core as a stable code, so the words are
+// chosen here and translated with the rest of the page.
+function dialogActionFailureCopy(action, err, confirmed) {
+  // Only pin and unpin have a sentence of their own here. The same caller also
+  // runs mark as read, mark as unread and mute, and telling somebody their
+  // "pin" failed when they marked a chat unread would be worse than the generic
+  // sentence it replaced.
+  const pinning = action === 'pin';
+  const pinAction = action === 'pin' || action === 'unpin';
+  // A rate limit is the one refusal that says when to try again, and losing
+  // that number would be worse than the sentence it replaced.
+  if (err?.outcome === 'refused' && err.retryAfter > 0) {
+    return t('Telegram asked to wait {seconds} seconds before trying this again.').replace('{seconds}', String(err.retryAfter));
+  }
+  if (err?.outcome === 'refused') {
+    if (!pinAction) return t('Telegram refused that change.');
+    switch (err.reason) {
+      case 'pin_limit': return t('Telegram refused: this account has reached its limit of pinned chats.');
+      case 'empty_chat': return t('Telegram refused: a chat with a person needs a message before it can be pinned.');
+      case 'chat_private': return t('Telegram refused: you are no longer in that chat.');
+      case 'peer_invalid': return t('Telegram refused: that chat no longer exists.');
+      case 'admin_required': return t('Telegram refused: you need to be an admin in that chat to do this.');
+      case 'write_forbidden': return t('Telegram refused: you cannot change that chat.');
+      default: return pinning ? t('Telegram refused to pin this chat.') : t('Telegram refused to unpin this chat.');
+    }
+  }
+  if (err?.outcome === 'unverified') {
+    if (!pinAction) return t('Uno could not confirm that change. Check the chat list before trying again.');
+    return pinning
+      ? t('Uno could not confirm whether the chat was pinned. Check the chat list before trying again.')
+      : t('Uno could not confirm whether the chat was unpinned. Check the chat list before trying again.');
+  }
+  if (err?.outcome === 'stale') return t('The chat could not be read, so nothing was changed. Try again.');
+  return t(confirmed ? 'Chat updated, but the list did not refresh.' : 'Could not confirm the update. Check the chat list before trying again.');
 }
 
 // All three archive controls share one in-flight lock. The original peer,
@@ -5087,14 +5292,88 @@ function restoreDraft() {
   // that no longer fit are dropped here rather than drawn on this draft.
   setComposerFormat(draftFormatOf(state.active, box.value));
   renderComposerMirror();
+  // The row is painted from here as well as from the count: opening a chat with
+  // a saved draft restores the text without the person touching the composer,
+  // and a row that waits for a keystroke would show the wrong control until
+  // they typed and deleted something.
+  updateComposerCount();
 }
 
-// A local emoji set: no API call, no picker state to sync, works offline.
-const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤗 🤭 🤔 🤐 😐 😑 😶 ' +
+// The picker's own data: a local set, grouped the way the tabs draw it. No
+// API call, no network, nothing to sync, works offline.
+const EMOJI_GROUPS = [
+  { id: 'faces', label: 'Faces', items: ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤗 🤭 🤔 🤐 😐 😑 😶 ' +
   '😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 ' +
-  '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
-  '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
-  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
+  '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ').split(' ') },
+  { id: 'people', label: 'Hands and hearts', items: ('👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ').split(' ') },
+  { id: 'things', label: 'Things', items: ('🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ') },
+];
+const EMOJI = EMOJI_GROUPS.flatMap((group) => group.items);
+// The hand shapes that carry a skin tone, and the five modifiers after the
+// default one. A tone is appended to the base glyph, never to the variation
+// selector, which is why the selector is stripped first.
+const EMOJI_TONED = new Set(['\u{1F44D}', '\u{1F44E}', '\u{1F44C}', '\u{270C}\u{FE0F}', '\u{1F91E}', '\u{1F91F}', '\u{1F918}', '\u{1F44A}', '\u{270A}', '\u{1F91B}', '\u{1F91C}', '\u{1F44F}', '\u{1F64C}', '\u{1F450}', '\u{1F932}', '\u{1F91D}', '\u{1F64F}', '\u{1F4AA}']);
+const EMOJI_TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
+// Each tone needs its own name. Six buttons all called "Skin tone" are six
+// identical controls to a screen reader, and on a platform with no colour emoji
+// font they draw as six identical boxes. The order is the array's.
+const EMOJI_TONE_NAMES = ['Default', 'Light', 'Light medium', 'Medium', 'Medium dark', 'Dark'];
+// The shortcode table is declared further down the file, so the name map is
+// built on first use rather than at load time.
+let emojiNameMap = null;
+function emojiNames() {
+  if (emojiNameMap) return emojiNameMap;
+  emojiNameMap = new Map();
+  for (const [name, char] of Object.entries(EMOJI_SHORTCODES)) {
+    if (!emojiNameMap.has(char)) emojiNameMap.set(char, []);
+    emojiNameMap.get(char).push(name);
+  }
+  return emojiNameMap;
+}
+let emojiTab = 'recent';
+let emojiQuery = '';
+let emojiTone = localStorage.getItem(profileKey('emoji-tone')) || '';
+function emojiRecents() {
+  try {
+    const list = JSON.parse(localStorage.getItem(profileKey('emoji-recents')) || '[]');
+    return Array.isArray(list) ? list.filter((char) => typeof char === 'string' && EMOJI.includes(char)) : [];
+  } catch { return []; }
+}
+function rememberEmoji(char) {
+  const next = [char, ...emojiRecents().filter((seen) => seen !== char)].slice(0, 24);
+  localStorage.setItem(profileKey('emoji-recents'), JSON.stringify(next));
+}
+function tonedEmoji(char) {
+  return emojiTone && EMOJI_TONED.has(char) ? char.replace(/\uFE0F$/, '') + emojiTone : char;
+}
+function emojiButtons() {
+  return [...$('#emoji-body').querySelectorAll('button[data-emoji]')];
+}
+function emojiMatches(query) {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return null;
+  return EMOJI.filter((char) => (emojiNames().get(char) || []).some((name) => name.includes(wanted)));
+}
+function paintEmoji() {
+  const searching = emojiQuery.trim().length > 0;
+  const tabs = [{ id: 'recent', label: t('Recent'), items: emojiRecents() }]
+    .filter((tab) => tab.items.length)
+    .concat(EMOJI_GROUPS.map((group) => ({ id: group.id, label: t(group.label), items: group.items })));
+  if (!tabs.some((tab) => tab.id === emojiTab)) emojiTab = tabs[0].id;
+  const strip = $('#emoji-tabs');
+  strip.hidden = searching;
+  strip.innerHTML = tabs.map((tab) =>
+    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
+  const items = searching ? emojiMatches(emojiQuery) : (tabs.find((tab) => tab.id === emojiTab)?.items || []);
+  $('#emoji-body').innerHTML = items.length
+    ? items.map((char) => `<button type="button" tabindex="-1" data-emoji="${esc(char)}" aria-label="${esc((emojiNames().get(char) || []).slice(0, 3).join(', ') || char)}">${esc(tonedEmoji(char))}</button>`).join('')
+    : `<p class="emoji-empty">${esc(t('No emoji found'))}</p>`;
+  const foot = $('#emoji-foot');
+  foot.setAttribute('role', 'group');
+  foot.setAttribute('aria-label', t('Skin tone'));
+  foot.innerHTML = EMOJI_TONES.map((tone, index) =>
+    `<button type="button" data-emoji-tone="${index}" aria-pressed="${String(tone === emojiTone)}" aria-label="${esc(t(EMOJI_TONE_NAMES[index]))}" title="${esc(t(EMOJI_TONE_NAMES[index]))}">\u270B${tone}</button>`).join('');
+}
 
 // A shortcode is the emoji's name between colons, typed where a word starts:
 // ":smi" offers smile, ":tada" offers tada. Telegram Desktop offers the same
@@ -5214,25 +5493,81 @@ function closeEmoji(restore = false) {
 
 function renderEmoji() {
   const pop = $('#emoji-pop');
-  if (pop.dataset.ready) return;
-  pop.innerHTML = EMOJI.map((e) => `<button type="button" tabindex="-1" data-emoji="${e}">${e}</button>`).join('');
+  if (pop.dataset.ready) { paintEmoji(); return; }
   pop.dataset.ready = '1';
+  paintEmoji();
   pop.addEventListener('click', (ev) => {
+    const tab = ev.target.closest('[data-emoji-tab]');
+    if (tab) {
+      emojiTab = tab.dataset.emojiTab;
+      emojiQuery = '';
+      $('#emoji-search').value = '';
+      paintEmoji();
+      emojiButtons()[0]?.focus({ preventScroll: true });
+      return;
+    }
+    const tone = ev.target.closest('[data-emoji-tone]');
+    if (tone) {
+      emojiTone = EMOJI_TONES[Number(tone.dataset.emojiTone)] || '';
+      if (emojiTone) localStorage.setItem(profileKey('emoji-tone'), emojiTone);
+      else localStorage.removeItem(profileKey('emoji-tone'));
+      paintEmoji();
+      return;
+    }
     const b = ev.target.closest('button[data-emoji]');
     if (!b) return;
     if (!emojiCurrent?.()) return closeEmoji();
+    rememberEmoji(b.dataset.emoji);
     closeEmoji();
-    insertAtCursor($('#composer'), b.dataset.emoji);
+    insertAtCursor($('#composer'), tonedEmoji(b.dataset.emoji));
     saveDraft();
   });
-  // Arrow keys follow the actual CSS grid, including after a resize. Native
-  // button activation inserts an emoji; Tab leaves the entire picker.
-  const buttons = [...pop.children];
+  $('#emoji-search').addEventListener('input', (event) => {
+    emojiQuery = event.target.value;
+    paintEmoji();
+  });
+  // Arrow keys follow the actual CSS grid, including after a resize and after
+  // the tab or the search repainted it. Native button activation inserts an
+  // emoji; Tab leaves the entire picker.
   pop.addEventListener('keydown', (event) => {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const tab = event.target.closest('[data-emoji-tab]');
+    if (tab) {
+      // One category is in the Tab order at a time and the arrows move between
+      // them without leaving the strip, so a keyboard user is not stuck on the
+      // category the picker happened to open on. Down enters the grid and Up
+      // from its top row comes back here.
+      const strip = $('#emoji-tabs');
+      const tabs = [...strip.querySelectorAll('[data-emoji-tab]')];
+      const at = tabs.indexOf(tab);
+      const step = getComputedStyle(strip).direction === 'rtl' ? -1 : 1;
+      let to;
+      switch (event.key) {
+        case 'Home': to = 0; break;
+        case 'End': to = tabs.length - 1; break;
+        case 'ArrowRight': to = at + step; break;
+        case 'ArrowLeft': to = at - step; break;
+        case 'ArrowDown':
+          event.preventDefault();
+          emojiButtons()[0]?.focus();
+          return;
+        default: return;
+      }
+      const wanted = tabs[to];
+      if (!wanted) return;
+      event.preventDefault();
+      emojiTab = wanted.dataset.emojiTab;
+      emojiQuery = '';
+      $('#emoji-search').value = '';
+      paintEmoji();
+      [...$('#emoji-tabs').querySelectorAll('[data-emoji-tab]')]
+        .find((el) => el.dataset.emojiTab === emojiTab)?.focus();
+      return;
+    }
+    const buttons = emojiButtons();
     const i = buttons.indexOf(event.target);
     if (i < 0) return;
-    const style = getComputedStyle(pop);
+    const style = getComputedStyle($('#emoji-body'));
     const columns = style.gridTemplateColumns.split(' ').length;
     const forward = style.direction === 'rtl' ? -1 : 1;
     let next;
@@ -5249,6 +5584,11 @@ function renderEmoji() {
     // Don't wrap a horizontal move onto another row.
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
         buttons[next]?.offsetTop !== event.target.offsetTop) return;
+    // Up out of the top row belongs to the category strip, not to nothing.
+    if (event.key === 'ArrowUp' && next < 0) {
+      $('#emoji-tabs [aria-selected="true"]')?.focus();
+      return;
+    }
     buttons[next]?.focus();
   });
 }
@@ -6220,10 +6560,383 @@ function attachRoundSeek(player, surface, key) {
   return strip;
 }
 
-async function playVideo(btn) {
+/* ---- The video player -----------------------------------------------------
+   A video opens over the conversation in a dialog, the way a photo opens in
+   the viewer: it is something you watch, not something you inspect in a chat
+   row. The card underneath keeps its poster and its Download action, and the
+   player adds what a streaming site has.
+
+   Two rules shape everything below. The player is on screen from the click,
+   with the poster the card was already showing, so the person never reads a
+   status line where the picture belongs. And the chat is never touched while
+   it plays: the position, the buffered range and the size all come from the
+   video element and live in the dialog, not in the message row. */
+
+const PLAYER_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const PLAYER_HIDE_MS = 2600;
+
+const playerView = {
+  opener: null, intent: null, hideTimer: 0, lastVolume: 1, dragging: false, painted: '',
+};
+
+const PLAYER_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path d="M16 8l5 8M21 8l-5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/></svg>',
+  shrink: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 20v-5h5M15 4v5h5M9 20v-5H4"/></svg>',
+};
+
+function playerNode(id) { return document.getElementById(id); }
+
+/* Time runs left to right in both languages, so the step controls mean the same
+   thing in both: Back is earlier in the clip and Forward is later, whatever the
+   row's order or the arrow art does. A mirrored row moves the buttons, never the
+   arithmetic - a control labelled "Back 10 seconds" that adds ten is a lie in
+   Arabic only, which is the worst kind. */
+
+function playerTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/* The buffered range the transport draws. A seekable stream reports several
+   ranges; the one under the playhead is the one worth showing. */
+function playerBufferedEnd(video, at) {
+  try {
+    const ranges = video.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (at >= ranges.start(i) - 0.25 && at <= ranges.end(i) + 0.25) return ranges.end(i);
+    }
+    if (ranges.length) return ranges.end(ranges.length - 1);
+  } catch (_) { /* No ranges yet is not an error. */ }
+  return 0;
+}
+
+/* The row the player was opened from is the source of truth: when it is rebuilt
+   because that message changed - its media replaced or removed - the window
+   closes instead of playing a picture the conversation no longer has. An
+   unrelated edit patches its own row and leaves this one connected. A paused
+   clip fires no media event to bring the next paint, so replacing the row calls
+   this itself rather than waiting for one that may never come. */
+function playerOpenerCheck() {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open || !playerView.opener || playerView.opener.isConnected) return false;
+  closeVideoPlayer();
+  return true;
+}
+
+/* One place that draws the transport, so the seek bar, the clock and the
+   buffered range can never disagree with the element they describe. */
+function paintPlayer() {
+  const dialog = playerNode('player');
+  const video = playerNode('player-video');
+  if (!dialog || !video || !dialog.open) return;
+  // The row the player was opened from is the source of truth: when it is
+  // rebuilt because that message changed - its media replaced or removed - the
+  // window closes instead of playing a picture the conversation no longer has.
+  // An unrelated edit patches its own row and leaves this one connected.
+  if (playerOpenerCheck()) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  const at = video.currentTime || 0;
+  const seek = playerNode('player-seek');
+  if (!playerView.dragging) {
+    seek.max = String(duration || 0);
+    seek.value = String(Math.min(at, duration || 0));
+    seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    seek.style.setProperty('--buffered', `${duration ? (playerBufferedEnd(video, at) / duration) * 100 : 0}%`);
+  }
+  playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(duration)}`;
+  const paused = video.paused;
+  const toggle = playerNode('player-toggle');
+  if (playerView.painted !== (paused ? 'paused' : 'playing')) {
+    playerView.painted = paused ? 'paused' : 'playing';
+    toggle.innerHTML = paused ? PLAYER_ICONS.play : PLAYER_ICONS.pause;
+    toggle.setAttribute('aria-label', t(paused ? 'Play' : 'Pause'));
+    playerNode('player-big').hidden = !paused;
+    dialog.dataset.state = paused ? 'paused' : 'playing';
+  }
+  const muted = video.muted || !video.volume;
+  const mute = playerNode('player-mute');
+  mute.innerHTML = muted ? PLAYER_ICONS.muted : PLAYER_ICONS.sound;
+  mute.setAttribute('aria-label', t(muted ? 'Unmute' : 'Mute'));
+  playerNode('player-volume').value = String(muted ? 0 : video.volume);
+}
+
+function playerShowChrome(show = true) {
+  const bar = playerNode('player-bar');
+  const dialog = playerNode('player');
+  if (!bar || !dialog) return;
+  clearTimeout(playerView.hideTimer);
+  bar.classList.toggle('is-hidden', !show);
+  dialog.classList.toggle('is-idle', !show);
+  if (show && !playerNode('player-video').paused) {
+    playerView.hideTimer = setTimeout(() => playerShowChrome(false), PLAYER_HIDE_MS);
+  }
+}
+
+function playerSetVolume(value) {
+  const video = playerNode('player-video');
+  const next = Math.max(0, Math.min(1, value));
+  video.volume = next;
+  video.muted = next === 0;
+  if (next > 0) playerView.lastVolume = next;
+  paintPlayer();
+}
+
+function playerToggle() {
+  const video = playerNode('player-video');
+  if (video.paused) video.play().catch(() => { /* The transport stays usable. */ });
+  else video.pause();
+}
+
+function playerStep(seconds) {
+  const video = playerNode('player-video');
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  if (!duration) return;
+  video.currentTime = Math.max(0, Math.min(duration, (video.currentTime || 0) + seconds));
+  paintPlayer();
+  playerShowChrome(true);
+}
+
+/* The stage asks for the screen, not the dialog: a dialog element refuses
+   requestFullscreen outright ("Dialog elements are invalid"), which is how this
+   button once did nothing at all. */
+function playerFullscreen() {
+  const stage = playerNode('player-stage');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (stage && stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
+}
+
+function playerFail(text) {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open) return;
+  const video = playerNode('player-video');
+  video.pause();
+  playerNode('player-error-text').textContent = text;
+  playerNode('player-error').hidden = false;
+  // A transport over a video that cannot play is a row of buttons that do
+  // nothing; the sentence, the retry and the close are the whole surface.
+  dialog.classList.add('is-failed');
+  playerShowChrome(false);
+}
+
+function closeVideoPlayer() {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open) return;
+  const video = playerNode('player-video');
+  const opener = playerView.opener;
+  clearTimeout(playerView.hideTimer);
+  playerView.intent = null;
+  playerView.opener = null;
+  playerView.painted = '';
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  playerNode('player-poster').removeAttribute('src');
+  playerNode('player-poster').hidden = true;
+  playerNode('player-backdrop').style.removeProperty('background-image');
+  playerNode('player-backdrop').classList.remove('is-on');
+  playerNode('player-error').hidden = true;
+  playerNode('player-stage').removeAttribute('style');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  dialog.close();
+  dialog.hidden = true;
+  if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+}
+
+/* Opening is synchronous on purpose: the dialog and the poster are on screen
+   before the core is asked for anything, so the click never lands on an empty
+   box and no status line is ever shown where the picture belongs. */
+function openVideoPlayer(btn) {
   const { peer, id } = btn.dataset;
+  const dialog = playerNode('player');
+  if (!dialog || dialog.open) return;
   const scope = chatMenuScope();
   if (state.active !== peer || state.selectMode || accountView.changing) return;
+  const video = playerNode('player-video');
+  const stage = playerNode('player-stage');
+  const poster = playerNode('player-poster');
+  const surface = btn.closest('.video-surface') || btn;
+  const thumb = $('.poster img', surface);
+  const key = JSON.stringify([scope, peer, id]);
+  const intent = { peer, id, scope, key, load: state.chatLoad, started: performance.now() };
+  playerView.opener = btn;
+  playerView.intent = intent;
+  playerView.painted = '';
+  playerView.dragging = false;
+  const backdrop = playerNode('player-backdrop');
+  if (thumb && thumb.complete && thumb.naturalWidth) {
+    const source = thumb.currentSrc || thumb.src;
+    poster.src = source;
+    poster.hidden = false;
+    backdrop.style.backgroundImage = `url("${source}")`;
+    backdrop.classList.add('is-on');
+  } else {
+    poster.removeAttribute('src');
+    poster.hidden = true;
+    backdrop.style.removeProperty('background-image');
+    backdrop.classList.remove('is-on');
+  }
+  // The picture is contained inside the stage box and the poster fills that
+  // same box, so the window cannot change shape between the click and the
+  // first frame: there is one frame and both of them are drawn in it.
+  playerNode('player-error').hidden = true;
+  dialog.classList.remove('is-failed');
+  const download = playerNode('player-download');
+  download.dataset.peer = peer;
+  download.dataset.msgId = id;
+  download.dataset.format = btn.dataset.format || '';
+  download.hidden = !(useBridge() && videoSaveEligible(state.messages.find((m) => m.peer_key === peer && m.msg_id === Number(id))));
+  playerNode('player-speed').value = String(video.playbackRate || 1);
+  dialog.dataset.state = 'paused';
+  dialog.hidden = false;
+  dialog.showModal();
+  stage.focus({ preventScroll: true });
+  playerShowChrome(true);
+  paintPlayer();
+  // The same predicate the card's own wait used: the conversation is still the
+  // one this player was opened from, by the same rules the rest of the page
+  // uses, so a player left open across a chat change cannot start a video.
+  const sameChat = () => state.active === peer && state.chatLoad === intent.load &&
+    chatMenuScope() === scope && !accountView.changing;
+  const live = () => playerView.intent === intent && dialog.open;
+  let job = videoRequests.get(key);
+  if (!job) {
+    job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+      .finally(() => videoRequests.delete(key));
+    videoRequests.set(key, job);
+  }
+  job.then((result) => {
+    if (!live()) return;
+    if (!sameChat()) return closeVideoPlayer();
+    const src = playbackURL(result?.url);
+    if (!src) return playerFail(t('Video could not be played. Try again.'));
+    video.src = src;
+    // The click is the intent to watch, so playback starts on its own when the
+    // window still has focus. A blocked autoplay leaves the poster and the
+    // transport exactly as they are, with nothing said about it.
+    if (document.hasFocus()) video.play().catch(() => {});
+  }).catch(() => { if (live()) playerFail(t('Video could not be played. Try again.')); });
+}
+
+function bindVideoPlayer() {
+  const dialog = playerNode('player');
+  if (!dialog || dialog.dataset.bound) return;
+  dialog.dataset.bound = '1';
+  const video = playerNode('player-video');
+  const seek = playerNode('player-seek');
+  const speed = playerNode('player-speed');
+  for (const rate of PLAYER_SPEEDS) {
+    const option = document.createElement('option');
+    option.value = String(rate);
+    option.textContent = `${rate}x`;
+    speed.append(option);
+  }
+  speed.value = '1';
+  playerNode('player-toggle').addEventListener('click', playerToggle);
+  playerNode('player-big').addEventListener('click', playerToggle);
+  playerNode('player-back').addEventListener('click', () => playerStep(-10));
+  playerNode('player-forward').addEventListener('click', () => playerStep(10));
+  playerNode('player-mute').addEventListener('click', () => {
+    const muted = video.muted || !video.volume;
+    playerSetVolume(muted ? (playerView.lastVolume || 1) : 0);
+  });
+  playerNode('player-volume').addEventListener('input', (event) => playerSetVolume(Number(event.target.value)));
+  speed.addEventListener('change', () => {
+    const rate = Number(speed.value) || 1;
+    video.playbackRate = rate;
+    playerShowChrome(true);
+  });
+  playerNode('player-fullscreen').addEventListener('click', playerFullscreen);
+  playerNode('player-close').addEventListener('click', closeVideoPlayer);
+  playerNode('player-retry').addEventListener('click', () => {
+    const opener = playerView.opener;
+    const intent = playerView.intent;
+    closeVideoPlayer();
+    if (opener && opener.isConnected && intent) openVideoPlayer(opener);
+  });
+  playerNode('player-download').addEventListener('click', (event) => saveVideo(event.currentTarget));
+  seek.addEventListener('input', () => {
+    playerView.dragging = true;
+    const at = Number(seek.value) || 0;
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(video.duration || 0)}`;
+  });
+  const commitSeek = () => {
+    if (!playerView.dragging) return;
+    playerView.dragging = false;
+    video.currentTime = Number(seek.value) || 0;
+    paintPlayer();
+    playerShowChrome(true);
+  };
+  seek.addEventListener('change', commitSeek);
+  seek.addEventListener('pointerup', commitSeek);
+  video.addEventListener('loadeddata', () => {
+    if (!dialog.open) return;
+    playerNode('player-poster').hidden = true;
+  });
+  for (const name of ['timeupdate', 'progress', 'durationchange', 'seeked', 'loadedmetadata']) {
+    video.addEventListener(name, () => { if (dialog.open) paintPlayer(); });
+  }
+  for (const name of ['play', 'pause', 'playing', 'ended', 'waiting']) {
+    video.addEventListener(name, () => { if (dialog.open) { paintPlayer(); playerShowChrome(true); } });
+  }
+  video.addEventListener('error', () => {
+    if (!dialog.open || !video.getAttribute('src')) return;
+    const code = video.error?.code;
+    playerFail(t(code === 3 || code === 4 ? 'This video format cannot be played in Uno.' : 'Video could not be played. Try again.'));
+  });
+  video.addEventListener('click', playerToggle);
+  video.addEventListener('dblclick', playerFullscreen);
+  dialog.addEventListener('pointermove', () => playerShowChrome(true));
+  dialog.addEventListener('focusin', () => playerShowChrome(true));
+  // A click on the backdrop is the dialog itself, not the stage inside it: that
+  // is the gesture a person makes to put the player away.
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) closeVideoPlayer(); });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeVideoPlayer(); });
+  dialog.addEventListener('keydown', (event) => {
+    const target = event.target;
+    if (target && target.matches && target.matches('select, input[type="range"]') &&
+        !['Escape', ' ', 'Spacebar'].includes(event.key)) return;
+    // The timeline is not mirrored, so neither are the keys that walk it.
+    const forward = 'ArrowRight';
+    const back = 'ArrowLeft';
+    switch (event.key) {
+      case ' ': case 'Spacebar': case 'k': case 'K':
+        event.preventDefault(); playerToggle(); break;
+      case forward: event.preventDefault(); playerStep(5); break;
+      case back: event.preventDefault(); playerStep(-5); break;
+      case 'l': case 'L': event.preventDefault(); playerStep(10); break;
+      case 'j': case 'J': event.preventDefault(); playerStep(-10); break;
+      case 'ArrowUp': event.preventDefault(); playerSetVolume(video.volume + 0.1); playerShowChrome(true); break;
+      case 'ArrowDown': event.preventDefault(); playerSetVolume(video.volume - 0.1); playerShowChrome(true); break;
+      case 'm': case 'M': event.preventDefault(); playerNode('player-mute').click(); break;
+      case 'f': case 'F': event.preventDefault(); playerFullscreen(); break;
+      case 'Escape': event.preventDefault(); closeVideoPlayer(); break;
+      default: break;
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const full = document.fullscreenElement === playerNode('player-stage');
+    const button = playerNode('player-fullscreen');
+    button.innerHTML = full ? PLAYER_ICONS.shrink : PLAYER_ICONS.expand;
+    button.setAttribute('aria-label', t(full ? 'Exit fullscreen' : 'Fullscreen'));
+  });
+}
+
+async function playVideo(btn) {
+  const { peer, id, kind } = btn.dataset;
+  const scope = chatMenuScope();
+  if (state.active !== peer || state.selectMode || accountView.changing) return;
+  // A video opens in the player; a round video is watched where it sits and
+  // keeps the strip below. Two surfaces, because they are two different things:
+  // one is a clip you watch, the other is a note in a conversation.
+  if (kind !== 'round') { openVideoPlayer(btn); return; }
   const key = JSON.stringify([scope, peer, id]);
   if (videoIntent?.key === key && videoIntent.load === state.chatLoad) return;
   if (videoIntent) stopVideoWait(videoIntent);
@@ -6534,6 +7247,16 @@ function audioScrubber(player, seed, seconds, label) {
   return scrub;
 }
 
+// What the window says about a mouse, in the same line the playback probe
+// already reports. The packaged app is the only place this answer is real: a
+// browser reports what its own launch says, and a headless one reports no hover
+// because no mouse is attached, not because the page asked for it. Every hover
+// affordance in the page depends on it, so it is worth a line in the log.
+function windowMediaNote() {
+  const ask = (query) => (window.matchMedia && window.matchMedia(query).matches ? 'yes' : 'no');
+  return ` (window hover=${ask('(hover: hover)')} hoverNone=${ask('(hover: none)')} coarse=${ask('(pointer: coarse)')} fine=${ask('(pointer: fine)')})`;
+}
+
 // The build's playback probe: play a two second clip the core serves, seek in
 // it, and report what happened. It runs only when the core says it was started
 // for a probe, which a shipped app never is.
@@ -6558,7 +7281,7 @@ async function runMediaProbe() {
       v.addEventListener('seeked', resolve, { once: true });
       setTimeout(() => reject(new Error('seek did not finish')), 15000);
     });
-    await report('seeked to ' + v.currentTime.toFixed(2));
+    await report('seeked to ' + v.currentTime.toFixed(2) + windowMediaNote());
   } catch (err) {
     await report('failed: ' + (err && err.message ? err.message : String(err)));
   }
@@ -6655,12 +7378,11 @@ function inlineImage(m, kind) {
   const photo = kind === 'photo';
   const info = mediaInfoOf(m);
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
-  // The message's own dimensions, when Telegram sent them, give the picture its
-  // footprint before a byte of it arrives: the box is the shape of the photo, so
-  // it never collapses to a card and never jumps when the file lands.
-  const w = Number(info.w) || 0;
-  const h = Number(info.h) || 0;
-  const shaped = photo && w > 0 && h > 0;
+  // When metadata is missing or invalid, keep the bounded CSS ratio for
+  // the life of this row. A decoded image fits inside it without cropping.
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   // A photo whose file is gone is still a photo: the same shape, with what the
   // reader needs to know inside it, rather than a card of a different size that
   // replaces the picture the message used to be.
@@ -6670,7 +7392,7 @@ function inlineImage(m, kind) {
   // after a script has looked at it: a row drawn by any path - a live message, a
   // re-render, a restored cache - says why it is empty, and the retry is offered
   // without waiting for a loader that has nothing to load.
-  return `<div class="inline-preview${photo ? ' shot' : ' inline-sticker'}${shaped ? ' shaped' : ''}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -7013,19 +7735,34 @@ function namedMediaHTML(kind, info) {
   return '';
 }
 
+// A speech bubble with a line through it: the message is gone from Telegram and
+// this copy is the only one left. Drawn at 12px, so the stroke is heavy enough to
+// read at that size and the pill around it keeps it off the message text.
+function deletedMarkIcon() {
+  return '<svg class="deleted-mark-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+    + '<path d="M2.9 3.4h10.2v6.1a1 1 0 0 1-1 1H7.1L4 13.1V10.5h-.1a1 1 0 0 1-1-1z"/>'
+    + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
+}
+
 function bubbleContent(m) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
   let after = '';
   if (m.deleted) {
-    html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
+    // An icon rather than the word: one mark reads the same in every language, so
+    // Arabic does not need its own word for it. The name stays for a screen
+    // reader, and the title explains the whole situation on hover.
+    html += `<span class="deleted-mark" role="img" aria-label="${esc(t('deleted'))}" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${deletedMarkIcon()}</span>`;
   }
   let timeOverlaid = false;
+  let cinemaPhoto = false;
+  const hasCaption = typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text);
+  const geometry = m.media_kind === 'photo' ? mediaInfoOf(m) : null;
   // A missing photo or sticker is drawn by its own shape, which already says
   // what it is: only the kinds that have no shape at all fall back to the card.
-  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true &&
-    !['photo', 'sticker', 'gif'].includes(m.media_kind);
+  const missing = Boolean(m.media_kind) && !['photo', 'sticker', 'gif'].includes(m.media_kind) &&
+    mediaInfoOf(m).missing === true;
   if (missing) {
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {
@@ -7033,7 +7770,14 @@ function bubbleContent(m) {
   } else if (isVideoSticker(m)) {
     html += animationHTML(m, t('Sticker'));
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
+    // Only single, known-size portrait photos can opt into the Cinema card.
+    // This is layout only: use the original preview/viewer and its identity.
+    cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
+      !m.noforwards && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
+    if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
+    if (cinemaPhoto) html += '<div class="cinema-photo-copy">';
     timeOverlaid = m.media_kind === 'photo';
   } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
     // Nothing is downloaded until the person presses play: a chat full of
@@ -7136,7 +7880,7 @@ function bubbleContent(m) {
     html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
-  if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
+  if (hasCaption) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
@@ -7146,6 +7890,7 @@ function bubbleContent(m) {
     // leaving a line that tells nobody anything.
     html += missingMediaHTML('');
   }
+  if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
@@ -8597,6 +9342,12 @@ function replaceStableMessageRow(box, idx, msg, previous) {
 }
 
 function replaceRow(msg, previous) {
+  replaceRowNodes(msg, previous);
+  // The opener lives in this row, so this is the moment it can be lost.
+  playerOpenerCheck();
+}
+
+function replaceRowNodes(msg, previous) {
   const idx = state.messages.findIndex(m => m.msg_id === msg.msg_id);
   const box = $('#messages');
   if (videoIntent?.peer === msg.peer_key && videoIntent.id === String(msg.msg_id) &&
@@ -8835,6 +9586,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  sharedMedia?.close(false);
   cancelDraftSave();
   cancelServerDraft();
   closeJoinRequests();
@@ -8943,6 +9695,9 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  sharedMedia?.close(false);
+  // The Vault is the index of the peer it was opened for.
+  if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
@@ -9663,6 +10418,241 @@ function messageTextUnits(text) {
   return String(text || '').length;
 }
 
+/* ---------- voice notes ---------- */
+// The row carries one primary control: the mic while the composer is empty, Send
+// the moment there is text or a staged attachment. The mic is drawn only when
+// the core reports voice support and a recorder is installed, so a build without
+// capture shows no button rather than one that records nothing.
+//
+// The capture half installs itself in voiceCapture: { start, stop, cancel }.
+// The core reports what it can do as a capabilities object on /api/state, which
+// the page keeps at state.status: `caps: { voice: true }`, absent or empty when
+// nothing is supported. Video calls will want the same seam.
+let voiceCapture = null;
+let voiceRecording = null;   // { startedAt, tick }
+// A recorder that could use a microphone is not a microphone. The row asks for
+// the device list at boot and again whenever it changes, so a machine with no
+// capture device shows no mic rather than a control that fails when pressed.
+let voiceInputPresent = false;
+
+// The capture half. MediaRecorder over the default microphone, installed only
+// where the browser can actually record; the row still needs the core to report
+// voice support before it draws a mic, so a build or a machine without capture
+// shows no button rather than one that does nothing.
+function installVoiceCapture() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
+  const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+    .find((type) => { try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; } }) || '';
+  // Everything a recording owns lives on the session that owns it: its stream, its
+  // recorder, its chunks, its start time and its destination. Keeping any of them
+  // beside the recorder - in this closure - meant a second recording that began
+  // while the first was stopping rewrote them, and the first one's stop handler
+  // then built its blob from the second one's chunks and sent it to the first
+  // one's chat, while releasing the second one's microphone. A session now carries
+  // its own state, and nothing a later session does can reach an earlier one.
+  let current = null;
+  const release = (session) => {
+    try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+    session.stream = null;
+  };
+  voiceCapture = {
+    async start() {
+      // No destination, no recording: a note that cannot be sent anywhere must
+      // not open the microphone in the first place.
+      const destination = attachmentTarget();
+      if (!destination) throw new Error('no conversation to record into');
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination };
+      const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+      session.stream = acquired;
+      try {
+        const type = pickType();
+        const recorder = new MediaRecorder(acquired, type ? { mimeType: type } : undefined);
+        session.recorder = recorder;
+        recorder.addEventListener('dataavailable', (event) => {
+          if (event.data && event.data.size) session.chunks.push(event.data);
+        });
+        recorder.start();
+        session.startedAt = Date.now();
+      } catch (error) {
+        // The microphone is already open here. A recorder that cannot be built or
+        // started must not leave it open: the person granted capture to an app
+        // that would otherwise hold it with no bar to cancel and no way to give it
+        // back.
+        release(session);
+        throw error;
+      }
+      current = session;
+      return session;
+    },
+    stop() {
+      // The session is taken off `current` before anything asynchronous happens,
+      // so the handler below closes over this session and cannot see a later one.
+      const session = current;
+      current = null;
+      if (!session) return Promise.resolve(null);
+      const seconds = Math.max(1, Math.round((Date.now() - session.startedAt) / 1000));
+      return new Promise((resolve) => {
+        const recorder = session.recorder;
+        if (!recorder) { release(session); resolve(null); return; }
+        const type = recorder.mimeType || 'audio/webm';
+        recorder.addEventListener('stop', () => {
+          const blob = new Blob(session.chunks, { type });
+          session.chunks = [];
+          session.recorder = null;
+          release(session);
+          resolve(blob);
+        }, { once: true });
+        try { recorder.stop(); } catch (e) { release(session); resolve(null); }
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target));
+    },
+    async cancel() {
+      // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
+      // the microphone is released and no file is ever created.
+      const session = current;
+      current = null;
+      if (!session) return;
+      try { if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop(); } catch (e) { /* already stopped */ }
+      session.chunks = [];
+      session.recorder = null;
+      release(session);
+    },
+    // Whether the chat this recording was bound to is still the live one. The
+    // row asks on every repaint, so a person who leaves the chat mid-recording
+    // hears about it then rather than at send time.
+    destinationCurrent() {
+      return !!current && isAttachmentTarget(current.target);
+    },
+  };
+}
+
+// A voice note goes out on the audio path that already exists, as a file the
+// review flow would have produced, with the duration the timer showed.
+async function sendVoiceNote(blob, seconds, target) {
+  // The attachment path takes a structured destination - the peer, the account,
+  // the scope and the loaded chat - and validates it against the live one before
+  // it uploads. `textSendView` returns a predicate, not that object: handing it
+  // over made every voice note look like a conversation that had changed, so the
+  // note was discarded before it ever reached the API.
+  if (!blob || !blob.size || !target) return;
+  if (!isAttachmentTarget(target)) {
+    // Recorded here, sent somewhere else is not a send. The note is dropped and
+    // the person is told, rather than arriving in a chat they did not choose.
+    toast(t('The conversation changed. The voice note was not sent.'), true);
+    return;
+  }
+  const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
+  const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false };
+  await sendAttachment();
+}
+
+function voiceCapable() {
+  // A destination too: a mic drawn where there is nowhere to send to is a dead
+  // button, and pressing it would swallow the error that says so.
+  return state.status?.caps?.voice === true && !!voiceCapture && voiceInputPresent &&
+    !!state.active && !!attachmentTarget();
+}
+
+// Read once at boot and on every device change. A device list that cannot be
+// read counts as no microphone: the button's promise is that pressing it records.
+async function probeVoiceInput() {
+  let present = false;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    present = devices.some((device) => device.kind === 'audioinput');
+  } catch (e) {
+    present = false;
+  }
+  if (present === voiceInputPresent) return;
+  voiceInputPresent = present;
+  paintComposerControls();
+}
+
+function composerHasContent() {
+  return $('#composer').value.trim().length > 0 || !!pendingAttachment;
+}
+
+function paintComposerControls() {
+  const mic = $('#btn-mic');
+  const send = $('#btn-send');
+  const bar = $('#voice-bar');
+  if (!mic || !send || !bar) return;
+  // A recording belongs to the chat it started in. If that chat goes away - a
+  // search, a selection, another conversation - the bar closes now and the
+  // person is told, rather than the note disappearing silently at send time.
+  if (voiceRecording && voiceCapture && typeof voiceCapture.destinationCurrent === 'function' &&
+      !voiceCapture.destinationCurrent()) {
+    finishVoice(false);
+    toast(t('The conversation changed. The recording was discarded.'), true);
+    return;
+  }
+  const recording = !!voiceRecording;
+  const capable = voiceCapable();
+  const content = composerHasContent();
+  bar.hidden = !recording;
+  // The row shows what the composer can do before anything is typed: emoji, the
+  // mic and Send are all drawn, and Send is disabled rather than hidden while
+  // there is nothing to send. The mic is the one control that is absent when the
+  // build cannot record, because a mic that records nothing is worse than none.
+  mic.hidden = recording || !capable;
+  send.hidden = recording;
+  const units = messageTextUnits($('#composer').value);
+  const over = units > MESSAGE_UNIT_LIMIT;
+  send.disabled = capable ? (over || !content) : over;
+  send.setAttribute('aria-disabled', String(send.disabled));
+  // The editor and the rest of the row step aside for the recording bar.
+  for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
+    const el = $(id);
+    if (el) el.hidden = recording;
+  }
+  const labels = {
+    '#btn-mic': 'Record a voice message',
+    '#voice-cancel': 'Cancel recording',
+    '#voice-send': 'Send the voice message',
+  };
+  for (const [id, key] of Object.entries(labels)) {
+    const el = $(id);
+    if (!el) continue;
+    el.title = t(key);
+    el.setAttribute('aria-label', t(key));
+  }
+}
+
+function paintVoiceTimer() {
+  const out = $('#voice-time');
+  if (!out || !voiceRecording) return;
+  const seconds = Math.floor((Date.now() - voiceRecording.startedAt) / 1000);
+  out.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+async function startVoice() {
+  if (voiceRecording || !voiceCapable()) return;
+  try {
+    await voiceCapture.start();
+  } catch (error) {
+    return;
+  }
+  voiceRecording = { startedAt: Date.now(), tick: setInterval(paintVoiceTimer, 200) };
+  $('#voice-time').textContent = '0:00';
+  paintComposerControls();
+  $('#voice-send').focus();
+}
+
+async function finishVoice(send) {
+  const recording = voiceRecording;
+  if (!recording) return;
+  clearInterval(recording.tick);
+  voiceRecording = null;
+  paintComposerControls();
+  try {
+    if (send) await voiceCapture.stop();
+    else await voiceCapture.cancel();
+  } catch (error) {
+    // A recorder that cannot stop leaves the row as it was, claiming nothing.
+  }
+  $('#composer').focus();
+}
+
 // updateComposerCount shows the quiet counter only near the limit and marks
 // the overflow state the Send handler also refuses.
 function updateComposerCount() {
@@ -9676,10 +10666,11 @@ function updateComposerCount() {
   count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
   const send = $('#btn-send');
   if (send) {
-    send.disabled = over;
-    send.setAttribute('aria-disabled', String(over));
     send.title = over ? t('Message is too long') : t('Send (Enter)');
   }
+  // The row owns the disabled state: it knows both the length limit and whether
+  // there is anything to send.
+  paintComposerControls();
 }
 
 async function sendMessage() {
@@ -9858,6 +10849,14 @@ function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
 }
 
+// A locally picked file is previewed through a browser-generated blob: URL.
+// Blob URLs never contain HTML metacharacters, so removing them changes
+// nothing at runtime and keeps the value from being read as markup when it is
+// assigned to a media element's src.
+function attachmentObjectURL(file) {
+  return URL.createObjectURL(file).replace(/[<>"']/g, '');
+}
+
 // Read the track length locally before upload so the audio attribute Telegram
 // receives carries a real duration. A file that cannot report one still sends.
 function audioDuration(file) {
@@ -9879,7 +10878,7 @@ function audioDuration(file) {
     audio.addEventListener('loadedmetadata', () => finish(audio.duration), { once: true });
     audio.addEventListener('error', () => finish(0), { once: true });
     try {
-      url = URL.createObjectURL(file);
+      url = attachmentObjectURL(file);
       audio.src = url;
     } catch (_) { finish(0); }
   });
@@ -9952,7 +10951,7 @@ function renderAttachmentFile(file) {
     media.muted = true;
     media.playsInline = true;
   }
-  const url = URL.createObjectURL(file);
+  const url = attachmentObjectURL(file);
   attachmentPreviewURL = url;
   media.addEventListener('error', () => {
     if (attachmentPreviewURL !== url) return;
@@ -11378,10 +12377,33 @@ function closeOverlays() {
   state.worldWaitTimer = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
-  const folderReturn = settings.open ? folderSettingsReturn : null;
+  const wasSettings = settings.open;
+  const folderReturn = wasSettings ? folderSettingsReturn : null;
   folderSettingsReturn = null;
   settings.close();
   restoreFolderSettingsFocus(folderReturn);
+  // The sidebar re-renders when the window crosses a width, which replaces the
+  // control that opened Settings; the browser's own restore then points at a
+  // detached node and focus stays inside a dialog that has closed. Restore by
+  // identity instead, with a defined fallback rather than nowhere.
+  if (wasSettings) {
+    const openerID = settingsOpenerID;
+    settingsOpenerID = '';
+    // The browser's own restore runs after close() returns and points at the
+    // node that opened the dialog, which a re-render may have replaced. Give it
+    // the frame, then put focus somewhere real if it landed nowhere.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && !settings.contains(active)) return;
+      const opener = openerID ? document.getElementById(openerID) : null;
+      // In order: the control that opened it, the gear, the way back to the list
+      // when the sidebar is not on screen, then the applied folder chip. Focus
+      // always lands on something real.
+      const target = [opener, $('#btn-settings'), $('#chat-back'), $('#folders .chip.active')]
+        .find(el => el && el.getClientRects().length);
+      if (target) target.focus({ preventScroll: true });
+    });
+  }
   invalidateSupportView();
   readTimeSettings.request++;
   invalidateAccountSessions();
@@ -12004,6 +13026,20 @@ function formatBytes(bytes) {
   return ltrIsolate(text);
 }
 
+// The build stamp the shell compiled into itself and hands to the page before
+// any of the page's own script runs. Machine text, so it is not translated: a
+// commit and a date read the same in every language.
+function shellBuildStamp() {
+  try {
+    const value = String(window.__unoBuild || '');
+    const [commit, date] = value.split('@');
+    if (!commit || commit === 'unknown') return '';
+    return ltrIsolate(date && date !== 'unknown' ? `${commit} \u00b7 ${date}` : commit);
+  } catch {
+    return '';
+  }
+}
+
 // A Latin run inside an Arabic sentence reorders itself: the unit lands on the
 // wrong side of the number, and a version triple reads backwards. The isolate
 // keeps the run together, in its own direction, inside whatever sentence it
@@ -12120,9 +13156,14 @@ function translateSettingsCaptions(root) {
   }
 }
 
+// Which control opened Settings, so closing it can return focus there even after
+// a re-render has replaced that control.
+let settingsOpenerID = '';
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  settingsOpenerID = document.activeElement?.id || '';
   // Settings opens unfiltered: a filter left from last time would hide the
   // section the reader was sent to.
   const search = $('#settings-search');
@@ -12289,7 +13330,12 @@ function renderSettings() {
   hydrateAvatars($('#account'));
   const about = state.about;
   if (about) {
-    const commit = about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build';
+    // The shell stamps itself at build time and hands the stamp over on the page
+    // URL, so the build a person is running names itself even when the shell and
+    // the core were built apart. The core's commit is the fallback for a page
+    // that is not inside the shell, such as the harness.
+    const stamped = shellBuildStamp();
+    const commit = stamped || (about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build');
     invalidateSupportView();
     $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong> <span class="soon">${esc(commit)}</span><br/>
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
@@ -12619,6 +13665,8 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        sharedMedia?.close(false);
+        if (vaultIndexView) closeVault();
         clearStoriesView();
         invalidateAccountSessions();
         cancelUnknownChatRefresh();
@@ -13184,16 +14232,18 @@ async function enterApp() {
       avatarAccount = key;
       avatarCache.clear();
     }
-    let face = el.querySelector('.rail-avatar-face');
+    let face = el.querySelector('.sidebar-avatar');
     if (!face) {
       face = document.createElement('span');
-      face.className = 'rail-avatar-face';
+      face.className = 'sidebar-avatar';
       face.setAttribute('aria-hidden', 'true');
       el.prepend(face);
     }
     face.dataset.avatar = key;
     if (face.dataset.avatarShown !== key) face.textContent = initials(name);
-    el.style.cssText = avatarStyle(key);
+    face.style.cssText = avatarStyle(key);
+    const nameLabel = $('#sidebar-name');
+    if (nameLabel) nameLabel.textContent = name;
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
@@ -13658,15 +14708,100 @@ async function openLink(raw, origin = document.activeElement) {
 // come from it. Everything here is a read of /api/vault plus two actions, so a
 // channel nobody has scanned shows an empty state rather than a spinner.
 const vaultState = { peer: '', data: null, request: 0 };
+let vaultIndexView = null;
+let vaultIndexScan = null;
+
+function vaultIndexCurrent(view) {
+  return !!view?.peer && view === vaultIndexView && !$('#vault').hidden && !accountView.changing &&
+    view.peer === vaultState.peer && view.scope === chatMenuScope() && view.owner === signedInAccount();
+}
+
+function vaultIndexMatchesScan(view, scan) {
+  return !!view && !!scan && view.peer === scan.peer && view.scope === scan.scope && view.owner === scan.owner;
+}
+
+function renderVaultIndex() {
+  const view = vaultIndexView;
+  const expanded = vaultIndexCurrent(view) && view.expanded;
+  $('#vault-index-toggle').setAttribute('aria-expanded', String(expanded));
+  $('#vault-index-panel').hidden = !expanded;
+  const summary = expanded && view.data;
+  $('#vault-index-status').textContent = !expanded ? '' :
+    vaultIndexMatchesScan(view, vaultIndexScan) ? t('Waiting for the channel scan to finish…') :
+    view.pending ? t('Reading the Vault index…') :
+    view.failed ? t('Uno could not read the Vault index.') :
+    summary && !summary.scan_completed && !summary.indexed_posts ? t('No scan has finished for this channel yet.') :
+    summary && !summary.scan_completed ? t('Showing indexed posts before a scan has finished.') :
+    summary && !summary.indexed_posts ? t('No posts are indexed here.') : '';
+  $('#vault-index-retry').hidden = !expanded || !view.failed;
+  // An unscanned empty result is not evidence of an empty scanned index.
+  const data = summary && (summary.scan_completed || summary.indexed_posts > 0) && summary;
+  $('#vault-index-totals').hidden = !data;
+  const number = data && new Intl.NumberFormat(dateLocale());
+  $('#vault-index-posts').textContent = data ? number.format(data.indexed_posts) : '';
+  $('#vault-index-variants').textContent = data ? number.format(data.indexed_variants) : '';
+  $('#vault-index-unknown').textContent = data ? number.format(data.unknown_size_variants) : '';
+  $('#vault-index-bytes').textContent = data ? vaultIndexSize(data.known_bytes) : '';
+}
+
+function vaultIndexSize(n) {
+  // Same powers of 1024 as the Vault's file rows, with localized digits/units.
+  const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit: units[i], maximumFractionDigits: n < 10 && i > 0 ? 1 : 0,
+  }).format(n);
+}
+
+async function requestVaultIndex(view) {
+  if (!vaultIndexCurrent(view) || !view.expanded || view.pending || view.data ||
+      vaultIndexMatchesScan(view, vaultIndexScan)) return;
+  const receipt = {};
+  view.pending = receipt;
+  view.failed = false;
+  renderVaultIndex();
+  const current = () => vaultIndexCurrent(view) && view.pending === receipt;
+  try {
+    const data = await api(`/api/vault/stats?peer=${encodeURIComponent(view.peer)}`);
+    if (!current() || !view.expanded) return;
+    if (!data || typeof data.scan_completed !== 'boolean' ||
+        !['indexed_posts', 'indexed_variants', 'known_bytes', 'unknown_size_variants']
+        .every(key => Number.isInteger(data[key]) && data[key] >= 0)) throw new Error();
+    view.data = data;
+  } catch (_) {
+    if (current() && view.expanded) view.failed = true;
+  } finally {
+    if (current()) {
+      view.pending = null;
+      if (view.expanded) renderVaultIndex();
+    }
+  }
+}
+
+function toggleVaultIndex() {
+  const view = vaultIndexView;
+  if (!vaultIndexCurrent(view)) return;
+  view.expanded = !view.expanded;
+  // A quick re-open shares the same pending read. A reply to a panel that
+  // stays collapsed is discarded instead of updating hidden content.
+  renderVaultIndex();
+  if (view.expanded) void requestVaultIndex(view);
+}
 
 async function openVault(peer) {
   const box = $('#vault');
   if (!box) return;
   closeVaultMenu(false);
   vaultState.peer = peer || state.active || '';
+  vaultIndexView = {
+    peer: vaultState.peer, scope: chatMenuScope(), owner: signedInAccount(),
+    expanded: false, data: null, pending: null, failed: false,
+  };
   box.hidden = false;
+  renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
-  $('#vault-sub').textContent = 'Reading what this channel posted…';
+  $('#vault-sub').textContent = t('Loading the Vault index…');
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
   await refreshVault();
@@ -13676,19 +14811,21 @@ function closeVault() {
   closeVaultMenu(false);
   const box = $('#vault');
   if (box) box.hidden = true;
+  vaultIndexView = null;
+  renderVaultIndex();
   ++vaultState.request;
 }
 
-async function refreshVault() {
+async function refreshVault(scannedPosts) {
   if (!vaultState.peer) return;
   const request = ++vaultState.request;
   try {
     const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
     if (request !== vaultState.request) return;
     vaultState.data = data;
-    renderVault(data);
-  } catch (err) {
-    if (request === vaultState.request) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+    renderVault(data, scannedPosts);
+  } catch (_) {
+    if (request === vaultState.request) $('#vault-sub').textContent = t('Uno could not read the Vault index.');
     return;
   }
   await refreshDownloads();
@@ -13718,20 +14855,167 @@ function vaultEpisodeGroups(episodes) {
   return groups.values();
 }
 
-function renderVault(data) {
+// Normalize only the source labels recognized by the catalog parser.
+const vaultSources = new Map([
+  ['BLURAY', 'Blu-ray'], ['BRRIP', 'BRRip'], ['BDRIP', 'BDRip'],
+  ['WEBDL', 'WEB-DL'], ['WEBRIP', 'WEBRip'], ['HDTV', 'HDTV'],
+  ['DVDRIP', 'DVDRip'], ['DVDSCR', 'DVDScr'], ['REMUX', 'REMUX'],
+]);
+
+function vaultVariantMetadata(variant) {
+  const key = typeof variant.source === 'string' ? variant.source.toUpperCase().replace(/[\s._-]+/g, '') : '';
+  return { source: vaultSources.get(key) || '', hdr: variant.hdr === true };
+}
+
+/* ---------- a whole season at one quality ---------- */
+
+// The qualities this season actually has, so the picker offers what can be
+// queued rather than a fixed list that may not exist here.
+function vaultSeasonQualities(season) {
+  const seen = [];
+  for (const group of vaultEpisodeGroups(season.episodes)) {
+    for (const v of group) {
+      const q = v.quality || '';
+      if (q && !seen.includes(q)) seen.push(q);
+    }
+  }
+  return seen;
+}
+
+// The row a person uses to take the whole season: pick the quality, see what it
+// costs and what is not there, then commit. Nothing is queued until the second
+// press.
+function vaultSeasonBulkRow(series, season) {
+  // A film is one file: it has no episode numbers, so there is nothing to take
+  // a season of, and the row it already has is the whole action. Offering the
+  // button here would be a control that exists to fail.
+  const episodes = (season.episodes || []).filter((v) => Number(v.episode) > 0);
+  if (!episodes.length) return '';
+  const qualities = vaultSeasonQualities(season);
+  if (!qualities.length) return '';
+  const options = qualities.map((q) => `<option value="${esc(q)}">${esc(q)}</option>`).join('');
+  return `<div class="vault-season-actions">
+    <label class="vault-season-quality"><span>${esc(t('Quality'))}</span>
+      <select class="vault-bulk-quality" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${options}</select>
+    </label>
+    <button type="button" class="ghost vault-bulk" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${esc(t('Download season'))}</button>
+  </div>
+  <div class="vault-bulk-panel" hidden></div>`;
+}
+
+function vaultBulkPanel(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-panel') || null;
+}
+
+function vaultBulkQuality(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-quality')?.value || '';
+}
+
+async function vaultBulkPreview(button) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  const season = Number(button.dataset.seasonN || 0);
+  const quality = vaultBulkQuality(button);
+  panel.hidden = false;
+  panel.setAttribute('aria-busy', 'true');
+  panel.textContent = t('Reading the season…');
+  try {
+    const query = `peer=${encodeURIComponent(vaultState.peer)}&series=${encodeURIComponent(button.dataset.series || '')}` +
+      `&season=${season}&quality=${encodeURIComponent(quality)}`;
+    const data = await api(`/api/vault/bulk?${query}`);
+    const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+    const saved = episodes.filter((e) => e.saved).length;
+    const unavailable = episodes.filter((e) => e.unavailable).length;
+    const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
+    const facts = [
+      `${Number(data.to_queue || 0)} ${t('to download')}`,
+      Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
+      saved ? `${saved} ${t('already saved')}` : '',
+      unavailable ? `${unavailable} ${t('not available')}` : '',
+      missing ? `${t('Missing')}: ${missing}` : '',
+    ].filter(Boolean);
+    panel.replaceChildren();
+    const line = document.createElement('p');
+    line.className = 'vault-bulk-facts';
+    line.textContent = facts.join(' · ');
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.className = 'ghost vault-bulk-confirm';
+    confirm.textContent = t('Queue them');
+    confirm.dataset.series = button.dataset.series || '';
+    confirm.dataset.seasonN = String(season);
+    // The quality the total belongs to travels with the button, so the queue can
+    // never use a different one from the one that was priced.
+    confirm.dataset.quality = quality;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ghost vault-bulk-cancel';
+    cancel.textContent = t('Cancel');
+    const actions = document.createElement('div');
+    actions.className = 'vault-bulk-actions';
+    actions.append(confirm, cancel);
+    panel.append(line, actions);
+    panel.setAttribute('aria-busy', 'false');
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not read this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
+async function vaultBulkQueue(button, quality) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api('/api/vault/bulk', { method: 'POST', body: JSON.stringify({
+      peer: vaultState.peer, series: button.dataset.series || '',
+      season: Number(button.dataset.seasonN || 0), quality,
+    }) });
+    const failed = Array.isArray(data.failed) ? data.failed : [];
+    // Say what happened, not what was planned: nine of twelve is nine, and the
+    // three that did not go in are counted rather than swallowed.
+    panel.textContent = `${Number(data.queued || 0)} ${t('queued')}` +
+      (Number(data.bytes || 0) > 0 ? ` · ${bytes(Number(data.bytes))}` : '') +
+      (failed.length ? ` · ${failed.length} ${t('could not be queued')}` : '');
+    panel.setAttribute('aria-busy', 'false');
+    // The queue list is redrawn from the same message, not by reloading the
+    // whole vault: reloading would wipe the answer the person just asked for.
+    void refreshDownloads();
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not queue this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
+function vaultSubtitle(scan, seriesCount, scannedPosts) {
+  const count = new Intl.NumberFormat(dateLocale());
+  const watermark = scan.watermark_id;
+  let summary = t('Nothing indexed here yet. Select Scan channel.');
+  if (scan.complete) {
+    // A message ID is an identifier, not a grouped quantity.
+    summary = (Number.isSafeInteger(watermark) && watermark > 0
+      ? t('Index saved through message {id}. Indexed series: {count}.')
+        .replace('{id}', new Intl.NumberFormat(dateLocale(), { useGrouping: false }).format(watermark))
+      : t('Last scan finished. Indexed series: {count}.'))
+      .replace('{count}', count.format(seriesCount));
+  } else if (seriesCount > 0) {
+    summary = t('Indexed series so far: {count}. Select Scan channel to continue.')
+      .replace('{count}', count.format(seriesCount));
+  }
+  if (Number.isSafeInteger(scannedPosts) && scannedPosts >= 0) {
+    return t('Posts indexed in this scan: {count}.').replace('{count}', count.format(scannedPosts)) + ' ' + summary;
+  }
+  return summary;
+}
+
+function renderVault(data, scannedPosts) {
   closeVaultMenu(false);
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
-  if (scan.complete) {
-    $('#vault-sub').textContent = `Read up to message ${scan.watermark_id}. ${series.length} ${series.length === 1 ? 'series' : 'series'}.`;
-  } else if (series.length) {
-    $('#vault-sub').textContent = `${series.length} series so far. Press Scan channel to read the history.`;
-  } else {
-    $('#vault-sub').textContent = 'Nothing read from this channel yet. Press Scan channel.';
-  }
+  $('#vault-sub').textContent = vaultSubtitle(scan, series.length, scannedPosts);
   if (!series.length) {
-    body.innerHTML = '<p class="vault-empty">No series found here yet.</p>';
+    body.innerHTML = `<p class="vault-empty">${esc(t('No series in this index yet.'))}</p>`;
     return;
   }
   body.innerHTML = series.map((s) => {
@@ -13748,6 +15032,7 @@ function renderVault(data) {
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
           <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>
+          ${vaultSeasonBulkRow(s, season)}
           <div class="vault-eps">
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
@@ -13756,10 +15041,14 @@ function renderVault(data) {
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${variants.map((v) => {
                   const size = Number(v.size) > 0 ? bytes(Number(v.size)) : '';
+                  const { source, hdr } = vaultVariantMetadata(v);
+                  const facts = [v.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
                   return `<button type="button" class="vault-ep" data-msg="${esc(v.msg_id)}" data-file="${esc(v.file_id || 0)}" data-size="${esc(v.size || 0)}"
                           data-quality="${esc(v.quality || '')}" data-title="${esc(originalTitle)}"
-                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(v.quality || t('Original quality'))}${size ? ', ' + esc(size) : ''}">
+                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(facts.join(', '))}">
                     <bdi class="vault-ep-quality">${esc(v.quality || t('Original quality'))}</bdi>
+                    ${source ? `<bdi dir="ltr" class="vault-ep-source">${esc(source)}</bdi>` : ''}
+                    ${hdr ? '<bdi dir="ltr" class="vault-ep-hdr">HDR</bdi>' : ''}
                     ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
                   </button>`;
                 }).join('')}</div>
@@ -14839,14 +16128,21 @@ function bindLinks() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a) return;
+    // A link that carries download is a save, not a navigation. The browser
+    // writes the file itself; routing it to the core would cancel that and
+    // report a link that cannot be opened instead - which is what saving a
+    // photo from the viewer used to do.
+    if (a.hasAttribute('download')) return;
     const internal = a.dataset.telegramLink;
     if (internal) {
       e.preventDefault();
       openLink(internal, a);
       return;
     }
-    const href = a.getAttribute('href') || '';
-    if (href.startsWith('#') || href.startsWith('javascript:')) return;
+    // Only in-page fragments keep the browser's default action. Every other
+    // link, including any non-web scheme, is intercepted here and goes through
+    // the core and openExternal's allowlist instead of being followed directly.
+    if ((a.getAttribute('href') || '').startsWith('#')) return;
     e.preventDefault();
     openLink(a.href, a);
   });
@@ -15537,7 +16833,39 @@ function bindStories() {
 
 /* ---------- wiring ---------- */
 
+let sharedMedia = null;
+function bindSharedMedia() {
+  if (!window.createSharedMedia) return;
+  sharedMedia = window.createSharedMedia({
+    t, locale: dateLocale, mediaInfo: mediaInfoOf, duration: mediaDuration, bytes, safeHref,
+    canView: viewerCanNavigate,
+    capture: visibleMessageAnchors, restore: restoreMessageAnchor,
+    captureContext: () => {
+      const peer = state.active, account = signedInAccount(), scope = chatMenuScope();
+      return peer && account && scope ? { peer, account, scope, load: state.chatLoad } : null;
+    },
+    current: token => token.peer === state.active && token.account === signedInAccount() &&
+      token.scope === chatMenuScope() && token.load === state.chatLoad &&
+      state.status?.state === 'ready' && !accountView.changing && !state.selectMode,
+    messages: () => state.messages,
+    message: id => state.messages.find(m => m.msg_id === id && m.peer_key === state.active),
+    thumbnail: (m, revision, current, scope) =>
+      mediaSrc(viewerMediaPath(m.peer_key, m.msg_id, true, revision), false, current, scope),
+    openPhoto: openViewer,
+    openVideo: (m, button) => {
+      button.dataset.peer = m.peer_key;
+      button.dataset.id = String(m.msg_id);
+      openVideoPlayer(button);
+    },
+    jump: id => {
+      landOnMessage(id);
+      $('#messages').focus({ preventScroll: true });
+    },
+  });
+}
+
 function bindApp() {
+  bindSharedMedia();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -15545,20 +16873,41 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
+  $('#vault-index-retry').addEventListener('click', () => {
+    $('#vault-index-toggle').focus();
+    void requestVaultIndex(vaultIndexView);
+  });
   const vaultScan = $('#vault-scan');
   if (vaultScan) {
     vaultScan.addEventListener('click', async () => {
-      if (!vaultState.peer) return;
+      const view = vaultIndexView;
+      if (!vaultIndexCurrent(view) || !view.peer || vaultIndexScan) return;
+      vaultIndexScan = { peer: view.peer, scope: view.scope, owner: view.owner };
+      view.pending = view.data = null;
+      view.failed = false;
+      renderVaultIndex();
+      const scan = vaultIndexScan;
+      const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
-      $('#vault-sub').textContent = 'Reading this channel…';
+      $('#vault-sub').textContent = t('Scanning this channel for the Vault…');
       try {
-        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: vaultState.peer }) });
-        $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
-        await refreshVault();
+        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
+        if (current()) await refreshVault(res?.scanned);
       } catch (err) {
-        $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+        if (current()) {
+          // The duplicate-scan guard may report this known retry instruction.
+          // Other raw upstream errors are not user-facing status text.
+          $('#vault-sub').textContent = err.message === 'This channel is already scanning. Wait for it to finish and try again.'
+            ? t('This channel is already scanning. Wait for it to finish and try again.')
+            : t('Uno could not scan this channel. Try again.');
+        }
+      } finally {
+        const refreshIndex = current() && vaultIndexView.expanded;
+        vaultIndexScan = null;
+        vaultScan.disabled = false;
+        if (refreshIndex) void requestVaultIndex(vaultIndexView);
       }
-      vaultScan.disabled = false;
     });
   }
   const vaultBody = $('#vault-body');
@@ -15566,6 +16915,36 @@ function bindApp() {
     vaultBody.addEventListener('click', (ev) => {
       const lookup = ev.target.closest('.vault-tmdb-open');
       if (lookup) { showTMDBLookup(lookup); return; }
+      // A whole season: price it first, queue it only on the second press.
+      const bulk = ev.target.closest('.vault-bulk');
+      if (bulk) {
+        ev.preventDefault();
+        vaultBulkPreview(bulk);
+        return;
+      }
+      const confirm = ev.target.closest('.vault-bulk-confirm');
+      if (confirm) {
+        ev.preventDefault();
+        const season = confirm.closest('.vault-season');
+        const picked = season?.querySelector('.vault-bulk-quality')?.value || '';
+        const priced = confirm.dataset.quality || '';
+        if (picked !== priced) {
+          // The picker moved after the price was shown. Price the new quality
+          // rather than queue a set whose cost nobody has seen.
+          const bulkButton = season?.querySelector('.vault-bulk');
+          if (bulkButton) vaultBulkPreview(bulkButton);
+          return;
+        }
+        vaultBulkQueue(confirm, priced);
+        return;
+      }
+      const cancel = ev.target.closest('.vault-bulk-cancel');
+      if (cancel) {
+        ev.preventDefault();
+        const panel = vaultBulkPanel(cancel);
+        if (panel) { panel.hidden = true; panel.replaceChildren(); }
+        return;
+      }
       const btn = ev.target.closest && ev.target.closest('.vault-ep');
       if (!btn) return;
       ev.preventDefault();
@@ -15640,9 +17019,21 @@ function bindApp() {
   // A narrow open chat can temporarily hide the folder strip. Reveal the
   // focused chip if there is one; otherwise reveal the selected folder when
   // the chat list returns. Never scroll keyboard focus back out of view.
+  // A resize is not a choice. Revealing the selected folder on every resize
+  // threw away the position the person had scrolled the rail to - every window
+  // resize, every chat opening or closing - and snapped it back to the applied
+  // folder. So the selected folder is revealed only when the strip itself
+  // comes back after being hidden, and keyboard focus that is already inside
+  // the strip is always followed.
+  let foldersShown = folders.getClientRects().length > 0;
   new ResizeObserver(() => {
+    const shown = folders.getClientRects().length > 0;
+    const cameBack = shown && !foldersShown;
+    foldersShown = shown;
+    if (!shown) return;
     const focused = document.activeElement;
-    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+    if (focused?.parentElement === folders && focused.matches('.chip')) revealFolderChip(folders, focused);
+    else if (cameBack) revealFolderChip(folders);
   }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');
@@ -15775,6 +17166,29 @@ function bindApp() {
     if (!e.repeat) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
+  installVoiceCapture();
+  probeVoiceInput();
+  navigator.mediaDevices?.addEventListener?.('devicechange', probeVoiceInput);
+  $('#btn-mic').addEventListener('click', () => { startVoice(); });
+  $('#voice-cancel').addEventListener('click', () => { finishVoice(false); });
+  $('#voice-send').addEventListener('click', () => { finishVoice(true); });
+  // The bar owns the keys while it is up: Escape throws the recording away,
+  // Enter sends it, and neither reaches the editor underneath.
+  $('#voice-bar').addEventListener('keydown', (event) => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      finishVoice(false);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      // Enter does what the control in front of the person does. On Cancel that
+      // is cancelling: sending from a focused Cancel button threw away a
+      // recording the person was trying to keep.
+      finishVoice(event.target?.id !== 'voice-cancel');
+    }
+  });
   $('#btn-emoji').addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('#emoji-pop');
@@ -15785,17 +17199,76 @@ function bindApp() {
     renderEmoji();
     pop.hidden = false;
     e.currentTarget.setAttribute('aria-expanded', 'true');
-    pop.firstElementChild.focus();
+    (emojiButtons()[0] || $('#emoji-search')).focus();
   });
   function dismissOutsideEmoji(e) {
     const pop = $('#emoji-pop');
+    // A control that repaints itself while handling the click is detached by the
+    // time this listener sees it, and a detached node is not outside the picker.
+    if (!e.target.isConnected) return;
     if (!pop.hidden && !pop.contains(e.target) && !$('#btn-emoji').contains(e.target)) closeEmoji();
   }
   document.addEventListener('focusin', dismissOutsideEmoji);
   document.addEventListener('click', dismissOutsideEmoji);
+  // One plus opens the three ways to send a file, and the silent switch, which
+  // is a state rather than an action and so lives inside the menu.
+  const attachMenu = $('#attach-menu');
+  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]')];
+  function closeAttachMenu(restoreFocus) {
+    if (attachMenu.hidden) return;
+    attachMenu.hidden = true;
+    $('#btn-plus').setAttribute('aria-expanded', 'false');
+    if (restoreFocus) $('#btn-plus').focus();
+  }
+  function openAttachMenu() {
+    attachMenu.hidden = false;
+    $('#btn-plus').setAttribute('aria-expanded', 'true');
+    attachItems()[0]?.focus({ preventScroll: true });
+  }
+  $('#btn-plus').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (attachMenu.hidden) openAttachMenu();
+    else closeAttachMenu(true);
+  });
+  document.addEventListener('click', (event) => {
+    if (!attachMenu.hidden && !attachMenu.contains(event.target) && !$('#btn-plus').contains(event.target)) closeAttachMenu(false);
+  });
+  attachMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); closeAttachMenu(true); return; }
+    const items = attachItems();
+    const at = items.indexOf(document.activeElement);
+    if (at < 0) return;
+    if (event.key === 'Tab') {
+      // Tab leaves the menu rather than walking into a list that is about
+      // to close; the editor is what comes next in the row.
+      event.preventDefault();
+      closeAttachMenu(false);
+      (event.shiftKey ? $('#btn-plus') : $('#composer')).focus();
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      items[event.key === 'Home' ? 0 : items.length - 1].focus({ preventScroll: true });
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
+    items[next].focus({ preventScroll: true });
+  });
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();
-    if (attachmentPicker) $('#file').click();
+    if (!attachmentPicker) return;
+    $('#file').accept = 'image/*,video/*';
+    $('#file').click();
+    closeAttachMenu(false);
+  });
+  $('#btn-attach-file').addEventListener('click', () => {
+    attachmentPicker = attachmentTarget();
+    if (!attachmentPicker) return;
+    $('#file').accept = '';
+    $('#file').click();
+    closeAttachMenu(false);
   });
   $('#file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
@@ -15807,12 +17280,16 @@ function bindApp() {
   $('#file').addEventListener('cancel', () => { attachmentPicker = null; });
   $('#btn-audio').addEventListener('click', () => {
     audioPicker = attachmentTarget();
-    if (audioPicker) $('#audio-file').click();
+    if (!audioPicker) return;
+    $('#audio-file').click();
+    closeAttachMenu(false);
   });
   $('#btn-silent').addEventListener('click', () => {
     state.silent = !state.silent;
-    $('#btn-silent').setAttribute('aria-pressed', String(state.silent));
+    $('#btn-silent').setAttribute('aria-checked', String(state.silent));
     $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
+    if (state.silent) $('#btn-silent').dataset.on = '1';
+    else delete $('#btn-silent').dataset.on;
   });
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
@@ -16019,15 +17496,25 @@ function bindApp() {
     if (state.memTo < state.messages.length) {
       renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
     }
-    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top: box.scrollHeight, behavior: reduceMotion ? 'instant' : 'smooth' });
     if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) void loadNewer();
   });
 
-  $('[data-nav="chats"]').addEventListener('click', () => {
+  // The rail's Chats button is gone: the sidebar is the list's own chrome now.
+  // Choosing the folder you are already in leaves the conversation and returns to
+  // the list, which is what that button did, and the draft stays where it was.
+  // Capture phase, deliberately: the bubble handlers below switch the folder, so
+  // by the time they have run the chip that was clicked always looks like the
+  // active one and choosing a DIFFERENT folder would also close the conversation.
+  // In the capture phase state.folder is still the folder the person was in.
+  $('#folders').addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip || chip.dataset.folder !== state.folder) return;
+    if (!$('#app').classList.contains('reading')) return;
     $('#app').classList.remove('reading');
-    // Returning to the list keeps the current conversation and its draft.
-    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
-  });
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || chip).focus();
+  }, true);
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   const readRetry = document.createElement('button');
   readRetry.type = 'button';
@@ -16237,8 +17724,24 @@ function bindApp() {
     });
   }
 
-  const savedTheme = localStorage.getItem(profileKey('uno-theme')) || 'telegram-dark';
+  // Uno Mint is the palette the redesign is read in, so a fresh install starts
+  // there. An account that never chose a theme is sitting on the old default, so
+  // it follows once; a stored choice is otherwise untouched, and the marker means
+  // a person who goes back to the old default stays there.
+  const THEME_DEFAULT = 'uno-mint';
+  const LEGACY_THEME_DEFAULT = 'telegram-dark';
+  const followedDefault = profileKey('uno-theme-followed-default');
+  let savedTheme = localStorage.getItem(profileKey('uno-theme'));
+  if (!savedTheme) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+  } else if (savedTheme === LEGACY_THEME_DEFAULT && !localStorage.getItem(followedDefault)) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+    localStorage.setItem(followedDefault, '1');
+  }
   document.documentElement.dataset.theme = savedTheme;
+  $('#theme').value = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {
     document.documentElement.dataset.theme = e.target.value;
@@ -16316,15 +17819,32 @@ function bindApp() {
     applyMessageTypography(messageFont.value, messageSize.value);
     try { localStorage.setItem(profileKey('uno-message-size'), messageSize.value); } catch (e) { /* keep for this window */ }
   });
-  const folderPosition = $('#folder-position');
+  const narrowSidebar = window.matchMedia('(max-width: 519.98px)');
+  const storedSidebarWidth = () => {
+    try { return localStorage.getItem(profileKey('uno-sidebar-width')) === 'compact' ? 'compact' : 'expanded'; }
+    catch (e) { return 'expanded'; }
+  };
   try {
-    if (localStorage.getItem(profileKey('uno-folder-position')) === 'side') folderPosition.value = 'side';
-  } catch (e) { /* use Above chats */ }
-  setFolderPosition(folderPosition.value);
-  folderPosition.addEventListener('change', () => {
-    setFolderPosition(folderPosition.value);
-    try { localStorage.setItem(profileKey('uno-folder-position'), folderPosition.value); }
-    catch (e) { /* keep the choice for this window */ }
+    // The old position setting chose between two shapes, one of which no longer
+    // exists; the width is its replacement, so the stale key goes.
+    localStorage.removeItem(profileKey('uno-folder-position'));
+  } catch (e) { /* nothing to clear */ }
+  // Below 520 the window decides the width, not the stored choice: the sidebar
+  // renders compact there and the choice is left untouched, so crossing back
+  // over the breakpoint puts what the person picked back on screen.
+  setSidebarWidth(narrowSidebar.matches ? 'compact' : storedSidebarWidth());
+  narrowSidebar.addEventListener('change', (event) => {
+    setSidebarWidth(event.matches ? 'compact' : storedSidebarWidth());
+  });
+  // The way back from a chat at widths where the sidebar is hidden with it.
+  $('#chat-back').addEventListener('click', () => {
+    $('#app').classList.remove('reading');
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || $('#folders .chip')).focus();
+  });
+  $('#btn-sidebar-collapse').addEventListener('click', () => {
+    const compact = $('#sidebar').dataset.width === 'compact';
+    setSidebarWidth(compact ? 'expanded' : 'compact', { remember: true });
+    $('#btn-sidebar-collapse').focus({ preventScroll: true });
   });
 
   document.addEventListener('keydown', (e) => {
@@ -16464,7 +17984,9 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
+    if (vaultIndexView) closeVault();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();
@@ -16640,6 +18162,7 @@ async function boot() {
   bindJoinRequests();
         bindLinks();
         bindAccounts();
+        bindVideoPlayer();
         bound = true;
       }
       state.status = await withTimeout(api('/api/state'), 8000,

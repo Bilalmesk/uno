@@ -25,6 +25,48 @@ const unoUpdates = (() => {
   };
   const text = (id, value) => { byID(id).textContent = value; };
 
+  // Release notes are remote input. Recognize only our heading and list
+  // conventions; all content remains text, never HTML or a navigation target.
+  function renderNotes(release) {
+    const target = byID('update-details-notes');
+    const fragment = document.createDocumentFragment();
+    const lines = (typeof release.notes === 'string' ? release.notes : '').trim().split(/\r?\n/);
+    if (lines[0] === '# Uno ' + release.version || lines[0] === '# Uno v' + release.version) lines.shift();
+    const element = (tag, value) => {
+      const node = document.createElement(tag);
+      node.dir = 'auto';
+      if (value !== undefined) node.textContent = value;
+      return node;
+    };
+    let paragraph = [];
+    let list = null;
+    const flush = () => {
+      if (paragraph.length) fragment.append(element('p', paragraph.join('\n')));
+      paragraph = [];
+    };
+    for (const line of lines) {
+      const heading = /^#{2,3}\s+(.+)$/.exec(line);
+      const item = /^[-*]\s+(.+)$/.exec(line);
+      if (item) {
+        flush();
+        if (!list) {
+          list = element('ul');
+          fragment.append(list);
+        }
+        list.append(element('li', item[1]));
+        continue;
+      }
+      list = null;
+      if (!line.trim() || heading) flush();
+      if (heading) fragment.append(element('h4', heading[1]));
+      else if (line.trim()) paragraph.push(line);
+    }
+    flush();
+    if (!fragment.childNodes.length) fragment.append(element('p', t('Read the release notes on GitHub.')));
+    target.replaceChildren(fragment);
+    target.scrollTop = 0;
+  }
+
   function showNotice(kind, release) {
     notice = { kind, release };
     text('update-notice-title', t(kind === 'installed' ? 'Uno was updated' : 'Uno update available') + ' · ' + release.version);
@@ -36,7 +78,7 @@ const unoUpdates = (() => {
     if (!release || !valid(release.version)) return;
     detail = release;
     text('update-details-title', t(kind === 'installed' ? 'What’s new' : 'Uno update available') + ' · ' + release.version);
-    text('update-details-notes', release.notes || t('Read the release notes on GitHub.'));
+    renderNotes(release);
     const dlg = byID('update-details');
     if (!dlg.open) {
       detailReturn = { launcher, before: document.activeElement };
@@ -121,7 +163,7 @@ const unoUpdates = (() => {
         if (notice?.kind === 'installed' && notice.release.version === current && r?.version === current) {
           notice.release = r;
           if (byID('update-details').open && detail?.version === current) {
-            text('update-details-notes', r.notes || t('Read the release notes on GitHub.'));
+            renderNotes(r);
           }
         }
       }).catch(() => { /* Keep the exact-version release link available. */ });

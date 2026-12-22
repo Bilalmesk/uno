@@ -1,0 +1,101 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+const url = process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1';
+const busy = 'This channel is already scanning. Wait for it to finish and try again.';
+const rawError = 'fixture-private-upstream-detail';
+const series = [{ key: 'fixture-title', title: 'Fixture title', seasons: [] }];
+
+async function testPage(browser, lang) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  try {
+    await page.setViewport({ width: lang === 'ar' ? 380 : 1120, height: 760 });
+    await page.evaluateOnNewDocument((lang) => {
+      localStorage.setItem('uno-lang', lang);
+      const fetchOriginal = window.fetch.bind(window);
+      window.fixtureSubtitle = [];
+      window.fetch = (input, options) => {
+        const path = new URL(typeof input === 'string' ? input : input.url, location.origin).pathname;
+        if (path !== '/api/vault' && path !== '/api/vault/scan') return fetchOriginal(input, options);
+        return new Promise((resolve) => window.fixtureSubtitle.push({
+          path, finish: (body, status) => resolve(Response.json(body, { status })),
+        }));
+      };
+    }, lang);
+    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+    assert.equal(await page.$eval('html', (el) => el.dir), lang === 'ar' ? 'rtl' : 'ltr');
+    const expect = (en, ar, selector = '#vault-sub') => page.waitForFunction((expected, selector) =>
+      document.querySelector(selector)?.textContent === expected, {}, lang === 'ar' ? ar : en, selector);
+    const send = async (index, path, body, status = 200) => {
+      await page.waitForFunction((n) => window.fixtureSubtitle.length > n, {}, index);
+      const actual = await page.evaluate(({ index, body, status }) => {
+        const request = window.fixtureSubtitle[index];
+        request.finish(body, status);
+        return request.path;
+      }, { index, body, status });
+      assert.equal(actual, path, 'unexpected Vault request');
+    };
+    const open = () => page.click('#btn-vault');
+    const close = () => page.click('#vault-close');
+    const scan = async () => {
+      await page.waitForFunction(() => !document.querySelector('#vault-scan').disabled);
+      await page.click('#vault-scan');
+      await expect('Scanning this channel for the Vault…', 'جارٍ فحص هذه القناة للخزنة…');
+    };
+    const vault = '/api/vault', scanPath = '/api/vault/scan';
+    await open();
+    await expect('Loading the Vault index…', 'جارٍ تحميل فهرس الخزنة…');
+    await send(0, vault, { series: [] });
+    await expect('Nothing indexed here yet. Select Scan channel.', 'لم تُفهرس أي منشورات هنا بعد. اختر «فحص القناة».');
+    await expect('No series in this index yet.', 'لا توجد مسلسلات في هذا الفهرس بعد.', '#vault-body .vault-empty');
+
+    await scan();
+    await send(1, scanPath, { error: busy }, 502);
+    await expect(busy, 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.');
+    await scan();
+    await send(2, scanPath, { error: rawError }, 502);
+    await expect('Uno could not scan this channel. Try again.', 'تعذّر فحص هذه القناة. حاول مجددًا.');
+    await scan();
+    await send(3, scanPath, { scanned: 1234 });
+    await send(4, vault, { series, scan: { complete: true, watermark_id: 23456 } });
+    const formatted = await page.evaluate((lang) =>
+      new Intl.NumberFormat(lang === 'ar' ? 'ar-u-nu-latn' : []).format(1234), lang);
+    await expect(
+      `Posts indexed in this scan: ${formatted}. Index saved through message 23456. Indexed series: 1.`,
+      `عدد المنشورات التي فُهرست في هذا الفحص: ${formatted}. حُفظ الفهرس حتى الرسالة 23456. عدد المسلسلات المفهرسة: 1.`,
+    );
+
+    await close();
+    await open();
+    await send(5, vault, { series, scan: { complete: false } });
+    await expect('Indexed series so far: 1. Select Scan channel to continue.',
+      'عدد المسلسلات المفهرسة حتى الآن: 1. اختر «فحص القناة» للمتابعة.');
+    await close();
+    await open();
+    await send(6, vault, { series: [], scan: { complete: true, watermark_id: 0 } });
+    await expect('Last scan finished. Indexed series: 0.', 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: 0.');
+    await close();
+    await open();
+    await send(7, vault, { error: rawError }, 500);
+    await expect('Uno could not read the Vault index.', 'تعذّرت قراءة فهرس الخزنة.');
+    assert.deepEqual(errors, [], 'no browser script errors');
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    args: ['--no-sandbox'], headless: true,
+  });
+  try {
+    for (const lang of ['en', 'ar']) await testPage(browser, lang);
+    console.log('ok Vault subtitle: EN/AR opening, scan, scoped retry copy, index states and localized counts');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

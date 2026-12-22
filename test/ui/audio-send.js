@@ -50,31 +50,44 @@ function wav(seconds) {
           return req.respond({ status: 200, contentType: 'application/json', body: '{"message":null}' });
         });
         await page.goto(process.argv[2] || 'http://127.0.0.1:8902/#peer=user:1', { waitUntil: 'networkidle2' });
-        await page.waitForSelector('#btn-audio', { visible: true });
+        await page.waitForSelector('#btn-plus', { visible: true });
+        await page.evaluate(() => {
+          window.durationHelperCalls = 0;
+          const original = window.attachmentObjectURL;
+          window.attachmentObjectURL = (file) => {
+            window.durationHelperCalls += 1;
+            return original(file);
+          };
+        });
         await page.type('#composer', 'Keep my draft');
 
-        assert.equal(await page.$eval('#btn-audio', el => el.getAttribute('aria-label')), L.sendAudio);
-        assert.equal(await page.$eval('#btn-audio', el => el.getAttribute('title')), L.sendAudio);
+        // Music is an item in the plus menu now, and it is named by its label.
+        await page.click('#btn-plus');
+        await page.waitForSelector('#attach-menu:not([hidden])');
+        const musicLabel = await page.$eval('#btn-audio', el => el.textContent.trim());
+        assert.ok(lang === 'ar' ? musicLabel !== 'Music' : musicLabel === 'Music', 'the music item is labelled: ' + musicLabel);
         assert.equal(await page.$eval('#audio-file', el => el.getAttribute('accept')), 'audio/*');
         const layout = await page.$eval('#btn-audio', el => {
-          const r = el.getBoundingClientRect(), box = el.closest('.composer').getBoundingClientRect();
+          const r = el.getBoundingClientRect();
           const svg = el.querySelector('svg');
           const drawing = svg?.getBBox(), glyph = svg?.getBoundingClientRect();
           return {
-            inView: r.left >= box.left && r.right <= box.right && r.bottom <= innerHeight,
+            inView: r.top >= 0 && r.bottom <= innerHeight && r.width > 0,
             size: [r.width, r.height],
             glyph: drawing && glyph ? [drawing.width * glyph.width / svg.viewBox.baseVal.width,
               drawing.height * glyph.height / svg.viewBox.baseVal.height] : null,
             hidden: svg?.getAttribute('aria-hidden'),
           };
         });
-        assert.equal(layout.inView, true, 'audio button sits inside the composer');
-        assert.ok(layout.size[0] >= 46 && layout.size[1] >= 46, `audio button hit target ${layout.size}`);
-        assert.ok(layout.glyph && layout.glyph[0] >= 16 && layout.glyph[1] >= 16, `audio glyph ${layout.glyph}`);
+        assert.equal(layout.inView, true, 'the music item sits inside the window');
+        assert.ok(layout.size[1] >= 36, `music item hit target ${layout.size}`);
+        assert.ok(layout.glyph && layout.glyph[0] >= 14 && layout.glyph[1] >= 14, `music glyph ${layout.glyph}`);
         assert.equal(layout.hidden, 'true');
+        await page.keyboard.press('Escape');
 
         const pick = async (selector, file) => {
           const waiting = page.waitForFileChooser();
+          if (!(await page.$eval('#attach-menu', el => !el.hidden))) await page.click('#btn-plus');
           await page.click(selector);
           await (await waiting).accept([file]);
         };
@@ -91,6 +104,7 @@ function wav(seconds) {
         assert.equal(await page.$eval('#attachment-caption', el => el.value), 'Keep my draft');
         assert.equal(await sendDisabled(), false);
         assert.ok(await page.$('#attachment-preview svg'), 'audio files keep the safe file tile');
+        assert.ok(await page.evaluate(() => window.durationHelperCalls) >= 1, 'the duration probe gets its URL through the sanitizing helper');
         assert.equal(await page.evaluate(() => pendingAttachment?.duration), 1, 'the local track duration was read');
 
         // Cancelling preserves the draft and never uploads.
@@ -128,6 +142,7 @@ function wav(seconds) {
 
         // Switching chats while the chooser is open refuses the stale pick.
         const stale = page.waitForFileChooser();
+        await page.click('#btn-plus');
         await page.click('#btn-audio');
         const chooser = await stale;
         await page.evaluate(() => { void openPeer('user:2'); });

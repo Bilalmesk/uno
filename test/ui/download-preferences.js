@@ -53,13 +53,20 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('.msg[data-id="12"] [data-video-save]');
       assert.equal(await page.$('.msg[data-id="13"] [data-video-save]'), null, 'ephemeral video has no save control');
       assert.equal(await page.evaluate(() => requests.some(r => r.path.startsWith('/api/video/save'))), false);
-      await page.focus('#btn-settings');
-      await page.keyboard.press('Enter');
-      await page.waitForSelector('#settings-tab-downloads', {visible:true});
+            // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
+      // No stray Enter: Settings opens with focus on its close button, so an Enter
+      // here dismisses the dialog instead of choosing a section.
       assert.equal(await page.evaluate(route => requests.some(r => r.path === route), route), false,
         'opening unrelated settings never sends a native downloads request');
-      await page.focus('#settings-tab-downloads');
-      await page.keyboard.press('Enter');
+      await page.click('#settings-tab-downloads');
       await page.waitForSelector('#download-preferences', {visible:true});
       assert.equal(await page.$eval('#download-always-ask', e => e.checked), true);
       assert.equal(await page.$eval('#download-folder-name', e => e.textContent),
@@ -100,6 +107,12 @@ const puppeteer = require('puppeteer-core');
         'settings must not fetch or save any received video');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#btn-settings', e => e === document.activeElement), true);
+      // The back-press that reached Settings left the conversation, so go back
+      // into it before driving the message's own control.
+      if (await page.evaluate(() => !document.querySelector('#app').classList.contains('reading'))) {
+        await page.click('#chatlist [data-peer="user:1"]');
+        await page.waitForSelector('.msg[data-id="12"] [data-video-save]', { visible: true });
+      }
       await press('.msg[data-id="12"] [data-video-save]', 'Enter');
       await page.waitForFunction(() => requests.some(r => r.path === '/api/video/save'));
       const saves = await page.evaluate(() => requests.filter(r=>r.path === '/api/video/save')
@@ -112,7 +125,15 @@ const puppeteer = require('puppeteer-core');
     const standAlone = await browser.newPage();
     await standAlone.goto(url);
     await standAlone.waitForSelector('#btn-settings', {visible:true});
-    await standAlone.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await standAlone.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await standAlone.click('#chat-back');
+        await standAlone.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await standAlone.click('#btn-settings');
     assert.equal(await standAlone.$eval('#download-preferences', e => e.hidden), true, 'standard HTTP is not a native save environment');
     assert.equal(await standAlone.$eval('#settings-tab-downloads', e => e.hidden), true);
     await standAlone.close();

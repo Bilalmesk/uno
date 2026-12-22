@@ -61,12 +61,17 @@ type Self struct {
 
 // Status is the whole login state, served at /api/state.
 type Status struct {
-	State      State  `json:"state"`
-	Error      string `json:"error,omitempty"`
-	Self       *Self  `json:"self,omitempty"`
-	HasAPIID   bool   `json:"has_api_id"`
-	Configured bool   `json:"configured"`
-	DeviceName string `json:"device_name"`
+	State State  `json:"state"`
+	Error string `json:"error,omitempty"`
+	// What this build can do, as a set rather than a field per feature: video
+	// calls will want the same seam. Voice means the send path can take a voice
+	// note; the microphone itself belongs to the page, which still refuses to
+	// draw a mic without a recorder.
+	Caps       map[string]bool `json:"caps,omitempty"`
+	Self       *Self           `json:"self,omitempty"`
+	HasAPIID   bool            `json:"has_api_id"`
+	Configured bool            `json:"configured"`
+	DeviceName string          `json:"device_name"`
 	// A sign-out could not finish removing local data.
 	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
 	// The saved sign-in may remain available on disk until cleanup succeeds.
@@ -159,6 +164,11 @@ type Manager struct {
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
 
+	// pinSource answers "which message does this chat pin now" for the tests
+	// that drive a pin update without a signed-in session. Nil in a real run,
+	// where the chat itself is asked.
+	pinSource pinSource
+
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
 	// one view receipt at a time without serializing unrelated requests.
@@ -204,6 +214,8 @@ type Manager struct {
 	// the client, so sleeping in one place while another keeps sending just
 	// extends the throttle.
 	gate download.Gate
+
+	vaultScans vaultScanRegistry // one scan per peer in this account
 
 	// One public directory query at a time. A new search cancels the one in
 	// flight, and publicSearchGen is what stops a cancelled older call from
@@ -298,6 +310,10 @@ func (m *Manager) SetSharedCredentialRoot(root string) {
 }
 
 // Status returns the current login state.
+// Caps says what this build can do, as a set rather than a field per feature:
+// video calls will want the same seam. Voice means the send path can take a voice
+// note, which it can because a voice note goes out as an audio file. The page
+// still needs a recorder of its own before it draws a microphone.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -308,6 +324,9 @@ func (m *Manager) Status() Status {
 		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:                  m.cfg.DeviceName,
+		// Keep capture off until one operation owns the device and bytes through
+		// delayed start/stop, and keyboard Cancel cannot trigger Send.
+		Caps:                        map[string]bool{"voice": true},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,
@@ -437,7 +456,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.75",
+			AppVersion:     "0.1.76",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},

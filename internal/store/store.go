@@ -288,6 +288,61 @@ CREATE TABLE IF NOT EXISTS vault_matches (
   confirmed  INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- Remember replaced/deleted slots, including slots only captured for review.
+-- An unchanged rescan does not write a generation row.
+CREATE TABLE IF NOT EXISTS vault_duplicate_slot_generation (
+  peer_key   TEXT NOT NULL,
+  msg_id     INTEGER NOT NULL,
+  quality    TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK(typeof(generation) = 'integer' AND generation > 0),
+  PRIMARY KEY (peer_key, msg_id, quality)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS vault_duplicate_slot_replaced
+AFTER UPDATE OF peer_key, msg_id, quality, file_id, size ON vault_items
+WHEN OLD.peer_key IS NOT NEW.peer_key OR OLD.msg_id IS NOT NEW.msg_id
+  OR OLD.quality IS NOT NEW.quality OR OLD.file_id IS NOT NEW.file_id OR OLD.size IS NOT NEW.size
+BEGIN
+  INSERT INTO vault_duplicate_slot_generation(peer_key, msg_id, quality, generation)
+  VALUES (OLD.peer_key, OLD.msg_id, OLD.quality, 1)
+  ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET generation = generation + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS vault_duplicate_slot_deleted
+AFTER DELETE ON vault_items
+BEGIN
+  INSERT INTO vault_duplicate_slot_generation(peer_key, msg_id, quality, generation)
+  VALUES (OLD.peer_key, OLD.msg_id, OLD.quality, 1)
+  ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET generation = generation + 1;
+END;
+CREATE VIEW IF NOT EXISTS vault_duplicate_current_sources AS
+SELECT v.peer_key, v.msg_id, v.quality, v.file_id, v.size, COALESCE(g.generation, 0) AS generation
+FROM vault_items v LEFT JOIN vault_duplicate_slot_generation g USING(peer_key, msg_id, quality);
+CREATE TABLE IF NOT EXISTS vault_duplicate_verified (
+  peer_key    TEXT NOT NULL,
+  msg_id      INTEGER NOT NULL CHECK(msg_id > 0),
+  quality     TEXT NOT NULL,
+  file_id     INTEGER NOT NULL CHECK(file_id > 0),
+  size        INTEGER NOT NULL CHECK(size > 0),
+  generation  INTEGER NOT NULL CHECK(generation >= 0),
+  provider    TEXT NOT NULL CHECK(provider = 'tmdb'),
+  media_kind  TEXT NOT NULL CHECK(media_kind IN ('movie', 'tv')),
+  provider_id INTEGER NOT NULL CHECK(provider_id > 0),
+  PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vault_duplicate_verified_identity ON vault_duplicate_verified(provider, media_kind, provider_id, peer_key, msg_id, quality, file_id, size, generation);
+CREATE TABLE IF NOT EXISTS vault_duplicate_groups (
+  id INTEGER PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS vault_duplicate_members (
+  peer_key TEXT NOT NULL,
+  msg_id   INTEGER NOT NULL CHECK(msg_id > 0),
+  quality  TEXT NOT NULL,
+  file_id  INTEGER NOT NULL CHECK(file_id > 0),
+  size     INTEGER NOT NULL CHECK(size > 0),
+  generation INTEGER NOT NULL CHECK(generation >= 0),
+  group_id INTEGER NOT NULL REFERENCES vault_duplicate_groups(id),
+  PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vault_duplicate_members_group ON vault_duplicate_members(group_id, peer_key, msg_id, quality, file_id, size, generation);
 `
 
 // Open creates or opens the database at path.

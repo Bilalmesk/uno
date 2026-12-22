@@ -105,7 +105,11 @@ jobs:
           $baseline = Join-Path $proof 'baseline-shell.exe'
           $candidate = Join-Path $proof 'candidate-shell.exe'
           Copy-Item $built $baseline
-          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
+          # The candidate carries the probe's debugger only because this build
+          # asks for the feature: a shipped build is built without it and has no
+          # code path that can open a port, whatever its environment says. The
+          # baseline gets the same debugger from the patch above.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
           Copy-Item $built $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
@@ -205,8 +209,8 @@ jobs:
           $baseDir = Join-Path $proof 'base'
           $target = Join-Path $proof 'target'
           $out = Join-Path $proof 'result'
-          $candidate = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
-          if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Production shell artifact is missing' }
+          $shipped = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
+          if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) { throw 'Production shell artifact is missing' }
           New-Item -ItemType Directory -Path $proof | Out-Null
           git worktree add --detach $baseDir $base
           if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
@@ -232,6 +236,16 @@ jobs:
           $built = Join-Path $target 'release/uno-shell.exe'
           $baseline = Join-Path $proof 'baseline-shell.exe'
           Copy-Item $built $baseline
+          # The shipped artifact cannot be driven any more, by design: the
+          # probe's debugger is compiled only with the `probe` feature, which no
+          # shipped build enables, so a release binary has no port to talk to.
+          # The candidate is the same commit built with the feature on - the
+          # code under test is identical and only the debugger is added - and
+          # the shipped binary is checked separately by release-without-probe.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
+          $candidate = Join-Path $proof 'candidate-shell.exe'
+          Copy-Item (Join-Path $target 'release/uno-shell.exe') $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
           $code = $LASTEXITCODE
           $result = Join-Path $out 'close-results.json'
@@ -248,9 +262,13 @@ jobs:
             throw 'The Windows close probe exited cleanly but did not write its result'
           }
           if ($code -eq 0) {
-            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $candidate --baseline-source $base --candidate-source $head
+            # The proof is told both binaries: the one the cases ran on, and the
+            # one that ships. They are different files by design - the shipped
+            # artifact has no debugger to drive - so the proof names each by
+            # digest and refuses to let them be confused.
+            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $shipped --executed-shell $candidate --cargo-lock shell/Cargo.lock --baseline-source $base --candidate-source $head
             if ($LASTEXITCODE -ne 0) { throw 'No complete native close proof for the current-run production shell' }
-            Write-Host "Verified uno-shell artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT)"
+            Write-Host "Native close proof: the eleven cases ran on the probe build of $head; the artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT) was recorded by digest and was not executed"
             'executed=true' >> $env:GITHUB_OUTPUT
           }
           exit $code
@@ -328,13 +346,13 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/4.0.5
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.75-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.76-x64.msi
       # The bootstrapper is the file users are meant to take: one exe that
       # installs the MSI and draws its own setup window.
       - name: Install the bootstrapper extension
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
-        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.75.exe
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.76.exe
       # The setup exe is what a person downloads, so its icon is the first thing
       # they see. The released 0.1.60 bootstrapper did carry all nine frames, and
       # a report that it did not is worth answering with bytes rather than a
@@ -469,8 +487,8 @@ jobs:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.75-x64.msi
-            dist/Uno-Setup-0.1.75.exe
+            dist/uno-0.1.76-x64.msi
+            dist/Uno-Setup-0.1.76.exe
           retention-days: 7
 
   installer:
@@ -488,7 +506,7 @@ jobs:
       - name: Install with the setup exe and check the result
         shell: pwsh
         run: |
-          $exe = "dist\Uno-Setup-0.1.75.exe"
+          $exe = "dist\Uno-Setup-0.1.76.exe"
           if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
           $log = "$env:TEMP\uno-bundle.log"
           $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
@@ -1114,7 +1132,7 @@ jobs:
             return [Win]::ClickButton($hwnd, $b.Native)
           }
 
-          $exe = Resolve-Path "dist\Uno-Setup-0.1.75.exe"
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.76.exe"
           # Exercise the actual setup bundle, not an already-installed shortcut.
           $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
@@ -1463,7 +1481,7 @@ jobs:
       - name: Install quietly
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.75.exe") -ArgumentList "/quiet" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.76.exe") -ArgumentList "/quiet" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
       - name: Start the app and check it came up
         shell: pwsh
@@ -1688,6 +1706,51 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  release-without-probe:
+    # A debugging port on a window that holds a Telegram session must not exist
+    # in a shipped build. The `probe` feature is what compiles it in, and nothing
+    # on the release path asks for it - but that is a claim about a build command
+    # a later edit can quietly change, so this reads the shipped binary itself.
+    # The last step builds the same source with the feature on and finds the same
+    # marks, so the first step is known to be able to see them.
+    name: The shipped shell cannot open a debugger
+    runs-on: windows-latest
+    needs: shell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: shipped
+      - name: Read the shipped binary for the debugger it must not have
+        shell: pwsh
+        run: |
+          $exe = "shipped\uno-shell.exe"
+          if (-not (Test-Path $exe)) { Write-Error "the shipped shell is missing"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "shipped shell: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -gt 0) {
+            Write-Error "the shipped shell carries the probe debugger ($($found -join ', ')); a build that can open a DevTools port on the session window must not ship"
+            exit 1
+          }
+      - name: Build with the probe feature and find the same marks
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-probe
+          if ($LASTEXITCODE -ne 0) { Write-Error "the probe build failed"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path "target-probe\release\uno-shell.exe"))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "probe build: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -lt 1) {
+            Write-Error "a build with the probe feature carries no debugger marks, so the check above proves nothing"
+            exit 1
+          }
   linux:
     name: Linux core
     runs-on: ubuntu-latest

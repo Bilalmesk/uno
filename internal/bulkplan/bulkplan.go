@@ -1,0 +1,79 @@
+// Package bulkplan turns an indexed season into the answer a person reads before
+// pressing a button, and then into the count of what actually happened.
+//
+// It is separate from the HTTP handler on purpose: the arithmetic that decides
+// whether the total says twelve or nine is the part that must not be wrong, and
+// keeping it here means it can be tested without a Telegram client.
+package bulkplan
+
+// Episode is one indexed variant of one episode.
+type Episode struct {
+	MsgID   int    `json:"msg_id"`
+	Episode int    `json:"episode"`
+	Quality string `json:"quality"`
+	Title   string `json:"title"`
+	Size    int64  `json:"size"`
+	FileID  int64  `json:"file_id"`
+}
+
+// Line is one row of the answer.
+type Line struct {
+	MsgID       int    `json:"msg_id"`
+	Episode     int    `json:"episode"`
+	Quality     string `json:"quality"`
+	Size        int64  `json:"size"`
+	Title       string `json:"title"`
+	Saved       bool   `json:"saved"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+	Queued      int64  `json:"queued_id,omitempty"`
+	Failed      bool   `json:"failed,omitempty"`
+}
+
+// Plan marks what is already saved and what cannot be queued at all, and counts
+// only what the queue will really take. An episode with no document id or no
+// size cannot be queued, so counting it would make the number the person reads
+// bigger than the thing the button does.
+func Plan(episodes []Episode, saved func(mediaID string) bool, mediaID func(msgID int) string) (lines []Line, toQueue int, bytes int64) {
+	lines = make([]Line, 0, len(episodes))
+	for _, e := range episodes {
+		line := Line{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Size: e.Size, Title: e.Title}
+		if saved != nil {
+			line.Saved = saved(mediaID(e.MsgID))
+		}
+		if !line.Saved {
+			if e.FileID <= 0 || e.Size <= 0 {
+				line.Unavailable = true
+			} else {
+				toQueue++
+				bytes += e.Size
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines, toQueue, bytes
+}
+
+// Summary is what the queue did, counted after the fact rather than from the
+// plan: a season that queued nine of twelve says nine and names the three.
+type Summary struct {
+	Queued      int   `json:"queued"`
+	Bytes       int64 `json:"bytes"`
+	Failed      []int `json:"failed"`
+	Unavailable int   `json:"unavailable"`
+}
+
+func Summarise(lines []Line) Summary {
+	out := Summary{Failed: []int{}}
+	for _, line := range lines {
+		switch {
+		case line.Queued != 0:
+			out.Queued++
+			out.Bytes += line.Size
+		case line.Failed:
+			out.Failed = append(out.Failed, line.MsgID)
+		case line.Unavailable:
+			out.Unavailable++
+		}
+	}
+	return out
+}

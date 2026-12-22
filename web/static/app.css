@@ -16,6 +16,9 @@
   --text: #ffffff;
   --text-2: #aaaaaa;
   --muted: #717579;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7f8387;
   --accent: #8774e1;
   --accent-2: #766ac8;
   --accent-soft: rgba(135, 116, 225, 0.16);
@@ -76,6 +79,9 @@
   --text: #000000;
   --text-2: #707579;
   --muted: #a2acb4;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #666f77;
   --control-text: #535d67;
   --control-focus: #285f9c;
   --composer-send: linear-gradient(135deg, #2370bd, #2953a8);
@@ -134,6 +140,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #727e93;
   --accent: #5b8cff;
   --accent-2: #8b5bff;
   --accent-soft: rgba(91, 140, 255, 0.14);
@@ -171,6 +180,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #748095;
   --accent: #ff9f43;
   --accent-2: #ff6b6b;
   --accent-soft: rgba(255, 159, 67, 0.13);
@@ -218,6 +230,9 @@
   --text: #2e221d;
   --text-2: #564339;
   --muted: #675043;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #675043;
   --accent: #853d2b;
   --accent-2: #653e70;
   --accent-soft: #f5dccc;
@@ -264,6 +279,9 @@
   --text: #ecf9fc;
   --text-2: #c0d7e0;
   --muted: #9bbac8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #9bbac8;
   --accent: #82def0;
   --accent-2: #6bc7df;
   --accent-soft: #214151;
@@ -312,6 +330,9 @@
   --text: #eff9ef;
   --text-2: #c6dfcb;
   --muted: #a5bfae;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #a5bfae;
   --accent: #c6df91;
   --accent-2: #9ac86e;
   --accent-soft: #354932;
@@ -347,10 +368,122 @@
   --deleted-border: rgba(255, 205, 140, .42);
 }
 
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) :is(.primary, .send, .badge, .bubble .play-ico) {
+/* The two palettes from Bilal's redesign references. Uno Mint is design 1's
+   charcoal and mint, the palette the whole window is read in; Cinema is design
+   4's violet with the apricot Send. Both name every token the shared rules read,
+   for the reason Tideline and Fern do: :root is Telegram Dark, so a token a
+   theme leaves out is not neutral, it is another theme's value. */
+[data-theme="uno-mint"] {
+  color-scheme: dark;
+  --bg: #101419;
+  --bg-2: #0b0f13;
+  --panel: #191f26;
+  --panel-2: #212932;
+  --line: #2b3440;
+  --line-soft: #232b35;
+  --text: #f2f7f8;
+  --text-2: #a8b6bd;
+  --muted: #7a8c95;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7a8c95;
+  --accent: #63e5cb;
+  --accent-2: #3fbfa7;
+  --accent-soft: #163936;
+  --accent-foreground: #08211c;
+  --danger: #ff8f8f;
+  --ok: #3ecf8e;
+  --bubble-in: #191f26;
+  --chat-bg: #0b0f13;
+  --bubble-out: #1b4a43;
+  --bubble-out-text: #f0fffc;
+  --bubble-out-meta: #b9e8e0;
+  --bubble-in-time: #93a4ac;
+  --bubble-out-time: #cfeee8;
+  --bubble-out-link: #9df3e3;
+  --quote-text: #8b9ea7;
+  --quote-out-text: rgba(240, 255, 252, 0.78);
+  --popup-bg: #191f26;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.10);
+  --fill-3: rgba(255, 255, 255, 0.14);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb3b3;
+  --error-bg: rgba(255, 107, 107, .10);
+  --error-border: rgba(255, 107, 107, .28);
+  --reaction-mine-fg: #b8fff2;
+  --reaction-mine-bg: rgba(99, 229, 203, .16);
+  --reaction-mine-border: rgba(99, 229, 203, .42);
+  --deleted-foreground: #ffcf9a;
+  --deleted-background: rgba(255, 180, 110, .12);
+  --deleted-border: rgba(255, 180, 110, .42);
+}
+
+[data-theme="cinema"] {
+  color-scheme: dark;
+  --bg: #15151d;
+  --bg-2: #111118;
+  --panel: #22222d;
+  --panel-2: #2a2a37;
+  --line: #35353f;
+  --line-soft: #2a2a34;
+  --text: #f3f1fb;
+  --text-2: #b9b4cc;
+  --muted: #918ba8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #918ba8;
+  --accent: #b7a4ff;
+  --accent-2: #9a83f0;
+  --accent-soft: #2a2440;
+  --accent-foreground: #1a1330;
+  /* Design 4 keeps lavender for selection and unread counts and reserves the
+     apricot for Send, so Send stops borrowing the accent here. */
+  --composer-send: #ffa477;
+  --danger: #ff9aa8;
+  --ok: #7fe3c0;
+  --bubble-in: #22222d;
+  --chat-bg: #111118;
+  --bubble-out: #2b2340;
+  --bubble-out-text: #f6f2ff;
+  --bubble-out-meta: #d9cffa;
+  --bubble-in-time: #b0aac4;
+  --bubble-out-time: #d9cffa;
+  --bubble-out-link: #d3c4ff;
+  --quote-text: #9d97b3;
+  --quote-out-text: rgba(246, 242, 255, 0.78);
+  --popup-bg: #22222d;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(243, 241, 251, 0.06);
+  --fill-2: rgba(243, 241, 251, 0.10);
+  --fill-3: rgba(243, 241, 251, 0.15);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb6c0;
+  --error-bg: rgba(255, 154, 168, .12);
+  --error-border: rgba(255, 154, 168, .34);
+  --reaction-mine-fg: #ded2ff;
+  --reaction-mine-bg: rgba(183, 164, 255, .18);
+  --reaction-mine-border: rgba(183, 164, 255, .42);
+  --deleted-foreground: #ffc79a;
+  --deleted-background: rgba(255, 165, 110, .12);
+  --deleted-border: rgba(255, 165, 110, .42);
+}
+
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) :is(.primary, .send, .badge, .bubble .play-ico) {
   color: var(--accent-foreground);
 }
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) .msg.out .bubble :is(a, .mention) {
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) .msg.out .bubble :is(a, .mention) {
   color: var(--bubble-out-link);
 }
 
@@ -431,6 +564,10 @@ a { color: var(--accent); }
 
 /* app shell */
 .app { display: grid; grid-template-columns: 68px 336px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* The sidebar's width, in one place: the grid column and the sidebar itself
+   must never disagree, or the sidebar paints over the chat list. */
+.app { --uno-sidebar-width: 184px; }
+.app[data-sidebar="compact"] { --uno-sidebar-width: 60px; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
@@ -488,6 +625,146 @@ a { color: var(--accent); }
 .search-field svg { width: 17px; height: 17px; }
 kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line); color: var(--muted); }
 
+/* The sidebar is one list at two widths. Expanded gives each row a 20px icon, a
+   flexible label and a fixed count column; compact keeps the same order as icons
+   and shows the name and count on hover or keyboard focus. Only the folder list
+   scrolls: Settings and the account stay pinned at the bottom. */
+.sidebar {
+  --uno-sidebar-row: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: var(--uno-sidebar-width, 184px);
+  min-block-size: 0;
+  padding: 12px 10px 10px;
+  background: var(--bg-2);
+  border-inline-end: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+.sidebar[data-width="compact"] { --uno-sidebar-width: 60px; padding-inline: 6px; align-items: center; }
+.sidebar-head { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 0 2px 10px; }
+.sidebar-logo { inline-size: 28px; block-size: 28px; flex: none; border-radius: 9px; background: url(mark.png) center / cover no-repeat; }
+.sidebar-wordmark { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+.sidebar-collapse { margin-inline-start: auto; }
+.sidebar-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; padding: 2px 6px 6px; }
+.sidebar-section { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sidebar-spacer { flex: 1; }
+.sidebar-sep { inline-size: 100%; block-size: 1px; background: var(--line-soft); margin: 6px 0; }
+.sidebar-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: start;
+}
+.sidebar-row svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.sidebar-row:hover { background: var(--panel); }
+.sidebar-account { grid-template-columns: 30px minmax(0, 1fr) auto; position: relative; }
+.sidebar-avatar { inline-size: 30px; block-size: 30px; border-radius: 50%; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 12px; font-weight: 650; color: var(--text-2); overflow: hidden; }
+.sidebar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sidebar-switch { inline-size: 16px; block-size: 16px; color: var(--muted); }
+.sidebar[data-width="compact"] :is(.sidebar-wordmark, .sidebar-label, .sidebar-section, .sidebar-add, .sidebar-name, .sidebar-switch) { display: none; }
+.sidebar[data-width="compact"] .sidebar-head { justify-content: center; padding-bottom: 12px; }
+.sidebar[data-width="compact"] .sidebar-collapse { display: none; }
+.sidebar[data-width="compact"] .sidebar-section-head { display: none; }
+.sidebar[data-width="compact"] .sidebar-row { grid-template-columns: 1fr; place-items: center; inline-size: 44px; padding: 0; }
+
+/* The folder list. Rows when expanded, icon-only buttons when compact, with the
+   name and unread count on hover or focus so nothing is lost by collapsing. */
+.folder-list { display: flex; flex-direction: column; gap: 2px; inline-size: 100%; min-block-size: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.folder-list .chip {
+  --folder-marker: var(--control-focus, var(--accent));
+  position: relative;
+  display: grid;
+  /* The count column is fixed, not auto: a row with a count and a row without
+     one have to end their labels on the same axis, or the list reads as two
+     shapes. 28px holds three digits and a plus; 18px clips a busy folder. */
+  grid-template-columns: 20px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  text-align: start;
+  transition: background .16s;
+}
+.folder-list .chip:hover { background: var(--panel); }
+.folder-list .chip.active { background: var(--accent-soft); font-weight: 700; transition: none; }
+.folder-list .chip.active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 8px;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: var(--folder-marker);
+}
+/* The icon, the label and the count keep fixed columns whether or not the folder
+   has an icon of its own, so a built-in folder never collapses its name into the
+   icon slot. */
+.folder-list .chip svg { grid-column: 1; grid-row: 1; }
+.folder-list .chip .folder-label { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-list .chip .folder-badge { grid-column: 3; grid-row: 1; }
+.folder-list .chip .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-list .chip .folder-icon svg { inline-size: 20px; block-size: 20px; }
+/* The built-in glyphs are the app's own drawings; the strip hid them and the
+   side rail showed them. The sidebar is the rail now, so it shows them. */
+.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--muted); }
+.folder-list .chip.active .folder-icon-default { color: var(--accent); }
+.folder-list .chip .folder-badge { inline-size: 100%; font-size: 12px; font-weight: 650; color: var(--text-meta); text-align: end; }
+/* On the selected row the count sits on the accent tint, where --text-meta does
+   not clear 4.5:1 in seven themes (worst 3.21 in graphite); the row's own text
+   colour does, at 8.65 or better everywhere. */
+.folder-list .chip.active .folder-badge { color: var(--text); }
+.folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.folder-tip { display: none; }
+
+.sidebar[data-width="compact"] .folder-list { align-items: center; overflow-x: visible; }
+.sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
+.sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
+.sidebar[data-width="compact"] .folder-list .chip .folder-label,
+.sidebar[data-width="compact"] .folder-list .chip .folder-badge { display: none; }
+.sidebar[data-width="compact"] .folder-list .chip[data-unread="1"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebar[data-width="compact"] .folder-list .chip:is(:hover, :focus-visible) .folder-tip {
+  display: block;
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
+  z-index: 70;
+  pointer-events: none;
+}
+
 /* Folders are filters. Keep names, unread counts and the selected marker
    separately legible instead of relying on tint or on the title's direction. */
 .folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
@@ -527,6 +804,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
+/* In the sidebar the count is drawn: the design gives every row a fixed count
+   column, and a folder list without its numbers cannot answer the question it is
+   there for. The tab strip kept the count for the screen reader only. */
+.folder-list .chip .folder-badge {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  display: inline-block;
+}
+
 /* The count is not drawn: AyuGram's folder-counter removal takes the number out
    of the tab. The element keeps its text and its hidden flag, so a screen reader
    still hears the count in the chip's name and the harnesses that read the count
@@ -545,9 +835,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   white-space: nowrap;
 }
 
-/* One set of folder buttons, whichever side of the chat list hosts it. */
-.app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
-.app[data-folder-position="side"] .rail { min-block-size: 0; }
 .folder-rail { display: flex; inline-size: 100%; min-block-size: 0; flex: 0 1 auto; padding-inline: 6px; }
 .folder-rail .folders {
   flex: 1;
@@ -563,8 +850,18 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
 .folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+/* The row spec for the rail, in one place so the next person does not invent a
+   fourth alignment. Every row is the same box: one height, one padding, one
+   icon slot on a fixed axis, one label that starts at the same edge, and the
+   count where a count goes. The slot is drawn whether or not the folder has an
+   icon - an empty slot is what keeps a folder with no icon in the same column
+   as its neighbours instead of sliding its name into the icon's place. */
 .folder-rail .chip { min-block-size: 36px; gap: 4px; padding: 5px; padding-inline-start: 7px; border-radius: 8px; font-size: 12.5px; }
-.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 1px auto; inline-size: 2px; block-size: auto; }
+/* The active row is the same box as its neighbours, marked by its surface and
+   one accent bar at the inline start - not by a different inset or height,
+   which is what made it look like it belonged to another list. */
+.folder-rail .chip.active { background: var(--fill-2); }
+.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 0 auto; inline-size: 2px; block-size: auto; border-radius: 2px; }
 .folder-rail .folder-icon { inline-size: 13px; }
 .folder-rail .folder-icon-default { display: inline-grid; }
 /* Reserve the capped count plus padding even in wider system fonts. A new
@@ -579,6 +876,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   text-overflow: ellipsis;
 }
 .folders .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+/* The sidebar's rows are the folder list now, and they were drawn without a
+   focus ring: the rule above only ever matched the strip's container. */
+.folder-list .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .folder-list .chip:focus-visible { outline-color: Highlight; }
+}
 @media (forced-colors: active) {
   .folders .chip.active { border-color: Highlight; }
   .folders .chip:focus-visible { outline-color: Highlight; }
@@ -615,7 +918,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-name { font-weight: 600; font-size: 14px; line-height: 19px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.row-time { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.row-time { font-size: 11.5px; color: var(--text-meta); display: inline-flex; align-items: center; gap: 4px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 /* One-click way to move a chat into or out of the archive. Hidden until the
    row is hovered or focused on pointer devices, always reachable on touch. */
@@ -630,7 +933,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-archive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
 .row-archive[aria-pressed="true"] { color: var(--accent); }
 .row-archive[aria-busy="true"] { opacity: 1; cursor: wait; }
-@media (hover: none) { .row-archive { opacity: .85; } }
+/* A finger cannot hover, so on a touch screen the button stays out. A window
+   that reports no hover but still has a fine pointer - a webview launched
+   without one, a headless browser - is not a touch screen, and showing it there
+   put a small box beside every chat in the list. */
+@media (hover: none) and (pointer: coarse) { .row-archive { opacity: .85; } }
 /* Back out of the archive section from its header. */
 .archive-back { flex: none; }
 html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
@@ -661,7 +968,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 .avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
-.avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The sidebar's account circle hydrates its photo the same way: without this
+   the picture draws at its natural size and the circle shows a corner of it. */
+.avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
 /* Context menus stay in the viewport, outside the scrolling lists. */
@@ -716,6 +1025,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .empty-chat h3 { margin: 6px 0 0; font-size: 16px; }
 .empty-chat p { margin: 0; max-width: 340px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 
+/* The way back from a chat at widths where the sidebar is hidden with it; the
+   narrow block below turns it on. */
+.chat-head .chat-back { display: none; }
 .chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; position: relative; }
 /* The list scrolls to the newest message, so the top edge cuts whatever was
    above it. A short fade makes that edge deliberate instead of a sliced bubble
@@ -991,24 +1303,67 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A locked composer has to look locked: the bar promises "Join to post". */
 #composer:disabled { opacity: .55; cursor: not-allowed; }
 #btn-send:disabled { opacity: .45; cursor: not-allowed; }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
+.composer > :is(#btn-plus, #btn-emoji) {
   inline-size: var(--composer-tool-size, 48px);
   block-size: var(--composer-tool-size, 48px);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--panel);
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
+.composer > :is(#btn-plus, #btn-emoji):hover { background: var(--panel-2); }
+.composer > :is(#btn-plus, #btn-emoji) svg {
   inline-size: var(--composer-glyph-size, 28px);
   block-size: var(--composer-glyph-size, 28px);
   stroke-width: 1.9;
   pointer-events: none;
 }
 .composer > :is(.icon-btn, .send) { flex: none; }
+/* One attach control, as the redesign's row has: a plus that opens the three
+   things you can send and the silent-send switch. The switch used to be a
+   button of its own, which is a state dressed as an action and took a slot the
+   reference gives to the field. */
+.attach-menu {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: 236px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: var(--popup-shadow);
+  z-index: 30;
+}
+.attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: start;
+}
+.attach-menu button:hover,
+.attach-menu button:focus-visible { background: var(--fill-2); }
+.attach-menu button svg { inline-size: 20px; block-size: 20px; flex: none; color: var(--text-2); }
+.attach-menu #btn-silent[aria-checked="true"] { background: var(--accent-soft); }
+.attach-menu #btn-silent[aria-checked="true"]::after {
+  content: "";
+  margin-inline-start: auto;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.attach-sep { block-size: 1px; margin: 5px 4px; background: var(--line-soft); }
+
 .composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 
@@ -1036,6 +1391,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer-mirror .fmt-spoiler { background: var(--panel-2); border-radius: 4px; color: transparent; }
 .composer-mirror .fmt-quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 6px; color: var(--text-2); }
 .composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* The recording bar takes the whole row: a timer, Cancel and Stop-and-send,
+   with the editor and the other controls out of the way while it runs. */
+.voice-bar { display: flex; align-items: center; gap: 10px; flex: 1; padding: 0 4px 0 10px; }
+.voice-bar[hidden] { display: none; }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-time { font-variant-numeric: tabular-nums; font-size: 15px; min-width: 44px; }
+/* Stop-and-send sits at the reading end, where Send sits in the row. */
+.voice-bar #voice-send { margin-inline-start: auto; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
+
 .send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 /* The counter only appears near the ceiling: a quiet number beside Send that
@@ -1322,13 +1688,55 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .attachment-review .modal-body { gap: 9px; }
 }
 
-.update-notice { position: fixed; inset-block-end: 72px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
+/* One corner stack holds the update notice and the toasts, in that order, so
+   the two can never be drawn on top of each other. The bottom offset lives
+   here once; nothing else in this file may pick its own number. */
+.corner-stack {
+  --corner-stack-bottom: 96px;
+  position: fixed; inset-block-end: var(--corner-stack-bottom); inset-inline-end: 18px;
+  z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  inline-size: min(390px, calc(100vw - 36px));
+  /* The column is wider than its contents. It must not swallow clicks in the
+     corner it spans: only the notice and the toasts themselves take them. */
+  pointer-events: none;
+}
+.corner-stack > * { pointer-events: auto; }
+.update-notice { max-inline-size: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 9px; }
 .update-details { color: var(--text); padding: 0; }
+.update-details > header {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-block-start: 3px solid var(--accent);
+}
+.update-details > header h3 { overflow-wrap: anywhere; }
+.update-details > header button { flex: none; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
-#update-details-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 55vh; overflow-y: auto; }
+#update-details-notes {
+  display: grid; gap: 10px; max-block-size: 52vh; overflow: auto;
+  min-inline-size: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
+}
+#update-details-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#update-details-notes p, #update-details-notes h4, #update-details-notes ul { margin: 0; }
+#update-details-notes p { white-space: pre-wrap; }
+#update-details-notes h4 {
+  border-block-end: 1px solid var(--line); padding-block: 4px;
+  font-size: 0.95rem;
+}
+#update-details-notes ul { list-style: none; display: grid; gap: 6px; padding: 0; }
+#update-details-notes li {
+  padding: 6px 10px; border-radius: 6px; border-inline-start: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
-.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+/* Inside the corner stack, so a toast sits above the update notice instead of
+   across it, and both stay above the composer row: the row carries the emoji
+   and the send button at this corner now, and a toast that covers a control is
+   a toast that blocks the thing a person was about to do. */
+/* A toast is a sentence, not a control: it must never take the click meant for
+   the thing under it. */
+.toasts, .toast { pointer-events: none; }
+.toasts { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }
 .toast.bad { border-color: var(--error-border); color: var(--error-fg); }
 
@@ -1337,16 +1745,26 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 60px 1fr; }
-  .app[data-folder-position="side"] { grid-template-columns: 112px minmax(0, 1fr); }
-  .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
-  .app.reading .folder-rail { display: none; }
+  /* The column follows the sidebar's own width. A fixed 60px here left the
+     chat list under a 184px sidebar by 124px whenever it was expanded. */
+  .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
   /* In the compact side rail, text is more useful than a decorative icon. */
+  /* Narrower window: the icon is dropped, the icon slot is not - the label
+     stays on the same axis, so a row does not change shape when the window
+     does. */
   .folder-rail .folder-icon { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
+  /* Exactly one pane below the breakpoint, and the one that is absent is
+     absent properly: a chat pane at zero width that is still displayed holds
+     focus and can be tabbed into. */
   .chat { display: none; }
-  .app.reading .list { display: none; }
+  .app.reading .list, .app.reading .sidebar { display: none; }
+  .app.reading { grid-template-columns: minmax(0, 1fr); }
   .app.reading .chat { display: flex; }
+  /* The way back, since the sidebar that carries the folder list is gone here. */
+  .app.reading .chat-back { display: inline-grid; }
+  /* Nothing to divide when the conversation is not on screen. */
+  #chat-list-divider { display: none; }
 }
 @media (max-width: 460px) {
   .app[data-folder-position="side"] .search-field kbd { display: none; }
@@ -1430,26 +1848,39 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .shortcode-pop .shortcode-name { font-variant-numeric: tabular-nums; }
 
 /* emoji picker */
+/* The picker is the row's own surface: a search field, the category strip, the
+   grid and the skin-tone row, in the same grammar as the rest of the window
+   instead of a bare grid of system-font glyphs. */
 .emoji-pop {
   position: absolute;
   inset-block-end: calc(100% + 8px);
-  inset-inline-start: var(--composer-pad);
-  inline-size: min(322px, calc(100% - 2 * var(--composer-pad)));
-  max-block-size: min(232px, calc(100vh - 214px));
-  overflow-y: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(32px, 1fr));
-  justify-items: center;
-  gap: 2px;
-  padding: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
+  inset-inline-end: var(--composer-pad);
+  inline-size: min(320px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(364px, calc(100vh - 214px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 16px;
+  box-shadow: var(--popup-shadow);
   z-index: 20;
 }
-.emoji-pop button { width: 32px; height: 32px; border-radius: 8px; font-size: 19px; line-height: 1; display: grid; place-items: center; }
-.emoji-pop button:hover { background: var(--panel-2); }
+.emoji-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-block-end: 1px solid var(--line-soft); }
+.emoji-head svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--muted); }
+.emoji-head input { inline-size: 100%; min-inline-size: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+.emoji-head input::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
+.emoji-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-block-end: 1px solid var(--line-soft); }
+.emoji-tabs button { padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-2); border-radius: 8px 8px 0 0; border-block-end: 2px solid transparent; }
+.emoji-tabs button:hover { color: var(--text); background: var(--fill-1); }
+.emoji-tabs button[aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); }
+.emoji-body { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding: 8px; overflow-y: auto; min-block-size: 0; }
+.emoji-body button { inline-size: 100%; block-size: 36px; border-radius: 9px; font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.emoji-body button:hover { background: var(--fill-2); }
+.emoji-empty { grid-column: 1 / -1; margin: 0; padding: 20px 10px; text-align: center; color: var(--text-2); font-size: 13px; }
+.emoji-foot { display: flex; gap: 4px; padding: 7px 8px; border-block-start: 1px solid var(--line-soft); }
+.emoji-foot button { inline-size: 30px; block-size: 30px; border-radius: 50%; font-size: 17px; line-height: 1; display: grid; place-items: center; }
+.emoji-foot button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* secondary action inside a login pane */
 .link-btn { display: block; width: 100%; margin-top: 10px; padding: 8px; font-size: 13px; color: var(--text-2); border-radius: 9px; }
@@ -1882,6 +2313,27 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-head h3 { min-inline-size: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .vault-head-actions { display: flex; align-items: center; gap: 8px; }
 .vault-sub { padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
+.vault-index { padding: 0 18px 10px; font-size: 12.5px; }
+#vault-index-toggle::after {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 8px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  vertical-align: 0.18em;
+  transform: rotate(45deg);
+}
+#vault-index-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.vault-index-panel { margin-block-start: 6px; padding: 8px 10px; background: var(--fill-2); border-radius: 8px; }
+.vault-index-panel p { color: var(--text-2); margin: 0; }
+.vault-index-panel p:empty { display: none; }
+.vault-index-panel button { margin-block-start: 6px; }
+.vault-index-totals { margin: 0; display: grid; gap: 4px; }
+.vault-index-totals > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.vault-index-totals dt { color: var(--text-2); }
+.vault-index-totals dd { margin: 0; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
 .vault-body { flex: 1; overflow-y: auto; padding: 0 18px 12px; }
 .vault-empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 .vault-series { border-top: 1px solid var(--line-soft); padding: 12px 0; }
@@ -1902,6 +2354,9 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-ep.queued { border-color: var(--accent); color: var(--accent); }
 .vault-ep:disabled { opacity: .6; cursor: default; }
 .vault-ep-quality { font-weight: 650; overflow-wrap: anywhere; }
+.vault-ep-source, .vault-ep-hdr { font-size: 11px; white-space: nowrap; }
+.vault-ep-source { color: var(--muted); }
+.vault-ep-hdr { font-weight: 650; }
 .vault-ep-size { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .vault-missing { font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px dashed var(--line); color: var(--muted); }
 .vault-downloads-title { padding: 10px 18px 6px; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--line-soft); }
@@ -1948,7 +2403,12 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .extra-row em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); }
 
 /* A message the other person deleted but Uno kept, and the text an edit replaced. */
-.deleted-mark { display: inline-block; margin: 0 0 4px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
+/* One icon instead of the word, so the mark reads the same in every language and
+   the message text beside it stays the only text on the row. */
+/* Its own line above the text: an icon set against the first word would read as
+   part of what the person wrote. */
+.deleted-mark { display: flex; inline-size: max-content; max-inline-size: 100%; align-items: center; margin: 0 0 4px; padding: 2px 5px; border-radius: 9px; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
+.deleted-mark-icon { display: block; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .msg:has(.deleted-mark) .body { opacity: .72; }
 .superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }
 
@@ -2234,6 +2694,8 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .msg .bubble.media:has(.shot.shaped) { width: min(384px, 100%); }
 .shot.shaped { aspect-ratio: var(--shot-ratio, 4 / 3); inline-size: 100%; }
 .shot.shaped img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+/* A fallback ratio is not evidence that any part of the photo can be cropped. */
+.shot.shaped.unknown-ratio img { object-fit: contain; background: var(--fill-2); }
 /* The opener is the box the picture is drawn in, so it has to fill it: a button
    shrink-fits its content by default, which left the photo at its own width
    inside a bubble that was already the column's - edge to edge is what the
@@ -2285,6 +2747,27 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
 
 .bubble.media:has(.shot) .body { display: block; padding: 6px 10px 8px; }
+
+/* Cinema layout is scoped to one captioned still photo. The card, not the
+   app or viewport, decides when there is room to put the caption beside it. */
+@supports (container-type: inline-size) {
+  .msg:has(> .bubble > .cinema-photo) { inline-size: min(800px, 100%); max-inline-size: 100%; }
+  .msg .bubble.media:has(> .cinema-photo .shot.shaped) {
+    inline-size: min(720px, 100%); max-inline-size: 100%; box-sizing: border-box;
+  }
+  .cinema-photo { container: cinema-photo / inline-size; }
+  .cinema-photo-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .cinema-photo-layout .shot.shaped {
+    justify-self: center; max-inline-size: 384px; max-block-size: min(60vh, 460px); background: var(--fill-2);
+  }
+  .cinema-photo-layout .shot.shaped img { object-fit: contain; }
+  .cinema-photo-copy { min-inline-size: 0; overflow-wrap: anywhere; }
+  @container cinema-photo (min-width: 640px) {
+    .cinema-photo-layout { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); gap: 12px; }
+    .cinema-photo-layout .shot.shaped { max-inline-size: none; }
+    .cinema-photo-copy { padding-block: 8px; padding-inline-end: 8px; }
+  }
+}
 .shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5 }
 /* An album is one post, so it is timed once. Only its last tile carries the
    timestamp; the rest are joined to it. */
@@ -2854,6 +3337,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #ffffff;
   --text-2: #b0b0b0;
   --muted: #808080;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #808080;
   --accent: #8f7cf0;
   --accent-2: #766ac8;
   --accent-soft: rgba(143, 124, 240, 0.18);
@@ -2901,6 +3387,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #1f1a16;
   --text-2: #665c52;
   --muted: #8f857a;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #73695f;
   --control-text: #55493f;
   --control-focus: #8a5a1e;
   --composer-send: linear-gradient(135deg, #d08a3c, #a8621c);
@@ -2945,3 +3434,218 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 [data-theme="warm-light"] :is(.row-preview:not(.typing, .draft), .row-time, .appearance-preview figcaption) {
   color: var(--text-2);
 }
+
+/* ---- The player ----------------------------------------------------------
+   A dialog over the conversation, like the photo viewer, with the transport a
+   streaming site puts under a picture: one bar that fades away while the video
+   plays and comes back on any movement, focus or touch. The video and its
+   poster share one box so the picture cannot change size when the first frame
+   arrives, and the bar sits on a scrim over the bottom of that box rather than
+   below it, so nothing moves when it appears. */
+.player-box {
+  position: fixed; inset: 0; inline-size: 100%; max-inline-size: none;
+  block-size: 100%; max-block-size: none; margin: 0; border: 0; padding: clamp(10px, 2.4vw, 28px);
+  background: rgba(6, 9, 13, .93); color: #fff; overflow: hidden;
+}
+.player-box[open] { display: grid; place-items: center; animation: player-open .15s ease-out both; }
+.player-box::backdrop { background: rgba(0, 0, 0, .5); }
+.player-box.is-idle { cursor: none; }
+@keyframes player-open { from { opacity: 0; transform: scale(.994); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .player-box[open] { animation: none; } }
+
+.player-stage {
+  position: relative; display: grid; place-items: center; outline: none;
+  inline-size: 100%; block-size: 100%; min-inline-size: 0; min-block-size: 0;
+}
+/* One frame for both, so swapping the poster for the first decoded frame
+   moves nothing: the picture is contained inside the same box either way. */
+.player-stage > #player-video, .player-stage > #player-poster {
+  position: absolute; inset: 0; margin: auto; inline-size: 100%; block-size: 100%;
+  object-fit: contain; background: transparent; pointer-events: none;
+}
+.player-stage > #player-video { cursor: pointer; pointer-events: auto; }
+/* The blurred fill behind a letterboxed picture: it is the poster the card was
+   already showing, so the window is never a black rectangle with a small video
+   in the middle of it. */
+.player-backdrop {
+  position: absolute; inset: 0; z-index: 0; background: center / cover no-repeat;
+  filter: blur(34px) saturate(1.15) brightness(.42); opacity: 0;
+  transition: opacity .28s ease; transform: scale(1.06);
+}
+.player-backdrop.is-on { opacity: 1; }
+
+/* Above the failure scrim as well as the bar: a video that cannot play must
+   never trap the person in the player with nothing to click but retry. */
+.player-close {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 5;
+  inline-size: 34px; block-size: 34px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(16, 23, 33, .66); color: #fff;
+  cursor: pointer; transition: background .12s ease;
+}
+.player-close svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; pointer-events: none; }
+.player-close:hover { background: rgba(38, 49, 64, .92); }
+.player-close:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+
+.player-big {
+  position: absolute; inset: 0; margin: auto; z-index: 2;
+  inline-size: 74px; block-size: 74px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 50%; color: #fff; cursor: pointer;
+  background: rgba(12, 18, 26, .58); backdrop-filter: blur(3px);
+  transition: background .12s ease, transform .12s ease;
+}
+.player-big svg { inline-size: 30px; block-size: 30px; margin-inline-start: 3px; pointer-events: none; }
+.player-big:hover { background: rgba(22, 31, 43, .82); transform: scale(1.03); }
+.player-big:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 3px; }
+.player-big[hidden] { display: none; }
+
+.player-bar {
+  position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3;
+  display: grid; gap: 4px; padding: 46px 18px 12px;
+  /* The scrim has to carry white glyphs over a bright frame: at .78 the icons
+     sat on the picture and vanished against a pale one. */
+  background: linear-gradient(to top, rgba(0, 0, 0, .94), rgba(0, 0, 0, .66) 42%, rgba(0, 0, 0, .18) 78%, transparent);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.player-bar.is-hidden { opacity: 0; transform: translateY(6px); pointer-events: none; }
+.player-row { display: flex; align-items: center; gap: 8px; min-inline-size: 0; block-size: 38px; }
+.player-spacer { flex: 1 1 auto; }
+.player-time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: #f2f6fa; white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+.player-btn {
+  inline-size: 34px; block-size: 34px; display: grid; place-items: center; padding: 0; flex: none;
+  border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer;
+  transition: background .12s ease;
+}
+.player-btn:hover { background: rgba(255, 255, 255, .14); }
+.player-btn:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.player-btn svg { inline-size: 21px; block-size: 21px; pointer-events: none; }
+.player-btn[hidden] { display: none; }
+.player-btn > span { display: none; }
+
+.player-seek {
+  -webkit-appearance: none; appearance: none; inline-size: 100%; block-size: 20px;
+  margin: 0; padding: 0; background: transparent; cursor: pointer;
+  /* Time runs left to right in both languages: a mirrored timeline would put
+     the start of the video under the right-hand edge of the picture. */
+  direction: ltr;
+}
+.player-seek::-webkit-slider-runnable-track {
+  block-size: 5px; border-radius: 3px;
+  background: linear-gradient(to right,
+    var(--accent) 0 var(--played, 0%),
+    rgba(255, 255, 255, .5) var(--played, 0%) var(--buffered, 0%),
+    rgba(255, 255, 255, .22) var(--buffered, 0%) 100%);
+}
+.player-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; inline-size: 14px; block-size: 14px; border-radius: 50%;
+  background: #fff; margin-block-start: -4.5px; box-shadow: 0 1px 5px rgba(0, 0, 0, .7);
+}
+.player-seek:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; border-radius: 4px; }
+
+.player-volume { display: flex; align-items: center; gap: 2px; flex: none; }
+.player-volume-range {
+  -webkit-appearance: none; appearance: none; inline-size: 0; block-size: 16px; margin: 0; padding: 0;
+  background: transparent; cursor: pointer; direction: ltr; transition: inline-size .14s ease, margin .14s ease;
+}
+.player-volume:is(:hover, :focus-within) .player-volume-range { inline-size: 64px; margin-inline-start: 4px; }
+.player-volume-range::-webkit-slider-runnable-track { block-size: 4px; border-radius: 2px; background: rgba(255, 255, 255, .35); }
+.player-volume-range::-webkit-slider-thumb { -webkit-appearance: none; inline-size: 11px; block-size: 11px; border-radius: 50%; background: #fff; margin-block-start: -3.5px; }
+.player-volume-range:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+
+.player-speed {
+  flex: none; block-size: 30px; padding: 0 7px; border: 0; border-radius: 8px;
+  background: rgba(255, 255, 255, .16); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.player-speed:hover { background: rgba(255, 255, 255, .2); }
+.player-speed:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.player-speed option { color: #111; }
+
+.player-error {
+  position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; justify-items: center; gap: 12px;
+  padding: 24px; text-align: center; background: rgba(4, 7, 11, .72); border-radius: 12px;
+}
+.player-error[hidden] { display: none; }
+.player-box.is-failed .player-bar { display: none; }
+.player-error p { margin: 0; max-inline-size: 34ch; font-size: 14px; line-height: 1.45; color: #eef2f7; }
+.player-error button {
+  border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer;
+  background: var(--accent, #4d8dff); color: #fff; font: inherit; font-size: 13px;
+}
+.player-error button:hover { filter: brightness(1.08); }
+.player-error button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Fullscreen: the picture fills the screen and the bar keeps its shape. The
+   stage is the fullscreen element, because a dialog refuses to be one. */
+.player-stage:fullscreen { background: #000; }
+.player-stage:fullscreen > #player-video,
+.player-stage:fullscreen > #player-poster { border-radius: 0; box-shadow: none; }
+.player-stage:fullscreen .player-close { inset-block-start: 10px; inset-inline-end: 10px; }
+.player-stage:fullscreen .player-bar { border-radius: 0; }
+
+@media (max-inline-size: 480px) {
+  .player-box { padding: 0; }
+  .player-stage > #player-video, .player-stage > #player-poster { border-radius: 0; }
+  .player-bar { padding: 22px 8px 8px; }
+  .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
+  .player-time { font-size: 11px; }
+}
+
+/* The folder rail: one card per folder, each with its own tint, the applied
+   one lifted with a shadow and a hairline accent. One shape ships - there is no
+   style switch and no stored key, so a fresh install and an existing account
+   see the same rail. */
+.folder-rail .folders { gap: 8px; }
+.folder-rail .chip {
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--fill-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.folder-rail .chip:nth-child(3n+2) { background: color-mix(in srgb, var(--accent) 4%, var(--fill-1)); }
+.folder-rail .chip:nth-child(3n) { background: color-mix(in srgb, var(--accent) 10%, var(--fill-1)); }
+.folder-rail .chip > .folder-label { font-weight: 600; }
+.folder-rail .chip > .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-rail .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+.folder-rail .chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .3), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* The applied card keeps the accent bar as well as its lift: a difference in
+   shape and position, not only in colour, for anyone who cannot separate the
+   tints. */
+.folder-rail .chip.active::before { inset-block: 10px; inset-inline: 0 auto; inline-size: 3px; block-size: auto; border-radius: 2px; }
+
+/* A whole season at one quality. The picker and the button sit on the season's
+   own line; the panel below them is where the cost is shown before anything is
+   queued, and it stays hidden until the button is pressed. */
+.vault-season-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-block: 6px 2px;
+}
+.vault-season-quality { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.vault-season-quality select {
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  color: var(--text);
+  font: inherit;
+}
+.vault-bulk-panel {
+  margin-block-start: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  font-size: 12.5px;
+  display: grid;
+  gap: 8px;
+}
+.vault-bulk-panel[hidden] { display: none; }
+.vault-bulk-facts { margin: 0; color: var(--text-2); }
+.vault-bulk-actions { display: flex; gap: 8px; }

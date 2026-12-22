@@ -40,7 +40,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.75"
+	Version = "0.1.76"
 	Commit  = "dev"
 )
 
@@ -144,8 +144,12 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("DELETE /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("POST /api/vault/tmdb/search", s.handleTMDBSearch)
 	s.mux.HandleFunc("GET /api/vault", s.handleVault)
+	s.mux.HandleFunc("GET /api/vault/stats", s.handleVaultIndexStats)
 	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
 	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)
+	// One season at one quality: GET prices it, POST queues it.
+	s.mux.HandleFunc("GET /api/vault/bulk", s.handleVaultBulk)
+	s.mux.HandleFunc("POST /api/vault/bulk", s.handleVaultBulk)
 	s.mux.HandleFunc("POST /api/vault/match", s.handleVaultMatch)
 	s.mux.HandleFunc("GET /api/downloads", s.handleDownloads)
 	s.mux.HandleFunc("POST /api/downloads/action", s.handleDownloadAction)

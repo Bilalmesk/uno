@@ -69,12 +69,18 @@ WATCHDOG.unref();
 
   const videoCard = await page.$('.play[data-kind="video"] .poster');
   if (videoCard) await videoCard.click({ timeout: 10000 });
+  await page.waitForSelector('#player[open]', { visible: true }).catch(() => {});
   await sleep(1200);
-  const player = await page.$eval('.bubble video.player', (v) => ({ src: v.getAttribute('src') || '', dur: v.duration, ready: v.readyState })).catch(() => null);
+  // An ordinary video is watched in the player window, so that is where the
+  // element that has to be real lives.
+  const player = await page.$eval('#player-video', (v) => ({ src: v.getAttribute('src') || '', dur: v.duration, ready: v.readyState })).catch(() => null);
   check('pressing play turns the card into a video player', !!player, JSON.stringify(player));
   check('the player points at the core\'s loopback server, not uno://', !!player && /^http:\/\/127\.0\.0\.1:\d+\//.test(player.src), player && player.src);
   check('the video actually loaded and knows its duration', !!player && player.dur > 0 && player.ready >= 1, JSON.stringify(player));
   check('clicking the video poster does not open the photo viewer', await page.$eval('#viewer', (el) => el.hidden));
+  // The window is modal: it goes away before the next card is pressed.
+  await page.click('#player-close').catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 5000 }).catch(() => {});
 
   const voiceCard = await page.$('.play[data-kind="voice"]');
   if (voiceCard) await voiceCard.click({ timeout: 10000 });

@@ -389,6 +389,44 @@ function serve() {
       check('early-break row: no page errors', errors.length === 0, JSON.stringify(errors));
       await close();
     }
+    // The existing “jump to latest” button follows the current OS motion
+    // preference, even when it changes while the conversation is open.
+    {
+      const { page, errors, close } = await fresh();
+      await page.goto(`${base}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#messages .msg');
+      await page.evaluate(() => {
+        const box = document.querySelector('#messages');
+        const nativeScrollTo = box.scrollTo.bind(box);
+        window.__jumpScroll = [];
+        box.scrollTo = (options) => {
+          nativeScrollTo(options);
+          const remaining = box.scrollHeight - box.clientHeight - box.scrollTop;
+          window.__jumpScroll.push({ motion: options.behavior, remaining });
+        };
+      });
+      for (const [preference, behavior] of [['no-preference', 'smooth'], ['reduce', 'instant']]) {
+        await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: preference }]);
+        await page.evaluate(() => {
+          const box = document.querySelector('#messages');
+          box.scrollTop = (box.scrollHeight - box.clientHeight) / 2;
+          window.__jumpScroll.length = 0;
+        });
+        await page.waitForSelector('#jump:not([hidden])', { visible: true });
+        await page.click('#jump');
+        const scroll = await page.evaluate(() => window.__jumpScroll[0]);
+        check(`jump to latest respects ${preference}`, scroll?.motion === behavior, JSON.stringify(scroll));
+        if (preference === 'reduce') {
+          check('reduced-motion jump reaches latest before the handler returns', scroll?.remaining <= 1, JSON.stringify(scroll));
+        }
+        await page.waitForFunction(() => {
+          const box = document.querySelector('#messages');
+          return box.scrollHeight - box.clientHeight - box.scrollTop <= 1;
+        });
+      }
+      check('jump to latest motion: no page errors', errors.length === 0, JSON.stringify(errors));
+      await close();
+    }
   } catch (err) {
     check('the run reached its end', false, String(err && err.stack ? err.stack : err));
   } finally {

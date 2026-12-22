@@ -139,16 +139,22 @@ const puppeteer = require('puppeteer-core');
           ++playAttempts;
           return r.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Media unavailable' }) });
         });
+        // A video opens in the player window, so that is where its failure and
+        // its retry live: one sentence, in the interface's language, and the
+        // button that asks again.
         await page.focus(videoCard);
         await page.keyboard.press('Enter');
-        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        await page.waitForSelector('#player[open]', { visible: true });
+        await page.waitForFunction(() => document.querySelector('#player-error-text').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
         assert.equal(await page.$eval(videoCard, (el) => el.getAttribute('aria-disabled')), null);
         await Promise.all([
           page.waitForResponse((response) => new URL(response.url()).pathname === '/api/play'),
-          page.keyboard.press('Enter'),
+          page.click('#player-retry'),
         ]);
-        await page.waitForFunction(() => document.querySelector('.msg[data-id="412"] .video-status').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
-        assert.equal(playAttempts, 2, 'the video can retry by keyboard after the first request fails');
+        await page.waitForFunction(() => document.querySelector('#player-error-text').textContent === 'تعذّر تشغيل الفيديو. حاول مجددًا.');
+        assert.equal(playAttempts, 2, 'the video can retry from the player after the first request fails');
+        await page.click('#player-close');
+        await page.waitForFunction(() => !document.querySelector('#player').open);
       }
 
       const videoCaption = await page.evaluate(() => {
@@ -166,17 +172,32 @@ const puppeteer = require('puppeteer-core');
 
       // A deleted mark and the superseded prefix are interface words, so they are
       // Arabic in the Arabic interface like everything else.
-      const marks = await page.evaluate(() => ({
-        deleted: document.querySelector('.deleted-mark')?.textContent || '',
-        superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
-      }));
-      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark is missing`);
+      const marks = await page.evaluate(() => {
+        const mark = document.querySelector('.deleted-mark');
+        return {
+          deleted: mark?.getAttribute('aria-label') || '',
+          deletedText: mark?.textContent?.trim() || '',
+          deletedIcon: !!mark?.querySelector('svg'),
+          superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
+        };
+      });
+      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark has no name`);
+      assert.ok(marks.deletedIcon, `${lang} ${width}: the deleted mark draws no icon`);
+      assert.equal(marks.deletedText, '', `${lang} ${width}: the deleted mark still shows a word`);
       if (lang === 'ar') {
         assert.ok(/[\u0600-\u06FF]/.test(marks.deleted), `ar: the deleted mark is still English: ${marks.deleted}`);
         assert.ok(/[\u0600-\u06FF]/.test(marks.superseded), `ar: the superseded prefix is still English: ${marks.superseded}`);
       }
       assert.match(video.dur, /0:02/, `${lang} ${width}: video length is not formatted as a clock`);
       assert.equal(await page.evaluate(() => mediaDuration(8045)), '2:14:05');
+      // The playback probe's report carries what the window says about a mouse,
+      // which is the only place that answer is real. Every key has to be there,
+      // or the log line the launch gate prints says nothing usable.
+      const note = await page.evaluate(() => windowMediaNote());
+      for (const key of ['hover=', 'hoverNone=', 'coarse=', 'fine=']) {
+        assert.ok(note.includes(key), `${lang} ${width}: the probe note is missing ${key}: ${note}`);
+      }
+      assert.match(note, /^ \(window hover=(yes|no) hoverNone=(yes|no) coarse=(yes|no) fine=(yes|no)\)$/, `${lang} ${width}: the probe note reads ${note}`);
       assert.equal(await page.evaluate(() => {
         const m = state.messages.find((row) => row.msg_id === 412);
         return bubbleContent({ ...m, media_json: '{"duration":8045}' }).includes('data-media=');

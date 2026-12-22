@@ -1,4 +1,7 @@
-"""The integrated job may claim proof only for the shell packaging consumes."""
+"""The integrated job may claim proof only for the shell packaging consumes.
+
+The cases run on a probe build; what ships is a different binary from the same
+source. The proof has to name both and refuse to confuse them."""
 import json
 import tempfile
 import unittest
@@ -14,13 +17,17 @@ class ProductionProof(unittest.TestCase):
         self.proof = root / "close-results.json"
         self.shell = root / "uno-shell.exe"
         self.shell.write_bytes(b"synthetic production shell artifact")
+        self.executed = root / "probe-shell.exe"
+        self.executed.write_bytes(b"synthetic probe build the cases ran on")
+        self.lockfile = root / "Cargo.lock"
+        self.lockfile.write_text("name = \"uno-shell\"\n", encoding="utf-8")
         self.base_source = "a" * 40
         self.candidate_source = "b" * 40
         self.result = {
             "baseline_source": self.base_source,
             "candidate_source": self.candidate_source,
             "baseline_exe_sha256": "a" * 64,
-            "candidate_exe_sha256": sha(self.shell),
+            "candidate_exe_sha256": sha(self.executed),
             "synthetic_core_sha256": "b" * 64,
             "cases": {case: "PASS" for case in EXPECTED_CASES},
         }
@@ -30,14 +37,23 @@ class ProductionProof(unittest.TestCase):
         return self.verify()
 
     def verify(self):
-        return check_proof(self.proof, self.shell, self.base_source, self.candidate_source)
+        return check_proof(self.proof, self.shell, self.executed, self.lockfile,
+                           self.base_source, self.candidate_source)
 
-    def test_all_native_cases_and_actual_production_digest(self):
-        self.assertEqual(self.finish(), sha(self.shell))
+    def test_all_native_cases_and_both_digests(self):
+        summary = self.finish()
+        self.assertEqual(summary["executed"], sha(self.executed))
+        self.assertEqual(summary["shipped"], sha(self.shell))
+        self.assertEqual(summary["lockfile"], sha(self.lockfile))
 
-    def test_alternate_build_cannot_claim_same_source_as_same_binary(self):
-        self.shell.write_bytes(b"an independently built candidate for the same sources")
-        with self.assertRaisesRegex(ValueError, "does not match the production shell"):
+    def test_the_binary_that_ran_must_be_the_one_the_proof_names(self):
+        self.executed.write_bytes(b"a different build of the same sources")
+        with self.assertRaisesRegex(ValueError, "does not match the shell the cases ran on"):
+            self.finish()
+
+    def test_the_shipped_artifact_cannot_be_the_probe_build(self):
+        self.shell.write_bytes(self.executed.read_bytes())
+        with self.assertRaisesRegex(ValueError, "cannot be true"):
             self.finish()
 
     def test_absent_or_skipped_proof_fails(self):
@@ -74,9 +90,9 @@ class ProductionProof(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate field"):
             self.verify()
 
-    def test_production_artifact_cannot_be_the_baseline(self):
+    def test_the_shipped_artifact_cannot_be_the_baseline(self):
         self.result["baseline_exe_sha256"] = sha(self.shell)
-        with self.assertRaisesRegex(ValueError, "distinct executable digests"):
+        with self.assertRaisesRegex(ValueError, "is the baseline shell"):
             self.finish()
 
     def test_hash_fields_and_proof_bytes_must_be_valid(self):

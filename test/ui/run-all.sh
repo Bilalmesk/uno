@@ -48,7 +48,11 @@ sudo swapon /swapfile
 free -h
 fail=0
 run_harness() {
+  # The arguments are printed as they are, and one of them is a harness mode
+  # named "fail": a reader took that for the verdict once already, so the verdict
+  # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
+  local verdict=passed
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -64,10 +68,11 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    if ! setsid timeout -k 10 180 "$@"; then fail=1; echo "FAILED: $*"; fi
+    if ! setsid timeout -k 10 180 "$@"; then fail=1; verdict=failed; echo "FAILED: $*"; fi
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
+  echo "harness verdict: $verdict"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -184,6 +189,9 @@ run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+# Desktop pane resize; narrow layout remains a single reading surface.
+run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -204,6 +212,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
@@ -261,6 +272,7 @@ ORDER=desc start_fixture 8902 app || exit 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
@@ -315,12 +327,16 @@ run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
 run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
+run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/shared-media-work.js
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-actions.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/pin-outcome.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/composer-format.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/clip-text.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
@@ -335,10 +351,19 @@ start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
+# A whole season at one quality: priced before anything is queued, and the
+# answer counts what happened rather than what was planned (#495).
+run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
 stop_fixture
 
 start_fixture 8942 || exit 1
 run node test/ui/archive-section.js http://127.0.0.1:8942/
+stop_fixture
+
+start_fixture 8966 || exit 1
+run node test/ui/row-archive-pointer.js http://127.0.0.1:8966/
 stop_fixture
 
 # Opening an unread chat lands on its first unread message and stays unread
@@ -351,6 +376,7 @@ stop_fixture
 start_fixture 8965 app-shape || exit 1
 run node test/ui/message-shape.js http://127.0.0.1:8965/#peer=user:1
 run node test/ui/media-shape.js http://127.0.0.1:8965/#peer=user:1
+run node test/ui/cinema-card.js http://127.0.0.1:8965/#peer=user:1
 stop_fixture
 
 start_fixture 8945 app-unread || exit 1
@@ -478,6 +504,11 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# The one-time move of the old default palette. Every other theme harness opts
+# out of it by setting the marker, so this is the only place the move itself is
+# driven: a fresh install, the old default following once, a chosen palette left
+# alone, and going back sticking.
+run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
@@ -531,6 +562,15 @@ run node test/ui/chat-list-paging.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. The About box names the build the
+# shell stamped into itself, not the core's "dev", and a page with no stamp, an
+# unknown stamp or a commit without a date each fall back the way they should.
+run node test/ui/build-stamp.js
+# Self-contained: it serves web/static itself. A voice note recorded in a chat
+# reaches the upload API addressed to that chat, a note is never posted into a
+# chat the person navigated to, and a recorder that cannot be built releases the
+# microphone instead of leaving it open. Only capture is stubbed.
+run node test/ui/voice-send.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js

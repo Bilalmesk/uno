@@ -306,7 +306,7 @@ async function open(browser, port, lang) {
       // Below 900px the chat list — and with it the folder strip — is hidden
       // while a conversation is open, which is the app working as designed.
       // Leave the reading view before reaching for a chip.
-      await page.evaluate(() => document.querySelector('[data-nav="chats"]').click());
+      await page.evaluate(() => document.querySelector('.chip[data-folder="all"]').click());
       await sleep(400);
       const openedMenu = await openFolderMenu(page);
       if (openedMenu === null) {

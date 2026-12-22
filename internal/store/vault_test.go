@@ -109,3 +109,44 @@ func TestQualityVariantsAreSeparateRowsAndNotGaps(t *testing.T) {
 		t.Fatalf("a two-quality single episode reported gaps: %+v", gaps)
 	}
 }
+
+// A whole season is built from the index, so the query has to give the queue
+// exactly what it needs and nothing else: the message, the episode, the quality
+// and the cost. Another season, another quality or another channel must not
+// leak into it.
+func TestSeasonEpisodesReturnsOneSeasonAtOneQuality(t *testing.T) {
+	st := openTest(t)
+	put := func(msgID, season, episode int, quality string, size int64) {
+		t.Helper()
+		if err := st.PutVaultItem(VaultItem{
+			PeerKey: "channel:9", MsgID: msgID, SeriesKey: "the gift", Season: season,
+			Episode: episode, Quality: quality, Title: "The Gift", Size: size, FileID: int64(msgID) * 10,
+		}); err != nil {
+			t.Fatalf("put %d: %v", msgID, err)
+		}
+	}
+	put(101, 1, 1, "1080p", 100)
+	put(102, 1, 2, "1080p", 200)
+	put(103, 2, 1, "1080p", 300) // another season
+	put(104, 1, 3, "720p", 400)  // another quality
+	if err := st.PutVaultItem(VaultItem{PeerKey: "channel:10", MsgID: 105, SeriesKey: "the gift", Season: 1, Episode: 4, Quality: "1080p", Size: 500}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.SeasonEpisodes("channel:9", "the gift", 1, "1080p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("season 1 at 1080p = %d episodes, want 2: %+v", len(got), got)
+	}
+	if got[0].Episode != 1 || got[0].MsgID != 101 || got[0].Size != 100 || got[0].FileID != 1010 {
+		t.Fatalf("first episode = %+v", got[0])
+	}
+	if got[1].Episode != 2 || got[1].MsgID != 102 || got[1].Size != 200 {
+		t.Fatalf("second episode = %+v", got[1])
+	}
+	if got[0].Episode > got[1].Episode {
+		t.Fatal("episodes came back out of order")
+	}
+}

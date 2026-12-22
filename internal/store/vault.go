@@ -176,6 +176,43 @@ type SeasonGap struct {
 	Missing []int `json:"missing"`
 }
 
+// SeasonEpisode is one indexed variant of one episode, as a queue needs it:
+// the message it came from, which episode it is, and what it would cost.
+type SeasonEpisode struct {
+	MsgID      int    `json:"msg_id"`
+	Episode    int    `json:"episode"`
+	EpisodeEnd int    `json:"episode_end"`
+	Quality    string `json:"quality"`
+	Title      string `json:"title"`
+	Size       int64  `json:"size"`
+	FileID     int64  `json:"file_id"`
+}
+
+// SeasonEpisodes returns one season's indexed variants at one quality, in
+// episode order. It is what a whole-season download is built from: the queue
+// needs the message ids and sizes, and the person needs to see the list before
+// anything starts.
+func (s *Store) SeasonEpisodes(peerKey, seriesKey string, season int, quality string) ([]SeasonEpisode, error) {
+	rows, err := s.db.Query(`
+SELECT msg_id, episode, episode_end, quality, title, size, file_id
+FROM vault_items
+WHERE peer_key = ? AND series_key = ? AND season = ? AND quality = ? AND episode > 0
+ORDER BY episode`, peerKey, seriesKey, season, quality)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SeasonEpisode
+	for rows.Next() {
+		var e SeasonEpisode
+		if err := rows.Scan(&e.MsgID, &e.Episode, &e.EpisodeEnd, &e.Quality, &e.Title, &e.Size, &e.FileID); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // MissingEpisodes lists the holes in a series: between the first and the last
 // episode the channel does have, which numbers are absent. It says nothing
 // past the last one, because a series still airing is not missing its future.

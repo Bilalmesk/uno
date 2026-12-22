@@ -146,6 +146,9 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/vault", s.handleVault)
 	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
 	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)
+	// One season at one quality: GET prices it, POST queues it.
+	s.mux.HandleFunc("GET /api/vault/bulk", s.handleVaultBulk)
+	s.mux.HandleFunc("POST /api/vault/bulk", s.handleVaultBulk)
 	s.mux.HandleFunc("POST /api/vault/match", s.handleVaultMatch)
 	s.mux.HandleFunc("GET /api/downloads", s.handleDownloads)
 	s.mux.HandleFunc("POST /api/downloads/action", s.handleDownloadAction)

@@ -162,7 +162,9 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable. The unpatched transport can contact Google’s public STUN service and is blocked.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة. قد يتصل إصدار النقل غير المعدّل بخدمة STUN العامة من Google ولذلك فهو محظور.',
+  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة.',
+  'Checking call availability…': 'جارٍ التحقق من توفر المكالمات…',
+  'Calls aren’t available right now.': 'المكالمات غير متاحة الآن.',
   'Archived chats': 'المحادثات المؤرشفة',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
@@ -4506,10 +4508,23 @@ function callablePeer(peer) {
     !peer.bot && !peer.self && !isDeletedPeer(peer) && peer.key !== savedMessagesKey();
 }
 
+function outgoingCallAvailable(status, account) {
+  return !!account && status?.state === 'ready' && status.outgoing_calls_ready === true &&
+    String(status.self?.id || '') === account;
+}
+
+function syncOutgoingCallControls(peer) {
+  const canCall = !accountView.changing && callablePeer(peer) &&
+    outgoingCallAvailable(state.status, signedInAccount());
+  $('#btn-voice-call').hidden = $('#btn-video-call').hidden = !canCall;
+  if (outgoingCall && (!canCall || outgoingCall.peer !== peer.key)) endOutgoingCall();
+}
+
 function callCurrent(view) {
   return outgoingCall === view && !!view && $('#outgoing-call').open &&
     !accountView.changing && signedInAccount() === view.account && chatMenuScope() === view.scope &&
-    state.chatLoad === view.load && state.active === view.peer && callablePeer(peerOf(view.peer));
+    state.chatLoad === view.load && state.active === view.peer && callablePeer(peerOf(view.peer)) &&
+    outgoingCallAvailable(state.status, view.account);
 }
 
 function endOutgoingCall(view = outgoingCall, notify = true) {
@@ -4545,11 +4560,12 @@ function callPhase(payload) {
 function showOutgoingCall(video) {
   const peer = peerOf(state.active);
   if (outgoingCall || !chatHeaderMenuModel() || !callablePeer(peer) ||
+      !outgoingCallAvailable(state.status, signedInAccount()) ||
       $('#btn-peer-profile').dataset.peer !== peer.key) return;
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
   $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable. The unpatched transport can contact Google’s public STUN service and is blocked.');
+  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');
@@ -4560,6 +4576,20 @@ async function startOutgoingCall(view) {
   if (!callCurrent(view) || view.started) return;
   view.started = true;
   $('#call-start').hidden = true;
+  $('#call-status').textContent = t('Checking call availability…');
+  // No device prompt until the core confirms this exact signed-in profile.
+  // The request is made only on explicit Start, not on the chat/render path.
+  let status;
+  try {
+    status = await withTimeout(api('/api/state', { cache: 'no-store', deadlineMs: 5000 }), 5000,
+      'Calls aren’t available right now.');
+  } catch (_) { /* Missing, late or invalid capability is unavailable. */ }
+  if (!callCurrent(view)) { endOutgoingCall(view); return; }
+  if (!outgoingCallAvailable(status, view.account)) {
+    endOutgoingCall(view);
+    toast(t('Calls aren’t available right now.'), true);
+    return;
+  }
   $('#call-status').textContent = t('Preparing devices…');
   $('#call-end').textContent = t('End call');
   try {
@@ -5167,9 +5197,7 @@ function peerSubtitle(peer) {
 }
 
 function renderChatHead(peer) {
-  const canCall = callablePeer(peer);
-  $('#btn-voice-call').hidden = $('#btn-video-call').hidden = !canCall;
-  if (outgoingCall && (!canCall || outgoingCall.peer !== peer.key)) endOutgoingCall();
+  syncOutgoingCallControls(peer);
   // The header is painted for the chat that is now open, so this is the one
   // place that knows a roster on screen belongs to a chat nobody is reading:
   // every path that changes the chat repaints it, including the ones that do
@@ -11064,6 +11092,7 @@ function handleEvent(name, payload) {
         animChoices.clear();
       }
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
+      syncOutgoingCallControls(peerOf(state.active));
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
@@ -13961,6 +13990,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    endOutgoingCall(); // End under the old scope before marking it retired.
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();

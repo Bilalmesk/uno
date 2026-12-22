@@ -1,9 +1,11 @@
 // Measuring overflow in either direction.
 //
-// scrollWidth does not report overflow that leaves a box on the left, so in a
-// right-to-left layout a long word sitting outside its container measures as
-// fitting. Every check built on scrollWidth/clientWidth is therefore blind in
-// Arabic: it asserts the English case and silently passes the Arabic one.
+// scrollWidth only measures a box's positive side. Content that leaves the box
+// past its start edge - the left in a left-to-right box, the right in a
+// right-to-left one - does not grow it, so a clipped Arabic word measures as
+// fitting while a clipped English one does not. Every check built on
+// scrollWidth/clientWidth therefore asserts the English case and silently passes
+// the Arabic one.
 //
 // This measures the union of the rects inside an element against the element's
 // own box, on both axes, which is the same question in either direction.

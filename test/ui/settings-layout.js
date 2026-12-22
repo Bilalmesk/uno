@@ -23,8 +23,8 @@ const { overflow } = require('./overflow');
       }
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
-      // Measured, not scrollWidth: in Arabic the overflow leaves on the left and
-      // scrollWidth never sees it.
+      // Measured, not scrollWidth: in Arabic the overflow leaves past the box's
+      // start edge, which is the right, and scrollWidth does not grow for that.
       const settings = await overflow(page, '#settings');
       assert.equal(settings.horizontal, false, JSON.stringify(settings));
       const body = await overflow(page, '#settings .settings-body');

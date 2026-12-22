@@ -1,10 +1,14 @@
 // The measure itself, proved on a page built to fail it.
 //
-// Two cases, and both matter: an Arabic string in a fixed-width box that
-// overflows on the left must be reported, and one that fits must not. A measure
-// that reports everything is as useless as one that reports nothing, and the
-// first version of every overflow check in this tree was built on scrollWidth,
-// which reports neither in right-to-left.
+// Two cases, and both matter: an Arabic string that leaves its box past the start
+// edge must be reported, and one that fits must not. A measure that reports
+// everything is as useless as one that reports nothing.
+//
+// What scrollWidth misses is the negative side: it does see a clipped word in a
+// nowrap box that grows to the right in left-to-right (291 against 120 in the
+// case below), and it does not see a word that leaves past the start edge - the
+// right in right-to-left, the left in left-to-right. That is the case this page
+// constructs, and the last assertion records that scrollWidth stays blind to it.
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 const { overflow } = require('./overflow');

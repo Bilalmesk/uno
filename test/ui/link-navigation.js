@@ -666,7 +666,7 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     // The direction check above says it is Arabic; this one asks whether it fits
     // in a way that can see an Arabic overflow.
     const join = await overflow(page, '#channel-join');
-    assert.equal(join.overflow, false, JSON.stringify(join));
+    assert.equal(join.horizontal, false, JSON.stringify(join));
     assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true);
     assert.equal(await page.$eval('#composer', e => e.disabled), true, 'pending approval cannot unlock sending');
     assert.equal(await page.$eval('#btn-send', e => e.disabled), true);

@@ -84,7 +84,7 @@ const { overflow } = require('./overflow');
       const firstTarget = await page.$eval('#attachment-destination', el => el.textContent.trim());
       assert.ok(firstTarget);
       // The width assertion is measured rather than read off scrollWidth: this leg
-      // runs in Arabic, where the overflow leaves on the left.
+      // runs in Arabic, where a clipped word leaves past the start edge, the right.
       const review = await overflow(page, '#attachment-review');
       assert.equal(review.horizontal, false, JSON.stringify(review));
       assert.equal(await page.$eval('#attachment-review', el => el.getBoundingClientRect().right <= innerWidth), true);

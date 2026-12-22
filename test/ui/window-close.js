@@ -127,9 +127,9 @@ async function run() {
         hasArabic: /[\u0600-\u06ff]/.test(d.textContent)};
     });
     assert.deepEqual(layout, {rtl:true, lang:'ar', forced:true, onScreen:true, hasArabic:true});
-    // Two claims this used to make with scrollWidth, which cannot see an Arabic
-    // word that runs out of its box on the left: the prompt fits, and nothing
-    // wrapped out of the keep button.
+    // Two claims this used to make with scrollWidth, which does not grow when a
+    // word runs out past the box's start edge - the right in Arabic: the prompt
+    // fits, and nothing wrapped out of the keep button.
     const prompt = await overflow(page, '#window-close-confirm');
     assert.equal(prompt.horizontal, false, 'the Arabic prompt does not fit: ' + JSON.stringify(prompt));
     const keep = await overflow(page, '#window-close-keep');

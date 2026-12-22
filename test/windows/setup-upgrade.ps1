@@ -128,6 +128,24 @@ function Wait-UnoBundleEntry([version]$CandidateVersion) {
         # formatter, which truncates a long single line, and the part it cuts is
         # the part that says what was actually in the registry. These lines are
         # the whole diagnosis of a lost registration, so they get their own.
+        # The audit is written here when the retry policy will need it, and only
+        # once: a second write would double every line in the artifact.
+        if (-not (Test-Path -LiteralPath (Join-Path $logs 'registry-audit.log'))) {
+            try {
+                Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+                $script:auditWritten = $true
+            } catch {
+                Write-Warning "Could not write the registry audit for the signature check: $($_.Exception.Message)"
+            }
+        }
+        $loss = Get-BurnRegistrationLoss $logs
+        if ($loss.Matched) {
+            Write-Host ('FAILED: this matches the known Burn defect - wixtoolset/issues#7675 (a per-user related bundle is detected once per registry bitness) and wixtoolset/issues#6589 / #9375 (Burn relaunches itself through RunOnce). Evidence: ' +
+                ($loss.Evidence -join ' | '))
+        } else {
+            Write-Host ('FAILED: the lost registration does not carry the known Burn signature, so it is ours until proven otherwise: ' +
+                ($loss.Evidence -join ' | '))
+        }
         Write-Host "FAILED: no stable Uno bundle entry at $CandidateVersion after upgrade; last scan found $($entry.Count) - $seen"
         Write-Host "FAILED: every Uno entry seen: $allSeen"
         if ($reason) { Write-Host "FAILED:$reason" }
@@ -179,6 +197,83 @@ function Wait-PredecessorRegistered([version]$Version, [string]$Label) {
     return $entry
 }
 
+function Get-BurnRegistrationLoss([string]$Directory) {
+    # Burn can lose the new bundle's own uninstall registration during an
+    # upgrade, and the damage has a signature. Two open WiX issues describe the
+    # parts: a per-user related bundle is detected once per registry bitness
+    # (wixtoolset/issues#7675), and Burn writes a RunOnce value so a bundle can
+    # resume after a reboot (wixtoolset/issues#6589, #9375). A retry is allowed
+    # only when every part is present, so an unrelated upgrade failure still
+    # fails the job.
+    $evidence = @()
+    $upgradeLog = Join-Path $Directory 'upgrade.log'
+    $key = $null
+    if (Test-Path -LiteralPath $upgradeLog) {
+        $keyMatch = Select-String -LiteralPath $upgradeLog -Pattern 'Variable: WixBundleProviderKey = (\{[0-9A-Fa-f-]{36}\})' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($keyMatch) { $key = $keyMatch.Matches[0].Groups[1].Value }
+    }
+    if (-not $key) {
+        return @{ Matched = $false; Evidence = @('the upgrade log names no WixBundleProviderKey') }
+    }
+
+    # One: a RunOnce instance of the candidate ran from its own package cache.
+    $runOnce = @()
+    foreach ($where in @($env:TEMP, (Join-Path $Directory 'related'))) {
+        if (-not $where -or -not (Test-Path -LiteralPath $where)) { continue }
+        $runOnce += @(Get-ChildItem -LiteralPath $where -Filter 'Uno_*.runonce.log' -File -ErrorAction SilentlyContinue |
+            Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue) -match '/burn\.runonce' })
+    }
+    if ($runOnce.Count -gt 0) {
+        $evidence += 'a RunOnce instance of the candidate ran from its package cache: ' +
+            (($runOnce | ForEach-Object { $_.Name }) -join ', ')
+    }
+
+    # Two: a process asked for DELETE on the candidate's own uninstall key.
+    $auditLog = Join-Path $Directory 'registry-audit.log'
+    $deletes = @()
+    if (Test-Path -LiteralPath $auditLog) {
+        $deletes = @(Select-String -LiteralPath $auditLog -Pattern 'access=%%1537' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Line -match [regex]::Escape($key) } | ForEach-Object { $_.Line.Trim() })
+    }
+    if ($deletes.Count -gt 0) {
+        $evidence += "a process deleted the candidate's own uninstall key $key : $($deletes[0])"
+    }
+
+    # Three: the candidate's entry was there and then was not.
+    $watchLog = Join-Path $Directory 'registration-watch.log'
+    $vanished = $null
+    if (Test-Path -LiteralPath $watchLog) {
+        $samples = @()
+        foreach ($line in [IO.File]::ReadAllLines($watchLog)) {
+            $m = [regex]::Match($line, '^(\S+) entries=\[(.*?)\] processes=\[(.*?)\]')
+            if ($m.Success) {
+                $samples += [pscustomobject]@{ Stamp = $m.Groups[1].Value; Line = $line; Has = $m.Groups[2].Value.Contains($key) }
+            }
+        }
+        for ($i = 0; $i -lt $samples.Count; $i++) {
+            if (-not $samples[$i].Has) { continue }
+            for ($j = $i + 1; $j -lt $samples.Count; $j++) {
+                if (-not $samples[$j].Has) {
+                    $processesThen = ([regex]::Match($samples[$j].Line, 'processes=\[(.*?)\]')).Groups[1].Value
+                    $vanished = "the entry was present at $($samples[$i].Stamp) and gone at $($samples[$j].Stamp); processes then: $processesThen"
+                    break
+                }
+            }
+            if ($vanished) { break }
+        }
+    }
+    if ($vanished) { $evidence += $vanished }
+
+    $matched = ($runOnce.Count -gt 0) -and ($deletes.Count -gt 0) -and [bool]$vanished
+    if (-not $matched) {
+        $evidence += 'the signature is incomplete: ' + (@(
+                "RunOnce instance: $(if ($runOnce.Count -gt 0) { 'yes' } else { 'no' })",
+                "delete of $key : $(if ($deletes.Count -gt 0) { 'yes' } else { 'no' })",
+                "entry vanished: $(if ($vanished) { 'yes' } else { 'no' })") -join '; ')
+    }
+    return @{ Matched = $matched; Evidence = $evidence }
+}
 function Start-RegistryAudit {
     # The watcher can say when an Uno entry disappeared, but not who removed it,
     # and the candidates have all been wrong so far: the predecessor plans the
@@ -524,7 +619,31 @@ try {
     foreach ($entry in $oldEntries) {
         if (Test-Path -LiteralPath $entry.PSPath) { throw 'The old helper-capable MSI is still registered after upgrade' }
     }
-    Wait-UnoBundleEntry $candidateVersion
+    # A retry is allowed only for the known Burn defect, only once, and the
+    # outcome is always printed: a green that does not say it was rescued is a
+    # green that lies about what the upgrade did.
+    $rescued = $false
+    try {
+        Wait-UnoBundleEntry $candidateVersion
+    } catch {
+        $loss = Get-BurnRegistrationLoss $logs
+        if (-not $loss.Matched) {
+            Write-Host 'Upgrade arm outcome: FAILED on the first attempt, and the failure does not match the known Burn signature, so it is not retried'
+            throw
+        }
+        Write-Host 'Upgrade arm outcome: the first attempt lost the bundle registration with the known Burn signature:'
+        foreach ($line in $loss.Evidence) { Write-Host "  $line" }
+        Write-Host 'Known defect: wixtoolset/issues#7675 (a per-user related bundle is detected once per registry bitness) and wixtoolset/issues#6589 / #9375 (Burn relaunches itself through RunOnce). Retrying the upgrade arm once.'
+        $retryLog = Join-Path $logs 'upgrade-retry.log'
+        try {
+            Invoke-Bundle $Candidate $retryLog
+            Wait-UnoBundleEntry $candidateVersion
+        } catch {
+            Write-Host 'Upgrade arm outcome: FAILED - the retry did not restore the registration either'
+            throw
+        }
+        $rescued = $true
+    }
     # And it has to still be there when the session is over. The failing run's
     # entry existed from the first sample of the watch and was gone thirty-three
     # seconds later, while Setup still exited 0 - so a check that passes at first
@@ -546,8 +665,12 @@ try {
     # later. A capture failure is secondary: it warns rather than replacing a
     # failure of the upgrade itself.
     try {
-        Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
-        $auditWritten = $true
+        # Already written when a failed wait needed the signature; a second pass
+        # would append every line to the artifact twice.
+        if (-not $auditWritten) {
+            Write-RegistryAudit $auditStarted (Join-Path $logs 'registry-audit.log')
+            $auditWritten = $true
+        }
     } catch {
         Write-Warning "Could not write the registry audit: $($_.Exception.Message)"
     }
@@ -577,6 +700,12 @@ try {
         }
         Write-Host "The older Setup refused to install over $candidateVersion (exit $refusalExit) and the current registration survived"
     }
+    $outcome = if ($rescued) {
+        'RESCUED ON RETRY - the first attempt lost the bundle registration with the known Burn defect (wixtoolset/issues#7675, #6589, #9375) and the retry registered it'
+    } else {
+        'passed first time'
+    }
+    Write-Host "Upgrade arm outcome: $outcome"
     Write-Host "$Mode upgrade proved shell shutdown, a surviving registration, a refused downgrade and preserved synthetic session, databases, settings and download bytes"
 } finally {
     # Nothing above may cost the registry audit. If the run threw before it was

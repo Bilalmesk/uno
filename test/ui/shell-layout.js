@@ -1,0 +1,197 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+const url = process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1';
+const key = 'uno-shell-chat-list-width';
+const selector = '#chat-list-divider';
+const width = (page) => page.$eval('#chat-list-pane', (el) => Math.round(el.getBoundingClientRect().width));
+const waitWidth = (page, target) => page.waitForFunction((target) =>
+  Math.round(document.querySelector('#chat-list-pane').getBoundingClientRect().width) === target &&
+  Number(document.querySelector('#chat-list-divider').getAttribute('aria-valuenow')) === target, {}, target);
+const readWidth = (page) => page.evaluate((key) => localStorage.getItem(key), key);
+const settle = (page) => page.evaluate(() => new Promise((resolve) =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const chatSelector = '#chat-pane .msg';
+const watchRequest = (request) => /^\/api\/(?:messages|read(?:-partial)?)$/.test(new URL(request.url()).pathname);
+
+async function start(browser, lang, viewport, saved, side = false) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  try {
+    const requests = [];
+    const errors = [];
+    page.on('request', (request) => { if (watchRequest(request)) requests.push(request.url()); });
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.setViewport(viewport);
+    await page.evaluateOnNewDocument((lang, saved, side, key) => {
+      localStorage.setItem('uno-lang', lang);
+      if (side) localStorage.setItem('uno-folder-position', 'side');
+      if (saved !== null && !sessionStorage.getItem('shell-layout-fixture-initialized')) {
+        localStorage.setItem(key, saved);
+        sessionStorage.setItem('shell-layout-fixture-initialized', '1');
+      }
+      const fetchOriginal = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const response = await fetchOriginal(input, options);
+        const path = new URL(typeof input === 'string' ? input : input.url, location.origin).pathname;
+        // Explicitly use a synthetic profile without inheriting fixture details.
+        if (path !== '/api/state' || !response.ok) return response;
+        const state = await response.json();
+        return Response.json({ ...state, self: { id: 41, first_name: 'Fixture', username: 'fixture' } });
+      };
+    }, lang, saved, side, key);
+    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.waitForSelector(chatSelector, { visible: true });
+    return { context, page, requests, errors };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}
+
+async function pointer(page, delta, cancel = false) {
+  const rect = await page.locator(selector).waitHandle().then(async (handle) => {
+    try { return await handle.boundingBox(); } finally { await handle.dispose(); }
+  });
+  const x = rect.x + rect.width / 2;
+  const y = rect.y + rect.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + delta, y, { steps: 5 });
+  await settle(page);
+  if (cancel) await page.keyboard.press('Escape');
+  await page.mouse.up();
+}
+
+async function noScrollMeasurement(page) {
+  const reads = await page.evaluate(async () => {
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+    const railWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const rect = Element.prototype.getBoundingClientRect;
+    const style = window.getComputedStyle;
+    let measurements = 0;
+    const count = () => { if (new Error().stack.includes('shell-layout.js')) measurements++; };
+    Object.defineProperty(Element.prototype, 'clientWidth', { ...desc, get() { count(); return desc.get.call(this); } });
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { ...railWidth, get() { count(); return railWidth.get.call(this); } });
+    Element.prototype.getBoundingClientRect = function(...args) { count(); return rect.apply(this, args); };
+    window.getComputedStyle = function(...args) { count(); return style.apply(this, args); };
+    try {
+      for (const id of ['chatlist', 'messages']) {
+        document.getElementById(id).dispatchEvent(new Event('scroll'));
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return measurements;
+    } finally {
+      Object.defineProperty(Element.prototype, 'clientWidth', desc);
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', railWidth);
+      Element.prototype.getBoundingClientRect = rect;
+      window.getComputedStyle = style;
+    }
+  });
+  assert.equal(reads, 0, 'scroll does not ask the shell to measure layout');
+}
+
+async function testEnglish(browser) {
+  const { context, page, requests, errors } = await start(browser, 'en', { width: 1366, height: 768 }, '336px');
+  try {
+    await waitWidth(page, 320);
+    assert.equal(await page.$eval(selector, (el) => el.getAttribute('aria-label')), 'Resize chat list');
+    assert.equal(await page.$eval(selector, (el) => el.getAttribute('aria-orientation')), 'vertical');
+    const settledRequests = requests.length;
+    const openMessage = await page.$eval(chatSelector, (el) => el.dataset.id);
+
+    await page.focus('#btn-me');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-list-divider');
+    await page.keyboard.press('ArrowRight');
+    await waitWidth(page, 336);
+    assert.equal(await readWidth(page), '336');
+    await pointer(page, 64);
+    await waitWidth(page, 400);
+    assert.equal(await readWidth(page), '400');
+    await pointer(page, -64, true);
+    await waitWidth(page, 400);
+    assert.equal(await readWidth(page), '400', 'escape aborts drag without persisting the preview');
+    await page.keyboard.press('Home');
+    await waitWidth(page, 240);
+    await page.keyboard.press('End');
+    await waitWidth(page, 544);
+
+    assert.equal(requests.length, settledRequests, 'moving the divider triggers no extra message fetch or read receipt');
+    assert.equal(await page.$eval(chatSelector, (el) => el.dataset.id), openMessage, 'conversation remains open');
+    await noScrollMeasurement(page);
+
+    await page.setViewport({ width: 901, height: 720 });
+    await page.waitForFunction(() =>
+      document.getElementById('chat').getBoundingClientRect().width >= 360 &&
+      document.getElementById('chat-list-pane').getBoundingClientRect().width < 544);
+    assert.equal(await readWidth(page), '544', 'clamping does not destroy the saved preference');
+
+    await page.setViewport({ width: 900, height: 720 });
+    await page.waitForSelector(selector, { hidden: true });
+    assert.equal(await page.$eval('#chat-list-pane', (el) => getComputedStyle(el).display), 'none');
+    assert.ok(await page.$eval('#chat', (el) => el.getBoundingClientRect().width > 800));
+
+    await page.setViewport({ width: 1920, height: 1080 });
+    await waitWidth(page, 544);
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector(chatSelector, { visible: true });
+    await waitWidth(page, 544);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function testArabic(browser) {
+  // Browser layout proxy for 1920×1080 at 125%; not native Windows DPI proof.
+  const { context, page, requests, errors } = await start(browser, 'ar',
+    { width: 1536, height: 864, deviceScaleFactor: 1.25 }, null, true);
+  try {
+    await waitWidth(page, 320);
+    assert.equal(await page.$eval('html', (el) => el.dir), 'rtl');
+    assert.equal(await page.$eval('#app', (el) => el.dataset.folderPosition), 'side');
+    assert.equal(await page.$eval(selector, (el) => el.getAttribute('aria-label')), 'تغيير عرض قائمة المحادثات');
+    assert.ok(await page.$eval(selector, (el) => el.getAttribute('aria-valuetext').includes('بكسل')));
+    assert.equal(await width(page), 320);
+    const settledRequests = requests.length;
+    const edges = await page.evaluate(() => [
+      document.querySelector('#chat-list-divider').getBoundingClientRect().right,
+      document.querySelector('#chat-list-pane').getBoundingClientRect().right,
+    ]);
+    assert.ok(edges[0] < edges[1], 'RTL divider sits on physical left of the chat list');
+    await page.focus(selector);
+    await page.keyboard.press('ArrowLeft');
+    await waitWidth(page, 336);
+    await pointer(page, -64);
+    await waitWidth(page, 400);
+    await page.keyboard.press('ArrowRight');
+    await waitWidth(page, 384);
+    assert.equal(requests.length, settledRequests, 'RTL resize makes no extra chat reads');
+
+    await page.setViewport({ width: 1093, height: 614, deviceScaleFactor: 1.25 });
+    await waitWidth(page, 384);
+    await page.setViewport({ width: 380, height: 570, deviceScaleFactor: 1.25 });
+    await page.waitForSelector(selector, { hidden: true });
+    assert.equal(await page.$eval('#chat-list-pane', (el) => getComputedStyle(el).display), 'none');
+    assert.equal(await readWidth(page), '384');
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    await testEnglish(browser);
+    await testArabic(browser);
+    console.log('desktop chat divider: EN/AR pointer, keyboard, bounds, persistence, narrow layout and read isolation passed');
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

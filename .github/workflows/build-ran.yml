@@ -1,0 +1,66 @@
+name: build-ran
+
+# A pull request can show a full list of green checks and still have no build
+# behind it. GitHub creates no `pull_request` run for a conflicted pull request,
+# because it cannot build the merge commit - and `main` does not require a
+# branch to be up to date before merging, so a head that went stale and came
+# back can carry its old check list with nothing having built the tree it would
+# merge.
+#
+# This workflow says that out loud. It runs on every pull request, asks the API
+# whether a `build` run exists for this exact head, and fails when one does not.
+# A `workflow_dispatch` cannot stand in: the event has to be `pull_request`.
+#
+# Its own absence is the answer it cannot give - a conflicted pull request gets
+# no run of this either - which is why it is a *required* check: a missing
+# required check blocks the merge, the same outcome as a failed one.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # Never cancelled by a later push: this is the check that asks whether the
+  # build ran, and a check that cancels itself answers nothing.
+  group: build-ran-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-ran:
+    name: A build ran for this head
+    runs-on: ubuntu-latest
+    steps:
+      - name: Take the guard from main, not from this pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p guard
+          # The guard's own logic comes from main so that a pull request cannot
+          # edit the check that is judging it. During the bootstrap pull request
+          # that first adds the guard, main has no copy yet; then, and only then,
+          # this falls back to the copy in the tree.
+          if gh api "repos/$REPO/contents/scripts/build-ran.sh?ref=main" --jq .content 2>/dev/null | base64 -d > guard/build-ran.sh; then
+            echo "guard taken from main"
+          else
+            echo "::warning::main has no scripts/build-ran.sh yet; using this pull request's copy (bootstrap only)"
+            gh api "repos/$REPO/contents/scripts/build-ran.sh?ref=${{ github.event.pull_request.head.sha }}" --jq .content | base64 -d > guard/build-ran.sh
+          fi
+          chmod +x guard/build-ran.sh
+
+      - name: Ask whether a build run exists for this head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs?head_sha=$HEAD&event=pull_request&per_page=100" > runs.json
+          if ! bash guard/build-ran.sh "$HEAD" < runs.json; then
+            echo "::error::no usable pull_request build run exists for $HEAD - nothing built this tree, so a green check list here is not evidence about it"
+            exit 1
+          fi

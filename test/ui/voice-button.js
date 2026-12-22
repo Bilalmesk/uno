@@ -148,14 +148,17 @@ const puppeteer = require('puppeteer-core');
     await page.click('#btn-mic');
     await page.focus('#voice-cancel');
     await page.keyboard.press('Enter');
-    assert.equal(await page.evaluate(() => window.__voice.stopped), 3, 'Enter sends even with Cancel focused');
-    assert.equal(await page.evaluate(() => window.__voice.cancelled), 1, 'Enter on Cancel does not cancel');
+    // This used to assert the opposite: that Enter on a focused Cancel sent the
+    // recording and did not cancel. That assertion pinned the defect. Enter does
+    // what the control in front of the person does, so on Cancel it cancels.
+    assert.equal(await page.evaluate(() => window.__voice.cancelled), 2, 'Enter on Cancel cancels');
+    assert.equal(await page.evaluate(() => window.__voice.stopped), 2, 'Enter on Cancel sends nothing');
     assert.equal((await row()).bar, false, 'Enter closes the bar from Cancel too');
 
     // 6. Cancel by button, and a recorder that cannot start.
     await page.click('#btn-mic');
     await page.click('#voice-cancel');
-    assert.equal(await page.evaluate(() => window.__voice.cancelled), 2, 'the cancel button cancels');
+    assert.equal(await page.evaluate(() => window.__voice.cancelled), 3, 'the cancel button cancels');
     assert.equal((await row()).mic, true, 'cancelling gives the row back');
     await page.evaluate(() => { voiceCapture = { start: async () => { throw new Error('no device'); }, stop: async () => {}, cancel: async () => {} }; });
     await page.click('#btn-mic');

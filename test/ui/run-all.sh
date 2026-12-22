@@ -37,6 +37,18 @@ fi
 # A broken lock must fail the run before launching any harness.
 npm ci --prefix test/ui --no-audit --no-fund || exit 1
 
+# Sharding: a shard runs every SHARD_COUNT-th registered harness, starting at
+# SHARD_INDEX. Defaults keep the script exactly as it was (one shard, all of
+# it). PORT_BASE moves every fixture port, so two shards can share one machine
+# without fighting over 8901-8943; on separate runners it can stay 0.
+shard_index=${SHARD_INDEX:-0}
+shard_count=${SHARD_COUNT:-1}
+port_base=${PORT_BASE:-0}
+if (( shard_count < 1 )) || (( shard_index < 0 )) || (( shard_index >= shard_count )); then
+  echo "SHARD_INDEX/SHARD_COUNT are not a valid split" >&2
+  exit 2
+fi
+
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the
@@ -626,16 +638,28 @@ for i in "${!groups[@]}"; do
     reap_fixture
     if (( group != 0 )); then
       ORDER=${orders[group]} SEND_MODE=${sends[group]} \
-        launch_fixture "${ports[group]}" "${modes[group]}" || exit 1
+        launch_fixture "$((ports[group] + port_base))" "${modes[group]}" || exit 1
     fi
     active=$group
   fi
+  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
+    offset=$((offset + argc[i]))
+    continue
+  fi
   started=$SECONDS
-  run_harness "${argv[@]:offset:argc[i]}"
-  printf 'harness time: %ss group=%s mode=%s port=%s %s\n' \
-    "$((SECONDS - started))" "$group" "${modes[group]}" "${ports[group]}" "${argv[offset+1]}"
+  # Rewrite this group's fixture port so a shard can run on its own base.
+  args=("${argv[@]:offset:argc[i]}")
+  if (( port_base != 0 )); then
+    for a in "${!args[@]}"; do
+      args[a]=${args[a]//127.0.0.1:${ports[group]}/127.0.0.1:$((ports[group] + port_base))}
+    done
+  fi
+  run_harness "${args[@]}"
+  printf 'harness time: %ss group=%s mode=%s port=%s shard=%s/%s %s\n' \
+    "$((SECONDS - started))" "$group" "${modes[group]}" "$((ports[group] + port_base))" \
+    "$shard_index" "$shard_count" "${args[1]}"
   offset=$((offset + argc[i]))
 done
 reap_fixture
-echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
+echo "harness result: shard ${shard_index}/${shard_count}: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

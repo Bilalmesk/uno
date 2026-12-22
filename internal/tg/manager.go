@@ -324,9 +324,12 @@ func (m *Manager) Status() Status {
 		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:                  m.cfg.DeviceName,
-		// Keep capture off until one operation owns the device and bytes through
-		// delayed start/stop, and keyboard Cancel cannot trigger Send.
-		Caps:                        map[string]bool{"voice": false},
+		// Voice is on: the destination is bound before the microphone opens, a
+		// note recorded in one chat is never posted into another, and a failed
+		// start releases the device. What that leaves unproven is Telegram's own
+		// side of an audio upload, which only a real account can show - so the
+		// first one is best sent in Saved Messages.
+		Caps:                        map[string]bool{"voice": true},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

@@ -60,6 +60,26 @@ jobs:
           # reading: a successful fetch uses main, the bootstrap 404 uses this
           # pull request, and everything else fails closed. See
           # scripts/guard-source-test.sh.
+          #
+          # The decider has to be fetched before it can decide anything, so its
+          # own bootstrap is written out here once - and only its own. There is
+          # no third copy of this rule: every other file goes through the tested
+          # script.
+          err=$(mktemp)
+          set +e
+          gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=main" --jq .content 2>"$err" | base64 -d > guard/guard-source.sh
+          rc=$?
+          set -e
+          if [ "$rc" != 0 ]; then
+            if grep -q "HTTP 404" "$err"; then
+              echo "::warning::main has no scripts/guard-source.sh yet; using this pull request's copy (bootstrap only)"
+              gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=$HEAD" --jq .content | base64 -d > guard/guard-source.sh
+            else
+              echo "::error::scripts/guard-source.sh could not be read from main and it is not missing: $(head -3 "$err")"
+              exit 1
+            fi
+          fi
+
           take_from_main() {
             local name=$1 err rc source
             err=$(mktemp)
@@ -67,7 +87,10 @@ jobs:
             gh api "repos/$REPO/contents/scripts/$name?ref=main" --jq .content 2>"$err" | base64 -d > "guard/$name"
             rc=$?
             set -e
-            source=$(bash guard/guard-source.sh "$rc" "$err") || { echo "::error::scripts/$name: $source"; return 1; }
+            if ! source=$(bash guard/guard-source.sh "$rc" "$err"); then
+              echo "::error::scripts/$name: $source"
+              return 1
+            fi
             if [ "$source" = main ]; then
               echo "guard: $name taken from main"
               return 0
@@ -77,7 +100,6 @@ jobs:
           }
           take_from_main build-ran.sh
           take_from_main build-ran-test.sh
-          take_from_main guard-source.sh
           take_from_main guard-source-test.sh
           chmod +x guard/*.sh
 

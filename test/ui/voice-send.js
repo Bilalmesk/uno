@@ -456,6 +456,14 @@ const CAPTURE = () => {
       stale.constructed === 0 && stale.started === 0, JSON.stringify(stale));
     // The timer repaints every 200 ms, so a recording that started shows up in
     // #voice-time within a second - whoever paints it, and whatever it is called.
+    //
+    // Read the next line honestly: this observation did NOT distinguish the
+    // buggy build from the fixed one. With the destination guard removed the
+    // recorder is constructed and started, and the bar still stays hidden with
+    // #voice-time at 0:00, so this check passes on both. The assertions doing
+    // the work in this case are `constructed`/`started` above and the focus
+    // check below. This one stays because it is cheap and true, not because it
+    // is coverage - do not delete the others and trust it.
     const timerLater = await page.evaluate(async () => {
       await new Promise(resolve => setTimeout(resolve, 1200));
       return { hidden: document.querySelector('#voice-bar').hidden, timer: document.querySelector('#voice-time').textContent };

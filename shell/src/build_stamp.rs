@@ -40,6 +40,27 @@ pub fn utc_today() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The commit and the date are interpolated into a Rust string constant and into
+/// a JavaScript string literal, so a quote, a backslash or a newline in a local
+/// build's environment would produce a program that does not compile or a page
+/// that does not parse - rather than a stamp that is merely wrong. Anything
+/// outside the characters a commit or a date can actually contain is refused, and
+/// the build falls back to what git and the clock say.
+#[allow(dead_code)]
+pub fn safe(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 /// What a person reads. A build that could determine neither says so rather than
 /// guessing: a wrong stamp sends someone to the wrong commit, which is worse
 /// than an absent one.
@@ -58,7 +79,7 @@ pub fn display(commit: &str, date: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil_from_days, display};
+    use super::{civil_from_days, display, safe};
 
     #[test]
     fn known_days_map_to_their_dates() {
@@ -69,6 +90,20 @@ mod tests {
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
         assert_eq!(civil_from_days(20_453), (2025, 12, 31));
         assert_eq!(civil_from_days(20_454), (2026, 1, 1));
+    }
+
+    #[test]
+    fn only_stamp_characters_get_through() {
+        assert_eq!(safe("  abc123def456  "), Some("abc123def456".to_string()));
+        assert_eq!(safe("2026-12-22"), Some("2026-12-22".to_string()));
+        assert_eq!(safe(""), None);
+        assert_eq!(safe("   "), None);
+        // The cases that would break the generated Rust or JavaScript rather
+        // than merely mislabel the build.
+        assert_eq!(safe("abc'; window.x = 1; //"), None);
+        assert_eq!(safe("abc\\def"), None);
+        assert_eq!(safe("abc\ndef"), None);
+        assert_eq!(safe("abc\"def"), None);
     }
 
     #[test]

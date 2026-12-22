@@ -42,8 +42,7 @@ fn main() {
 fn build_stamp() -> (String, String) {
     let commit = std::env::var("UNO_BUILD_COMMIT")
         .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+        .and_then(|value| safe(&value))
         .or_else(|| {
             let output = std::process::Command::new("git")
                 .args(["rev-parse", "--short=12", "HEAD"])
@@ -62,8 +61,7 @@ fn build_stamp() -> (String, String) {
         .unwrap_or_else(|| "unknown".to_string());
     let date = std::env::var("UNO_BUILD_DATE")
         .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+        .and_then(|value| safe(&value))
         .unwrap_or_else(utc_today);
     (commit, date)
 }

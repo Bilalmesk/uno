@@ -104,14 +104,25 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => state.editing), 406, 'closing emoji keeps the edit open');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
       assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-expanded')), 'false');
+      // The picker keeps what was inserted and opens on Recent while it has
+      // history, so the Arabic pass would otherwise start on a single-tile tab
+      // left by the English one. Clear that to give both passes the same grid,
+      // and read the glyphs off the drawn grid instead of naming them here: the
+      // Recent-first rule is the picker's own, asserted in test/ui/test.js.
+      await page.evaluate(() => localStorage.removeItem(profileKey('emoji-recents')));
       await page.keyboard.press('Enter');
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.emoji), '😀');
+      const picker = await page.evaluate(() => ({
+        active: document.activeElement?.dataset?.emoji || '',
+        drawn: [...document.querySelectorAll('#emoji-pop button[data-emoji]')].slice(0, 2).map((el) => el.dataset.emoji),
+      }));
+      assert.equal(picker.active, picker.drawn[0], 'reopening the picker focuses the first tile of the drawn grid');
       await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowRight');
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.emoji), '😃');
+      const nextTile = await page.evaluate(() => document.activeElement?.dataset?.emoji || '');
+      assert.equal(nextTile, picker.drawn[1], 'an arrow moves to the next tile in the drawn grid');
       await page.keyboard.press('Enter');
       const [text, pos] = beforePicker;
       assert.deepEqual(await page.$eval('#composer', el => [el.value, el.selectionStart, el === document.activeElement]),
-        [text.slice(0, pos) + '😃' + text.slice(pos), pos + '😃'.length, true]);
+        [text.slice(0, pos) + nextTile + text.slice(pos), pos + nextTile.length, true]);
       assert.equal(await page.evaluate(() => state.editing), 406);
       assert.equal(requests.length, initialPosts, 'moving and inserting emoji never sends or submits an edit');
       await page.click('#edit-cancel');

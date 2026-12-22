@@ -31,7 +31,10 @@ const puppeteer = require('puppeteer-core');
       });
       await page.evaluateOnNewDocument((language, palette) => {
         localStorage.setItem('uno-lang', language);
+        // A person who chose this theme: the one-time move of the old default
+        // must not rewrite it here, or the fixture measures another palette.
         localStorage.setItem('uno-theme', palette);
+        localStorage.setItem('uno-theme-followed-default', '1');
         const original = URL.revokeObjectURL.bind(URL);
         window.previewReleased = [];
         URL.revokeObjectURL = url => {

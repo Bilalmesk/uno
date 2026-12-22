@@ -53,15 +53,11 @@ const puppeteer = require('puppeteer-core');
         });
         await page.goto(url, { waitUntil: 'networkidle2' });
         await page.waitForSelector('#folders .chip', { visible: true });
-        // The rail is the side placement; the top strip is the other one and is
-        // covered by folder-presentation.js.
-        await page.click('#btn-settings');
-        await page.select('#folder-position', 'side');
-        await page.keyboard.press('Escape');
-        await page.waitForSelector('#folder-rail .chip', { visible: true });
+        // The sidebar is the only placement now: the strip above the chat list
+        // and the folder-position switch went with it.
         assert.deepEqual(errors, [], lang + ' ' + width + ' raised no page error');
 
-        const rows = await page.$$eval('#folder-rail .chip', (chips) => chips.map((chip) => {
+        const rows = await page.$$eval('#folders .chip', (chips) => chips.map((chip) => {
           const label = chip.querySelector('.folder-label');
           const box = chip.getBoundingClientRect();
           const text = label.getBoundingClientRect();
@@ -112,13 +108,16 @@ const puppeteer = require('puppeteer-core');
           }
         }
         assert.equal(bare.labelX, iconed.labelX, name + ' the rows line up on one axis');
-        // Narrower than 900px the icons are hidden and every row falls back to
-        // the slot; the axis must not move when that happens.
+        // The narrow-width rule went with the strip and the rail: the sidebar is
+        // one width until the person collapses it, so at 380px it still draws
+        // icons and labels, and the axis is the same one it has at 1120px.
         if (width < 900) {
-          assert.equal(rows.every(r => r.hasIcon === false), true,
-            name + ' no icon is drawn this narrow');
+          assert.equal(rows.every(r => r.hasIcon === true), true,
+            name + ' the sidebar still draws every row icon this narrow');
           assert.equal(new Set(rows.map(r => r.labelX)).size, 1,
-            name + ' the labels stay on one axis with the icons hidden');
+            name + ' the labels stay on one axis this narrow');
+          const sidebar = await page.$eval('#sidebar', (el) => Math.round(el.getBoundingClientRect().width));
+          assert.equal(sidebar, 184, name + ' the sidebar keeps its width until it is collapsed');
         }
         // The applied row is the same box as its neighbours, not a different one.
         const active = rows.filter(r => r.active);
@@ -164,10 +163,6 @@ const puppeteer = require('puppeteer-core');
       });
       await page.goto(url, { waitUntil: 'networkidle2' });
       await page.waitForSelector('#folders .chip', { visible: true });
-      await page.click('#btn-settings');
-      await page.select('#folder-position', 'side');
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('#folder-rail .chip', { visible: true });
       return { page, errors, context };
     };
     // A card the list clips away is not drawn over anything, so the overlap is
@@ -175,7 +170,7 @@ const puppeteer = require('puppeteer-core');
     const cardsOverSettings = (page) => page.evaluate(() => {
       const btn = document.querySelector('#btn-settings').getBoundingClientRect();
       const list = document.querySelector('#folders').getBoundingClientRect();
-      return [...document.querySelectorAll('#folder-rail .chip')].filter((chip) => {
+      return [...document.querySelectorAll('#folders .chip')].filter((chip) => {
         const r = chip.getBoundingClientRect();
         const top = Math.max(r.top, list.top);
         const bottom = Math.min(r.bottom, list.bottom);
@@ -187,8 +182,8 @@ const puppeteer = require('puppeteer-core');
       // A fresh account: Telegram's built-in folders and nothing custom.
       const { page, errors, context } = await openRail({ filters: [{ id: 0 }] });
       try {
-        const labels = await page.$$eval('#folder-rail .chip .folder-label', (els) => els.map((el) => el.textContent));
-        const heights = await page.$$eval('#folder-rail .chip', (els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        const labels = await page.$$eval('#folders .chip .folder-label', (els) => els.map((el) => el.textContent));
+        const heights = await page.$$eval('#folders .chip', (els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
         assert.ok(labels.length >= 5, 'a fresh account draws its built-in folders: ' + JSON.stringify(labels));
         assert.equal(new Set(heights).size, 1, 'the built-in cards are one height: ' + heights.join('/'));
         assert.equal(await cardsOverSettings(page), 0, 'no card sits over the settings button on a fresh account');

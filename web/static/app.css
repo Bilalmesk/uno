@@ -651,7 +651,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   --folder-marker: var(--control-focus, var(--accent));
   position: relative;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  /* The count column is fixed, not auto: a row with a count and a row without
+     one have to end their labels on the same axis, or the list reads as two
+     shapes. 28px holds three digits and a plus; 18px clips a busy folder. */
+  grid-template-columns: 20px minmax(0, 1fr) 28px;
   align-items: center;
   gap: 10px;
   inline-size: 100%;
@@ -689,7 +692,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
    side rail showed them. The sidebar is the rail now, so it shows them. */
 .folder-list .chip .folder-icon-default { display: inline-grid; color: var(--muted); }
 .folder-list .chip.active .folder-icon-default { color: var(--accent); }
-.folder-list .chip .folder-badge { min-inline-size: 18px; font-size: 12px; font-weight: 650; color: var(--muted); text-align: end; }
+.folder-list .chip .folder-badge { inline-size: 100%; font-size: 12px; font-weight: 650; color: var(--muted); text-align: end; }
 .folder-list .chip.active .folder-badge { color: var(--accent); }
 .folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
 .folder-tip { display: none; }

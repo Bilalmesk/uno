@@ -2165,7 +2165,11 @@ function renderFolderChips() {
     chip.setAttribute('aria-pressed', String(active));
     const badge = chip.querySelector('.folder-badge');
     const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
-    badge.hidden = !count;
+    // The badge keeps its column whether or not this folder has unreads: the
+    // column is fixed so the labels end on one axis, and a hidden element would
+    // take its space with it.
+    badge.hidden = false;
+    badge.style.visibility = count ? '' : 'hidden';
     const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
     if (count && badge.textContent !== display) badge.textContent = display;
     chip.dataset.unread = count ? '1' : '0';

@@ -53,13 +53,10 @@ const puppeteer = require('puppeteer-core');
         await page.focus(arabic);
         await page.keyboard.press('Enter');
         assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true');
-        for (const placement of ['top', 'side']) {
-          if (placement === 'side') {
-            await page.click('#btn-settings');
-            await page.select('#folder-position', 'side');
-            await page.keyboard.press('Escape');
-            assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
-          }
+        // One placement now. The strip above the chat list and the folder-position
+        // switch went with the rail; the sidebar is the only host, so this is a
+        // single pass rather than a matrix over a setting that no longer exists.
+        for (const placement of ['sidebar']) {
           const measure = sel => page.$eval(sel, chip => {
             const label = chip.querySelector('.folder-label');
             const icon = chip.querySelector('.folder-icon');
@@ -75,7 +72,7 @@ const puppeteer = require('puppeteer-core');
               const nums = value.match(/[\d.]+/g).map(Number);
               return value.startsWith('color(') ? nums.map((v, i) => (i < 3 ? v * 255 : v)) : nums;
             };
-            const base = rgb(getComputedStyle(document.querySelector(chip.closest('.folder-rail') ? '.rail' : '.list')).backgroundColor);
+            const base = rgb(getComputedStyle(document.querySelector('#sidebar')).backgroundColor);
             const comp = (front, back) => front.slice(0, 3).map((v, i) => v * (front[3] ?? 1) + back[i] * (1 - (front[3] ?? 1)));
             const l = color => color
               .map(x => x / 255)
@@ -98,8 +95,12 @@ const puppeteer = require('puppeteer-core');
                 ? Math.round(t.left - inline.left)
                 : Math.round(inline.right - t.right),
               // Logical, like the gap: in Arabic the trailing edge is the left one.
+              // The count column is part of the room now, and it is fixed: a row
+              // with a count and a row without one end their labels on the same
+              // axis, which is what the sidebar's row grid promises.
               trailRoom: Math.round(parseFloat(n.paddingInlineEnd || n.paddingRight) +
-                parseFloat(n.borderInlineEndWidth || n.borderRightWidth)),
+                parseFloat(n.borderInlineEndWidth || n.borderRightWidth) +
+                parseFloat(n.columnGap || n.gap || 0) + 28),
               chipBox: (() => {
                 const kids = Array.from(chip.children).filter((el) => {
                   const cs = getComputedStyle(el);
@@ -116,7 +117,10 @@ const puppeteer = require('puppeteer-core');
                   content + gap * Math.max(0, kids.length - 1);
                 return { expected: Math.round(expected), actual: Math.round(inline.width) };
               })(),
-              badgeDrawn: b.width > 1 || b.height > 1,
+              // The badge keeps its column at all times now, so its box always
+              // has size: what makes it drawn is being visible, not being laid out.
+              badgeDrawn: (b.width > 1 || b.height > 1) && getComputedStyle(badge).visibility !== 'hidden',
+              unread: chip.dataset.unread,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
               target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
               labelClipped: label.scrollWidth > label.clientWidth,
@@ -130,7 +134,7 @@ const puppeteer = require('puppeteer-core');
           const ar = await measure(arabic);
           const en = await measure(english);
           const name = lang + ' ' + theme + ' ' + width + ' ' + placement;
-          assert.equal(ar.parent, placement === 'side' ? 'folder-rail' : 'folder-header', name);
+          assert.equal(ar.parent, 'sidebar', name + ' the folder lives in the sidebar and nowhere else');
           assert.equal(ar.label, titles[0], 'folder icons never enter its text name');
           assert.equal(en.label, titles[1]);
           const dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -139,18 +143,27 @@ const puppeteer = require('puppeteer-core');
           assert.equal(ar.labelDir, 'rtl');
           assert.equal(en.labelDir, 'ltr');
           assert.ok(Math.abs(ar.trailGap - ar.trailRoom) <= 2 && Math.abs(en.trailGap - en.trailRoom) <= 2,
-            name + ' nothing is drawn after the label but the tab padding: ' +
+            name + ' nothing is drawn after the label but the fixed count column, its gap and the row padding: ' +
             JSON.stringify({ ar: [ar.trailGap, ar.trailRoom], en: [en.trailGap, en.trailRoom] }));
           assert.ok(Math.abs(ar.chipBox.expected - ar.chipBox.actual) <= 2 &&
             Math.abs(en.chipBox.expected - en.chipBox.actual) <= 2,
             name + ' the tab is exactly its box plus its content: ' +
             JSON.stringify({ ar: ar.chipBox, en: en.chipBox }));
-          assert.ok(!ar.badgeDrawn && !en.badgeDrawn, name + ' the unread count is not drawn');
+          // The strip deliberately said nothing about counts; the sidebar paints
+          // them. So the badge is drawn exactly when the row has unread chats,
+          // and it keeps its column either way.
+          assert.equal(ar.badgeDrawn, ar.unread === '1', name + ' the count is drawn exactly when the folder has unread chats');
+          assert.equal(en.badgeDrawn, en.unread === '1', name + ' the same for the second folder');
           const digits = new Intl.NumberFormat(lang);
           assert.equal(ar.count, digits.format(99) + '+');
           assert.equal(en.count, digits.format(1));
           assert.match(ar.aria, new RegExp(digits.format(102) + '$'), 'the exact unread chat count is announced');
-          assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge', el => el.hidden), true);
+          // The badge holds its column with visibility now, not `hidden`: the
+          // count column is fixed, so an element taken out of the layout would
+          // move the label it is supposed to line up with.
+          assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge',
+            el => getComputedStyle(el).visibility === 'hidden'), true,
+            'a folder with no unread chats shows no count');
           for (const m of [ar, en]) {
             assert.ok(m.target.every(n => n >= 24), name + ' keeps an adequate target');
             assert.ok(m.labelContrast >= 4.5 && m.badgeContrast >= 4.5,
@@ -158,7 +171,7 @@ const puppeteer = require('puppeteer-core');
             assert.equal(m.scrollWidth, width, name + ' does not introduce page overflow');
           }
           assert.ok(ar.marker && ar.markerContrast >= 3 && !en.marker, name + ' distinguishes the applied filter beyond a color tint');
-          if (placement === 'side') {
+          if (placement === 'sidebar') {
             assert.equal(en.labelLines, 1, name + ' keeps a long rail title on one line');
             // One, two and three digit counts must all hold the same width, so
             // the name never moves when the number grows.

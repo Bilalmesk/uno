@@ -512,6 +512,9 @@ stop_fixture
 
 # Read-only polls, contacts and pins, including cached rows without a payload.
 run node test/ui/media-cards.js
+# A link preview is a card with a picture in it: it serves its own pictures so
+# the case where the bytes arrive late is a fact in the harness, not a hope.
+run node test/ui/link-preview.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same

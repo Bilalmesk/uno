@@ -448,6 +448,9 @@ func (m *Manager) Start() {
 	// groups and channels never updated live.
 	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
 	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
+	m.dispatcher.OnWebPage(func(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+		return m.onWebPage(ctx, e, update)
+	})
 	m.dispatcher.OnAnyDeleteMessages(m.onAnyDeleteMessages)
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)

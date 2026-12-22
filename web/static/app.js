@@ -7326,9 +7326,41 @@ function bubbleCounters(m) {
   return html;
 }
 
-// A stable shape for a voice note, derived from its id and length so it does not
-// change between redraws. It is a drawing, not an analysis of the audio.
-function waveform(seed, seconds) {
+// The peaks of a voice note this device recorded, kept per message so the bubble
+// draws the sound that was actually captured rather than a shape derived from the
+// message id. Stored locally: Telegram carries the audio, not our envelope, so a
+// message sent from another device has no peaks here and keeps the derived shape.
+const VOICE_WAVE_LIMIT = 400;
+function voiceWaveStore() {
+  try {
+    const raw = localStorage.getItem(profileKey('uno-voice-waves'));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) { return {}; }
+}
+function saveVoiceWave(peerKey, msgID, peaks) {
+  if (!peerKey || !Number.isSafeInteger(msgID) || !Array.isArray(peaks) || !peaks.length) return;
+  const store = voiceWaveStore();
+  store[`${peerKey}:${msgID}`] = peaks.map((level) => Math.round(Math.max(0, Math.min(1, level)) * 100));
+  const keys = Object.keys(store);
+  for (const stale of keys.slice(0, Math.max(0, keys.length - VOICE_WAVE_LIMIT))) delete store[stale];
+  try { localStorage.setItem(profileKey('uno-voice-waves'), JSON.stringify(store)); } catch (e) { /* full or blocked */ }
+}
+function voiceWave(peerKey, msgID) {
+  if (!peerKey || !Number.isSafeInteger(msgID)) return null;
+  const peaks = voiceWaveStore()[`${peerKey}:${msgID}`];
+  return Array.isArray(peaks) && peaks.length ? peaks : null;
+}
+
+// A stable shape for a voice note. When this device recorded it, the shape is the
+// captured peaks; otherwise it is derived from the id and length so it does not
+// change between redraws - a drawing, not an analysis of the audio.
+function waveform(seed, seconds, peaks) {
+  if (Array.isArray(peaks) && peaks.length) {
+    let bars = '';
+    for (const height of peaks) bars += `<i style="height:${Math.max(6, Math.min(100, height))}%"></i>`;
+    return bars;
+  }
   let x = (seed * 2654435761) % 4294967296;
   const bars = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
   let out = '';
@@ -7794,7 +7826,7 @@ function bubbleContent(m) {
       const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
       const title = named || t(voice ? 'Voice message' : 'Audio');
       const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
-      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
+      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0, voiceWave(m.peer_key, m.msg_id))}</span>` : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
           data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
@@ -10516,7 +10548,7 @@ function startVoiceMeter(session) {
 // The harness reads the same two functions the meter uses, so the mapping is
 // tested as a number rather than by looking at pixels: a louder signal must read
 // higher and silence must read flat, whatever the drawing does with it.
-window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable };
+window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable, save: saveVoiceWave, wave: voiceWave };
 function stopVoiceMeter(session) {
   const meter = session.meter;
   session.meter = null;
@@ -10663,7 +10695,7 @@ function installVoiceCapture() {
           resolve(blob);
         }, { once: true });
         try { recorder.stop(); } catch (e) { release(session); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, session.target));
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
@@ -10693,7 +10725,7 @@ function installVoiceCapture() {
 
 // A voice note goes out on the audio path that already exists, as a file the
 // review flow would have produced, with the duration the timer showed.
-async function sendVoiceNote(blob, seconds, target) {
+async function sendVoiceNote(blob, seconds, target, peaks) {
   // The attachment path takes a structured destination - the peer, the account,
   // the scope and the loaded chat - and validates it against the live one before
   // it uploads. `textSendView` returns a predicate, not that object: handing it
@@ -10708,7 +10740,8 @@ async function sendVoiceNote(blob, seconds, target) {
   }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
-  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false };
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
+    wave: Array.isArray(peaks) && peaks.length ? peaks.slice() : null };
   await sendAttachment();
 }
 
@@ -11475,6 +11508,7 @@ async function sendAttachment() {
       $('#composer').value = '';
       saveDraft();
     }
+    if (draft.wave && data?.message) saveVoiceWave(data.message.peer_key, data.message.msg_id, draft.wave);
     discardAttachment();
     if (data?.message) appendMessage(data.message);
   } catch (err) {

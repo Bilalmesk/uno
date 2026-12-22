@@ -98,6 +98,27 @@ const sine = (amplitude) => `Array.from({length: 1024}, (_, i) => ${amplitude} *
     unreadable.after.bars > 0 && unreadable.after.text === '' && !unreadable.after.cls,
     `${unreadable.after.bars} bars, "${unreadable.after.text}"`);
 
+  // 2c. The peaks kept for a sent note are what its bubble draws, so what he saw
+  // while talking is what the bubble shows afterwards. A message with no stored
+  // peaks keeps the derived shape rather than an empty one.
+  const stored = await page.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000);
+    const base = { peer_key: 'user:1', media_kind: 'voice', reply_to: 0, edit_ts: 0, sender_key: 'user:1', out: false, text: '', entities: '', reactions: '', ttl: 0 };
+    window.__unoVoice.save('user:1', 9100, Array.from({ length: 28 }, () => 1));
+    window.__unoVoice.save('user:1', 9101, Array.from({ length: 28 }, (_, i) => (i % 2 ? 0.2 : 0.9)));
+    for (const [id, duration] of [[9100, 3], [9101, 3], [9102, 3]]) {
+      window.__unoEvent('message', { peer_key: 'user:1', message: { ...base, msg_id: id, ts: now + id, media_json: JSON.stringify({ duration }) } });
+    }
+    const heights = (id) => Array.from(document.querySelectorAll(`.msg[data-id="${id}"] .wave i`)).map((e) => parseFloat(e.style.height));
+    return { loud: heights(9100), mixed: heights(9101), derived: heights(9102) };
+  });
+  check('a sent note draws the peaks that were recorded',
+    stored.loud.length === 28 && stored.loud.every((h) => h === 100), `${stored.loud.length} bars, max ${Math.max(...stored.loud)}%`);
+  check('the shape follows the peaks rather than being flat',
+    Math.max(...stored.mixed) > 80 && Math.min(...stored.mixed) < 30, `min ${Math.min(...stored.mixed)}% max ${Math.max(...stored.mixed)}%`);
+  check('a note with no stored peaks keeps its derived shape',
+    stored.derived.length > 0 && !stored.derived.every((h) => h === 100), `${stored.derived.length} bars`);
+
   // 3. Theme and direction: the bars take the theme's accent, and in Arabic they
   // run from the right, which is the inline start in that direction.
   const themed = await page.evaluate(() => {

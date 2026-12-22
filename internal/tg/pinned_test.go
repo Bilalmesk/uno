@@ -72,11 +72,16 @@ func TestPinRPCAndChannelUpdates(t *testing.T) {
 	check(0)
 }
 
-func TestPrivatePinUpdate(t *testing.T) {
+func TestSavedMessagesPinUpdateRemainsLocal(t *testing.T) {
 	m, st := keepManager(t)
 	d := tg.NewUpdateDispatcher()
 	m.dispatcher = &d
 	m.bindPinnedMessages()
+	m.self = &Self{ID: 8}
+	m.pinSource = func(context.Context, string) (int, bool) {
+		t.Fatal("Saved Messages must not run the private-peer lookup")
+		return 0, false
+	}
 	if err := st.UpsertDialog(store.Dialog{PeerKey: "user:8", TopMessage: 21}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,5 +240,98 @@ func TestUnpinLookupPublishesOnlyAnAuthoritativeCurrentResult(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+type userPinFixture func(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error)
+
+func (f userPinFixture) UsersGetFullUser(ctx context.Context, peer tg.InputUserClass) (*tg.UsersUserFull, error) {
+	return f(ctx, peer)
+}
+
+func TestPrivateUnpinUsesExactFullUser(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		returned     int64
+		answer, want int
+		canceled     bool
+		rpcErr       error
+		publish      bool
+	}{
+		{name: "remaining", returned: 8, answer: 40, want: 40, publish: true},
+		{name: "confirmed empty", returned: 8, want: 0, publish: true},
+		{name: "other user", returned: 9, answer: 40, want: 80},
+		{name: "malformed pin", returned: 8, answer: -1, want: 80},
+		{name: "offline", rpcErr: errors.New("offline"), want: 80},
+		{name: "canceled", returned: 8, answer: 40, want: 80, canceled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st := keepManager(t)
+			d := tg.NewUpdateDispatcher()
+			m.dispatcher = &d
+			m.bindPinnedMessages()
+			const key = "user:8"
+			m.self = &Self{ID: 9}
+			if err := st.UpsertDialog(store.Dialog{PeerKey: key, TopMessage: 92, PinnedMessage: 80}); err != nil {
+				t.Fatal(err)
+			}
+			events, unsubscribe := m.hub.Subscribe()
+			defer unsubscribe()
+			rpcCalls := 0
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			m.pinSource = func(lookup context.Context, peer string) (int, bool) {
+				if peer != key {
+					t.Fatalf("queried peer %s, want %s", peer, key)
+				}
+				return pinnedFromUser(lookup, userPinFixture(func(c context.Context, user tg.InputUserClass) (*tg.UsersUserFull, error) {
+					rpcCalls++
+					u, ok := user.(*tg.InputUser)
+					if _, hasDeadline := c.Deadline(); !hasDeadline || !ok || u.UserID != 8 || u.AccessHash != 1234 {
+						t.Fatalf("unbounded or incorrect private pin read: %+v", user)
+					}
+					if tc.canceled {
+						cancel()
+					}
+					if tc.rpcErr != nil {
+						return nil, tc.rpcErr
+					}
+					return &tg.UsersUserFull{FullUser: tg.UserFull{ID: tc.returned, PinnedMsgID: tc.answer}}, nil
+				}), &tg.InputPeerUser{UserID: 8, AccessHash: 1234})
+			}
+			if err := m.handleRawUpdates(ctx, &tg.Updates{Updates: []tg.UpdateClass{
+				&tg.UpdatePinnedMessages{Peer: &tg.PeerUser{UserID: 8}, Pinned: false, Messages: []int{80}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			if rpcCalls != 1 {
+				t.Fatalf("want 1 private full-user read, got %d", rpcCalls)
+			}
+			rows, err := st.Dialogs()
+			if err != nil || len(rows) != 1 || rows[0].PinnedMessage != tc.want {
+				t.Fatalf("want private pin %d, got %+v, %v", tc.want, rows, err)
+			}
+			select {
+			case ev := <-events:
+				data, ok := ev.Data.(map[string]any)
+				if !tc.publish || !ok || ev.Type != "dialog_meta" || data["peer_key"] != key || data["pinned_message"] != tc.want {
+					t.Fatalf("unexpected dialog event: %+v", ev)
+				}
+			default:
+				if tc.publish {
+					t.Fatal("missing dialog event")
+				}
+			}
+		})
+	}
+}
+
+func TestPrivatePinReadRefusesMissingAccessHash(t *testing.T) {
+	id, known := pinnedFromUser(t.Context(), userPinFixture(func(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error) {
+		t.Fatal("no access hash; do not call the network")
+		return nil, nil
+	}), &tg.InputPeerUser{UserID: 8})
+	if known || id != 0 {
+		t.Fatalf("unresolved peer reported authoritative pin: %d, %v", id, known)
 	}
 }

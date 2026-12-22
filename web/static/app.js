@@ -868,6 +868,19 @@ Object.assign(AR, {
   '1 story': 'قصة واحدة',
   'Story {n} of {total}': 'القصة {n} من {total}',
   'Telegram asks you to wait {seconds} seconds.': 'يطلب تيليجرام الانتظار {seconds} ثانية.',
+  'TMDB title': 'عنوان TMDB',
+  'Media type': 'نوع العمل',
+  'TV series': 'مسلسل',
+  'Search TMDB': 'ابحث في TMDB',
+  'Search sends this title to TMDB.': 'يرسل البحث هذا العنوان إلى TMDB.',
+  'Looking up titles…': 'جارٍ البحث عن العناوين…',
+  'Choose the match to save it to the Vault.': 'اختر المطابقة لحفظها في الخزنة.',
+  'No matches. Try a different title or media type.': 'لا نتائج. جرّب عنوانًا أو نوع عمل آخر.',
+  'Could not search TMDB.': 'تعذّر البحث في TMDB.',
+  'Could not save this match.': 'تعذّر حفظ هذه المطابقة.',
+  'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
+  'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
+  'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
 });
 
 function pickLang() {
@@ -15294,7 +15307,7 @@ async function changeTMDBSettings(remove) {
   const status = $('#tmdb-settings-status');
   const value = input.value.trim();
   if (!remove && !value) {
-    status.textContent = 'Enter a TMDB API key or Read Access Token.';
+    status.textContent = t('Enter a TMDB API key or Read Access Token.');
     input.focus();
     return;
   }
@@ -15307,7 +15320,7 @@ async function changeTMDBSettings(remove) {
     await api('/api/vault/tmdb', remove ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify({ credential: value }) });
     await loadTMDBSettings();
   } catch (err) {
-    status.textContent = err.message || 'Could not update the TMDB setting.';
+    status.textContent = err.message || t('Could not update the TMDB setting.');
     $('#tmdb-remove').disabled = false;
   } finally {
     $('#tmdb-save').disabled = false;
@@ -15323,12 +15336,12 @@ function showTMDBLookup(button) {
   const form = document.createElement('form');
   form.className = 'vault-tmdb-form';
   form.innerHTML = `<div class="tmdb-actions">
-    <input required maxlength="150" aria-label="TMDB title">
-    <select aria-label="Media type"><option value="tv">TV series</option><option value="movie">Film</option></select>
-    <button class="ghost tmdb-submit" type="submit">Search TMDB</button>
-    <button class="ghost tmdb-cancel" type="button">Cancel</button>
+    <input required maxlength="150" aria-label="${esc(t('TMDB title'))}">
+    <select aria-label="${esc(t('Media type'))}"><option value="tv">${esc(t('TV series'))}</option><option value="movie">${esc(t('Film'))}</option></select>
+    <button class="ghost tmdb-submit" type="submit">${esc(t('Search TMDB'))}</button>
+    <button class="ghost tmdb-cancel" type="button">${esc(t('Cancel'))}</button>
   </div>
-  <p class="tmdb-lookup-status" role="status">Search sends this title to TMDB.</p>
+  <p class="tmdb-lookup-status" role="status">${esc(t('Search sends this title to TMDB.'))}</p>
   <div class="tmdb-matches"></div>`;
   const field = form.querySelector('input');
   const kind = form.querySelector('select');
@@ -15350,7 +15363,7 @@ function showTMDBLookup(button) {
     if (submit.disabled) return;
     submit.disabled = true;
     choices.replaceChildren();
-    status.textContent = 'Looking up titles…';
+    status.textContent = t('Looking up titles…');
     const current = () => form.isConnected && !$('#vault').hidden;
     try {
       const query = field.value.trim();
@@ -15359,7 +15372,7 @@ function showTMDBLookup(button) {
       }) });
       if (!current()) return;
       const matches = data.results || [];
-      status.textContent = matches.length ? 'Choose the match to save it to the Vault.' : 'No matches. Try a different title or media type.';
+      status.textContent = matches.length ? t('Choose the match to save it to the Vault.') : t('No matches. Try a different title or media type.');
       for (const match of matches) {
         const row = document.createElement('div');
         const pick = document.createElement('button');
@@ -15388,7 +15401,7 @@ function showTMDBLookup(button) {
               updated?.querySelector('.vault-tmdb-open')?.focus();
             }
           } catch (err) {
-            if (current()) status.textContent = err.message || 'Could not save this match.';
+            if (current()) status.textContent = err.message || t('Could not save this match.');
           } finally {
             for (const option of buttons) option.disabled = false;
             submit.disabled = false;
@@ -15397,7 +15410,7 @@ function showTMDBLookup(button) {
         choices.append(row);
       }
     } catch (err) {
-      if (current()) status.textContent = err.message || 'Could not search TMDB.';
+      if (current()) status.textContent = err.message || t('Could not search TMDB.');
     } finally { submit.disabled = false; }
   });
 }
@@ -15423,7 +15436,7 @@ async function queueVaultDownload(btn) {
     await refreshDownloads();
   } catch (err) {
     btn.disabled = false;
-    btn.title = err.message || 'That download could not be queued.';
+    btn.title = err.message || t('That download could not be queued.');
   }
 }
 

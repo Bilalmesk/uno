@@ -3184,7 +3184,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   background: color-mix(in srgb, var(--accent) 20%, var(--panel));
   box-shadow: 0 6px 16px rgba(0, 0, 0, .3), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.folder-rail .chip.active::before { content: none; }
+/* The applied card keeps the accent bar as well as its lift: a difference in
+   shape and position, not only in colour, for anyone who cannot separate the
+   tints. */
+.folder-rail .chip.active::before { inset-block: 10px; inset-inline: 0 auto; inline-size: 3px; block-size: auto; border-radius: 2px; }
 
 /* A whole season at one quality. The picker and the button sit on the season's
    own line; the panel below them is where the cost is shown before anything is

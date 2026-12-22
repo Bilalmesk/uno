@@ -73,6 +73,20 @@ class Judge(unittest.TestCase):
         self.assertIn("hang", detail)
         self.assertEqual(code, "hung", detail)
 
+    def test_the_mask_hides_the_token_and_keeps_the_evidence(self):
+        # A redactor deletes evidence by design, so it is tested against a line
+        # that carries both a real token and the fields a diagnosis needs. The
+        # first version matched a bare "t=" and hid the debugger port.
+        line = ("shell: page: first request /index.html?t=deadbeef12 "
+                "shell: probe: asked WebView2 for a loopback debugger: "
+                "--remote-debugging-port=55179 --remote-debugging-address=127.0.0.1")
+        masked = mic_probe.mask_token(line)
+        self.assertNotIn("deadbeef12", masked)
+        self.assertIn("?t=<masked>", masked)
+        self.assertIn("--remote-debugging-port=55179", masked)
+        self.assertIn("/index.html", masked)
+        self.assertIn("asked WebView2", masked)
+
 
 if __name__ == "__main__":
     unittest.main()

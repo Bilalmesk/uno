@@ -1288,6 +1288,10 @@ func contains(s, sub string) bool {
 // plainly instead of calling the whole pass a failure.
 var errCatchUpPartial = errors.New("catch-up left some chat history unrefreshed")
 
+// catchUpPace is the gap between the chats a catch-up re-fetches, the same
+// idea as dialogPace and scanPace.
+const catchUpPace = 150 * time.Millisecond
+
 // catchUp pulls the newest page of the most recent chats after a connect. It is
 // the bounded re-fetch that fills in what the update difference does not carry:
 // a chat the difference skipped, or history that moved on without an update the
@@ -1317,11 +1321,46 @@ func (m *Manager) catchUp(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		attempted++
-		if _, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20); err != nil {
-			continue
+		// One request at a time, after the shared flood gate and with a gap
+		// between chats, the way the chat-list pages and the Vault scan go out.
+		// Twenty chats fired back to back on every connect is the cheapest way
+		// to earn the session's first flood wait, and that wait then lands on
+		// the gate every other request shares.
+		if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+			break
 		}
-		refreshed++
+		if attempted > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(catchUpPace):
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		attempted++
+		ok := false
+		for {
+			_, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20)
+			if err == nil {
+				ok = true
+				break
+			}
+			// A throttle is not this chat's failure: pause the shared gate and
+			// ask for the same chat again once the pause is over. Any other
+			// error leaves the chat for the next connect.
+			wait, isFlood := tgerr.AsFloodWait(err)
+			if !isFlood {
+				break
+			}
+			m.gate.Note(wait, "catch-up flood wait")
+			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+				break
+			}
+		}
+		if ok {
+			refreshed++
+		}
 	}
 	if ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)

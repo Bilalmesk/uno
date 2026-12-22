@@ -17,7 +17,43 @@
   --scroll-rest: transparent;
 }
 :root.scrolling { --scroll-rest: var(--scroll-thumb); }
-* { scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--scroll-rest) transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-rest) transparent; }
+/* A reserved gutter belongs only on the containers that actually scroll. On
+   every element it asks the layout to set aside room for a scrollbar that will
+   never appear, so the whole window shrinks by the gutter: #chat measured 880px
+   in a 900px viewport. The paint above stays universal, because it costs no
+   space. scrollbars.js walks the real scrollers, so a new panel that scrolls
+   without being listed here fails a harness rather than a layout. */
+:where(.notifications-list,
+  .folder-list,
+  .folders,
+  .chatlist,
+  .chat-row-menu,
+  .messages,
+  .palette-results,
+  .modal-body,
+  .folder-add-list,
+  #update-details-notes,
+  .bubble pre.block,
+  .emoji-body,
+  #support-report-preview,
+  .boot-error pre,
+  .viewer #viewer-name,
+  .folder-preview-list,
+  .vault-body,
+  .vault-downloads,
+  .account-switch-rows,
+  .my-profile,
+  .settings-nav,
+  #settings-panel-shortcuts .shortcut-list,
+  .bot-intro-description,
+  .peer-profile .modal-body,
+  #scheduled-items,
+  #members-list,
+  #join-requests-list,
+  .story-shelf-rail) {
+  scrollbar-gutter: stable;
+}
 *::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
 *::-webkit-scrollbar-track,
 *::-webkit-scrollbar-corner { background: transparent; }

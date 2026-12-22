@@ -150,6 +150,22 @@ def main():
                 log_text = ""
             results["browser_arguments"] = next(
                 (line.strip() for line in log_text.splitlines() if "probe: asked WebView2" in line), "")
+            # Both ports, side by side. The fixture picks one and the runtime is
+            # told to use it; if the connect times out, the first question is
+            # whether those are the same number, and the answer should be printed
+            # rather than inferred from two logs a job apart.
+            results["fixture_port"] = app.port
+            child_ports = sorted({
+                match.group(1)
+                for line in close_verify.LAST_WEBVIEW2 or []
+                for match in [re.search(r"--remote-debugging-port=(\d+)", line)] if match
+            })
+            results["runtime_debug_ports"] = child_ports
+            results["runtime_user_data_dirs"] = sorted({
+                match.group(1)
+                for line in close_verify.LAST_WEBVIEW2 or []
+                for match in [re.search(r'--user-data-dir="([^"]+)"', line)] if match
+            })
         except Exception as exc:
             # The failure text can carry a URL, and the URL carries the IPC
             # token, so only the type is recorded.

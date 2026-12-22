@@ -1347,6 +1347,13 @@ jobs:
   # with a stand-in core and real picture bytes, so the app's own picture route
   # is exercised on every build instead of being assumed.
   pipe:
+    # freeze-repair: pipe-screenshots
+    #
+    # This job now photographs the packaged window at two explicit sizes with the
+    # pointer moved away, because the four files it finally serves change the
+    # layout it renders. The repair is keyed to the marker above rather than to
+    # any sentence in the job, so improving the wording later cannot silently put
+    # this job back under byte comparison.
     name: The shell's own picture path is exercised
     runs-on: windows-latest
     needs: shell
@@ -1389,11 +1396,24 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
           }
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
-          Start-Sleep -Seconds 1
-          [void][M]::SetCursorPos(150, 222)
+          # An explicit size rather than the runner's screen: a maximised window is
+          # as tall as the screen, and the taskbar covers the bottom of it, which is
+          # where the composer sits. Both pictures are taken at a height the whole
+          # window fits in, so nothing is hidden behind the taskbar in either.
+          # After Add-Type, because [M] does not exist until it runs.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
+          Start-Sleep -Seconds 2
+          # The chat list now starts after the sidebar and is the width the page
+          # gives it: the divider was never served before, so this window used to
+          # lay out without it and 150 landed on the first chat. With the real
+          # layout the sidebar ends at about 190 and the list runs to about 510,
+          # so the click goes in the middle of the list rather than at a number
+          # that happened to work when a stylesheet was missing.
+          [void][M]::SetCursorPos(350, 222)
           [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
           [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
           $want = @("asked-avatar.txt", "asked-messages.txt", "asked-photo.txt")
@@ -1403,11 +1423,30 @@ jobs:
           }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          # The pointer is moved off the list before the picture: a hover highlight
+          # reads as a selection in a screenshot, and the next person should not have
+          # to ask which row is open. One capture, not two: the first version took a
+          # picture, then took another over the top of it without disposing the
+          # first bitmap.
+          [void][M]::SetCursorPos(990, 60)
+          Start-Sleep -Milliseconds 400
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\shots\pipe.png")
+          $g.Dispose(); $bmp.Dispose()
+          # The same window at a narrow width, because the four files that were
+          # never served include a divider and a stored chat-list width: the wide
+          # picture alone cannot say whether the narrow layout still holds.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 40, 40, 480, 720, 0x0040)
+          Start-Sleep -Seconds 3
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp2.Save("$PWD\shots\pipe-narrow.png")
+          $g2.Dispose(); $bmp2.Dispose()
           Write-Host "--- app log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 }
           $ok = $true

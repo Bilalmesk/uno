@@ -3,9 +3,14 @@
 // scrollWidth only measures a box's positive side. Content that leaves the box
 // past its start edge - the left in a left-to-right box, the right in a
 // right-to-left one - does not grow it, so a clipped Arabic word measures as
-// fitting while a clipped English one does not. Every check built on
-// scrollWidth/clientWidth therefore asserts the English case and silently passes
-// the Arabic one.
+// fitting. A check built on scrollWidth/clientWidth therefore passes a box that
+// is visibly cut off, and in right-to-left the cut is on the side a reader starts
+// from.
+//
+// To be exact about what it does see: a long word in a nowrap box that runs past
+// the END edge does grow scrollWidth - 291 against a clientWidth of 120 in this
+// directory's own test - so this is not "scrollWidth is blind in Arabic". It is
+// blind to the start edge, which is the side that moves when the direction does.
 //
 // This measures the union of the rects inside an element against the element's
 // own box, on both axes, which is the same question in either direction.

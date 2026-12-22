@@ -122,7 +122,10 @@ const puppeteer = require('puppeteer-core');
               badgeDrawn: (b.width > 1 || b.height > 1) && getComputedStyle(badge).visibility !== 'hidden',
               unread: chip.dataset.unread,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
-              target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
+              target: [inline.width, inline.height],
+              // Line boxes, not height/line-height: the sidebar's label has no
+              // numeric line-height, and a NaN here read as "not one line".
+              labelLines: label.getClientRects().length,
               labelClipped: label.scrollWidth > label.clientWidth,
               labelEllipsis: m.textOverflow,
               marker: on.content !== 'none', markerContrast: ratio(marker, bg),
@@ -186,19 +189,24 @@ const puppeteer = require('puppeteer-core');
               name + ' shows a long rail title clipped with a visible ellipsis rather than broken mid-word');
             // Every custom folder is drawn with an icon now, emoji or not
             // (#415), so the name shares the chip with one in both languages.
-            assert.equal(ar.visibleIcon, width >= 900);
-            assert.equal(en.visibleIcon, width >= 900, 'a custom folder is drawn with an icon');
-            assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, width >= 900);
+            // The glyph is drawn at every width: beside the label when the rail
+            // is open, and as the whole row once it is compact.
+            assert.equal(ar.visibleIcon, true, name + ' a custom folder is drawn with an icon');
+            assert.equal(en.visibleIcon, true, name + ' a custom folder is drawn with an icon');
+            assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, true,
+              name + ' a built-in row is drawn with an icon at every width');
           } else {
             assert.equal(en.labelLines, 1, name + ' keeps the top strip one line');
-            assert.equal(ar.visibleIcon, true);
-            // The top strip is text-only for every chip - the built-in tabs
-            // included - and that is unchanged: the glyph a custom folder now
-            // always has is drawn in the rail, where the icons live.
-            assert.equal(en.visibleIcon, false);
+            // The strip drew built-in tabs as text only and left the glyph to
+            // the rail. There is no strip and no second host now: the sidebar
+            // draws every row's icon, built-in tabs included.
+            assert.equal(ar.visibleIcon, true, name + ' a custom folder draws its glyph');
+            assert.equal(en.visibleIcon, true, name + ' a built-in tab draws its glyph in the sidebar too');
           }
+          // The rows are one Tab stop with a roving tabindex, so Tab leaves the
+          // list; the arrows are what move between rows now.
           await page.focus(arabic);
-          await page.keyboard.press('Tab');
+          await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
           assert.equal(await page.$eval(english, el => document.activeElement === el && el.matches(':focus-visible') &&
             parseFloat(getComputedStyle(el).outlineWidth) >= 2), true, name + ' exposes a distinct keyboard focus ring');
           assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true', 'focusing a folder never applies it');

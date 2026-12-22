@@ -16394,8 +16394,12 @@ function bindApp() {
   // focused chip if there is one; otherwise reveal the selected folder when
   // the chat list returns. Never scroll keyboard focus back out of view.
   new ResizeObserver(() => {
+    // A resize is not a choice. Revealing the selected folder here threw away
+    // the position the person had scrolled the rail to - every window resize,
+    // every chat opening or closing - and snapped it back to the applied
+    // folder. Only follow keyboard focus that is already inside the strip.
     const focused = document.activeElement;
-    revealFolderChip(folders, focused?.parentElement === folders && focused.matches('.chip') ? focused : undefined);
+    if (focused?.parentElement === folders && focused.matches('.chip')) revealFolderChip(folders, focused);
   }).observe(folders);
   folders.addEventListener('click', (e) => {
     const chip = e.target.closest('.chip[data-folder]');

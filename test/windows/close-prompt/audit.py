@@ -402,9 +402,23 @@ def job_blocks(text):
     for index, match in enumerate(found):
         end = found[index + 1].start() if index + 1 < len(found) else len(body)
         key = match.group(1).decode()
-        blocks[key] = body[match.start():end].rstrip(b"\n")
+        blocks[key] = without_trailing_comments(body[match.start():end]).rstrip(b"\n")
         order.append(key)
     return blocks, order
+
+
+def without_trailing_comments(block):
+    """Drop the comment lines at job indent that follow a job's last line.
+
+    A comment sits above the job it describes, which means it lands at the end of
+    the block before it. Rewording one used to change the frozen block of the job
+    above - a comparison that fails for a reason that is not a change to that job.
+    Comments inside a job are indented further and are left alone.
+    """
+    lines = block.split(b"\n")
+    while lines and (not lines[-1].strip() or re.fullmatch(rb"\s{0,2}#.*", lines[-1])):
+        lines.pop()
+    return b"\n".join(lines)
 
 
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]

@@ -33,7 +33,7 @@ function measure(el, tolerance) {
     if (rect.width || rect.height) rects.push(rect);
   }
   if (!rects.length) {
-    return { overflow: false, rects: 0, left: 0, right: 0, top: 0, bottom: 0 };
+    return { overflow: false, horizontal: false, vertical: false, rects: 0, left: 0, right: 0, top: 0, bottom: 0 };
   }
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
   for (const rect of rects) {
@@ -50,8 +50,17 @@ function measure(el, tolerance) {
     top: Math.round(box.top - top),
     bottom: Math.round(bottom - box.bottom),
   };
+  // Horizontal and vertical are reported apart because a panel that scrolls is
+  // meant to overflow downwards: its content is taller than its box and that is
+  // the design, while content sticking out sideways is a clipped word. Callers
+  // that mean "does it clip" ask for horizontal; callers that mean "does it fit
+  // on the screen at all" ask for both.
+  const horizontal = out.left > tolerance || out.right > tolerance;
+  const vertical = out.top > tolerance || out.bottom > tolerance;
   return {
-    overflow: out.left > tolerance || out.right > tolerance || out.top > tolerance || out.bottom > tolerance,
+    overflow: horizontal || vertical,
+    horizontal,
+    vertical,
     rects: rects.length,
     ...out,
   };

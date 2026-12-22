@@ -246,6 +246,22 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal((await row()).sendDisabled, true, 'clearing the draft disables Send again');
 
+    // The path that actually broke the first time: a draft coming back through
+    // restoreDraft, not through a typed input event. A test that covers the same
+    // concern on a neighbouring path is how a bug comes back with the suite green.
+    await page.evaluate(() => {
+      localStorage.setItem(draftKey(), 'a draft restored from storage');
+      restoreDraft();
+      updateComposerCount();
+    });
+    assert.equal((await row()).sendDisabled, false, 'restoreDraft brings a draft back and Send is enabled for it');
+    await page.evaluate(() => {
+      localStorage.removeItem(draftKey());
+      restoreDraft();
+      updateComposerCount();
+    });
+    assert.equal((await row()).sendDisabled, true, 'restoring an empty draft leaves Send disabled');
+
     assert.deepEqual(errors, [], 'no page errors');
   } catch (error) {
     failures.push(error);

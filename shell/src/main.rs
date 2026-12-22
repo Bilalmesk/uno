@@ -184,14 +184,24 @@ fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
 
 /// Without the `probe` feature there is no debugger to ask for.
 #[cfg(not(feature = "probe"))]
+#[allow(dead_code)]
 fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
     None
 }
 
+/// Read only by a build that carries the debugger. A release binary has no such
+/// build, so not even the environment variable it reads is compiled into it.
+#[cfg(feature = "probe")]
 #[cfg_attr(not(windows), allow(dead_code))]
 fn developer_probe_args() -> Option<String> {
     let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
     probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
+}
+
+#[cfg(not(feature = "probe"))]
+#[allow(dead_code)]
+fn developer_probe_args() -> Option<String> {
+    None
 }
 
 fn native_close_dialog(window: &tao::window::Window) -> rfd::MessageDialog {
@@ -956,7 +966,7 @@ fn main() {
     // the call and the line that announces it are Windows-only. The flags
     // WebView2 adds for itself, like --embedded-browser-webview and
     // --disable-features, are still there alongside these.
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "probe"))]
     if let Some(args) = developer_probe_args() {
         use wry::WebViewBuilderExtWindows;
         // A shell that quietly opens a debugger is worse than one that refuses,

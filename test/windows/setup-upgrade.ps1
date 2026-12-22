@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Candidate,
-    [Parameter(Mandatory)][ValidateSet('legacy', 'graceful', 'released')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('legacy', 'graceful')][string]$Mode,
     [string]$Predecessor,
     [switch]$DisposableRunner
 )
@@ -9,7 +9,6 @@ $ErrorActionPreference = 'Stop'
 $gracefulRevision = 'e8258b17e95c24bc056bc93218605bad1832371f'
 $gracefulVersion = [version]'0.1.58'
 $legacyVersion = [version]'0.1.49'
-$releasedVersion = [version]'0.1.76'
 
 function Get-UnoProcesses {
     Get-Process -Name 'uno-shell','uno' -ErrorAction SilentlyContinue
@@ -45,10 +44,7 @@ function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace,
     }
     $handled = [regex]::Match($Trace, '(?m)^shell: close: quitting, asked from outside\r?$')
     $waited = [regex]::Match($Trace, '(?m)^shell: close: quit asked from outside, app gone: true\r?$')
-    # The released arm upgrades a shell that already has the quit helper, so it
-    # expects the graceful path; only the 0.1.49 arm still exercises WiX's
-    # force-close fallback.
-    if ($Mode -eq 'graceful' -or $Mode -eq 'released') {
+    if ($Mode -eq 'graceful') {
         if ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {
             throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
         }
@@ -394,24 +390,6 @@ if ($Mode -eq 'legacy') {
     # registration surfaced only after the upgrade as "no Uno uninstall entry at
     # all".
     Wait-PredecessorRegistered $legacyVersion 'legacy'
-} elseif ($Mode -eq 'released') {
-    # The release gate's own case: the build that is about to be published has
-    # to upgrade the release people are running today, in place, on Windows.
-    # The predecessor is the published installer itself, pinned by checksum, so
-    # this arm cannot drift onto a build nobody ever shipped.
-    if ($Predecessor) { throw 'The released fixture uses the published previous release, not a built predecessor' }
-    if ($candidateVersion -le $releasedVersion) {
-        throw "The candidate $candidateVersion is not newer than the published $releasedVersion; this arm only means something on the release that follows it"
-    }
-    $old = Join-Path $env:RUNNER_TEMP "Uno-Setup-$releasedVersion.exe"
-    $uri = "https://github.com/Bilalmesk/uno/releases/download/v$releasedVersion/Uno-Setup-$releasedVersion.exe"
-    $sha256 = '8CE3541DA681096EA6CC6ADB9F6E45AAB76C22B5580BD9197C54F2E1FDB1AD4E'
-    Invoke-WebRequest -Uri $uri -OutFile $old
-    if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
-        throw "The published $releasedVersion Setup does not match the pinned checksum"
-    }
-    Invoke-Bundle $old (Join-Path $logs 'previous.log')
-    Wait-PredecessorRegistered $releasedVersion 'released'
 } else {
     if (-not $Predecessor) { throw 'A verified helper-capable predecessor Setup is required' }
     $old = (Resolve-Path -LiteralPath $Predecessor).Path

@@ -61,12 +61,17 @@ type Self struct {
 
 // Status is the whole login state, served at /api/state.
 type Status struct {
-	State      State  `json:"state"`
-	Error      string `json:"error,omitempty"`
-	Self       *Self  `json:"self,omitempty"`
-	HasAPIID   bool   `json:"has_api_id"`
-	Configured bool   `json:"configured"`
-	DeviceName string `json:"device_name"`
+	State State  `json:"state"`
+	Error string `json:"error,omitempty"`
+	// What this build can do, as a set rather than a field per feature: video
+	// calls will want the same seam. Voice means the send path can take a voice
+	// note; the microphone itself belongs to the page, which still refuses to
+	// draw a mic without a recorder.
+	Caps       map[string]bool `json:"caps,omitempty"`
+	Self       *Self           `json:"self,omitempty"`
+	HasAPIID   bool            `json:"has_api_id"`
+	Configured bool            `json:"configured"`
+	DeviceName string          `json:"device_name"`
 	// A sign-out could not finish removing local data.
 	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
 	// The saved sign-in may remain available on disk until cleanup succeeds.
@@ -300,6 +305,10 @@ func (m *Manager) SetSharedCredentialRoot(root string) {
 }
 
 // Status returns the current login state.
+// Caps says what this build can do, as a set rather than a field per feature:
+// video calls will want the same seam. Voice means the send path can take a voice
+// note, which it can because a voice note goes out as an audio file. The page
+// still needs a recorder of its own before it draws a microphone.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -310,6 +319,7 @@ func (m *Manager) Status() Status {
 		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:                  m.cfg.DeviceName,
+		Caps:                        map[string]bool{"voice": true},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

@@ -10428,9 +10428,91 @@ function messageTextUnits(text) {
 // nothing is supported. Video calls will want the same seam.
 let voiceCapture = null;
 let voiceRecording = null;   // { startedAt, tick }
+// A recorder that could use a microphone is not a microphone. The row asks for
+// the device list at boot and again whenever it changes, so a machine with no
+// capture device shows no mic rather than a control that fails when pressed.
+let voiceInputPresent = false;
+
+// The capture half. MediaRecorder over the default microphone, installed only
+// where the browser can actually record; the row still needs the core to report
+// voice support before it draws a mic, so a build or a machine without capture
+// shows no button rather than one that does nothing.
+function installVoiceCapture() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
+  let stream = null;
+  let recorder = null;
+  let chunks = [];
+  let startedAt = 0;
+  const stopTracks = () => {
+    try { stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+    stream = null;
+  };
+  const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+    .find((type) => { try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; } }) || '';
+  voiceCapture = {
+    async start() {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = pickType();
+      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      chunks = [];
+      recorder.addEventListener('dataavailable', (event) => { if (event.data && event.data.size) chunks.push(event.data); });
+      recorder.start();
+      startedAt = Date.now();
+    },
+    stop() {
+      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      return new Promise((resolve) => {
+        if (!recorder) { stopTracks(); resolve(null); return; }
+        const type = recorder.mimeType || 'audio/webm';
+        recorder.addEventListener('stop', () => {
+          const blob = new Blob(chunks, { type });
+          chunks = [];
+          recorder = null;
+          stopTracks();
+          resolve(blob);
+        }, { once: true });
+        try { recorder.stop(); } catch (e) { stopTracks(); resolve(null); }
+      }).then((blob) => sendVoiceNote(blob, seconds));
+    },
+    async cancel() {
+      // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
+      // the microphone is released and no file is ever created.
+      try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* already stopped */ }
+      chunks = [];
+      recorder = null;
+      stopTracks();
+    },
+  };
+}
+
+// A voice note goes out on the audio path that already exists, as a file the
+// review flow would have produced, with the duration the timer showed.
+async function sendVoiceNote(blob, seconds) {
+  const target = textSendView(state.active);
+  if (!blob || !blob.size || !target) return;
+  const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
+  const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false };
+  await sendAttachment();
+}
 
 function voiceCapable() {
-  return state.status?.caps?.voice === true && !!voiceCapture && !!state.active;
+  return state.status?.caps?.voice === true && !!voiceCapture && voiceInputPresent && !!state.active;
+}
+
+// Read once at boot and on every device change. A device list that cannot be
+// read counts as no microphone: the button's promise is that pressing it records.
+async function probeVoiceInput() {
+  let present = false;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    present = devices.some((device) => device.kind === 'audioinput');
+  } catch (e) {
+    present = false;
+  }
+  if (present === voiceInputPresent) return;
+  voiceInputPresent = present;
+  paintComposerControls();
 }
 
 function composerHasContent() {
@@ -10446,8 +10528,16 @@ function paintComposerControls() {
   const capable = voiceCapable();
   const content = composerHasContent();
   bar.hidden = !recording;
-  mic.hidden = recording || !capable || content;
-  send.hidden = recording || (capable && !content);
+  // The row shows what the composer can do before anything is typed: emoji, the
+  // mic and Send are all drawn, and Send is disabled rather than hidden while
+  // there is nothing to send. The mic is the one control that is absent when the
+  // build cannot record, because a mic that records nothing is worse than none.
+  mic.hidden = recording || !capable;
+  send.hidden = recording;
+  const units = messageTextUnits($('#composer').value);
+  const over = units > MESSAGE_UNIT_LIMIT;
+  send.disabled = capable ? (over || !content) : over;
+  send.setAttribute('aria-disabled', String(send.disabled));
   // The editor and the rest of the row step aside for the recording bar.
   for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
     const el = $(id);
@@ -10514,10 +10604,10 @@ function updateComposerCount() {
   count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
   const send = $('#btn-send');
   if (send) {
-    send.disabled = over;
-    send.setAttribute('aria-disabled', String(over));
     send.title = over ? t('Message is too long') : t('Send (Enter)');
   }
+  // The row owns the disabled state: it knows both the length limit and whether
+  // there is anything to send.
   paintComposerControls();
 }
 
@@ -16995,6 +17085,9 @@ function bindApp() {
     if (!e.repeat) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
+  installVoiceCapture();
+  probeVoiceInput();
+  navigator.mediaDevices?.addEventListener?.('devicechange', probeVoiceInput);
   $('#btn-mic').addEventListener('click', () => { startVoice(); });
   $('#voice-cancel').addEventListener('click', () => { finishVoice(false); });
   $('#voice-send').addEventListener('click', () => { finishVoice(true); });

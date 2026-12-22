@@ -128,6 +128,16 @@ def main():
             answer = evaluate(app.cdp)
             results["observed_ms"] = int((time.monotonic() - started) * 1000)
             results["answer"] = answer
+            # What the shell actually asked WebView2 for, from its own log. The
+            # claim and the evidence cannot drift apart if the artifact carries
+            # the arguments the run was given rather than the arguments the job
+            # meant to give it.
+            try:
+                log_text = app.log.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                log_text = ""
+            results["browser_arguments"] = next(
+                (line.strip() for line in log_text.splitlines() if "probe: asked WebView2" in line), "")
         except Exception as exc:
             # The failure text can carry a URL, and the URL carries the IPC
             # token, so only the type is recorded.

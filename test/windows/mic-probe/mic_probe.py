@@ -77,6 +77,22 @@ PROBE_JS = """
 """ % RECORD_MS
 
 
+def record_launch(results, app, fixture):
+    """What the fixture chose and what the runtime was told, side by side."""
+    results["fixture_port"] = app.port
+    children = fixture.LAST_WEBVIEW2 or []
+    results["runtime_debug_ports"] = sorted({
+        match.group(1)
+        for line in children
+        for match in [re.search(r"--remote-debugging-port=(\d+)", line)] if match
+    })
+    results["runtime_user_data_dirs"] = sorted({
+        match.group(1)
+        for line in children
+        for match in [re.search(r'--user-data-dir="([^"]+)"', line)] if match
+    })
+
+
 def mask_token(line):
     """The page URL carries the IPC token; it is not evidence, it is a secret."""
     # Only a query parameter called t is the token. Matching a bare "t=" masked
@@ -150,22 +166,6 @@ def main():
                 log_text = ""
             results["browser_arguments"] = next(
                 (line.strip() for line in log_text.splitlines() if "probe: asked WebView2" in line), "")
-            # Both ports, side by side. The fixture picks one and the runtime is
-            # told to use it; if the connect times out, the first question is
-            # whether those are the same number, and the answer should be printed
-            # rather than inferred from two logs a job apart.
-            results["fixture_port"] = app.port
-            child_ports = sorted({
-                match.group(1)
-                for line in close_verify.LAST_WEBVIEW2 or []
-                for match in [re.search(r"--remote-debugging-port=(\d+)", line)] if match
-            })
-            results["runtime_debug_ports"] = child_ports
-            results["runtime_user_data_dirs"] = sorted({
-                match.group(1)
-                for line in close_verify.LAST_WEBVIEW2 or []
-                for match in [re.search(r'--user-data-dir="([^"]+)"', line)] if match
-            })
         except Exception as exc:
             # The failure text can carry a URL, and the URL carries the IPC
             # token, so only the type is recorded.
@@ -187,6 +187,10 @@ def main():
             results["shell_log_tail"] = [mask_token(line) for line in tail]
             results["shell_exited"] = app.proc.poll() if app.proc is not None else None
         finally:
+            # Recorded on every path, not only the successful one: a run that
+            # could not ask the page is exactly the run where the ports and the
+            # folders are the evidence.
+            record_launch(results, app, close_verify)
             app.cleanup()
 
     # What the run means, in the words of the thing being asked. A recording

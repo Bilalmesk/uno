@@ -64,23 +64,43 @@ async function pointer(page, delta, cancel = false) {
 }
 
 async function noScrollMeasurement(page) {
-  const reads = await page.evaluate(async () => {
+  const hits = await page.evaluate(async () => {
+    // What must not happen is a scroll asking the shell for geometry. The unread
+    // scan deliberately measures the message list and its rows on every scroll
+    // while a jump is active, and that is the message list's own business, so
+    // this watches the shell's elements rather than every read the page makes.
+    //
+    // It used to count reads whose stack named this file, which made the answer
+    // depend on how the runner names the evaluation script: the same app code
+    // counted as zero here and as seven on the hosted runner, because there an
+    // unread jump was active and the scan measured six rows and the list.
+    const shell = () => [
+      document.getElementById('app'),
+      document.getElementById('chatlist'),
+      document.getElementById('chat-list-divider'),
+      document.getElementById('folder-rail'),
+      document.querySelector('.list'),
+    ].filter(Boolean);
+    const seen = [];
+    const count = (el, kind) => {
+      if (!(el instanceof Element)) return;
+      if (!shell().includes(el)) return;
+      seen.push(`${kind} ${el.id || el.className}`);
+    };
     const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
     const railWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
     const rect = Element.prototype.getBoundingClientRect;
     const style = window.getComputedStyle;
-    let measurements = 0;
-    const count = () => { if (new Error().stack.includes('shell-layout.js')) measurements++; };
-    Object.defineProperty(Element.prototype, 'clientWidth', { ...desc, get() { count(); return desc.get.call(this); } });
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { ...railWidth, get() { count(); return railWidth.get.call(this); } });
-    Element.prototype.getBoundingClientRect = function(...args) { count(); return rect.apply(this, args); };
-    window.getComputedStyle = function(...args) { count(); return style.apply(this, args); };
+    Object.defineProperty(Element.prototype, 'clientWidth', { ...desc, get() { count(this, 'clientWidth'); return desc.get.call(this); } });
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { ...railWidth, get() { count(this, 'offsetWidth'); return railWidth.get.call(this); } });
+    Element.prototype.getBoundingClientRect = function (...args) { count(this, 'getBoundingClientRect'); return rect.apply(this, args); };
+    window.getComputedStyle = function (el, ...args) { count(el, 'getComputedStyle'); return style.call(this, el, ...args); };
     try {
       for (const id of ['chatlist', 'messages']) {
         document.getElementById(id).dispatchEvent(new Event('scroll'));
       }
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return measurements;
+      return seen;
     } finally {
       Object.defineProperty(Element.prototype, 'clientWidth', desc);
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', railWidth);
@@ -88,7 +108,7 @@ async function noScrollMeasurement(page) {
       window.getComputedStyle = style;
     }
   });
-  assert.equal(reads, 0, 'scroll does not ask the shell to measure layout');
+  assert.deepEqual(hits, [], 'scroll does not ask the shell to measure layout');
 }
 
 async function testEnglish(browser) {

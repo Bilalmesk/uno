@@ -209,8 +209,8 @@ jobs:
           $baseDir = Join-Path $proof 'base'
           $target = Join-Path $proof 'target'
           $out = Join-Path $proof 'result'
-          $candidate = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
-          if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Production shell artifact is missing' }
+          $shipped = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
+          if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) { throw 'Production shell artifact is missing' }
           New-Item -ItemType Directory -Path $proof | Out-Null
           git worktree add --detach $baseDir $base
           if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
@@ -236,6 +236,16 @@ jobs:
           $built = Join-Path $target 'release/uno-shell.exe'
           $baseline = Join-Path $proof 'baseline-shell.exe'
           Copy-Item $built $baseline
+          # The shipped artifact cannot be driven any more, by design: the
+          # probe's debugger is compiled only with the `probe` feature, which no
+          # shipped build enables, so a release binary has no port to talk to.
+          # The candidate is the same commit built with the feature on - the
+          # code under test is identical and only the debugger is added - and
+          # the shipped binary is checked separately by release-without-probe.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
+          $candidate = Join-Path $proof 'candidate-shell.exe'
+          Copy-Item (Join-Path $target 'release/uno-shell.exe') $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
           $code = $LASTEXITCODE
           $result = Join-Path $out 'close-results.json'

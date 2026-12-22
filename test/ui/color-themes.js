@@ -36,6 +36,15 @@ function contrast(a, b) {
       ['uno-mint', 'نعناع أونو', 'dark'],
       ['cinema', 'سينما', 'dark'],
     ]) {
+      // Reading view below 900 hides the sidebar and the gear on it: go back to
+      // the list first, then open Settings, which is the path a person takes.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
       assert.equal(await page.$eval('#theme option[value="' + theme + '"]', el => el.textContent.trim()), label);

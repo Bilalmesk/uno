@@ -96,9 +96,19 @@ const server = http.createServer((req, res) => {
     const chip = await page.waitForSelector('#premium-chip:not([hidden])', { visible: true });
     assert.ok(chip, 'the local badge survives avatar rendering');
     async function checkRailAvatar() {
+      // The account control is the sidebar's own row now, not the old round rail
+      // button: a full-width row with a 30px circle inside it. In reading view
+      // below 900 the sidebar is hidden with it, so go back to the list first.
+      if (await page.evaluate(() => {
+        const row = document.querySelector('#btn-me');
+        return !!row && row.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       const sizes = await page.evaluate(() => {
         const button = document.querySelector('#btn-me');
-        const face = button.querySelector('.rail-avatar-face');
+        const face = button.querySelector('.sidebar-avatar');
         const img = face.querySelector('img');
         const rect = (el) => {
           const {width, height} = el.getBoundingClientRect();
@@ -107,15 +117,16 @@ const server = http.createServer((req, res) => {
         return {
           button: rect(button), face: rect(face), photo: rect(img),
           source: [img.naturalWidth, img.naturalHeight],
-          padding: getComputedStyle(button).padding,
+          radius: getComputedStyle(face).borderRadius,
           fit: getComputedStyle(img).objectFit,
         };
       });
-      assert.equal(sizes.button[0], sizes.button[1], `round rail button: ${JSON.stringify(sizes)}`);
-      assert.equal(sizes.face[0], sizes.face[1], `round clipping area: ${JSON.stringify(sizes)}`);
-      assert.deepEqual(sizes.photo, sizes.face);
+      assert.ok(sizes.button[0] > sizes.button[1] * 1.5,
+        `the account control is a full-width row, not a square button: ${JSON.stringify(sizes)}`);
+      assert.deepEqual(sizes.face, [30, 30], `the avatar is the sidebar's 30px circle: ${JSON.stringify(sizes)}`);
+      assert.equal(sizes.radius, '50%', 'and it is round');
+      assert.deepEqual(sizes.photo, sizes.face, `the photo fills the circle: ${JSON.stringify(sizes)}`);
       assert.deepEqual(sizes.source, [12, 8], 'fixture photo is intentionally rectangular');
-      assert.equal(sizes.padding, '0px', 'photo fills the frame without default button padding');
       assert.equal(sizes.fit, 'cover', 'crop the picture rather than stretching it');
     }
     await checkRailAvatar();

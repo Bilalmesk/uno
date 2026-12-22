@@ -53,7 +53,15 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('.msg[data-id="12"] [data-video-save]');
       assert.equal(await page.$('.msg[data-id="13"] [data-video-save]'), null, 'ephemeral video has no save control');
       assert.equal(await page.evaluate(() => requests.some(r => r.path.startsWith('/api/video/save'))), false);
-      await page.focus('#btn-settings');
+            // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
       await page.keyboard.press('Enter');
       await page.waitForSelector('#settings-tab-downloads', {visible:true});
       assert.equal(await page.evaluate(route => requests.some(r => r.path === route), route), false,
@@ -112,7 +120,15 @@ const puppeteer = require('puppeteer-core');
     const standAlone = await browser.newPage();
     await standAlone.goto(url);
     await standAlone.waitForSelector('#btn-settings', {visible:true});
-    await standAlone.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await standAlone.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await standAlone.click('#chat-back');
+        await standAlone.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await standAlone.click('#btn-settings');
     assert.equal(await standAlone.$eval('#download-preferences', e => e.hidden), true, 'standard HTTP is not a native save environment');
     assert.equal(await standAlone.$eval('#settings-tab-downloads', e => e.hidden), true);
     await standAlone.close();

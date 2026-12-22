@@ -97,7 +97,15 @@ const puppeteer = require('puppeteer-core');
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
     assert.ok(requested.includes('installed'));
     // The daily check has an off switch, and it is on until someone turns it off.
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     const auto = () => page.$eval('#update-auto', (el) => el.checked);
@@ -108,7 +116,15 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     assert.equal(await auto(), false, 'turning the daily check off must survive a reload');
@@ -151,7 +167,15 @@ const puppeteer = require('puppeteer-core');
     await beginCheck();
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings:not([open])');
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     const reopenFocus = await focused();
     await answerCheck('0.1.53');

@@ -48,7 +48,15 @@ const puppeteer = require('puppeteer-core');
     });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
     await page.waitForSelector('#btn-settings', { visible: true });
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     assert.equal(reads.length, 0, 'opening other Settings tabs does not fetch device details');
     await page.click('#settings-tab-account');
     await page.waitForFunction(() => document.querySelectorAll('#sessions-list .session-row').length === 2);

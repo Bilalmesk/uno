@@ -30,6 +30,14 @@ const puppeteer = require('puppeteer-core');
         scrolls: area.scrollWidth > area.clientWidth + 2 };
     });
     async function setWide() {
+            // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await page.click('#btn-settings');
       await page.click('#wide-messages');
       await page.click('#settings-close');

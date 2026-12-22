@@ -964,7 +964,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 .avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
-.avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The sidebar's account circle hydrates its photo the same way: without this
+   the picture draws at its natural size and the circle shows a corner of it. */
+.avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
 /* Context menus stay in the viewport, outside the scrolling lists. */

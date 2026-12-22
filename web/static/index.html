@@ -936,6 +936,19 @@
       </div>
     </div>
     <p class="vault-sub" id="vault-sub"></p>
+    <div class="vault-index">
+      <button class="ghost-btn" type="button" id="vault-index-toggle" aria-controls="vault-index-panel" aria-expanded="false">Indexed here</button>
+      <div class="vault-index-panel" id="vault-index-panel" hidden>
+        <p id="vault-index-status" role="status" aria-atomic="true"></p>
+        <dl class="vault-index-totals" id="vault-index-totals" aria-live="polite" aria-atomic="true" hidden>
+          <div><dt>Indexed posts</dt><dd id="vault-index-posts"></dd></div>
+          <div><dt>Indexed variants</dt><dd id="vault-index-variants"></dd></div>
+          <div><dt>Known size total</dt><dd id="vault-index-bytes"></dd></div>
+          <div><dt>Variants with unknown size</dt><dd id="vault-index-unknown"></dd></div>
+        </dl>
+        <button class="ghost-btn" type="button" id="vault-index-retry" hidden>Retry</button>
+      </div>
+    </div>
     <div class="vault-body" id="vault-body"></div>
     <h4 class="vault-downloads-title">Downloads</h4>
     <div class="vault-downloads" id="vault-downloads"></div>

@@ -324,7 +324,9 @@ func (m *Manager) Status() Status {
 		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:                  m.cfg.DeviceName,
-		Caps:                        map[string]bool{"voice": true},
+		// Hold voice capture until it binds the destination before recording and
+		// releases the device on all failures. Regular audio uploads stay enabled.
+		Caps:                        map[string]bool{"voice": false},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

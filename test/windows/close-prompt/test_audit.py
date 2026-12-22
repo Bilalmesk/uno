@@ -261,9 +261,26 @@ class AuditNormalisation(unittest.TestCase):
         edited = self.commit("fix an off-path job")
         result = self.audit(self.first, edited)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Workflow job format changed", result.stdout)
+        # Nothing about a job changed: the comment belongs to format's block, and
+        # with the split fixed it is the same on both sides.
+        self.assertNotIn("Workflow job audit changed", result.stdout)
         self.assertIn("not on the release path", result.stdout)
         self.assertIn("Release path frozen, job by job", result.stdout)
+
+    def test_a_comment_above_a_job_belongs_to_that_job_not_the_one_before(self):
+        # A comment sits above the job it describes, so it lands at the end of the
+        # block before it. The job above `format` here is `audit`, which is on the
+        # release path and frozen: before this case existed, rewording the comment
+        # failed the audit as if the frozen job had been edited.
+        self.write(WORKFLOW.replace(
+            "  format:\n",
+            "  # Formatting runs on every push, before anything is built.\n  format:\n"))
+        edited = self.commit("document the format job")
+        result = self.audit(self.first, edited)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Nothing about a job changed: the comment belongs to format's block, and
+        # with the split fixed it is the same on both sides.
+        self.assertNotIn("Workflow job audit changed", result.stdout)
 
     def test_a_new_job_may_be_added(self):
         self.write(WORKFLOW + """  extra:

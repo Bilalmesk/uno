@@ -99,15 +99,35 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
 
   // emoji picker
+  // One category at a time, and the rule is Recent when there is history and
+  // Faces when there is none: the Recent tab only exists while it has items, so
+  // an empty store falls through to the first real category. Assert both.
+  const recentsKey = await page.evaluate(() => profileKey('emoji-recents'));
+  await page.evaluate((key) => localStorage.setItem(key, JSON.stringify(['😀', '🔥'])), recentsKey);
   await page.click('#btn-emoji');
   await page.waitForSelector('#emoji-pop button[data-emoji]', { timeout: 3000 });
-  const emojiCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
-  // Fire lives in the picker's Things tab, so the tab switch is part of the path.
+  const openTab = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  const recentCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  check('the picker opens on Recent when there is history', openTab === 'recent' && recentCount === 2, `${openTab}: ${recentCount} tiles`);
+
+  await page.evaluate((key) => localStorage.removeItem(key), recentsKey);
+  await page.click('#btn-emoji');   // close: the picker only repaints on open
+  await page.click('#btn-emoji');   // reopen with an empty store
+  await page.waitForFunction(() => !document.querySelector('#emoji-pop').hidden, { timeout: 3000 });
+  const emptyTab = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  const facesCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  check('with no history it opens on Faces, with a full grid', emptyTab === 'faces' && facesCount >= 90, `${emptyTab}: ${facesCount} tiles`);
+
+  // Fire lives in Things, so the tab switch is part of the path. Then the tile
+  // that was clicked has to be the value that lands.
   await page.click('#emoji-tabs [data-emoji-tab="things"]');
+  const thingsCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  const fireTile = await page.$('#emoji-pop button[data-emoji="🔥"]');
+  check('switching tabs shows the other category', thingsCount >= 25 && fireTile !== null, `${thingsCount} tiles, fire ${fireTile ? 'present' : 'missing'}`);
   await page.click('#emoji-pop button[data-emoji="🔥"]');
   const composed = await page.$eval('#composer', (el) => el.value);
   const popHidden = await page.$eval('#emoji-pop', (el) => el.hidden);
-  check('the emoji picker inserts into the composer', emojiCount > 100 && composed.includes('🔥') && popHidden, `${emojiCount} emoji, value "${composed}"`);
+  check('the emoji picker inserts the clicked tile into the composer', composed === '🔥' && popHidden, `value "${composed}"`);
   await page.$eval('#composer', (el) => { el.value = ''; });
 
   // unread divider

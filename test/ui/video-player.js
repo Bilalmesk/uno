@@ -245,6 +245,28 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     await page.click('#player-close');
     await page.evaluate(() => { document.documentElement.dir = 'ltr'; });
 
+    // 9b. Opening does not depend on a load event that has already happened:
+    //     the clip's metadata is in before the click, the window opens, closes,
+    //     and opens again a beat later.
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2;
+    }, { timeout: 12000 });
+    await page.click('#player-close');
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await page.click(card);
+    await page.waitForSelector(dialog, { visible: true });
+    const reopened = await page.waitForFunction(() => {
+      const v = document.querySelector('#player-video');
+      return v && v.readyState >= 2;
+    }, { timeout: 12000 }).then(() => true).catch(() => false);
+    assert.equal(reopened, true, 'a second click opens the same clip again without waiting on a fresh load');
+    await page.click('#player-close');
+    await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 4000 });
+
     // 10. A paused video whose message loses its media closes the window. This
     //     is the case a stale player would linger in: nothing is ticking, so the
     //     guard cannot depend on playback events alone.
@@ -257,10 +279,17 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     await page.click('#player-toggle');
     await page.waitForFunction(() => document.querySelector('#player-video').paused);
     assert.equal((await state()).open, true, 'the window is open on a paused clip');
-    await page.evaluate(() => {
+    // The close has to happen as the row is replaced, not when a media event
+    // happens to arrive later: a paused clip fires none, and a harness that
+    // waited for one would be measuring its own patience. So the window's state
+    // is read in the same evaluate that replaces the row.
+    const closedOnReplacement = await page.evaluate(() => {
       const row = state.messages.find((m) => m.msg_id === 412);
       window.__unoEvent('message', { peer_key: state.active, message: { ...row, text: 'Attachment replaced', media_kind: '', media_json: '' } });
+      return document.querySelector('#player').open === false;
     });
+    assert.equal(closedOnReplacement, true,
+      'a paused video whose message loses its media closes the window as the row is replaced, not on a later media event');
     await page.waitForFunction(() => !document.querySelector('#player').open, { timeout: 5000 });
     assert.equal(await page.evaluate(() => !!document.querySelector('#player-video').getAttribute('src')), false,
       'a paused video whose message loses its media closes the window and drops the source');

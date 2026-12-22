@@ -48,7 +48,11 @@ sudo swapon /swapfile
 free -h
 fail=0
 run_harness() {
+  # The arguments are printed as they are, and one of them is a harness mode
+  # named "fail": a reader took that for the verdict once already, so the verdict
+  # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
+  local verdict=passed
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -64,10 +68,11 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    if ! setsid timeout -k 10 180 "$@"; then fail=1; echo "FAILED: $*"; fi
+    if ! setsid timeout -k 10 180 "$@"; then fail=1; verdict=failed; echo "FAILED: $*"; fi
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
+  echo "harness verdict: $verdict"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.

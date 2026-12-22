@@ -6614,6 +6614,19 @@ function playerBufferedEnd(video, at) {
   return 0;
 }
 
+/* The row the player was opened from is the source of truth: when it is rebuilt
+   because that message changed - its media replaced or removed - the window
+   closes instead of playing a picture the conversation no longer has. An
+   unrelated edit patches its own row and leaves this one connected. A paused
+   clip fires no media event to bring the next paint, so replacing the row calls
+   this itself rather than waiting for one that may never come. */
+function playerOpenerCheck() {
+  const dialog = playerNode('player');
+  if (!dialog || !dialog.open || !playerView.opener || playerView.opener.isConnected) return false;
+  closeVideoPlayer();
+  return true;
+}
+
 /* One place that draws the transport, so the seek bar, the clock and the
    buffered range can never disagree with the element they describe. */
 function paintPlayer() {
@@ -6624,7 +6637,7 @@ function paintPlayer() {
   // rebuilt because that message changed - its media replaced or removed - the
   // window closes instead of playing a picture the conversation no longer has.
   // An unrelated edit patches its own row and leaves this one connected.
-  if (playerView.opener && !playerView.opener.isConnected) { closeVideoPlayer(); return; }
+  if (playerOpenerCheck()) return;
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   const at = video.currentTime || 0;
   const seek = playerNode('player-seek');
@@ -9327,6 +9340,12 @@ function replaceStableMessageRow(box, idx, msg, previous) {
 }
 
 function replaceRow(msg, previous) {
+  replaceRowNodes(msg, previous);
+  // The opener lives in this row, so this is the moment it can be lost.
+  playerOpenerCheck();
+}
+
+function replaceRowNodes(msg, previous) {
   const idx = state.messages.findIndex(m => m.msg_id === msg.msg_id);
   const box = $('#messages');
   if (videoIntent?.peer === msg.peer_key && videoIntent.id === String(msg.msg_id) &&

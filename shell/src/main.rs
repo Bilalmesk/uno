@@ -50,6 +50,13 @@ const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
 const WINDOW_CLOSE_CSS: &[u8] = include_bytes!("../../web/static/window-close.css");
+// The page has always asked for these four and the shell has never served them:
+// the shared-media viewer and the desktop chat-list width were in the tree, in
+// every harness that serves web/static from disk, and in nothing that shipped.
+const SHARED_MEDIA_CSS: &[u8] = include_bytes!("../../web/static/shared-media.css");
+const SHARED_MEDIA_JS: &[u8] = include_bytes!("../../web/static/shared-media.js");
+const SHELL_LAYOUT_CSS: &[u8] = include_bytes!("../../web/static/shell-layout.css");
+const SHELL_LAYOUT_JS: &[u8] = include_bytes!("../../web/static/shell-layout.js");
 const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
 const TMDB_SVG: &[u8] = include_bytes!("../../web/static/tmdb-logo.svg");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
@@ -91,6 +98,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/updates.js" => Some(("text/javascript", UPDATES_JS)),
         "/window-close.css" => Some(("text/css", WINDOW_CLOSE_CSS)),
         "/window-close.js" => Some(("text/javascript", WINDOW_CLOSE_JS)),
+        "/shared-media.css" => Some(("text/css", SHARED_MEDIA_CSS)),
+        "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
+        "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
+        "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
         "/tmdb-logo.svg" => Some(("image/svg+xml", TMDB_SVG)),
         "/mark.png" => Some(("image/png", MARK_PNG)),
         "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
@@ -2048,5 +2059,59 @@ mod permission_tests {
                 "{page}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod asset_serving {
+    use super::*;
+
+    /// Every file the page asks for by name has to be one the shell can serve.
+    ///
+    /// The page is embedded in the binary, so a reference to a file that
+    /// `asset()` does not answer is not a broken link a browser shows: the
+    /// request comes back empty and the feature is simply absent in the shipped
+    /// app, while every harness that serves `web/static` from disk sees it work.
+    /// That is exactly how the shared-media viewer and the desktop chat-list
+    /// width shipped missing for as long as they did.
+    #[test]
+    fn the_page_asks_for_nothing_the_shell_cannot_serve() {
+        let page = std::str::from_utf8(INDEX_HTML).expect("index.html is utf-8");
+        let mut missing: Vec<String> = Vec::new();
+        for attribute in ["src=\"", "href=\""] {
+            let mut rest = page;
+            while let Some(start) = rest.find(attribute) {
+                let after = &rest[start + attribute.len()..];
+                let end = match after.find('"') {
+                    Some(end) => end,
+                    None => break,
+                };
+                let url = &after[..end];
+                rest = &after[end..];
+                // Data URLs, absolute URLs and fragments are not files in the
+                // binary, so they are not this test's business.
+                if url.is_empty()
+                    || url.starts_with("data:")
+                    || url.starts_with("http:")
+                    || url.starts_with("https:")
+                    || url.starts_with('#')
+                {
+                    continue;
+                }
+                let path = if url.starts_with('/') {
+                    url.to_string()
+                } else {
+                    format!("/{url}")
+                };
+                let path = path.split(['?', '#']).next().unwrap_or("").to_string();
+                if asset(&path).is_none() {
+                    missing.push(format!("{attribute}{url}\""));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "index.html asks for files the shell cannot serve, so they are absent from every shipped build: {missing:?}"
+        );
     }
 }

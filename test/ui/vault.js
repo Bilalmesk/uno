@@ -20,6 +20,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForSelector('.msg');
   await sleep(500);
 
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.vaultFixtureRequests = [];
+    window.fetch = async (input, options) => {
+      const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+      if (path.startsWith('/api/vault') || path === '/api/downloads') window.vaultFixtureRequests.push(path);
+      const response = await original(input, options);
+      if (path !== '/api/vault') return response;
+      const data = await response.json();
+      const [first, second, third] = data.series[0].seasons[0].episodes;
+      Object.assign(first, { source: 'WEB._-DL', hdr: true });
+      Object.assign(second, { source: '<img src=x>', hdr: 'true' });
+      Object.assign(third, { source: 'BLU--RAY', hdr: false });
+      return Response.json(data, { status: response.status });
+    };
+  });
+
   const btn = await page.$('#btn-vault');
   check('the chat header offers the series view', !!btn);
   if (btn) await btn.click();
@@ -41,6 +58,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const chips = await page.$$eval('.vault-ep', (els) => els.map((e) => e.textContent.trim()));
   check('episodes show with their quality', chips.length === 6, JSON.stringify(chips));
+
+  const facts = await page.$$eval('.vault-ep', (buttons) => buttons.map((el) => ({
+    source: el.querySelector('.vault-ep-source')?.textContent || '',
+    hdr: el.querySelector('.vault-ep-hdr')?.textContent || '',
+    label: el.getAttribute('aria-label'),
+    id: el.dataset.msg,
+    quality: el.dataset.quality,
+  })));
+  check('source and HDR name the exact variant', facts[0].source === 'WEB-DL' &&
+    facts[0].hdr === 'HDR' && facts[0].label.includes('1080p, WEB-DL, HDR'), JSON.stringify(facts[0]));
+  check('unknown metadata is omitted and Blu-ray is canonical',
+    !facts[1].source && !facts[1].hdr && facts[2].source === 'Blu-ray' && !facts[2].hdr &&
+    !facts[3].source && !facts[3].hdr, JSON.stringify(facts.slice(1)));
+  const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
+  const beforePreview = await requests();
+  await page.setViewport({ width: 360, height: 760 });
+  const rtl = await page.evaluate(() => {
+    const dir = document.documentElement.dir;
+    const language = LANG;
+    document.documentElement.dir = 'rtl';
+    LANG = 'ar';
+    renderVault(vaultState.data);
+    const body = document.querySelector('#vault-body');
+    const button = body.querySelector('.vault-ep');
+    const tags = button.querySelectorAll('.vault-ep-source, .vault-ep-hdr');
+    const bounds = button.getBoundingClientRect();
+    const fits = tags.length === 2 && [...tags].every(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
+    });
+    const result = { fits, label: button.getAttribute('aria-label'),
+      fitsStudio: body.scrollWidth <= body.clientWidth + 1, id: button.dataset.msg, quality: button.dataset.quality };
+    LANG = language;
+    document.documentElement.dir = dir;
+    renderVault(vaultState.data);
+    return result;
+  });
+  await page.setViewport({ width: 1200, height: 800 });
+  check('metadata fits compact RTL and keeps the download identity', rtl.fits && rtl.fitsStudio &&
+    rtl.id === facts[0].id && rtl.quality === facts[0].quality && rtl.label.includes('WEB-DL, HDR'), JSON.stringify(rtl));
+  check('metadata requires no extra Vault or download requests', beforePreview.join() === '/api/vault,/api/downloads' &&
+    (await requests()).join() === beforePreview.join(), JSON.stringify(await requests()));
 
   // Queue the first episode at 1080p.
   const target = await page.$('.vault-ep[data-quality="1080p"]');

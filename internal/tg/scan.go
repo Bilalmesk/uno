@@ -40,7 +40,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 	if err != nil {
 		return 0, err
 	}
-	fetch := func(ctx context.Context, offsetID, minID int) ([]*tg.Message, error) {
+	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 			Peer:     ip,
 			OffsetID: offsetID,
@@ -50,7 +50,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 		if err != nil {
 			return nil, err
 		}
-		return historyMessages(res), nil
+		return vaultHistoryRows(res)
 	}
 	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
 }
@@ -64,7 +64,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 // pages, and on a throttle it waits on the shared gate and retries the same
 // page rather than throwing the scan away. The gate's not-before time is kept in
 // the store by the caller, so a restart does not start hammering again.
-func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, fetch func(context.Context, int, int) ([]*tg.Message, error), progress func(scanned int)) (int, error) {
+func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, fetch func(context.Context, int, int) ([]tg.MessageClass, error), progress func(scanned int)) (int, error) {
 	minID := watermark
 	offsetID := 0
 	newest := watermark
@@ -81,7 +81,7 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			return scanned, ctx.Err()
 		}
 
-		messages, err := fetch(ctx, offsetID, minID)
+		rows, err := fetch(ctx, offsetID, minID)
 		if err != nil {
 			if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
 				m.gate.Note(wait, "scan flood wait")
@@ -93,22 +93,29 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			}
 			return scanned, err
 		}
-		if len(messages) == 0 {
+		if len(rows) == 0 {
 			break
 		}
 		lastID := 0
-		for _, msg := range messages {
-			if msg.ID > newest {
-				newest = msg.ID
+		for _, row := range rows {
+			id, msg := vaultHistoryEntry(row, peerKey)
+			if id <= minID || (offsetID > 0 && id >= offsetID) {
+				continue
 			}
-			if msg.ID < lastID || lastID == 0 {
-				lastID = msg.ID
+			if id > newest {
+				newest = id
+			}
+			if lastID == 0 || id < lastID {
+				lastID = id
+			}
+			if msg == nil {
+				continue // service and empty rows advance pagination only
 			}
 			name, size, fileID, hasFile := messageFile(msg)
 			if !hasFile {
 				continue
 			}
-			item, ok := catalog.Parse(msg.Message, name).VaultItemWithFile(peerKey, msg.ID, size, msg.Message, fileID)
+			item, ok := catalog.Parse(msg.Message, name).VaultItemWithFile(peerKey, id, size, msg.Message, fileID)
 			if !ok {
 				continue
 			}
@@ -117,10 +124,18 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			}
 			scanned++
 		}
+		if lastID <= 0 {
+			// A repeated or malformed response is not proof that the scan
+			// reached the end. Leave the watermark where it was.
+			return scanned, fmt.Errorf("Telegram did not return an older Vault history page; try again")
+		}
 		if progress != nil {
 			progress(scanned)
 		}
-		if len(messages) < scanPageSize || lastID <= 0 {
+		// The limit caps the number of rows, not the history. An advancing
+		// short page can have older eligible rows after it. Stop here only
+		// when there can be no integer ID strictly between the two bounds.
+		if lastID-minID == 1 {
 			break
 		}
 		offsetID = lastID
@@ -141,25 +156,56 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	return scanned, nil
 }
 
-// historyMessages pulls the message list out of whichever shape the server
-// answered with.
-func historyMessages(res tg.MessagesMessagesClass) []*tg.Message {
-	var raw []tg.MessageClass
-	switch v := res.(type) {
-	case *tg.MessagesMessages:
-		raw = v.Messages
-	case *tg.MessagesMessagesSlice:
-		raw = v.Messages
-	case *tg.MessagesChannelMessages:
-		raw = v.Messages
+// vaultHistoryRows preserves the raw page slots: service or empty entries
+// count toward Telegram's limit even though the Vault cannot catalogue them.
+func vaultHistoryRows(res tg.MessagesMessagesClass) ([]tg.MessageClass, error) {
+	if res == nil {
+		return nil, fmt.Errorf("Telegram did not return a Vault history page; try again")
 	}
-	out := make([]*tg.Message, 0, len(raw))
-	for _, m := range raw {
-		if msg, ok := m.(*tg.Message); ok {
-			out = append(out, msg)
+	modified, ok := res.AsModified()
+	if !ok || modified == nil {
+		return nil, fmt.Errorf("Telegram did not return a Vault history page; try again")
+	}
+	return modified.GetMessages(), nil
+}
+
+func vaultHistoryEntry(row tg.MessageClass, peerKey string) (int, *tg.Message) {
+	switch msg := row.(type) {
+	case *tg.Message:
+		if msg != nil && vaultHistoryPeer(msg.PeerID, peerKey) {
+			return msg.ID, msg
+		}
+	case *tg.MessageService:
+		if msg != nil && vaultHistoryPeer(msg.PeerID, peerKey) {
+			return msg.ID, nil
+		}
+	case *tg.MessageEmpty:
+		// A peerless placeholder belongs to this exact history request,
+		// but only for advancing the cursor, never for indexing media.
+		if msg != nil && (msg.PeerID == nil || vaultHistoryPeer(msg.PeerID, peerKey)) {
+			return msg.ID, nil
 		}
 	}
-	return out
+	return 0, nil
+}
+
+func vaultHistoryPeer(peer tg.PeerClass, want string) bool {
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		if p == nil {
+			return false
+		}
+	case *tg.PeerChat:
+		if p == nil {
+			return false
+		}
+	case *tg.PeerChannel:
+		if p == nil {
+			return false
+		}
+	}
+	key, ok := PeerKey(peer)
+	return ok && key == want
 }
 
 // messageFile pulls the file name and size out of a message's document, which

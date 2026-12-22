@@ -206,8 +206,13 @@ const puppeteer = require('puppeteer-core');
         const box = await page.$eval('#folders', (el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
         assert.ok(box.scroll > box.client, 'more folders than fit makes the list scroll: ' + JSON.stringify(box));
         assert.equal(await cardsOverSettings(page), 0, 'no card is drawn over the settings button when the rail overflows');
-        await page.$eval('#folders', (el) => { el.scrollTop = el.scrollHeight; });
-        const scrolled = await page.$eval('#folders', (el) => Math.round(el.scrollTop));
+        // Set and read in one evaluate: the app redraws the chips on live
+        // updates, and a redraw between two round trips would reset the scroll
+        // and make a scrollable list look unscrollable.
+        const scrolled = await page.$eval('#folders', (el) => {
+          el.scrollTop = el.scrollHeight;
+          return Math.round(el.scrollTop);
+        });
         assert.ok(scrolled > 0, 'the overflowing list actually scrolls, scrollTop ' + scrolled);
         const last = await page.evaluate(() => {
           const el = document.querySelector('#folders');

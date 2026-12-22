@@ -323,6 +323,7 @@ run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
@@ -343,6 +344,7 @@ run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
 # A whole season at one quality: priced before anything is queued, and the
 # answer counts what happened rather than what was planned (#495).
 run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
@@ -362,6 +364,7 @@ stop_fixture
 start_fixture 8965 app-shape || exit 1
 run node test/ui/message-shape.js http://127.0.0.1:8965/#peer=user:1
 run node test/ui/media-shape.js http://127.0.0.1:8965/#peer=user:1
+run node test/ui/cinema-card.js http://127.0.0.1:8965/#peer=user:1
 stop_fixture
 
 start_fixture 8945 app-unread || exit 1

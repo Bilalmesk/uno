@@ -2,8 +2,10 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -20,6 +22,35 @@ const scanPageSize = 100
 // reads back to back, and neither does this one.
 const scanPace = 250 * time.Millisecond
 
+// ErrVaultScanBusy reports that this channel already has a scan in progress.
+var ErrVaultScanBusy = errors.New("This channel is already scanning. Wait for it to finish and try again.")
+
+type vaultScanRegistry struct {
+	mu    sync.Mutex
+	peers map[string]struct{}
+}
+
+func (s *vaultScanRegistry) begin(peer string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.peers[peer]; busy {
+		return false
+	}
+	if s.peers == nil {
+		s.peers = make(map[string]struct{})
+	}
+	s.peers[peer] = struct{}{}
+	return true
+}
+
+func (s *vaultScanRegistry) end(peer string) {
+	s.mu.Lock()
+	delete(s.peers, peer)
+	s.mu.Unlock()
+}
+
+type vaultHistoryFetch func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error)
+
 // ScanChannel reads a channel from its watermark and records what the captions
 // say, then moves the watermark.
 //
@@ -28,19 +59,41 @@ const scanPace = 250 * time.Millisecond
 // written after the rows, so a crash repeats a few messages rather than
 // skipping them.
 func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func(scanned int)) (int, error) {
+	return m.scanChannel(ctx, peerKey, m.vaultHistoryFetcher, progress)
+}
+
+func (m *Manager) scanChannel(ctx context.Context, peerKey string, prepare func(string) (vaultHistoryFetch, error), progress func(scanned int)) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	// Take the slot before reading the watermark, and keep it until the scan
+	// has committed the new watermark or returned without advancing it.
+	if !m.vaultScans.begin(peerKey) {
+		return 0, ErrVaultScanBusy
+	}
+	defer m.vaultScans.end(peerKey)
+
 	state, err := m.st.ScanStateOf(peerKey)
 	if err != nil {
 		return 0, err
 	}
-	client := m.connectedClient()
-	if client == nil {
-		return 0, fmt.Errorf("not connected to Telegram")
-	}
-	ip, err := m.inputPeer(peerKey)
+	fetch, err := prepare(peerKey)
 	if err != nil {
 		return 0, err
 	}
-	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
+}
+
+func (m *Manager) vaultHistoryFetcher(peerKey string) (vaultHistoryFetch, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to Telegram")
+	}
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 			Peer:     ip,
 			OffsetID: offsetID,
@@ -51,8 +104,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 			return nil, err
 		}
 		return vaultHistoryRows(res)
-	}
-	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
+	}, nil
 }
 
 // scanPages walks a channel one page at a time, pacing itself and waiting out a

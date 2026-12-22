@@ -96,6 +96,16 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
+  'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
+  'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
+  'This channel is already scanning. Wait for it to finish and try again.': 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.',
+  'Posts indexed in this scan: {count}.': 'عدد المنشورات التي فُهرست في هذا الفحص: {count}.',
+  'Index saved through message {id}. Indexed series: {count}.': 'حُفظ الفهرس حتى الرسالة {id}. عدد المسلسلات المفهرسة: {count}.',
+  'Last scan finished. Indexed series: {count}.': 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: {count}.',
+  'Indexed series so far: {count}. Select Scan channel to continue.': 'عدد المسلسلات المفهرسة حتى الآن: {count}. اختر «فحص القناة» للمتابعة.',
+  'Nothing indexed here yet. Select Scan channel.': 'لم تُفهرس أي منشورات هنا بعد. اختر «فحص القناة».',
+  'No series in this index yet.': 'لا توجد مسلسلات في هذا الفهرس بعد.',
   'Indexed here': 'المفهرس هنا',
   'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
   'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
@@ -363,6 +373,13 @@ const AR = {
   'Sending without sound': 'يُرسل دون صوت',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Shared media': 'الوسائط المشتركة',
+  'Close shared media': 'إغلاق الوسائط المشتركة',
+  'Loaded in this chat': 'محمّلة في هذه المحادثة',
+  'Unknown date': 'تاريخ غير معروف',
+  'Show in chat': 'عرض في المحادثة',
+  'No items from loaded messages.': 'لا توجد عناصر في الرسائل المحمّلة.',
+  'Showing the newest 80 items from loaded messages.': 'تُعرض أحدث ٨٠ عنصرًا في الرسائل المحمّلة.',
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
@@ -7577,10 +7594,13 @@ function bubbleContent(m) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
+  let cinemaPhoto = false;
+  const hasCaption = typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text);
+  const geometry = m.media_kind === 'photo' ? mediaInfoOf(m) : null;
   // A missing photo or sticker is drawn by its own shape, which already says
   // what it is: only the kinds that have no shape at all fall back to the card.
-  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true &&
-    !['photo', 'sticker', 'gif'].includes(m.media_kind);
+  const missing = Boolean(m.media_kind) && !['photo', 'sticker', 'gif'].includes(m.media_kind) &&
+    mediaInfoOf(m).missing === true;
   if (missing) {
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {
@@ -7588,7 +7608,14 @@ function bubbleContent(m) {
   } else if (isVideoSticker(m)) {
     html += animationHTML(m, t('Sticker'));
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
+    // Only single, known-size portrait photos can opt into the Cinema card.
+    // This is layout only: use the original preview/viewer and its identity.
+    cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
+      !m.noforwards && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
+    if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
+    if (cinemaPhoto) html += '<div class="cinema-photo-copy">';
     timeOverlaid = m.media_kind === 'photo';
   } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
     // Nothing is downloaded until the person presses play: a chat full of
@@ -7691,7 +7718,7 @@ function bubbleContent(m) {
     html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
-  if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
+  if (hasCaption) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
@@ -7701,6 +7728,7 @@ function bubbleContent(m) {
     // leaving a line that tells nobody anything.
     html += missingMediaHTML('');
   }
+  if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
@@ -9390,6 +9418,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  sharedMedia?.close(false);
   cancelDraftSave();
   cancelServerDraft();
   closeJoinRequests();
@@ -9498,6 +9527,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
@@ -13184,6 +13214,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
         clearStoriesView();
         invalidateAccountSessions();
@@ -14317,7 +14348,7 @@ async function openVault(peer) {
   box.hidden = false;
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
-  $('#vault-sub').textContent = 'Reading what this channel posted…';
+  $('#vault-sub').textContent = t('Loading the Vault index…');
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
   await refreshVault();
@@ -14332,16 +14363,16 @@ function closeVault() {
   ++vaultState.request;
 }
 
-async function refreshVault() {
+async function refreshVault(scannedPosts) {
   if (!vaultState.peer) return;
   const request = ++vaultState.request;
   try {
     const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
     if (request !== vaultState.request) return;
     vaultState.data = data;
-    renderVault(data);
-  } catch (err) {
-    if (request === vaultState.request) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+    renderVault(data, scannedPosts);
+  } catch (_) {
+    if (request === vaultState.request) $('#vault-sub').textContent = t('Uno could not read the Vault index.');
     return;
   }
   await refreshDownloads();
@@ -14503,20 +14534,35 @@ async function vaultBulkQueue(button, quality) {
   }
 }
 
-function renderVault(data) {
+function vaultSubtitle(scan, seriesCount, scannedPosts) {
+  const count = new Intl.NumberFormat(dateLocale());
+  const watermark = scan.watermark_id;
+  let summary = t('Nothing indexed here yet. Select Scan channel.');
+  if (scan.complete) {
+    // A message ID is an identifier, not a grouped quantity.
+    summary = (Number.isSafeInteger(watermark) && watermark > 0
+      ? t('Index saved through message {id}. Indexed series: {count}.')
+        .replace('{id}', new Intl.NumberFormat(dateLocale(), { useGrouping: false }).format(watermark))
+      : t('Last scan finished. Indexed series: {count}.'))
+      .replace('{count}', count.format(seriesCount));
+  } else if (seriesCount > 0) {
+    summary = t('Indexed series so far: {count}. Select Scan channel to continue.')
+      .replace('{count}', count.format(seriesCount));
+  }
+  if (Number.isSafeInteger(scannedPosts) && scannedPosts >= 0) {
+    return t('Posts indexed in this scan: {count}.').replace('{count}', count.format(scannedPosts)) + ' ' + summary;
+  }
+  return summary;
+}
+
+function renderVault(data, scannedPosts) {
   closeVaultMenu(false);
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
-  if (scan.complete) {
-    $('#vault-sub').textContent = `Read up to message ${scan.watermark_id}. ${series.length} ${series.length === 1 ? 'series' : 'series'}.`;
-  } else if (series.length) {
-    $('#vault-sub').textContent = `${series.length} series so far. Press Scan channel to read the history.`;
-  } else {
-    $('#vault-sub').textContent = 'Nothing read from this channel yet. Press Scan channel.';
-  }
+  $('#vault-sub').textContent = vaultSubtitle(scan, series.length, scannedPosts);
   if (!series.length) {
-    body.innerHTML = '<p class="vault-empty">No series found here yet.</p>';
+    body.innerHTML = `<p class="vault-empty">${esc(t('No series in this index yet.'))}</p>`;
     return;
   }
   body.innerHTML = series.map((s) => {
@@ -16334,7 +16380,39 @@ function bindStories() {
 
 /* ---------- wiring ---------- */
 
+let sharedMedia = null;
+function bindSharedMedia() {
+  if (!window.createSharedMedia) return;
+  sharedMedia = window.createSharedMedia({
+    t, locale: dateLocale, mediaInfo: mediaInfoOf, duration: mediaDuration, bytes, safeHref,
+    canView: viewerCanNavigate,
+    capture: visibleMessageAnchors, restore: restoreMessageAnchor,
+    captureContext: () => {
+      const peer = state.active, account = signedInAccount(), scope = chatMenuScope();
+      return peer && account && scope ? { peer, account, scope, load: state.chatLoad } : null;
+    },
+    current: token => token.peer === state.active && token.account === signedInAccount() &&
+      token.scope === chatMenuScope() && token.load === state.chatLoad &&
+      state.status?.state === 'ready' && !accountView.changing && !state.selectMode,
+    messages: () => state.messages,
+    message: id => state.messages.find(m => m.msg_id === id && m.peer_key === state.active),
+    thumbnail: (m, revision, current, scope) =>
+      mediaSrc(viewerMediaPath(m.peer_key, m.msg_id, true, revision), false, current, scope),
+    openPhoto: openViewer,
+    openVideo: (m, button) => {
+      button.dataset.peer = m.peer_key;
+      button.dataset.id = String(m.msg_id);
+      openVideoPlayer(button);
+    },
+    jump: id => {
+      landOnMessage(id);
+      $('#messages').focus({ preventScroll: true });
+    },
+  });
+}
+
 function bindApp() {
+  bindSharedMedia();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -16359,15 +16437,18 @@ function bindApp() {
       const scan = vaultIndexScan;
       const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
-      $('#vault-sub').textContent = 'Reading this channel…';
+      $('#vault-sub').textContent = t('Scanning this channel for the Vault…');
       try {
         const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
-        if (current()) {
-          $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
-          await refreshVault();
-        }
+        if (current()) await refreshVault(res?.scanned);
       } catch (err) {
-        if (current()) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+        if (current()) {
+          // The duplicate-scan guard may report this known retry instruction.
+          // Other raw upstream errors are not user-facing status text.
+          $('#vault-sub').textContent = err.message === 'This channel is already scanning. Wait for it to finish and try again.'
+            ? t('This channel is already scanning. Wait for it to finish and try again.')
+            : t('Uno could not scan this channel. Try again.');
+        }
       } finally {
         const refreshIndex = current() && vaultIndexView.expanded;
         vaultIndexScan = null;
@@ -17401,6 +17482,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
     cancelUnknownChatRefresh();

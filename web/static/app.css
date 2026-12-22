@@ -1109,6 +1109,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
+/* A quoted bubble must shrink beside its avatar instead of forcing history sideways. */
+.msg > .bubble:has(> .quote) { min-inline-size: 0; }
 .quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--quote-colour, var(--accent)); border-radius: 6px; background: transparent; display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
 /* The quote keeps a hover tint as its only pointer affordance, and no fill at
    rest: a reply in Telegram is a bar, a name and the text, nothing behind it. */

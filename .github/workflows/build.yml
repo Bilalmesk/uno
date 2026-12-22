@@ -34,6 +34,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The release gate's own upgrade. The build about to be published has to
+  # upgrade the release people are running today, in place, on Windows - not a
+  # fixture predecessor and not a build nobody ever shipped. It runs only for a
+  # tag: on a pull request the candidate is not newer than the published
+  # release, and an arm that cannot run must not be able to report a pass.
+
   # Isolated proof for this draft only. Never starts an installer, release,
   # login, or user data; all UI runs against the existing synthetic pipe core.
   close-confirmation-native:
@@ -1775,11 +1781,6 @@ jobs:
           gh release create "$tag" "${args[@]}" \
             dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
 
-  # The release gate's own upgrade. The build about to be published has to
-  # upgrade the release people are running today, in place, on Windows - not a
-  # fixture predecessor and not a build nobody ever shipped. It runs only for a
-  # tag: on a pull request the candidate is not newer than the published
-  # release, and an arm that cannot run must not be able to report a pass.
   installer-upgrade-released:
     name: Setup upgrades the published release in place
     runs-on: windows-latest

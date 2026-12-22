@@ -126,17 +126,23 @@ async function aboutLine(page) {
   const port = app.server.address().port;
   const errors = [];
   try {
-    const open = async (query) => {
+    // The shell hands the stamp to the page as an initialization script, before
+    // any of the page's own script runs. The harness does the same, so the page
+    // reads it exactly the way it does in the app.
+    const open = async (stamp) => {
       const page = await browser.newPage();
       page.on('pageerror', (e) => errors.push(String(e)));
-      await page.goto(`http://127.0.0.1:${port}/${query}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      if (stamp) {
+        await page.evaluateOnNewDocument((value) => { window.__unoBuild = value; }, stamp);
+      }
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 20000 });
       await page.waitForSelector('#btn-settings', { timeout: 8000 });
       await sleep(300);
       return page;
     };
 
     // 1. The shell's stamp is what the reader sees, not the core's "dev".
-    const stamped = await open('?build=abc123def456@2026-12-22');
+    const stamped = await open('abc123def456@2026-12-22');
     const stampedLine = await aboutLine(stamped);
     check('the About line shows the shell\'s commit and build date',
       stampedLine.stamp === 'abc123def456 · 2026-12-22', stampedLine.stamp);
@@ -154,14 +160,14 @@ async function aboutLine(page) {
     await bare.close();
 
     // 3. A build that could determine neither says nothing rather than guessing.
-    const unknown = await open('?build=unknown@unknown');
+    const unknown = await open('unknown@unknown');
     const unknownLine = await aboutLine(unknown);
     check('a stamp of unknown is not shown as if it were a commit',
       unknownLine.stamp === 'dev build', unknownLine.stamp);
     await unknown.close();
 
     // 4. A commit with no date still names the commit.
-    const undated = await open('?build=abc123def456@unknown');
+    const undated = await open('abc123def456@unknown');
     const undatedLine = await aboutLine(undated);
     check('a stamp with no date shows the commit alone',
       undatedLine.stamp === 'abc123def456', undatedLine.stamp);

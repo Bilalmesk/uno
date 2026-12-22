@@ -12964,12 +12964,12 @@ function formatBytes(bytes) {
   return ltrIsolate(text);
 }
 
-// The build stamp the shell compiled into itself and handed over on the page
-// URL. Machine text, so it is not translated: a commit and a date read the same
-// in every language.
+// The build stamp the shell compiled into itself and hands to the page before
+// any of the page's own script runs. Machine text, so it is not translated: a
+// commit and a date read the same in every language.
 function shellBuildStamp() {
   try {
-    const value = new URLSearchParams(location.search).get('build') || '';
+    const value = String(window.__unoBuild || '');
     const [commit, date] = value.split('@');
     if (!commit || commit === 'unknown') return '';
     return ltrIsolate(date && date !== 'unknown' ? `${commit} \u00b7 ${date}` : commit);

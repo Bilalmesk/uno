@@ -1045,12 +1045,16 @@ fn main() {
             }
             false
         })
-        .with_url(format!(
-            // Machine form, not the display form: this is a query parameter, and
-            // the page formats it for the reader itself.
-            "uno://localhost/index.html?t={}&build={}@{}",
-            ipc_token, BUILD_COMMIT, BUILD_DATE
+        .with_initialization_script(&format!(
+            // Handed to the page before any of its own script runs, not added to
+            // the URL: the query carries the IPC token and nothing else, and the
+            // close-proof fixture refuses any page whose query is not that token
+            // alone. The values are hex, digits and an @, so no escaping is
+            // needed here.
+            "window.__unoBuild = '{}@{}';",
+            BUILD_COMMIT, BUILD_DATE
         ))
+        .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let mut body = request.body().clone();
             let expected = ipc_token_for_handler.clone();

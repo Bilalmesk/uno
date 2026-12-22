@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 (async () => {
   const b = await puppeteer.launch({
@@ -90,7 +91,8 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
     assert.equal(await page.$$eval('#update-details-notes h4', els => getComputedStyle(els[2]).direction), 'rtl');
     await page.setViewport({ width: 360, height: 480 });
-    assert.ok(await page.$eval('#update-details', el => el.scrollWidth <= el.clientWidth));
+    const details = await overflow(page, '#update-details');
+    assert.equal(details.horizontal, false, JSON.stringify(details));
     await page.setViewport({ width: 800, height: 600 });
     await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'networkidle2' });

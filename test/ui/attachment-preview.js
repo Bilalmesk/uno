@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uno-attachment-preview-'));
@@ -82,7 +83,11 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'attachment-caption');
       const firstTarget = await page.$eval('#attachment-destination', el => el.textContent.trim());
       assert.ok(firstTarget);
-      assert.equal(await page.$eval('#attachment-review', el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), true);
+      // The width assertion is measured rather than read off scrollWidth: this leg
+      // runs in Arabic, where the overflow leaves on the left.
+      const review = await overflow(page, '#attachment-review');
+      assert.equal(review.horizontal, false, JSON.stringify(review));
+      assert.equal(await page.$eval('#attachment-review', el => el.getBoundingClientRect().right <= innerWidth), true);
       await page.type('#attachment-caption', ' edited');
       const edited = await page.$eval('#attachment-caption', el => el.value);
       await page.click('#attachment-remove');

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 const url = process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1';
 const result = (posts, variants = posts, known = 1024, unknown = 1, scanned = true) => ({
@@ -213,8 +214,9 @@ const open = async (page) => {
       const terms = await page.$$eval('#vault-index-totals dt', (els) => els.map((el) => el.textContent));
       assert.deepEqual(terms, ['المنشورات المفهرسة', 'النُسخ المفهرسة', 'إجمالي الأحجام المعروفة', 'النُسخ مجهولة الحجم']);
       assert.equal(await value(page, '#vault-index-posts'), '1');
-      assert.equal(await page.$eval('#vault-index-panel', (el) => el.scrollWidth <= el.clientWidth), true,
-        'readable without horizontal overflow at 380px');
+      const panel = await overflow(page, '#vault-index-panel');
+      assert.equal(panel.horizontal, false,
+        'readable without horizontal overflow at 380px: ' + JSON.stringify(panel));
     });
     console.log('ok Vault stats: on demand, cached, new scan, retry, stale channel/account, 380px Arabic');
   } finally {

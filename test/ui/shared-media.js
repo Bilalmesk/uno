@@ -1,6 +1,7 @@
 require('./shared-media-work');
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOw+HAAAANMAemiXWJ7AAAAAElFTkSuQmCC';
 const item = '#shared-media-results [data-media-id]';
@@ -126,7 +127,8 @@ async function run(browser, lang) {
     assert.ok(difference <= 2, 'same reading anchor after drawer closes: ' + difference);
     assert.deepEqual(noNavigationReads(await trace()), noNavigationReads(original), 'drawer layout triggers no fetch or read receipt');
     if (lang === 'ar') {
-      assert.ok(await page.$eval('#chat', e => e.scrollWidth <= e.clientWidth));
+      const chat = await overflow(page, '#chat');
+      assert.equal(chat.horizontal, false, JSON.stringify(chat));
       await page.click('#btn-shared-media');
       await page.waitForSelector(tile(7020));
       await page.evaluate(() => {

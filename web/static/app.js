@@ -13018,6 +13018,20 @@ function formatBytes(bytes) {
   return ltrIsolate(text);
 }
 
+// The build stamp the shell compiled into itself and hands to the page before
+// any of the page's own script runs. Machine text, so it is not translated: a
+// commit and a date read the same in every language.
+function shellBuildStamp() {
+  try {
+    const value = String(window.__unoBuild || '');
+    const [commit, date] = value.split('@');
+    if (!commit || commit === 'unknown') return '';
+    return ltrIsolate(date && date !== 'unknown' ? `${commit} \u00b7 ${date}` : commit);
+  } catch {
+    return '';
+  }
+}
+
 // A Latin run inside an Arabic sentence reorders itself: the unit lands on the
 // wrong side of the number, and a version triple reads backwards. The isolate
 // keeps the run together, in its own direction, inside whatever sentence it
@@ -13308,7 +13322,12 @@ function renderSettings() {
   hydrateAvatars($('#account'));
   const about = state.about;
   if (about) {
-    const commit = about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build';
+    // The shell stamps itself at build time and hands the stamp over on the page
+    // URL, so the build a person is running names itself even when the shell and
+    // the core were built apart. The core's commit is the fallback for a page
+    // that is not inside the shell, such as the harness.
+    const stamped = shellBuildStamp();
+    const commit = stamped || (about.commit && about.commit !== 'dev' ? about.commit.slice(0, 7) : 'dev build');
     invalidateSupportView();
     $('#about').innerHTML = `<strong>${esc(about.name)} ${esc(about.version)}</strong> <span class="soon">${esc(commit)}</span><br/>
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>

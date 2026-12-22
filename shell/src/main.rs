@@ -9,6 +9,7 @@
 //! one JSON request per line in, one JSON response per line out, events pushed
 //! on the same stream. No TCP port, no browser, no URL.
 
+mod build_stamp;
 mod download_preferences;
 mod toast;
 mod toast_activation;
@@ -28,6 +29,19 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{UserAttentionType, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
+
+// What this program is, stamped into it by build.rs. Compiled in rather than
+// read at run time: the question these answer is asked about a program that has
+// been copied out of the installer, and a commit read from a file or a command
+// is the checkout's, not the program's.
+const BUILD_COMMIT: &str = match option_env!("UNO_BUILD_COMMIT") {
+    Some(value) => value,
+    None => "unknown",
+};
+const BUILD_DATE: &str = match option_env!("UNO_BUILD_DATE") {
+    Some(value) => value,
+    None => "unknown",
+};
 use wry::WebViewBuilder;
 
 /// Assets compiled into the shell, so the interface has no server behind it.
@@ -731,6 +745,19 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
 }
 
 fn main() {
+    // Answered before anything opens a window, so a terminal, a support script
+    // or CI can ask a shipped binary what it is. A windowed program has no
+    // console of its own, but a redirected stdout still reaches the caller:
+    // `uno-shell.exe --version > v.txt` works.
+    if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
+        println!(
+            "Uno {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            build_stamp::display(BUILD_COMMIT, BUILD_DATE)
+        );
+        return;
+    }
+
     #[cfg(windows)]
     // The installer runs `uno-shell.exe --quit` before it replaces the files.
     // This path opens no window and asks nothing: it signals the running Uno
@@ -1018,6 +1045,15 @@ fn main() {
             }
             false
         })
+        .with_initialization_script(&format!(
+            // Handed to the page before any of its own script runs, not added to
+            // the URL: the query carries the IPC token and nothing else, and the
+            // close-proof fixture refuses any page whose query is not that token
+            // alone. The values are hex, digits and an @, so no escaping is
+            // needed here.
+            "window.__unoBuild = '{}@{}';",
+            BUILD_COMMIT, BUILD_DATE
+        ))
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let mut body = request.body().clone();

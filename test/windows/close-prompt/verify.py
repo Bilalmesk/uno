@@ -300,13 +300,20 @@ class Win:
 
 class LoopbackWebSocket:
     """Small stdlib-only CDP client for a verified local WebView2 endpoint."""
-    def __init__(self, url, port, connect_timeout=5):
+    def __init__(self, url, port, connect_timeout=5, handshake_timeout=20):
         require(is_fixture_socket(url, port), "CDP socket is not the exact loopback fixture")
         # The bound is a parameter because a cold runtime on a loaded runner can
         # take longer to open its debug port than any DOM query; five seconds
         # stays the default so every existing caller is unchanged.
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=connect_timeout)
         self.connect_timeout = connect_timeout
+        # The upgrade is a separate wait with its own failure: the runtime can
+        # accept the connection and still not answer the handshake, and that is
+        # a different fault from never opening the port. Five seconds is the
+        # connect bound; the handshake gets its own, because a debug endpoint
+        # that has accepted a socket has already proved it is there.
+        self.sock.settimeout(handshake_timeout)
+        self.handshake_timeout = handshake_timeout
         self.stream = self.sock.makefile("rb")
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -316,7 +323,12 @@ class LoopbackWebSocket:
                 f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
                 "Sec-WebSocket-Version: 13\r\n\r\n"
             ).encode("ascii"))
-            status = self.stream.readline(512).split()
+            try:
+                status = self.stream.readline(512).split()
+            except TimeoutError:
+                raise TimeoutError(
+                    f"the WebSocket upgrade was not answered within {handshake_timeout}s "
+                    "although the port accepted the connection") from None
             require(len(status) >= 2 and status[1] == b"101", "CDP upgrade refused")
             headers = {}
             for _ in range(32):
@@ -477,7 +489,7 @@ class Cdp:
         self.connect_attempts = []
         for attempt, bound in enumerate((connect_timeout, retry_timeout)):
             try:
-                self.ws = LoopbackWebSocket(uri, port, bound)
+                self.ws = LoopbackWebSocket(uri, port, bound, handshake_timeout=max(bound, 20))
                 self.connect_attempts.append(f"attempt {attempt + 1}: connected within {bound}s")
                 break
             except OSError as exc:

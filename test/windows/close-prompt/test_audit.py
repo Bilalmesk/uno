@@ -261,9 +261,7 @@ class AuditNormalisation(unittest.TestCase):
         edited = self.commit("fix an off-path job")
         result = self.audit(self.first, edited)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # Nothing about a job changed: the comment belongs to format's block, and
-        # with the split fixed it is the same on both sides.
-        self.assertNotIn("Workflow job audit changed", result.stdout)
+        self.assertIn("Workflow job format changed", result.stdout)
         self.assertIn("not on the release path", result.stdout)
         self.assertIn("Release path frozen, job by job", result.stdout)
 

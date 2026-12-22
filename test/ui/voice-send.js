@@ -320,6 +320,64 @@ const CAPTURE = () => {
     check('nothing was uploaded by the failed start',
       (await uploads()).length === uploadsBeforeFailedStart, `${(await uploads()).length} upload(s)`);
 
+    // 6. The window between pressing record and the microphone opening. The
+    //    session is only current once the grant resolves, so a second press in
+    //    that window used to open a second microphone and leave the first one
+    //    with nothing holding it: no bar, no timer, no way to give it back. The
+    //    grant is not instant even when the answer is an immediate allow.
+    await page.evaluate(() => {
+      window.__tracks = [];
+      window.__grants = [];
+      window.__requests = 0;
+      navigator.mediaDevices.getUserMedia = () => {
+        window.__requests += 1;
+        return new Promise((resolve) => {
+          window.__grants.push(() => {
+            const track = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+            window.__tracks.push(track);
+            resolve({ getTracks: () => [track] });
+          });
+        });
+      };
+      window.MediaRecorder = class {
+        static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus'; }
+        constructor(stream, options) { this.mimeType = (options && options.mimeType) || ''; this.state = 'inactive'; this.listeners = {}; }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        start() { this.state = 'recording'; }
+        stop() { this.state = 'inactive'; }
+      };
+    });
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      if (row) row.click();
+    });
+    await sleep(400);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(150);
+    const firstRequests = await page.evaluate(() => window.__requests);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(200);
+    const requestsAfterSecondPress = await page.evaluate(() => window.__requests);
+    check('a second start while the first is still opening asks for no second microphone',
+      firstRequests === 1 && requestsAfterSecondPress === 1,
+      `${firstRequests} request(s) then ${requestsAfterSecondPress}`);
+    await page.evaluate(() => window.__grants[0]());
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    check('the recording that was already opening still starts', true);
+    check('exactly one microphone was opened',
+      await page.evaluate(() => window.__tracks.length === 1), 'more than one track exists');
+    await page.evaluate(() => document.querySelector('#voice-cancel').click());
+    await sleep(300);
+    check('cancelling that recording releases its microphone',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+
+    // A cancel that arrives while the microphone is still opening is handled in
+    // start() - the grant is released the moment it lands - but it cannot be
+    // reached from the interface: the bar, and with it the cancel control, only
+    // appears once the grant has resolved. It is defence for a direct caller,
+    // and it is not asserted here rather than being asserted through a door the
+    // page does not have.
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

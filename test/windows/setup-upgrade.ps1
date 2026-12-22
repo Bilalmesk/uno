@@ -197,6 +197,19 @@ function Wait-PredecessorRegistered([version]$Version, [string]$Label) {
     return $entry
 }
 
+function Write-ArmSummary([string]$Line) {
+    # The run list is the record of how often the known Burn defect bites, so the
+    # outcome goes to the job summary as well as the log: a rescued green that
+    # says so only in a log nobody opens hides the rate it exists to show.
+    Write-Host $Line
+    $summary = $env:GITHUB_STEP_SUMMARY
+    if (-not $summary) { return }
+    try {
+        Add-Content -LiteralPath $summary -Value $Line
+    } catch {
+        Write-Warning "Could not add the outcome to the job summary: $($_.Exception.Message)"
+    }
+}
 function Get-BurnRegistrationLoss([string]$Directory) {
     # Burn can lose the new bundle's own uninstall registration during an
     # upgrade, and the damage has a signature. Two open WiX issues describe the
@@ -623,15 +636,16 @@ try {
     # outcome is always printed: a green that does not say it was rescued is a
     # green that lies about what the upgrade did.
     $rescued = $false
+    $armCompleted = $false
     try {
         Wait-UnoBundleEntry $candidateVersion
     } catch {
         $loss = Get-BurnRegistrationLoss $logs
         if (-not $loss.Matched) {
-            Write-Host 'Upgrade arm outcome: FAILED on the first attempt, and the failure does not match the known Burn signature, so it is not retried'
+            Write-Host 'The first attempt lost the bundle registration without the known Burn signature, so it is not retried'
             throw
         }
-        Write-Host 'Upgrade arm outcome: the first attempt lost the bundle registration with the known Burn signature:'
+        Write-Host 'The first attempt lost the bundle registration with the known Burn signature:'
         foreach ($line in $loss.Evidence) { Write-Host "  $line" }
         Write-Host 'Known defect: wixtoolset/issues#7675 (a per-user related bundle is detected once per registry bitness) and wixtoolset/issues#6589 / #9375 (Burn relaunches itself through RunOnce). Retrying the upgrade arm once.'
         $retryLog = Join-Path $logs 'upgrade-retry.log'
@@ -639,7 +653,7 @@ try {
             Invoke-Bundle $Candidate $retryLog
             Wait-UnoBundleEntry $candidateVersion
         } catch {
-            Write-Host 'Upgrade arm outcome: FAILED - the retry did not restore the registration either'
+            Write-Host 'The retry did not restore the registration either'
             throw
         }
         $rescued = $true
@@ -705,9 +719,21 @@ try {
     } else {
         'passed first time'
     }
+    $armCompleted = $true
     Write-Host "Upgrade arm outcome: $outcome"
     Write-Host "$Mode upgrade proved shell shutdown, a surviving registration, a refused downgrade and preserved synthetic session, databases, settings and download bytes"
 } finally {
+    # Exactly one summary line per arm, written here so it is there whether the
+    # arm passed, was rescued or threw.
+    if ($armCompleted) {
+        if ($rescued) {
+            Write-ArmSummary 'upgrade arm: RESCUED ON RETRY (Burn runonce registration loss; wixtoolset#7675, #6589)'
+        } else {
+            Write-ArmSummary 'upgrade arm: passed first time'
+        }
+    } else {
+        Write-ArmSummary 'upgrade arm: FAILED'
+    }
     # Nothing above may cost the registry audit. If the run threw before it was
     # written, collect it here - once, and without letting a capture failure
     # replace the error that is already on its way out.

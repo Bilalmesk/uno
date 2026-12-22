@@ -484,6 +484,11 @@ run node test/ui/contract.js
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# The one-time move of the old default palette. Every other theme harness opts
+# out of it by setting the marker, so this is the only place the move itself is
+# driven: a fresh install, the old default following once, a chosen palette left
+# alone, and going back sticking.
+run node test/ui/theme-migration.js http://127.0.0.1:8909/#peer=user:1
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js

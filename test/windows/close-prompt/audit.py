@@ -209,6 +209,8 @@ FREEZE_REPAIR = {
     # already carries the split is compared byte for byte, so the exemption
     # cannot be used twice, and dropping the split again is red because the
     # baseline would then carry it and this tree would not.
+    # Reviewed in #544, which split the interface job into three shards and put
+    # harness-gate behind them.
     "harness": "SHARD_COUNT: 3",
 
     # The uninstall check's positive precondition. A run where the app never
@@ -223,13 +225,18 @@ FREEZE_REPAIR = {
     # message - a better wording, nothing more - silently put a frozen job back
     # under byte comparison. A marker exists to be matched, so it is written to
     # be matched, and the prose around it stays free to be read by a person.
+    # Reviewed in #546, which replaced a fixed sleep in the uninstall step with a
+    # bounded wait that starts false and ends true.
     "installer": '# freeze-repair: uninstall-precondition',
     # The pipe job's photographs. It drives the packaged shell, and the four
     # files that job finally serves change the layout it renders, so the job has
     # to photograph two explicit window sizes with the pointer moved away. Keyed
     # to a marker for the same reason as the entry above: prose is not a key.
+    # Reviewed in #552, which serves the four files the page had always asked for
+    # and so changes the layout the pipe job photographs.
     "pipe": '# freeze-repair: pipe-screenshots',
-    # The line that refuses to publish without the reviewed notes. Both the
+    # The line that refuses to publish without the reviewed notes. Reviewed in
+    # #456, where the publish job was frozen again with that requirement. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes
     # before, a stop here after.
@@ -447,6 +454,14 @@ def without_trailing_comments(block):
     return b"\n".join(lines)
 
 
+# Printed on every run, not only when one applies: a reviewer of an unrelated
+# pull request should be able to see the list of holes in the freeze and notice
+# when it grows. An exemption nobody sees is a door.
+print(
+    "Freeze repairs allowed, keyed to markers in the jobs they name: "
+    + ", ".join(
+        "{job} ({marker})".format(job=job, marker=marker) for job, marker in sorted(FREEZE_REPAIR.items())
+    ))
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
 base_perms, base_perms_text = top_permissions(base_text)

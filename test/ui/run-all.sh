@@ -363,6 +363,7 @@ stop_fixture
 start_fixture 8965 app-shape || exit 1
 run node test/ui/message-shape.js http://127.0.0.1:8965/#peer=user:1
 run node test/ui/media-shape.js http://127.0.0.1:8965/#peer=user:1
+run node test/ui/cinema-card.js http://127.0.0.1:8965/#peer=user:1
 stop_fixture
 
 start_fixture 8945 app-unread || exit 1

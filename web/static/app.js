@@ -7496,10 +7496,13 @@ function bubbleContent(m) {
     html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
   }
   let timeOverlaid = false;
+  let cinemaPhoto = false;
+  const hasCaption = typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text);
+  const geometry = m.media_kind === 'photo' ? mediaInfoOf(m) : null;
   // A missing photo or sticker is drawn by its own shape, which already says
   // what it is: only the kinds that have no shape at all fall back to the card.
-  const missing = Boolean(m.media_kind) && mediaInfoOf(m).missing === true &&
-    !['photo', 'sticker', 'gif'].includes(m.media_kind);
+  const missing = Boolean(m.media_kind) && !['photo', 'sticker', 'gif'].includes(m.media_kind) &&
+    mediaInfoOf(m).missing === true;
   if (missing) {
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {
@@ -7507,7 +7510,14 @@ function bubbleContent(m) {
   } else if (isVideoSticker(m)) {
     html += animationHTML(m, t('Sticker'));
   } else if (m.media_kind === 'photo' || m.media_kind === 'sticker') {
+    // Only single, known-size portrait photos can opt into the Cinema card.
+    // This is layout only: use the original preview/viewer and its identity.
+    cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
+      !m.noforwards && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
+    if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
+    if (cinemaPhoto) html += '<div class="cinema-photo-copy">';
     timeOverlaid = m.media_kind === 'photo';
   } else if (['video', 'round', 'voice', 'audio'].includes(m.media_kind)) {
     // Nothing is downloaded until the person presses play: a chat full of
@@ -7610,7 +7620,7 @@ function bubbleContent(m) {
     html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
-  if (typeof m.text === 'string' && /[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(m.text)) {
+  if (hasCaption) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
     if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
@@ -7620,6 +7630,7 @@ function bubbleContent(m) {
     // leaving a line that tells nobody anything.
     html += missingMediaHTML('');
   }
+  if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;

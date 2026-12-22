@@ -1,0 +1,93 @@
+// Work counter, not a timing benchmark. Run with node test/ui/shared-media-work.js.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+class Node {
+  children = [];
+  dataset = {};
+  handlers = {};
+  classList = { add() {} };
+  addEventListener(type, fn) { this.handlers[type] = fn; }
+  removeEventListener() {}
+  setAttribute() {}
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  contains() { return false; }
+  focus() {}
+}
+class Observer {
+  observe() {}
+  disconnect() {}
+}
+const ids = ['chat', 'messages', 'chat-pane', 'shared-media', 'btn-shared-media',
+  'shared-media-close', 'shared-media-results', 'viewer', 'player'];
+const nodes = Object.fromEntries(ids.map(id => [id, new Node()]));
+Object.assign(nodes.chat, { clientWidth: 1000 });
+Object.assign(nodes.messages, { scrollHeight: 100, clientHeight: 100, scrollTop: 0 });
+const tabs = ['photos', 'files', 'links'].map(tab => {
+  const node = new Node();
+  node.dataset.mediaTab = tab;
+  return node;
+});
+nodes['shared-media'].querySelectorAll = () => tabs;
+const document = {
+  getElementById: id => nodes[id], createElement: () => new Node(),
+  createDocumentFragment: () => new Node(),
+};
+let parses = 0;
+const env = {
+  document, window: {}, JSON: { ...JSON, stringify: JSON.stringify, parse(text) { parses++; return JSON.parse(text); } },
+  IntersectionObserver: Observer, MutationObserver: Observer, ResizeObserver: Observer,
+  requestAnimationFrame: fn => fn(),
+};
+const source = (require.main === module && process.argv[2]) || path.join(__dirname, '../../web/static/shared-media.js');
+vm.runInNewContext(fs.readFileSync(source, 'utf8'), env, { filename: source });
+const click = node => node.handlers.click();
+const output = nodes['shared-media-results'];
+const tileIDs = node => [
+  ...(node.dataset.mediaId ? [Number(node.dataset.mediaId)] : []),
+  ...node.children.flatMap(tileIDs),
+];
+const context = { peer: 'channel:1' };
+const link = 'https://example.invalid/synthetic';
+const caption = JSON.stringify([{ t: 'url', o: 0, l: link.length }]);
+const spoiler = JSON.stringify([{ t: 'url', o: 0, l: link.length }, { t: 'spoiler', o: 0, l: link.length }]);
+const msg = (id, kind = '', extra = {}) => ({
+  msg_id: id, peer_key: context.peer, ts: 1797595200, media_kind: kind,
+  media_json: '{}', text: link, entities: '[]', ...extra,
+});
+const rows = Array.from({ length: 20000 }, (_, i) => msg(i + 1));
+rows.push(
+  msg(20001, 'photo', { entities: caption }),
+  msg(20002, 'file', { entities: caption, media_json: '{"name":"File.pdf"}' }),
+  msg(20003, 'page', { media_json: JSON.stringify({ url: link }) }),
+  msg(20004, 'page', { entities: spoiler, media_json: JSON.stringify({ url: link }) }),
+  msg(20005, 'file', { entities: spoiler }),
+  msg(20006, 'video', { media_json: '{"duration":42}' }),
+  msg(20007, 'page', { noforwards: true, entities: caption }),
+  msg(20008, 'audio', { media_json: '{"missing":true}' }),
+);
+const metadata = [];
+env.window.createSharedMedia({
+  t: s => s, locale: () => 'en', captureContext: () => context, current: token => token === context,
+  messages: () => rows, mediaInfo: m => { metadata.push(m.msg_id); return JSON.parse(m.media_json); },
+  canView: () => true, duration: String, bytes: String, safeHref: x => x || '',
+  capture: () => [], restore() {},
+});
+assert.deepEqual(metadata, [], 'closed drawer reads no metadata');
+click(nodes['btn-shared-media']);
+assert.deepEqual(tileIDs(output), [20006, 20001]);
+assert.equal(metadata.length, 1, 'Photos only parse needed video metadata');
+assert.deepEqual(metadata.splice(0), [20006]);
+
+click(tabs[1]);
+assert.deepEqual(tileIDs(output), [20005, 20002]);
+assert.deepEqual(metadata.splice(0), [20008, 20005, 20002], 'Files only parse eligible audio/file metadata');
+
+click(tabs[2]);
+assert.deepEqual(tileIDs(output), [20003, 20002, 20001], 'keep caption links and safe card fallback, never spoiler links');
+assert.deepEqual(metadata, [20003], 'Links read metadata only for eligible card fallback');
+assert.equal(parses, 4, 'Links should parse only nonempty entity lists, not 20,000 empty arrays');
+console.log('Shared Media: sparse history bounded metadata parsing; caption/spoiler eligibility preserved.');

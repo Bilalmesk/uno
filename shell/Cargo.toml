@@ -6,6 +6,13 @@ authors = ["Bilal <Bilalmesk@users.noreply.github.com>"]
 license = "GPL-3.0"
 description = "Native window host for the Uno Telegram client"
 
+[features]
+# The close probe's WebView2 debugger. Off in every shipped build: an
+# environment variable is something anyone running as the same user can set, and
+# a DevTools port on the page that holds the session is not something a release
+# binary should be able to open at all. The probe's own CI job builds with it on.
+probe = []
+
 [dependencies]
 tao = "0.30"
 wry = "0.47"

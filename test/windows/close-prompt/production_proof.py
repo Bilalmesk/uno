@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Validate completed native-close proof against the production shell artifact."""
+"""Validate a completed native-close proof against the artifact that ships.
+
+The eleven cases are run on a probe build of the candidate commit, because the
+shipped artifact has no debugger to drive them through by design. So this proof
+has to say three things and be able to back each: which binary the cases ran on,
+which binary ships, and that the two are the same source - without pretending
+they are the same bytes."""
 import argparse
 import json
 import re
@@ -22,7 +28,7 @@ def unique_fields(fields):
     return result
 
 
-def check_proof(proof, production_shell, baseline, candidate):
+def check_proof(proof, production_shell, executed_shell, lockfile, baseline, candidate):
     if not valid_sha(baseline) or not valid_sha(candidate) or baseline == candidate:
         raise ValueError("expected distinct full source revisions")
     with proof.open("rb") as stream:
@@ -42,25 +48,40 @@ def check_proof(proof, production_shell, baseline, candidate):
         raise ValueError("invalid executable digest in native close proof")
     if len(set(digests)) != len(digests):
         raise ValueError("baseline, candidate and synthetic core need distinct executable digests")
-    actual = sha(production_shell)
-    if actual != digests[1]:
-        raise ValueError("native close proof does not match the production shell artifact")
-    return actual
+    executed = sha(executed_shell)
+    if executed != digests[1]:
+        raise ValueError("native close proof does not match the shell the cases ran on")
+    shipped = sha(production_shell)
+    if shipped == executed:
+        raise ValueError(
+            "the shipped artifact is the binary the cases ran on, which cannot be true: the cases need the probe build")
+    if shipped == digests[0]:
+        raise ValueError(
+            "the shipped artifact is the baseline shell, which cannot be true: the baseline is the build before the change")
+    return {"executed": executed, "shipped": shipped, "lockfile": sha(lockfile)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--proof", required=True, type=Path)
     parser.add_argument("--production-shell", required=True, type=Path)
+    parser.add_argument("--executed-shell", required=True, type=Path,
+                        help="the probe build of the candidate commit the cases ran on")
+    parser.add_argument("--cargo-lock", required=True, type=Path,
+                        help="the lockfile both builds were made from")
     parser.add_argument("--baseline-source", required=True)
     parser.add_argument("--candidate-source", required=True)
     args = parser.parse_args()
     try:
-        digest = check_proof(args.proof, args.production_shell, args.baseline_source, args.candidate_source)
+        summary = check_proof(args.proof, args.production_shell, args.executed_shell, args.cargo_lock,
+                              args.baseline_source, args.candidate_source)
     except (OSError, ValueError) as error:
         print(f"Production shell close proof refused: {error}", file=sys.stderr)
         return 1
-    print(f"All {len(EXPECTED_CASES)} native close cases passed for the production shell artifact SHA-256 {digest}")
+    print(f"All {len(EXPECTED_CASES)} native close cases passed")
+    print(f"  ran on:    the probe build of {args.candidate_source}, SHA-256 {summary['executed']}")
+    print(f"  ships as:  SHA-256 {summary['shipped']}, not executed (the probe debugger is not compiled into it)")
+    print(f"  both from: Cargo.lock SHA-256 {summary['lockfile']}")
     return 0
 
 

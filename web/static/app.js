@@ -7232,6 +7232,16 @@ function audioScrubber(player, seed, seconds, label) {
   return scrub;
 }
 
+// What the window says about a mouse, in the same line the playback probe
+// already reports. The packaged app is the only place this answer is real: a
+// browser reports what its own launch says, and a headless one reports no hover
+// because no mouse is attached, not because the page asked for it. Every hover
+// affordance in the page depends on it, so it is worth a line in the log.
+function windowMediaNote() {
+  const ask = (query) => (window.matchMedia && window.matchMedia(query).matches ? 'yes' : 'no');
+  return ` (window hover=${ask('(hover: hover)')} hoverNone=${ask('(hover: none)')} coarse=${ask('(pointer: coarse)')} fine=${ask('(pointer: fine)')})`;
+}
+
 // The build's playback probe: play a two second clip the core serves, seek in
 // it, and report what happened. It runs only when the core says it was started
 // for a probe, which a shipped app never is.
@@ -7256,7 +7266,7 @@ async function runMediaProbe() {
       v.addEventListener('seeked', resolve, { once: true });
       setTimeout(() => reject(new Error('seek did not finish')), 15000);
     });
-    await report('seeked to ' + v.currentTime.toFixed(2));
+    await report('seeked to ' + v.currentTime.toFixed(2) + windowMediaNote());
   } catch (err) {
     await report('failed: ' + (err && err.message ? err.message : String(err)));
   }

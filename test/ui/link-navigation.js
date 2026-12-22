@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 const assets = new Set(['index.html', 'app.js', 'app.css', 'updates.js']);
 const server = http.createServer((req, res) => {
@@ -661,7 +662,11 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#channel-join-status').textContent.startsWith('أُرسل الطلب.'), {timeout:5000});
     assert.match(await page.$eval('#channel-join-status', e => e.textContent), /^أُرسل الطلب\./);
-    assert.equal(await page.$eval('#channel-join', e => e.scrollWidth <= e.clientWidth && getComputedStyle(e).direction === 'rtl'), true);
+    assert.equal(await page.$eval('#channel-join', e => getComputedStyle(e).direction), 'rtl');
+    // The direction check above says it is Arabic; this one asks whether it fits
+    // in a way that can see an Arabic overflow.
+    const join = await overflow(page, '#channel-join');
+    assert.equal(join.horizontal, false, JSON.stringify(join));
     assert.equal(await page.$eval('#channel-join-btn', e => e.hidden), true);
     assert.equal(await page.$eval('#composer', e => e.disabled), true, 'pending approval cannot unlock sending');
     assert.equal(await page.$eval('#btn-send', e => e.disabled), true);

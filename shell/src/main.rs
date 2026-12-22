@@ -194,7 +194,7 @@ fn developer_close_answer() -> Option<bool> {
 /// no shipped build turns on: the release binary has no code path that can open
 /// a port, whatever its environment says.
 #[cfg(feature = "probe")]
-fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
+fn probe_browser_args(probe: bool, port: Option<&str>, media: bool) -> Option<String> {
     if !probe {
         return None;
     }
@@ -202,15 +202,30 @@ fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     if port == 0 {
         return None;
     }
-    Some(format!(
-        "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
-    ))
+    let mut args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
+    // A synthetic microphone, so a recording can be made on a runner that has no
+    // sound card. Only the device is faked and never the decision:
+    // --use-fake-ui-for-media-stream answers the permission prompt inside the
+    // runtime rather than through the host's handler, so a build whose handler
+    // had been deleted could still pass. Whether the shell answered is the one
+    // thing this probe exists to find out.
+    if media {
+        args.push_str(" --use-fake-device-for-media-stream");
+    }
+    Some(args)
+}
+
+/// Whether the run wants the synthetic microphone. Read only by a build that
+/// carries the debugger, so a shipped binary has no code path that reads it.
+#[cfg(feature = "probe")]
+fn media_probe_requested(value: Option<&str>) -> bool {
+    value == Some("1")
 }
 
 /// Without the `probe` feature there is no debugger to ask for.
 #[cfg(not(feature = "probe"))]
 #[allow(dead_code)]
-fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
+fn probe_browser_args(_probe: bool, _port: Option<&str>, _media: bool) -> Option<String> {
     None
 }
 
@@ -220,7 +235,8 @@ fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn developer_probe_args() -> Option<String> {
     let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
-    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
+    let media = media_probe_requested(std::env::var("UNO_DEV_PROBE_MEDIA").ok().as_deref());
+    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref(), media)
 }
 
 #[cfg(not(feature = "probe"))]
@@ -1839,27 +1855,28 @@ mod tests {
     // debugger on a machine nobody asked for one on.
     #[test]
     fn a_normal_launch_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(false, None), None);
-        assert_eq!(probe_browser_args(false, Some("")), None);
-        assert_eq!(probe_browser_args(false, Some("0")), None);
-        assert_eq!(probe_browser_args(false, Some("not-a-port")), None);
-        assert_eq!(probe_browser_args(false, Some("70000")), None);
+        assert_eq!(probe_browser_args(false, None, false), None);
+        assert_eq!(probe_browser_args(false, Some(""), false), None);
+        assert_eq!(probe_browser_args(false, Some("0"), false), None);
+        assert_eq!(probe_browser_args(false, Some("not-a-port"), false), None);
+        assert_eq!(probe_browser_args(false, Some("70000"), false), None);
         // A port on its own is not a probe launch.
-        assert_eq!(probe_browser_args(false, Some("19011")), None);
+        assert_eq!(probe_browser_args(false, Some("19011"), false), None);
     }
 
     #[test]
     fn a_probe_flag_without_a_port_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(true, None), None);
-        assert_eq!(probe_browser_args(true, Some("")), None);
-        assert_eq!(probe_browser_args(true, Some("0")), None);
-        assert_eq!(probe_browser_args(true, Some("not-a-port")), None);
+        assert_eq!(probe_browser_args(true, None, false), None);
+        assert_eq!(probe_browser_args(true, Some(""), false), None);
+        assert_eq!(probe_browser_args(true, Some("0"), false), None);
+        assert_eq!(probe_browser_args(true, Some("not-a-port"), false), None);
     }
 
     #[test]
     #[cfg(feature = "probe")]
     fn a_probe_launch_asks_for_a_loopback_debugger() {
-        let args = probe_browser_args(true, Some("19011")).expect("both switches open the debugger");
+        let args = probe_browser_args(true, Some("19011"), false)
+            .expect("both switches open the debugger");
         assert_eq!(
             args,
             "--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1"
@@ -1867,7 +1884,7 @@ mod tests {
         assert!(!args.contains("0.0.0.0"));
         assert!(args.contains("--remote-debugging-address=127.0.0.1"));
         assert_eq!(
-            probe_browser_args(true, Some(" 19011 ")).as_deref(),
+            probe_browser_args(true, Some(" 19011 "), false).as_deref(),
             Some("--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1")
         );
     }
@@ -1878,7 +1895,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "probe"))]
     fn a_build_without_the_probe_feature_cannot_open_a_debugger() {
-        assert_eq!(probe_browser_args(true, Some("19011")), None);
+        assert_eq!(probe_browser_args(true, Some("19011"), false), None);
         assert_eq!(developer_probe_args(), None);
     }
 
@@ -2061,6 +2078,30 @@ mod permission_tests {
         }
     }
 }
+
+/// The probe's own arguments, which decide what the Windows run can prove.
+#[cfg(all(test, feature = "probe"))]
+mod probe_args_tests {
+    use super::*;
+
+    #[test]
+    fn the_media_probe_fakes_the_device_and_never_the_decision() {
+        let args = probe_browser_args(true, Some("9222"), true).unwrap();
+        assert!(args.contains("--remote-debugging-port=9222"), "{args}");
+        assert!(args.contains("--use-fake-device-for-media-stream"), "{args}");
+        assert!(
+            !args.contains("--use-fake-ui-for-media-stream"),
+            "the fake UI answers the permission inside the runtime rather than through the handler, so a build without the handler could still pass: {args}"
+        );
+    }
+
+    #[test]
+    fn a_run_without_the_media_flag_gets_no_fake_device() {
+        let args = probe_browser_args(true, Some("9222"), false).unwrap();
+        assert!(!args.contains("use-fake-device"), "{args}");
+        assert!(media_probe_requested(Some("1")));
+        assert!(!media_probe_requested(Some("0")));
+        assert!(!media_probe_requested(None));
 
 #[cfg(test)]
 mod asset_serving {

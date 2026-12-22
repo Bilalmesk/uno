@@ -117,7 +117,11 @@ def main():
         subprocess.run(["go", "build", "-trimpath", "-o", str(stub), "./test/pipe/stub"],
                        cwd=a.root, env=build_env, timeout=180, check=True)
 
-        app = close_verify.App(win, work / "mic", a.shell, stub)
+        # One directory per run. Sharing it between the build and the control
+        # meant the second launch found the first run's WebView2 profile still
+        # there, never opened a target, and the control failed as "the page could
+        # not be asked" - a harness fault wearing the costume of a result.
+        app = close_verify.App(win, work / ("mic-" + a.expect), a.shell, stub)
         # Before start(): the fixture builds its environment there, and the
         # synthetic microphone has to be in it from the first launch.
         app.env["UNO_DEV_PROBE_MEDIA"] = "1"

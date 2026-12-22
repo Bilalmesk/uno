@@ -170,6 +170,82 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
       'without the capability the row is what it was before');
 
+    // 8. The capture plumbing, with a recorder the harness supplies. This proves
+    //    what the real installVoiceCapture hands to the send path - the
+    //    negotiated mime, the matching extension, the duration the timer showed,
+    //    one send - and that a cancel hands over nothing. Only the audio itself
+    //    is unproven after this, which is the honest boundary: no container has
+    //    a microphone.
+    await page.evaluate(() => {
+      window.__sent = [];
+      window.sendAttachment = async () => { window.__sent.push(pendingAttachment); pendingAttachment = null; };
+      window.MediaRecorder = class {
+        static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus'; }
+        constructor(stream, options) { this.mimeType = (options && options.mimeType) || ''; this.state = 'inactive'; this.listeners = {}; }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        start() { this.state = 'recording'; }
+        stop() {
+          this.state = 'inactive';
+          const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: this.mimeType });
+          (this.listeners.dataavailable || []).forEach((fn) => fn({ data: blob }));
+          (this.listeners.stop || []).forEach((fn) => fn({}));
+        }
+      };
+      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stopped: false, stop() { this.stopped = true; } }] });
+      state.status = Object.assign({}, state.status, { caps: { voice: true } });
+      installVoiceCapture();
+      updateComposerCount();
+    });
+    assert.equal((await row()).mic, true, 'the real capture half installs when the browser can record');
+    await page.click('#btn-mic');
+    await new Promise((r) => setTimeout(r, 1100));
+    await page.click('#voice-send');
+    const handed = await page.evaluate(() => {
+      const sent = window.__sent || [];
+      const one = sent.length === 1 ? sent[0] : null;
+      return {
+        sends: sent.length,
+        type: one && one.file ? one.file.type : '',
+        name: one && one.file ? one.file.name : '',
+        size: one && one.file ? one.file.size : 0,
+        duration: one ? one.duration : 0,
+        silent: one ? one.silent : null,
+        staged: pendingAttachment === null,
+      };
+    });
+    assert.equal(handed.sends, 1, 'a finished recording is handed to the send path exactly once');
+    assert.equal(handed.type, 'audio/ogg;codecs=opus', 'the file carries the mime the recorder negotiated');
+    assert.match(handed.name, /^voice-\d+\.ogg$/, 'the name carries the extension that matches the mime');
+    assert.equal(handed.size, 4, 'the recorded bytes travel with the file');
+    assert.equal(handed.duration, 1, 'the duration the timer showed travels with the note');
+    assert.equal(handed.silent, false, 'a voice note is not sent silently');
+    assert.equal(handed.staged, true, 'the note is handed over, not left staged');
+
+    // A cancel hands over nothing at all.
+    await page.click('#btn-mic');
+    await page.click('#voice-cancel');
+    const cancelHandover = await page.evaluate(() => ({ sends: (window.__sent || []).length, staged: pendingAttachment }));
+    assert.equal(cancelHandover.sends, 1, 'a cancelled recording never reaches the send path');
+    assert.equal(cancelHandover.staged, null, 'a cancelled recording stages nothing');
+
+    // 9. The draft guard, as an assertion rather than a thing someone checked
+    //    once: empty disables Send, a restored draft enables it, clearing
+    //    disables it again.
+    await page.evaluate(() => { pendingAttachment = null; updateComposerCount(); });
+    assert.equal((await row()).sendDisabled, true, 'an empty composer disables Send');
+    await page.evaluate(() => {
+      const box = document.querySelector('#composer');
+      box.value = 'a draft that came back';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.equal((await row()).sendDisabled, false, 'a restored draft enables Send');
+    await page.evaluate(() => {
+      const box = document.querySelector('#composer');
+      box.value = '';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.equal((await row()).sendDisabled, true, 'clearing the draft disables Send again');
+
     assert.deepEqual(errors, [], 'no page errors');
   } catch (error) {
     failures.push(error);

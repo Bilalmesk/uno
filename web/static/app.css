@@ -1107,7 +1107,7 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A locked composer has to look locked: the bar promises "Join to post". */
 #composer:disabled { opacity: .55; cursor: not-allowed; }
 #btn-send:disabled { opacity: .45; cursor: not-allowed; }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
 .composer > :is(#btn-plus, #btn-emoji) {
@@ -1481,7 +1481,7 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .attachment-review .modal-body { gap: 9px; }
 }
 
-.update-notice { position: fixed; inset-block-end: 72px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
+.update-notice { position: fixed; inset-block-end: 96px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 9px; }
 .update-details { color: var(--text); padding: 0; }
 .update-details > header {
@@ -1509,7 +1509,10 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   background: color-mix(in srgb, var(--accent) 7%, var(--panel));
 }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
-.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+/* Above the composer row, never over it: the row carries the emoji and the
+   send button at this corner now, and a toast that covers a control is a
+   toast that blocks the thing a person was about to do. */
+.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 96px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }
 .toast.bad { border-color: var(--error-border); color: var(--error-fg); }
 

@@ -1449,8 +1449,39 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   }
 }, { rootMargin: '240px' });
 
+// A preview's picture is a band inside a card, not a photo to open: it loads
+// when it is near the viewport, through the same queue and cache as every other
+// picture, and it fills a box the card has already sized.
+const pageMediaObserver = new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected || isIntersecting) observer.unobserve(target);
+    if (target.isConnected && isIntersecting) void showPageMedia(target);
+  }
+}, { rootMargin: '240px' });
+
+// The card is on screen with its words before this runs, and nothing here can
+// make it wait: a picture that will not load takes its own band away instead of
+// leaving a grey box where a photograph was promised.
+async function showPageMedia(box) {
+  if (box.dataset.state !== 'new') return;
+  box.dataset.state = 'loading';
+  const image = $('img[data-page-media]', box);
+  if (!image) return;
+  const src = await mediaSrc(image.dataset.pageMedia);
+  if (!box.isConnected) return;
+  if (!src) {
+    box.hidden = true;
+    box.dataset.state = 'failed';
+    return;
+  }
+  image.src = src;
+  image.hidden = false;
+  box.dataset.state = 'ready';
+}
+
 function hydrateImages(root) {
   $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
+  $$('.page-media[data-state="new"]', root).forEach((box) => pageMediaObserver.observe(box));
   // Custom emoji are documents too, and they are drawn once the rows exist.
   paintCustomEmoji();
 }
@@ -7826,25 +7857,7 @@ function bubbleContent(m) {
       html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
     }
   } else if (m.media_kind === 'page') {
-    const info = mediaInfoOf(m);
-    if (info.pending === true) {
-      // A preview Telegram is still generating is a loading state, not a
-      // message that lost something: the real preview replaces it when it lands.
-      after = `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
-    } else {
-      const site = typeof info.mime === 'string' ? info.mime.trim() : '';
-      const title = typeof info.name === 'string' ? info.name.trim() : '';
-      const repeatsText = title !== '' && title === (m.text || '').trim();
-      if (site || (title && !repeatsText)) {
-        after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
-      } else {
-        // A preview with no site name, no title and no text of its own used to
-        // draw an empty bubble: a message that arrived and showed nothing. The
-        // domain is enough to say what it is, and the address is already here.
-        const host = linkHost(info.url);
-        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
-      }
-    }
+    after = pagePreviewHTML(m);
   } else if (m.media_kind === 'dice') {
     const { game, value, rolling, result } = dicePresentation(m);
     html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
@@ -7894,6 +7907,67 @@ function bubbleContent(m) {
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
+}
+
+// The picture's box is laid out from the page's own proportions before a byte
+// of it arrives, so a preview that lands a second later fills a space that is
+// already there instead of pushing the conversation down when it does. A page
+// reports whatever it likes as its size, so the band a chat row can hold is
+// bounded at both ends: a tall poster and a wide banner both stay a preview.
+function pageRatio(info) {
+  const w = Number(info.w);
+  const h = Number(info.h);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) return '1.9';
+  return String(Math.min(2.4, Math.max(1.15, w / h)).toFixed(2));
+}
+
+// A link preview is a card: the page's picture, the site's name, the page's
+// title and a line about it, and the whole card is the link. It goes under the
+// message text, which keeps the address where Telegram put it, and it opens
+// through the same handler a link in the text does - the app's own, never the
+// browser behind the app's back.
+//
+// No picture is an ordinary page, not a failure: a page with no image, or one
+// whose picture has not arrived, is a card of words. A page Telegram knows
+// nothing about still names itself rather than drawing an empty bubble.
+function pagePreviewHTML(m) {
+  const info = mediaInfoOf(m);
+  if (info.pending === true) {
+    // A preview Telegram is still generating is a loading state, not a
+    // message that lost something: the real preview replaces it when it lands.
+    // It carries no address yet, so there is nothing to press.
+    return `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+  }
+  // The core sends the page's facts flat, the way it sends a photo's; a nested
+  // shape is read too so a card is never empty because two halves of this
+  // feature were written a day apart.
+  const web = info.webpage && typeof info.webpage === 'object' ? info.webpage : {};
+  const words = (value) => (typeof value === 'string' ? value.trim() : '');
+  const title = words(info.name) || words(web.title);
+  const site = words(info.mime) || words(web.site_name);
+  const description = words(info.description) || words(web.description);
+  const url = words(info.url) || words(web.url);
+  // A page's own title is often the address again, and Telegram fills it in
+  // when it has nothing better. Saying it twice is worse than not saying it.
+  const heading = title !== (m.text || '').trim() ? title : '';
+  const picture = Number(info.photo_id) > 0 || Number(web.photo_id) > 0;
+  const host = linkHost(url);
+  const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
+  const media = picture
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    : '';
+  const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
+    (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
+    (description ? `<span class="page-desc">${esc(description)}</span>` : '');
+  if (!lines) return '';
+  // A page with a picture, a title or a line about it is a card. A page that
+  // is only an address is a caption: a bordered box with one word in it reads
+  // as a card that failed to load.
+  const sole = !picture && !heading && !description;
+  const name = sole ? 'page-preview page-sole' : 'page-preview';
+  const href = safeHref(url);
+  const open = href ? messageLinkTag(href, name) : `<div class="${name}">`;
+  return `${open}${media}<span class="page-body">${lines}</span>${href ? '</a>' : '</div>'}`;
 }
 
 // linkHost is the readable part of a link preview's address, or empty when the

@@ -1209,11 +1209,51 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble .poll-pct, .msg.out .bubble .poll-voters, .msg.out .bubble .poll-meta { color: rgba(255, 255, 255, .75); }
 .msg.out .bubble .poll-mark { color: #cde7ff; }
 .msg:has(> .bubble > .poll-card) > .bubble { inline-size: fit-content; max-inline-size: min(420px, 100%); }
-/* A link preview inside a text message: a quiet block under the text, not a
-   media card, so the bubble and the message's own buttons stay. */
-.bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }
-.bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.bubble .page-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+/* A link preview is a card: the page's picture over its site name, title and a
+   line about it, under the message text so the address Telegram put there
+   stays where it is. It is not a media message: the bubble keeps its own
+   buttons, its quote and its caption. */
+.bubble .page-preview {
+  display: block; margin-block-start: 6px; min-inline-size: 0;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1);
+  overflow: hidden;
+}
+/* The whole card is the link, so it is the card that answers a press, not a
+   line of it. The bubble's own link colour and underline are for a word in a
+   sentence; a card wears its surface and its own type instead. */
+.bubble a.page-preview { color: inherit; text-decoration: none; border-color: var(--line); }
+.bubble a.page-preview:hover { border-color: var(--control-focus, var(--accent)); }
+.bubble a.page-preview:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.msg.out .bubble a.page-preview { color: inherit; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 13%, transparent); }
+.msg.out .bubble a.page-preview:hover { border-color: color-mix(in srgb, currentColor 55%, transparent); }
+/* The picture's band is laid out from the page's proportions before the bytes
+   arrive, and the picture is taken out of the flow inside it: it cannot move
+   the conversation when it lands, and a page whose picture never comes loses
+   the band rather than leaving a hole. */
+.bubble .page-media { position: relative; display: block; inline-size: 100%; aspect-ratio: var(--page-ratio, 1.9); max-block-size: 210px; background: var(--fill-2); overflow: hidden; }
+.bubble .page-media img { position: absolute; inset: 0; display: block; inline-size: 100%; block-size: 100%; max-inline-size: none; object-fit: cover; }
+.bubble .page-body { --page-align: left; display: flex; flex-direction: column; gap: 1px; padding: 7px 9px 8px; min-inline-size: 0; }
+/* Each line keeps its own reading order (an English title in an Arabic chat
+   still reads left to right) while the card's text stays on the message's
+   side, which is what makes the card mirror with the chat around it. The
+   alignment is physical on purpose: `start` would follow each line's own
+   direction and leave an English title on the left in an Arabic chat. */
+html[dir="rtl"] .bubble .page-body { --page-align: right; }
+.bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: var(--page-align); }
+/* Two lines each is what a preview is worth: a page's own description can be a
+   paragraph, and the message is the thing being read. */
+.bubble .page-title { unicode-bidi: plaintext; text-align: var(--page-align); font-size: 13.5px; font-weight: 600; line-height: 1.32; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bubble .page-desc { unicode-bidi: plaintext; text-align: var(--page-align); font-size: 12.5px; line-height: 1.35; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.msg.out .bubble .page-desc { color: color-mix(in srgb, currentColor 78%, transparent); }
+/* A page that is only an address is a caption, and a preview the core is still
+   waiting on has no facts to lay out yet: neither is a card, so neither draws
+   an empty one. */
+.bubble .page-preview.page-sole { display: block; padding-inline-start: 8px; border: 0; border-inline-start: 2px solid var(--muted); border-radius: 0; background: none; }
+.msg.out .bubble a.page-preview.page-sole { background: none; }
+.bubble .page-preview.page-pending { display: flex; flex-direction: column; gap: 1px; padding-inline-start: 8px; border: 0; border-inline-start: 2px solid var(--muted); border-radius: 0; background: none; }
+/* A card gives the bubble a width to be a card in; the text alone would make a
+   column one word wide. */
+.msg:has(> .bubble > .page-preview:not(.page-pending, .page-sole)) > .bubble { min-inline-size: min(270px, 100%); }
 /* Polls, shared contacts and pins. Same card vocabulary as the file card
    and the link preview: a quiet block under the text, never a new visual
    language. */

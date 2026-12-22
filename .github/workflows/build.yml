@@ -1423,13 +1423,11 @@ jobs:
           }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           # The pointer is moved off the list before the picture: a hover highlight
           # reads as a selection in a screenshot, and the next person should not have
-          # to ask which row is open.
+          # to ask which row is open. One capture, not two: the first version took a
+          # picture, then took another over the top of it without disposing the
+          # first bitmap.
           [void][M]::SetCursorPos(990, 60)
           Start-Sleep -Milliseconds 400
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

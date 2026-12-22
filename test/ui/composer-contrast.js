@@ -62,6 +62,7 @@ function contrast(a, b) {
         const pairs = [
           ['plus button', style('#btn-plus').color, toolBackground('#btn-plus'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
+          ['sticker button', style('#btn-sticker').color, toolBackground('#btn-sticker'), 3],
           ['settings button', style('#btn-settings').color, style('.sidebar').backgroundColor, 3],
           ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
           ['attachment recipient', style('.attachment-target').color, style('#attachment-review').backgroundColor, 4.5],
@@ -84,11 +85,11 @@ function contrast(a, b) {
         }
         const inline = {};
         const box = q('.composer').getBoundingClientRect();
-        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-plus']) {
+        for (const id of ['#composer', '#btn-send', '#btn-emoji', '#btn-sticker', '#btn-plus']) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
           if (id === '#composer') inline['editor has room'] = rect.width >= 100;
-          if (['#btn-emoji', '#btn-plus'].includes(id)) {
+          if (['#btn-emoji', '#btn-sticker', '#btn-plus'].includes(id)) {
             const button = q(id);
             const minimum = innerWidth > 460 ? 48 : 46;
             inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
@@ -137,6 +138,11 @@ function contrast(a, b) {
       await page.focus('#composer');
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-emoji');
+      // The sticker picker sits between emoji and send, which is the order
+      // Telegram's own clients use: the three things that put something into a
+      // message, then the message goes.
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-sticker');
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-send');
 

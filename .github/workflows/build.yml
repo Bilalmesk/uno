@@ -105,7 +105,11 @@ jobs:
           $baseline = Join-Path $proof 'baseline-shell.exe'
           $candidate = Join-Path $proof 'candidate-shell.exe'
           Copy-Item $built $baseline
-          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
+          # The candidate carries the probe's debugger only because this build
+          # asks for the feature: a shipped build is built without it and has no
+          # code path that can open a port, whatever its environment says. The
+          # baseline gets the same debugger from the patch above.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
           Copy-Item $built $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
@@ -1624,6 +1628,51 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  release-without-probe:
+    # A debugging port on a window that holds a Telegram session must not exist
+    # in a shipped build. The `probe` feature is what compiles it in, and nothing
+    # on the release path asks for it - but that is a claim about a build command
+    # a later edit can quietly change, so this reads the shipped binary itself.
+    # The last step builds the same source with the feature on and finds the same
+    # marks, so the first step is known to be able to see them.
+    name: The shipped shell cannot open a debugger
+    runs-on: windows-latest
+    needs: shell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: shipped
+      - name: Read the shipped binary for the debugger it must not have
+        shell: pwsh
+        run: |
+          $exe = "shipped\uno-shell.exe"
+          if (-not (Test-Path $exe)) { Write-Error "the shipped shell is missing"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "shipped shell: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -gt 0) {
+            Write-Error "the shipped shell carries the probe debugger ($($found -join ', ')); a build that can open a DevTools port on the session window must not ship"
+            exit 1
+          }
+      - name: Build with the probe feature and find the same marks
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-probe
+          if ($LASTEXITCODE -ne 0) { Write-Error "the probe build failed"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path "target-probe\release\uno-shell.exe"))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "probe build: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -lt 1) {
+            Write-Error "a build with the probe feature carries no debugger marks, so the check above proves nothing"
+            exit 1
+          }
   linux:
     name: Linux core
     runs-on: ubuntu-latest

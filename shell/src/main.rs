@@ -163,6 +163,12 @@ fn developer_close_answer() -> Option<bool> {
 /// The port alone is not a wide enough gate for something that opens a DevTools
 /// port on a webview holding the page token, so the probe flag that already
 /// means "this launch is a probe" has to be set too: both, or nothing.
+///
+/// Even that is an environment variable, and anyone running as the same user can
+/// set one. So the debugger is compiled in only with the `probe` feature, which
+/// no shipped build turns on: the release binary has no code path that can open
+/// a port, whatever its environment says.
+#[cfg(feature = "probe")]
 fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     if !probe {
         return None;
@@ -174,6 +180,12 @@ fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     Some(format!(
         "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
     ))
+}
+
+/// Without the `probe` feature there is no debugger to ask for.
+#[cfg(not(feature = "probe"))]
+fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
+    None
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1667,6 +1679,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "probe")]
     fn a_probe_launch_asks_for_a_loopback_debugger() {
         let args = probe_browser_args(true, Some("19011")).expect("both switches open the debugger");
         assert_eq!(
@@ -1679,6 +1692,16 @@ mod tests {
             probe_browser_args(true, Some(" 19011 ")).as_deref(),
             Some("--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1")
         );
+    }
+
+    // A shipped build has no debugger at all: this is the difference between a
+    // test-only probe and a flag anyone running as the same user could set, so
+    // it fails if the feature gate is taken off.
+    #[test]
+    #[cfg(not(feature = "probe"))]
+    fn a_build_without_the_probe_feature_cannot_open_a_debugger() {
+        assert_eq!(probe_browser_args(true, Some("19011")), None);
+        assert_eq!(developer_probe_args(), None);
     }
 
     // The close button is the only way most people leave. Choosing "no" to the

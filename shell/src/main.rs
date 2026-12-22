@@ -2102,6 +2102,8 @@ mod probe_args_tests {
         assert!(media_probe_requested(Some("1")));
         assert!(!media_probe_requested(Some("0")));
         assert!(!media_probe_requested(None));
+    }
+}
 
 #[cfg(test)]
 mod asset_serving {

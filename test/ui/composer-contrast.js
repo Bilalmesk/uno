@@ -63,7 +63,10 @@ function contrast(a, b) {
           ['plus button', style('#btn-plus').color, toolBackground('#btn-plus'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ['settings button', style('#btn-settings').color, style('.sidebar').backgroundColor, 3],
-          ['placeholder', style('#composer', '::placeholder').color, style('#composer').backgroundColor, 4.5],
+          // The field has no surface of its own any more: the text sits on the
+          // pill, so that is the backdrop the placeholder has to be read on.
+          ['placeholder', style('#composer', '::placeholder').color,
+            style('#composer').backgroundColor === 'rgba(0, 0, 0, 0)' ? style('.composer-pill').backgroundColor : style('#composer').backgroundColor, 4.5],
           ['attachment recipient', style('.attachment-target').color, style('#attachment-review').backgroundColor, 4.5],
         ];
         const size = document.createElement('div');

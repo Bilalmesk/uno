@@ -303,9 +303,23 @@
         </section>
 
         <footer class="composer">
-          <button type="button" class="icon-btn" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
+          <div class="composer-pill">
+          <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
           </button>
+          <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
+          <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
+          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
+          <div class="voice-bar" id="voice-bar" hidden>
+            <span class="voice-dot" aria-hidden="true"></span>
+            <span class="voice-time" id="voice-time" role="timer">0:00</span>
+            <button type="button" class="icon-btn small" id="voice-cancel" title="Cancel recording" aria-label="Cancel recording"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+            <button type="button" class="send" id="voice-send" title="Send the voice message" aria-label="Send the voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg></button>
+          </div>
+          <button type="button" class="icon-btn composer-tool" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
+          </button>
+          </div>
           <div class="attach-menu" id="attach-menu" role="menu" aria-label="Attach" hidden>
             <button type="button" role="menuitem" id="btn-attach" data-attach="media">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg>
@@ -345,18 +359,6 @@
             <div class="emoji-body" id="emoji-body" role="tabpanel" tabindex="-1"></div>
             <div class="emoji-foot" id="emoji-foot"></div>
           </div>
-          <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
-          <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
-          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
-          <div class="voice-bar" id="voice-bar" hidden>
-            <span class="voice-dot" aria-hidden="true"></span>
-            <span class="voice-time" id="voice-time" role="timer">0:00</span>
-            <button type="button" class="icon-btn small" id="voice-cancel" title="Cancel recording" aria-label="Cancel recording"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-            <button type="button" class="send" id="voice-send" title="Send the voice message" aria-label="Send the voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg></button>
-          </div>
-          <button type="button" class="icon-btn" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
-          </button>
           <button type="button" class="send" id="btn-mic" title="Record a voice message" aria-label="Record a voice message" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
           </button>

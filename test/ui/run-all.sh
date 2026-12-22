@@ -562,6 +562,11 @@ run node test/ui/chat-list-paging.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. A voice note recorded in a chat
+# reaches the upload API addressed to that chat, a note is never posted into a
+# chat the person navigated to, and a recorder that cannot be built releases the
+# microphone instead of leaving it open. Only capture is stubbed.
+run node test/ui/voice-send.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js

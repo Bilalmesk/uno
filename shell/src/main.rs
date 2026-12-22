@@ -1844,27 +1844,28 @@ mod tests {
     // debugger on a machine nobody asked for one on.
     #[test]
     fn a_normal_launch_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(false, None), None);
-        assert_eq!(probe_browser_args(false, Some("")), None);
-        assert_eq!(probe_browser_args(false, Some("0")), None);
-        assert_eq!(probe_browser_args(false, Some("not-a-port")), None);
-        assert_eq!(probe_browser_args(false, Some("70000")), None);
+        assert_eq!(probe_browser_args(false, None, false), None);
+        assert_eq!(probe_browser_args(false, Some(""), false), None);
+        assert_eq!(probe_browser_args(false, Some("0"), false), None);
+        assert_eq!(probe_browser_args(false, Some("not-a-port"), false), None);
+        assert_eq!(probe_browser_args(false, Some("70000"), false), None);
         // A port on its own is not a probe launch.
-        assert_eq!(probe_browser_args(false, Some("19011")), None);
+        assert_eq!(probe_browser_args(false, Some("19011"), false), None);
     }
 
     #[test]
     fn a_probe_flag_without_a_port_asks_for_no_debugger() {
-        assert_eq!(probe_browser_args(true, None), None);
-        assert_eq!(probe_browser_args(true, Some("")), None);
-        assert_eq!(probe_browser_args(true, Some("0")), None);
-        assert_eq!(probe_browser_args(true, Some("not-a-port")), None);
+        assert_eq!(probe_browser_args(true, None, false), None);
+        assert_eq!(probe_browser_args(true, Some(""), false), None);
+        assert_eq!(probe_browser_args(true, Some("0"), false), None);
+        assert_eq!(probe_browser_args(true, Some("not-a-port"), false), None);
     }
 
     #[test]
     #[cfg(feature = "probe")]
     fn a_probe_launch_asks_for_a_loopback_debugger() {
-        let args = probe_browser_args(true, Some("19011")).expect("both switches open the debugger");
+        let args = probe_browser_args(true, Some("19011"), false)
+            .expect("both switches open the debugger");
         assert_eq!(
             args,
             "--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1"
@@ -1872,7 +1873,7 @@ mod tests {
         assert!(!args.contains("0.0.0.0"));
         assert!(args.contains("--remote-debugging-address=127.0.0.1"));
         assert_eq!(
-            probe_browser_args(true, Some(" 19011 ")).as_deref(),
+            probe_browser_args(true, Some(" 19011 "), false).as_deref(),
             Some("--remote-debugging-port=19011 --remote-debugging-address=127.0.0.1")
         );
     }
@@ -1883,7 +1884,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "probe"))]
     fn a_build_without_the_probe_feature_cannot_open_a_debugger() {
-        assert_eq!(probe_browser_args(true, Some("19011")), None);
+        assert_eq!(probe_browser_args(true, Some("19011"), false), None);
         assert_eq!(developer_probe_args(), None);
     }
 

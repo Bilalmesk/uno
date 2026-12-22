@@ -47,7 +47,6 @@ const puppeteer = require('puppeteer-core');
       return request.continue();
     });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#btn-settings', { visible: true });
           // Reading view below 900 hides the sidebar and the gear on it: back first.
       if (await page.evaluate(() => {
         const gear = document.querySelector('#btn-settings');

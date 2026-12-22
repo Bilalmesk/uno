@@ -4523,6 +4523,7 @@ function placePopupMenu(menu, point, bounds) {
 }
 
 function focusMenuFirst(menu) {
+  menu.scrollTop = 0;
   menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
 }
 
@@ -4548,7 +4549,17 @@ function bindPopupMenuKeys(menu, close) {
       default: return;
     }
     event.preventDefault();
-    items[next]?.focus({ preventScroll: true });
+    const item = items[next];
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    // Keep the history and outer layers still. Only reveal the focused row
+    // within this popup, which can be shorter than its list of actions.
+    if (menu.scrollHeight <= menu.clientHeight) return;
+    const top = menu.getBoundingClientRect().top + menu.clientTop;
+    const bottom = top + menu.clientHeight;
+    const row = item.getBoundingClientRect();
+    if (row.top < top) menu.scrollTop += Math.floor(row.top - top);
+    else if (row.bottom > bottom) menu.scrollTop += Math.ceil(row.bottom - bottom);
   });
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close(false);

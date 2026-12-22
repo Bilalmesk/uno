@@ -459,7 +459,78 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	if err := st.foldSearchIndex(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// searchFoldVersion is the fold the search index was built with. A cache written
+// before the index was folded holds raw text in messages_fts, where the article
+// and the hamza decide whether a search finds anything, so that index is rebuilt
+// once - otherwise the fix would only help messages that arrive after the
+// upgrade, and the ones already on disk are the ones someone is searching.
+const searchFoldVersion = "1"
+
+// foldSearchIndex rewrites the search index in the folded form, once per fold
+// version. The marker is a row in kv, so a cache that already matches is not
+// touched again on every start, and a later change to the fold is a version bump
+// rather than a guess.
+func (s *Store) foldSearchIndex() error {
+	var version string
+	err := s.db.QueryRow(`SELECT v FROM kv WHERE k = 'search_fold'`).Scan(&version)
+	if err == nil && version == searchFoldVersion {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the search fold version: %w", err)
+	}
+	rows, err := s.db.Query(`SELECT peer_key, msg_id, text FROM messages WHERE TRIM(text) <> ''`)
+	if err != nil {
+		return fmt.Errorf("read the messages to reindex: %w", err)
+	}
+	type indexed struct {
+		peerKey string
+		msgID   int64
+		text    string
+	}
+	var all []indexed
+	for rows.Next() {
+		var row indexed
+		if err := rows.Scan(&row.peerKey, &row.msgID, &row.text); err != nil {
+			rows.Close()
+			return fmt.Errorf("read a message to reindex: %w", err)
+		}
+		all = append(all, row)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("reindex the search: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts`); err != nil {
+		return fmt.Errorf("clear the search index: %w", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare the search index: %w", err)
+	}
+	defer stmt.Close()
+	for _, row := range all {
+		if _, err := stmt.Exec(foldSearchText(row.text), row.peerKey, row.msgID); err != nil {
+			return fmt.Errorf("reindex message %d: %w", row.msgID, err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES ('search_fold', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, searchFoldVersion); err != nil {
+		return fmt.Errorf("record the search fold version: %w", err)
+	}
+	return tx.Commit()
 }
 
 // Close releases the database.
@@ -757,7 +828,7 @@ RETURNING text, deleted, auto_delete`,
 		return false, err
 	}
 	if strings.TrimSpace(text) != "" {
-		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, text, m.PeerKey, m.MsgID); err != nil {
+		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, foldSearchText(text), m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 	}
@@ -902,17 +973,38 @@ func (s *Store) Search(query string, limit int) ([]SearchHit, error) {
 	return s.SearchPeer(query, "", limit)
 }
 
-// SearchPeer restricts cached full-text search to one chat when peerKey is set.
-func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 40
-	}
-	q := `
+// searchHitSelect is the shape of a hit, shared by the two ways of matching:
+// the word index, and the scan that runs when the word index found nothing.
+const searchHitSelect = `
 SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts, m.edit_hide,
        COALESCE(p.title, ''), COALESCE(p.is_deleted, 0)
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
-LEFT JOIN peers p ON p.key = m.peer_key
+LEFT JOIN peers p ON p.key = m.peer_key`
+
+// SearchPeer restricts cached full-text search to one chat when peerKey is set.
+//
+// Two ways of matching, in that order. The word index answers first, because it
+// is what a prefix search is for. When it answers with nothing, the same words
+// are looked for inside the text instead: Arabic attaches its article and its
+// prepositions to the noun, so "كتاب" and "وبالكتاب" are one word to a person
+// and two to a tokenizer, and a word index alone would answer "no messages" to
+// a search that should find them. Telegram matches inside the text, which is
+// why the same query finds them there. The scan runs only on an empty answer,
+// because it reads every indexed message.
+func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	hits, err := s.searchPeerWords(query, peerKey, limit)
+	if err != nil || len(hits) > 0 {
+		return hits, err
+	}
+	return s.searchPeerContains(query, peerKey, limit)
+}
+
+func (s *Store) searchPeerWords(query, peerKey string, limit int) ([]SearchHit, error) {
+	q := searchHitSelect + `
 WHERE messages_fts MATCH ?`
 	args := []any{ftsQuery(query)}
 	if peerKey != "" {
@@ -921,6 +1013,36 @@ WHERE messages_fts MATCH ?`
 	}
 	q += " ORDER BY m.ts DESC, m.peer_key, m.msg_id DESC LIMIT ?"
 	args = append(args, limit)
+	return s.searchHits(q, args)
+}
+
+// searchPeerContains looks for every word inside the indexed text rather than at
+// the start of a token.
+//
+// Nothing here can reach LIKE as a wildcard: foldedWords keeps letters and
+// digits and drops the rest, so a typed % or _ is already gone by the time the
+// pattern is built.
+func (s *Store) searchPeerContains(query, peerKey string, limit int) ([]SearchHit, error) {
+	words := foldedWords(query)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	q := searchHitSelect + "\nWHERE 1 = 1"
+	args := make([]any, 0, len(words)+2)
+	for _, word := range words {
+		q += " AND f.text LIKE ?"
+		args = append(args, "%"+word+"%")
+	}
+	if peerKey != "" {
+		q += " AND m.peer_key = ?"
+		args = append(args, peerKey)
+	}
+	q += " ORDER BY m.ts DESC, m.peer_key, m.msg_id DESC LIMIT ?"
+	args = append(args, limit)
+	return s.searchHits(q, args)
+}
+
+func (s *Store) searchHits(q string, args []any) ([]SearchHit, error) {
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1002,23 +1124,73 @@ func boolInt(b bool) int {
 // ftsQuery turns arbitrary user input into a safe prefix query: only letters
 // and digits survive, each term becomes a prefix, and everything is ANDed.
 func ftsQuery(q string) string {
+	words := foldedWords(q)
+	if len(words) == 0 {
+		return "\"\""
+	}
+	out := make([]string, 0, len(words))
+	for _, word := range words {
+		out = append(out, word+"*")
+	}
+	return strings.Join(out, " ")
+}
+
+// foldedWords is the query the way the index stores text: folded, and reduced
+// to what a tokenizer keeps, one word per element. A query of punctuation and
+// emoji therefore has no words at all rather than a syntax error.
+func foldedWords(q string) []string {
 	fields := strings.Fields(q)
 	out := make([]string, 0, len(fields))
-	for _, f := range fields {
+	for _, field := range fields {
 		clean := strings.Map(func(r rune) rune {
 			if unicode.IsLetter(r) || unicode.IsDigit(r) {
 				return r
 			}
 			return -1
-		}, f)
+		}, foldSearchText(field))
 		if clean != "" {
-			out = append(out, clean+"*")
+			out = append(out, clean)
 		}
 	}
-	if len(out) == 0 {
-		return "\"\""
+	return out
+}
+
+// foldSearchText is the form the search index stores and the form every query
+// is folded to, so both sides agree on what a word is.
+//
+// Arabic writes one word several ways: with or without the hamza on the alef,
+// with the ta marbuta or the ha, with the alef maqsura or the ya, with or
+// without the short vowels, and with tatweel stretched through it. A tokenizer
+// treats each of those as a different word, so a search for what the person
+// typed misses what was actually sent - and the default search scope is this
+// index, so that is the search they get.
+//
+// Only the index's copy and the query go through this. messages.text keeps the
+// characters that were sent: the bubble shows them, a copy hands them back, and
+// nothing here is allowed to rewrite a message.
+func foldSearchText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == 0x0640:
+			continue // tatweel: a stretch, not a letter
+		case r >= 0x064B && r <= 0x065F, r == 0x0670, r >= 0x06D6 && r <= 0x06ED:
+			continue // harakat and Quranic marks: vowels, not consonants
+		case r == 0x0622 || r == 0x0623 || r == 0x0625 || r == 0x0671:
+			r = 0x0627 // alef with madda, hamza above, hamza below, wasla -> bare alef
+		case r == 0x0649:
+			r = 0x064A // alef maqsura -> ya
+		case r == 0x0629:
+			r = 0x0647 // ta marbuta -> ha
+		case r >= 0x0660 && r <= 0x0669:
+			r = '0' + (r - 0x0660) // Arabic-Indic digits
+		case r >= 0x06F0 && r <= 0x06F9:
+			r = '0' + (r - 0x06F0) // Extended Arabic-Indic digits
+		}
+		b.WriteRune(r)
 	}
-	return strings.Join(out, " ")
+	return b.String()
 }
 
 // ensureColumn adds a column to an existing table when it is missing, so an

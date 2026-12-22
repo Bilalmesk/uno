@@ -559,28 +559,29 @@ fn is_internal(url: &str) -> bool {
 /// capability. Kept apart from the COM handler below so the rule itself can be
 /// tested without a webview.
 ///
-/// Our own page may have the microphone and the camera. Everything else is
-/// denied, including for our own page: notifications, geolocation, clipboard
-/// reads, MIDI, sensors, and any permission a later runtime adds. The camera is
-/// allowed beside the microphone because it is the same kind of request from the
-/// same page and a call surface would ask for it next; the interface asks for
-/// neither today except the microphone, for a voice note.
+/// Our own page may have the microphone. Everything else is denied, including
+/// for our own page: the camera, notifications, geolocation, clipboard reads,
+/// MIDI, sensors, and any permission a later runtime adds.
+///
+/// The microphone is the only permission the interface asks for today, for a
+/// voice note. The camera is denied on purpose: there is no call surface, so
+/// nothing on screen would show a camera being used, and a permission for a
+/// surface that does not exist is an open door with no owner. It comes back in
+/// the change that lands the call surface, where it can be tested both ways.
 #[cfg(windows)]
 fn permission_decision(
     uri: &str,
     kind: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_KIND,
 ) -> webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
     };
     // `is_internal` counts a blank page as ours, because a blank page cannot
     // navigate anywhere. A blank origin asking for the microphone is a different
     // question, and the answer to that one is no.
     let ours = !uri.is_empty() && uri != "about:blank" && is_internal(uri);
-    let device = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-        || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA;
-    if ours && device {
+    if ours && kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
         COREWEBVIEW2_PERMISSION_STATE_ALLOW
     } else {
         COREWEBVIEW2_PERMISSION_STATE_DENY
@@ -1957,15 +1958,10 @@ mod permission_tests {
     ];
 
     #[test]
-    fn our_page_may_use_the_microphone_and_the_camera() {
+    fn our_page_may_use_the_microphone() {
         for page in OURS {
             assert_eq!(
                 permission_decision(page, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE),
-                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-                "{page}"
-            );
-            assert_eq!(
-                permission_decision(page, COREWEBVIEW2_PERMISSION_KIND_CAMERA),
                 COREWEBVIEW2_PERMISSION_STATE_ALLOW,
                 "{page}"
             );
@@ -1974,9 +1970,12 @@ mod permission_tests {
 
     #[test]
     fn our_page_may_use_nothing_else() {
-        // The last kind does not exist yet. It is there so a runtime that adds
-        // one gets denied without anyone remembering to come back here.
+        // The camera is here because there is no call surface yet, and a
+        // permission for a surface that does not exist is an open door. The last
+        // kind does not exist yet either, so a runtime that adds one gets denied
+        // without anyone remembering to come back here.
         for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
             COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
             COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
             COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,

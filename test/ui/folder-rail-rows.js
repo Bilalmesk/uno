@@ -140,7 +140,95 @@ const puppeteer = require('puppeteer-core');
         });
       }
     }
-    console.log('Every rail row is one box on one axis, with or without an icon, in both directions.');
+
+    // Two states a real person meets and nobody had photographed: a fresh
+    // account with only the built-in folders, and more folders than the rail
+    // has room for. The second is where a card used to run under the settings
+    // button, which is the one thing the rail must never hide.
+    const openRail = async (settings) => {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.setViewport({ width: 1120, height: settings.height || 700 });
+      await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'en'));
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        const dest = new URL(req.url());
+        if (dest.origin !== new URL(url).origin) return req.abort();
+        if (dest.pathname !== '/api/dialogs') return req.continue();
+        return req.respond({
+          contentType: 'application/json',
+          body: JSON.stringify({ dialogs, chat_folders: { filters: settings.filters } }),
+        });
+      });
+      await page.goto(url, { waitUntil: 'networkidle2' });
+      await page.waitForSelector('#folders .chip', { visible: true });
+      await page.click('#btn-settings');
+      await page.select('#folder-position', 'side');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#folder-rail .chip', { visible: true });
+      return { page, errors, context };
+    };
+    // A card the list clips away is not drawn over anything, so the overlap is
+    // measured against the part of the card the list actually shows.
+    const cardsOverSettings = (page) => page.evaluate(() => {
+      const btn = document.querySelector('#btn-settings').getBoundingClientRect();
+      const list = document.querySelector('#folders').getBoundingClientRect();
+      return [...document.querySelectorAll('#folder-rail .chip')].filter((chip) => {
+        const r = chip.getBoundingClientRect();
+        const top = Math.max(r.top, list.top);
+        const bottom = Math.min(r.bottom, list.bottom);
+        return bottom > top && bottom > btn.top && top < btn.bottom && r.right > btn.left && r.left < btn.right;
+      }).length;
+    });
+
+    {
+      // A fresh account: Telegram's built-in folders and nothing custom.
+      const { page, errors, context } = await openRail({ filters: [{ id: 0 }] });
+      try {
+        const labels = await page.$$eval('#folder-rail .chip .folder-label', (els) => els.map((el) => el.textContent));
+        const heights = await page.$$eval('#folder-rail .chip', (els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert.ok(labels.length >= 5, 'a fresh account draws its built-in folders: ' + JSON.stringify(labels));
+        assert.equal(new Set(heights).size, 1, 'the built-in cards are one height: ' + heights.join('/'));
+        assert.equal(await cardsOverSettings(page), 0, 'no card sits over the settings button on a fresh account');
+        assert.deepEqual(errors, [], 'a fresh account raises no page error');
+      } finally { await context.close(); }
+    }
+
+    {
+      // More folders than fit: the list scrolls, the settings button stays
+      // clear, and the last card can be reached.
+      const many = [{ id: 0 },
+        ...Array.from({ length: 16 }, (_, i) => ({ id: 31 + i, title: 'Project ' + (31 + i), emoticon: i % 3 === 0 ? '📁' : '' }))];
+      const { page, errors, context } = await openRail({ filters: many, height: 620 });
+      try {
+        const box = await page.$eval('#folders', (el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+        assert.ok(box.scroll > box.client, 'more folders than fit makes the list scroll: ' + JSON.stringify(box));
+        assert.equal(await cardsOverSettings(page), 0, 'no card is drawn over the settings button when the rail overflows');
+        await page.$eval('#folders', (el) => { el.scrollTop = el.scrollHeight; });
+        const scrolled = await page.$eval('#folders', (el) => Math.round(el.scrollTop));
+        assert.ok(scrolled > 0, 'the overflowing list actually scrolls, scrollTop ' + scrolled);
+        const last = await page.evaluate(() => {
+          const el = document.querySelector('#folders');
+          const chips = [...el.querySelectorAll('.chip')];
+          const chip = chips[chips.length - 1].getBoundingClientRect();
+          const list = el.getBoundingClientRect();
+          const btn = document.querySelector('#btn-settings').getBoundingClientRect();
+          return {
+            visible: chip.bottom <= list.bottom + 1 && chip.top >= list.top - 1,
+            overButton: Math.min(chip.bottom, list.bottom) > Math.max(chip.top, list.top) &&
+              Math.min(chip.bottom, list.bottom) > btn.top && Math.max(chip.top, list.top) < btn.bottom,
+            listBottom: Math.round(list.bottom), cardBottom: Math.round(chip.bottom), buttonTop: Math.round(btn.top),
+          };
+        });
+        assert.equal(last.visible, true, 'scrolling reaches the last card: ' + JSON.stringify(last));
+        assert.equal(last.overButton, false, 'the last card stays clear of the settings button: ' + JSON.stringify(last));
+        assert.deepEqual(errors, [], 'an overflowing rail raises no page error');
+      } finally { await context.close(); }
+    }
+
+    console.log('Every rail row is one box on one axis, with or without an icon, in both directions; a fresh account and an overflowing rail keep the settings button clear.');
   } finally {
     await browser.close();
   }

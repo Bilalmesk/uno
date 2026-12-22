@@ -362,6 +362,7 @@ const AR = {
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
+  'The conversation changed. The recording was discarded.': 'تغيّرت المحادثة. تم تجاهل التسجيل.',
   'The conversation changed. The voice note was not sent.': 'تغيّرت المحادثة. لم تُرسل الرسالة الصوتية.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
@@ -10507,6 +10508,12 @@ function installVoiceCapture() {
       target = null;
       stopTracks();
     },
+    // Whether the chat this recording was bound to is still the live one. The
+    // row asks on every repaint, so a person who leaves the chat mid-recording
+    // hears about it then rather than at send time.
+    destinationCurrent() {
+      return !!target && isAttachmentTarget(target);
+    },
   };
 }
 
@@ -10532,7 +10539,10 @@ async function sendVoiceNote(blob, seconds, target) {
 }
 
 function voiceCapable() {
-  return state.status?.caps?.voice === true && !!voiceCapture && voiceInputPresent && !!state.active;
+  // A destination too: a mic drawn where there is nowhere to send to is a dead
+  // button, and pressing it would swallow the error that says so.
+  return state.status?.caps?.voice === true && !!voiceCapture && voiceInputPresent &&
+    !!state.active && !!attachmentTarget();
 }
 
 // Read once at boot and on every device change. A device list that cannot be
@@ -10559,6 +10569,15 @@ function paintComposerControls() {
   const send = $('#btn-send');
   const bar = $('#voice-bar');
   if (!mic || !send || !bar) return;
+  // A recording belongs to the chat it started in. If that chat goes away - a
+  // search, a selection, another conversation - the bar closes now and the
+  // person is told, rather than the note disappearing silently at send time.
+  if (voiceRecording && voiceCapture && typeof voiceCapture.destinationCurrent === 'function' &&
+      !voiceCapture.destinationCurrent()) {
+    finishVoice(false);
+    toast(t('The conversation changed. The recording was discarded.'), true);
+    return;
+  }
   const recording = !!voiceRecording;
   const capable = voiceCapable();
   const content = composerHasContent();

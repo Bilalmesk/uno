@@ -200,8 +200,19 @@ const CAPTURE = () => {
     check('the microphone was released after sending',
       await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
 
-    // 2. Recorded in one chat, navigated to another, pressed Send: the note is
-    //    not posted into a conversation it was not recorded for.
+    // 2. No destination, no mic: a button drawn where there is nowhere to send
+    //    is a dead control, and pressing it would swallow the error.
+    await page.evaluate(() => { state.selectMode = true; paintComposerControls(); });
+    check('no mic where there is nowhere to send',
+      await page.evaluate(() => document.querySelector('#btn-mic').hidden), 'the mic was drawn');
+    await page.evaluate(() => { state.selectMode = false; paintComposerControls(); });
+    check('the mic comes back when there is a destination again',
+      await page.evaluate(() => !document.querySelector('#btn-mic').hidden), 'the mic stayed hidden');
+
+    // 3. Recorded in one chat, then the person leaves it: the bar closes there
+    //    and then, and they are told the recording went with it - rather than the
+    //    note being dropped silently when they press Send, or posted into a
+    //    conversation it was not recorded for.
     await page.click('#btn-mic');
     await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
     await sleep(400);
@@ -209,16 +220,23 @@ const CAPTURE = () => {
       const row = document.querySelector('#chatlist .row[data-peer="user:2"]');
       if (row) row.click();
     });
-    await sleep(500);
-    await page.evaluate(() => document.querySelector('#voice-send').click());
-    await sleep(800);
-    const second = await uploads();
-    check('a note is not posted into the chat the person navigated to',
-      second.length === 1, `${second.length} upload(s)`);
-    check('the microphone is released when that note is dropped',
+    let barClosed = true;
+    try {
+      await page.waitForFunction(() => document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    } catch {
+      barClosed = false;
+    }
+    await sleep(300);
+    check('leaving the chat mid-recording closes the recording bar', barClosed, 'the bar stayed up');
+    check('the person is told the recording was discarded',
+      await page.evaluate(() => [...document.querySelectorAll('#toasts .toast')]
+        .some((node) => /discarded/i.test(node.textContent))), 'no message was shown');
+    check('nothing is posted into the chat the person navigated to',
+      (await uploads()).length === 1, `${(await uploads()).length} upload(s)`);
+    check('the microphone is released when the recording is discarded',
       await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
 
-    // 3. A recorder that cannot be built must not leave the microphone open.
+    // 4. A recorder that cannot be built must not leave the microphone open.
     await page.evaluate(() => {
       window.MediaRecorder = class { constructor() { throw new Error('no encoder'); } };
     });

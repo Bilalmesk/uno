@@ -933,7 +933,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-archive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
 .row-archive[aria-pressed="true"] { color: var(--accent); }
 .row-archive[aria-busy="true"] { opacity: 1; cursor: wait; }
-@media (hover: none) { .row-archive { opacity: .85; } }
+/* A finger cannot hover, so on a touch screen the button stays out. A window
+   that reports no hover but still has a fine pointer - a webview launched
+   without one, a headless browser - is not a touch screen, and showing it there
+   put a small box beside every chat in the list. */
+@media (hover: none) and (pointer: coarse) { .row-archive { opacity: .85; } }
 /* Back out of the archive section from its header. */
 .archive-back { flex: none; }
 html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }

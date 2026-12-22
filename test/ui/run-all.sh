@@ -357,6 +357,10 @@ start_fixture 8942 || exit 1
 run node test/ui/archive-section.js http://127.0.0.1:8942/
 stop_fixture
 
+start_fixture 8966 || exit 1
+run node test/ui/row-archive-pointer.js http://127.0.0.1:8966/
+stop_fixture
+
 # Opening an unread chat lands on its first unread message and stays unread
 # until the messages are walked through: its own fixture, with a read floor
 # far below the top of the chat. The fixture is this shell's own child, like

@@ -45,14 +45,17 @@ function Assert-UpgradeShutdown($Previous, [object[]]$Remaining, [string]$Trace,
     }
     $handled = [regex]::Match($Trace, '(?m)^shell: close: quitting, asked from outside\r?$')
     $waited = [regex]::Match($Trace, '(?m)^shell: close: quit asked from outside, app gone: true\r?$')
-    if ($Mode -eq 'legacy') {
+    # The released arm upgrades a shell that already has the quit helper, so it
+    # expects the graceful path; only the 0.1.49 arm still exercises WiX's
+    # force-close fallback.
+    if ($Mode -eq 'graceful' -or $Mode -eq 'released') {
+        if ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {
+            throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
+        }
+    } elseif ($Previous.ExitCode -ne 1 -or $handled.Success -or $waited.Success) {
         # WiX CloseApplication sets TerminateProcess=1. A normal exit, or a
         # helper trace, would not exercise the fallback on this old version.
-        if ($Previous.ExitCode -ne 1 -or $handled.Success -or $waited.Success) {
-            throw "The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))"
-        }
-    } elseif ($Previous.ExitCode -ne 0 -or -not $handled.Success -or -not $waited.Success -or $handled.Index -ge $waited.Index) {
-        throw "The previous shell did not handle and complete the installer quit request (exit $($Previous.ExitCode))"
+        throw "The legacy shell did not exercise WiX's force-close fallback (exit $($Previous.ExitCode))"
     }
 }
 function Wait-UnoBundleEntry([version]$CandidateVersion) {

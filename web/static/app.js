@@ -10441,78 +10441,86 @@ let voiceInputPresent = false;
 // shows no button rather than one that does nothing.
 function installVoiceCapture() {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
-  let stream = null;
-  let recorder = null;
-  let chunks = [];
-  let startedAt = 0;
-  // The destination, bound before the microphone opens. A recording belongs to
-  // the chat it was started in: reading the destination when Send is pressed
-  // would post the note wherever the person had navigated to by then.
-  let target = null;
-  const stopTracks = () => {
-    try { stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
-    stream = null;
-  };
   const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
     .find((type) => { try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; } }) || '';
+  // Everything a recording owns lives on the session that owns it: its stream, its
+  // recorder, its chunks, its start time and its destination. Keeping any of them
+  // beside the recorder - in this closure - meant a second recording that began
+  // while the first was stopping rewrote them, and the first one's stop handler
+  // then built its blob from the second one's chunks and sent it to the first
+  // one's chat, while releasing the second one's microphone. A session now carries
+  // its own state, and nothing a later session does can reach an earlier one.
+  let current = null;
+  const release = (session) => {
+    try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+    session.stream = null;
+  };
   voiceCapture = {
     async start() {
       // No destination, no recording: a note that cannot be sent anywhere must
       // not open the microphone in the first place.
-      target = attachmentTarget();
-      if (!target) throw new Error('no conversation to record into');
+      const destination = attachmentTarget();
+      if (!destination) throw new Error('no conversation to record into');
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination };
       const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream = acquired;
+      session.stream = acquired;
       try {
         const type = pickType();
-        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        chunks = [];
-        recorder.addEventListener('dataavailable', (event) => { if (event.data && event.data.size) chunks.push(event.data); });
+        const recorder = new MediaRecorder(acquired, type ? { mimeType: type } : undefined);
+        session.recorder = recorder;
+        recorder.addEventListener('dataavailable', (event) => {
+          if (event.data && event.data.size) session.chunks.push(event.data);
+        });
         recorder.start();
-        startedAt = Date.now();
+        session.startedAt = Date.now();
       } catch (error) {
         // The microphone is already open here. A recorder that cannot be built or
         // started must not leave it open: the person granted capture to an app
         // that would otherwise hold it with no bar to cancel and no way to give it
         // back.
-        recorder = null;
-        chunks = [];
-        target = null;
-        stopTracks();
+        release(session);
         throw error;
       }
+      current = session;
+      return session;
     },
     stop() {
-      const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      const destination = target;
-      target = null;
+      // The session is taken off `current` before anything asynchronous happens,
+      // so the handler below closes over this session and cannot see a later one.
+      const session = current;
+      current = null;
+      if (!session) return Promise.resolve(null);
+      const seconds = Math.max(1, Math.round((Date.now() - session.startedAt) / 1000));
       return new Promise((resolve) => {
-        if (!recorder) { stopTracks(); resolve(null); return; }
+        const recorder = session.recorder;
+        if (!recorder) { release(session); resolve(null); return; }
         const type = recorder.mimeType || 'audio/webm';
         recorder.addEventListener('stop', () => {
-          const blob = new Blob(chunks, { type });
-          chunks = [];
-          recorder = null;
-          stopTracks();
+          const blob = new Blob(session.chunks, { type });
+          session.chunks = [];
+          session.recorder = null;
+          release(session);
           resolve(blob);
         }, { once: true });
-        try { recorder.stop(); } catch (e) { stopTracks(); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, destination));
+        try { recorder.stop(); } catch (e) { release(session); resolve(null); }
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
       // the microphone is released and no file is ever created.
-      try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* already stopped */ }
-      chunks = [];
-      recorder = null;
-      target = null;
-      stopTracks();
+      const session = current;
+      current = null;
+      if (!session) return;
+      try { if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop(); } catch (e) { /* already stopped */ }
+      session.chunks = [];
+      session.recorder = null;
+      release(session);
     },
     // Whether the chat this recording was bound to is still the live one. The
     // row asks on every repaint, so a person who leaves the chat mid-recording
     // hears about it then rather than at send time.
     destinationCurrent() {
-      return !!target && isAttachmentTarget(target);
+      return !!current && isAttachmentTarget(current.target);
     },
   };
 }
@@ -17175,7 +17183,10 @@ function bindApp() {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      finishVoice(true);
+      // Enter does what the control in front of the person does. On Cancel that
+      // is cancelling: sending from a focused Cancel button threw away a
+      // recording the person was trying to keep.
+      finishVoice(event.target?.id !== 'voice-cancel');
     }
   });
   $('#btn-emoji').addEventListener('click', (e) => {

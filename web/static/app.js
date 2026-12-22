@@ -14117,6 +14117,20 @@ function handleEvent(name, payload) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
       }
+      // Two numbers, so a delay names its side rather than being guessed at:
+      // the core's lag from Telegram's own timestamp on the message, and the gap
+      // from the core seeing it to this window handling it. Nothing here delays
+      // or retries anything; it only records what happened.
+      if (Number.isFinite(payload.lag_ms) || Number.isFinite(payload.received_at)) {
+        const now = Date.now();
+        window.__unoLatency = {
+          msgID: msg.msg_id,
+          peerKey: msg.peer_key,
+          telegramToCoreMs: Number.isFinite(payload.lag_ms) ? payload.lag_ms : null,
+          coreToPageMs: Number.isFinite(payload.received_at) ? now - payload.received_at : null,
+          at: now,
+        };
+      }
       // A message landing while the reader is in a historical view (an unread
       // jump, a linked post or a search hit) is not on screen: it belongs on
       // the badge until the chat is actually read to the bottom, the same as a

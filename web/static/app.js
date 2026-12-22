@@ -881,6 +881,8 @@ Object.assign(AR, {
   'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
   'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
   'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
+  'You can try again now.': 'يمكنك المحاولة الآن مجددًا.',
+  'Saving to your Telegram account…': 'جارٍ الحفظ في حسابك على تيليجرام…',
 });
 
 function pickLang() {
@@ -1749,7 +1751,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
-      field.textContent = 'You can try again now.';
+      field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
     }
@@ -13376,7 +13378,7 @@ async function saveReadTimePrivacy() {
   const hide = choice.value === 'hide';
   choice.disabled = true;
   save.disabled = true;
-  status.textContent = 'Saving to your Telegram account…';
+  status.textContent = t('Saving to your Telegram account…');
   const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
   try {
     const data = await api('/api/privacy/read-time', {

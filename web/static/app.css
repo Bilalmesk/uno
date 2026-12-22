@@ -1917,6 +1917,27 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-head h3 { min-inline-size: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .vault-head-actions { display: flex; align-items: center; gap: 8px; }
 .vault-sub { padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
+.vault-index { padding: 0 18px 10px; font-size: 12.5px; }
+#vault-index-toggle::after {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 8px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  vertical-align: 0.18em;
+  transform: rotate(45deg);
+}
+#vault-index-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.vault-index-panel { margin-block-start: 6px; padding: 8px 10px; background: var(--fill-2); border-radius: 8px; }
+.vault-index-panel p { color: var(--text-2); margin: 0; }
+.vault-index-panel p:empty { display: none; }
+.vault-index-panel button { margin-block-start: 6px; }
+.vault-index-totals { margin: 0; display: grid; gap: 4px; }
+.vault-index-totals > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.vault-index-totals dt { color: var(--text-2); }
+.vault-index-totals dd { margin: 0; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
 .vault-body { flex: 1; overflow-y: auto; padding: 0 18px 12px; }
 .vault-empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 .vault-series { border-top: 1px solid var(--line-soft); padding: 12px 0; }

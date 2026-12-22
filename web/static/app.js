@@ -96,6 +96,17 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Indexed here': 'المفهرس هنا',
+  'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
+  'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
+  'Showing indexed posts before a scan has finished.': 'تُعرض المنشورات المفهرسة قبل اكتمال الفحص.',
+  'Indexed posts': 'المنشورات المفهرسة',
+  'Indexed variants': 'النُسخ المفهرسة',
+  'Known size total': 'إجمالي الأحجام المعروفة',
+  'Variants with unknown size': 'النُسخ مجهولة الحجم',
+  'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
+  'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
+  'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -9394,6 +9405,8 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  // The Vault is the index of the peer it was opened for.
+  if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
@@ -13078,6 +13091,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        if (vaultIndexView) closeVault();
         clearStoriesView();
         invalidateAccountSessions();
         cancelUnknownChatRefresh();
@@ -14117,13 +14131,98 @@ async function openLink(raw, origin = document.activeElement) {
 // come from it. Everything here is a read of /api/vault plus two actions, so a
 // channel nobody has scanned shows an empty state rather than a spinner.
 const vaultState = { peer: '', data: null, request: 0 };
+let vaultIndexView = null;
+let vaultIndexScan = null;
+
+function vaultIndexCurrent(view) {
+  return !!view?.peer && view === vaultIndexView && !$('#vault').hidden && !accountView.changing &&
+    view.peer === vaultState.peer && view.scope === chatMenuScope() && view.owner === signedInAccount();
+}
+
+function vaultIndexMatchesScan(view, scan) {
+  return !!view && !!scan && view.peer === scan.peer && view.scope === scan.scope && view.owner === scan.owner;
+}
+
+function renderVaultIndex() {
+  const view = vaultIndexView;
+  const expanded = vaultIndexCurrent(view) && view.expanded;
+  $('#vault-index-toggle').setAttribute('aria-expanded', String(expanded));
+  $('#vault-index-panel').hidden = !expanded;
+  const summary = expanded && view.data;
+  $('#vault-index-status').textContent = !expanded ? '' :
+    vaultIndexMatchesScan(view, vaultIndexScan) ? t('Waiting for the channel scan to finish…') :
+    view.pending ? t('Reading the Vault index…') :
+    view.failed ? t('Uno could not read the Vault index.') :
+    summary && !summary.scan_completed && !summary.indexed_posts ? t('No scan has finished for this channel yet.') :
+    summary && !summary.scan_completed ? t('Showing indexed posts before a scan has finished.') :
+    summary && !summary.indexed_posts ? t('No posts are indexed here.') : '';
+  $('#vault-index-retry').hidden = !expanded || !view.failed;
+  // An unscanned empty result is not evidence of an empty scanned index.
+  const data = summary && (summary.scan_completed || summary.indexed_posts > 0) && summary;
+  $('#vault-index-totals').hidden = !data;
+  const number = data && new Intl.NumberFormat(dateLocale());
+  $('#vault-index-posts').textContent = data ? number.format(data.indexed_posts) : '';
+  $('#vault-index-variants').textContent = data ? number.format(data.indexed_variants) : '';
+  $('#vault-index-unknown').textContent = data ? number.format(data.unknown_size_variants) : '';
+  $('#vault-index-bytes').textContent = data ? vaultIndexSize(data.known_bytes) : '';
+}
+
+function vaultIndexSize(n) {
+  // Same powers of 1024 as the Vault's file rows, with localized digits/units.
+  const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return new Intl.NumberFormat(dateLocale(), {
+    style: 'unit', unit: units[i], maximumFractionDigits: n < 10 && i > 0 ? 1 : 0,
+  }).format(n);
+}
+
+async function requestVaultIndex(view) {
+  if (!vaultIndexCurrent(view) || !view.expanded || view.pending || view.data ||
+      vaultIndexMatchesScan(view, vaultIndexScan)) return;
+  const receipt = {};
+  view.pending = receipt;
+  view.failed = false;
+  renderVaultIndex();
+  const current = () => vaultIndexCurrent(view) && view.pending === receipt;
+  try {
+    const data = await api(`/api/vault/stats?peer=${encodeURIComponent(view.peer)}`);
+    if (!current() || !view.expanded) return;
+    if (!data || typeof data.scan_completed !== 'boolean' ||
+        !['indexed_posts', 'indexed_variants', 'known_bytes', 'unknown_size_variants']
+        .every(key => Number.isInteger(data[key]) && data[key] >= 0)) throw new Error();
+    view.data = data;
+  } catch (_) {
+    if (current() && view.expanded) view.failed = true;
+  } finally {
+    if (current()) {
+      view.pending = null;
+      if (view.expanded) renderVaultIndex();
+    }
+  }
+}
+
+function toggleVaultIndex() {
+  const view = vaultIndexView;
+  if (!vaultIndexCurrent(view)) return;
+  view.expanded = !view.expanded;
+  // A quick re-open shares the same pending read. A reply to a panel that
+  // stays collapsed is discarded instead of updating hidden content.
+  renderVaultIndex();
+  if (view.expanded) void requestVaultIndex(view);
+}
 
 async function openVault(peer) {
   const box = $('#vault');
   if (!box) return;
   closeVaultMenu(false);
   vaultState.peer = peer || state.active || '';
+  vaultIndexView = {
+    peer: vaultState.peer, scope: chatMenuScope(), owner: signedInAccount(),
+    expanded: false, data: null, pending: null, failed: false,
+  };
   box.hidden = false;
+  renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
   $('#vault-sub').textContent = 'Reading what this channel posted…';
   $('#vault-body').innerHTML = '';
@@ -14135,6 +14234,8 @@ function closeVault() {
   closeVaultMenu(false);
   const box = $('#vault');
   if (box) box.hidden = true;
+  vaultIndexView = null;
+  renderVaultIndex();
   ++vaultState.request;
 }
 
@@ -16148,20 +16249,38 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
+  $('#vault-index-retry').addEventListener('click', () => {
+    $('#vault-index-toggle').focus();
+    void requestVaultIndex(vaultIndexView);
+  });
   const vaultScan = $('#vault-scan');
   if (vaultScan) {
     vaultScan.addEventListener('click', async () => {
-      if (!vaultState.peer) return;
+      const view = vaultIndexView;
+      if (!vaultIndexCurrent(view) || !view.peer || vaultIndexScan) return;
+      vaultIndexScan = { peer: view.peer, scope: view.scope, owner: view.owner };
+      view.pending = view.data = null;
+      view.failed = false;
+      renderVaultIndex();
+      const scan = vaultIndexScan;
+      const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
       $('#vault-sub').textContent = 'Reading this channel…';
       try {
-        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: vaultState.peer }) });
-        $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
-        await refreshVault();
+        const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
+        if (current()) {
+          $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
+          await refreshVault();
+        }
       } catch (err) {
-        $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+        if (current()) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+      } finally {
+        const refreshIndex = current() && vaultIndexView.expanded;
+        vaultIndexScan = null;
+        vaultScan.disabled = false;
+        if (refreshIndex) void requestVaultIndex(vaultIndexView);
       }
-      vaultScan.disabled = false;
     });
   }
   const vaultBody = $('#vault-body');
@@ -17099,6 +17218,7 @@ function openAccountSwitcher(origin) {
 function setAccountSwitchBusy(busy) {
   if (busy) {
     if (videoIntent) stopVideoWait(videoIntent);
+    if (vaultIndexView) closeVault();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();

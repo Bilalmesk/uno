@@ -152,6 +152,34 @@ func joinSameType(spans []entitySpan) []entitySpan {
 			out = append(out, s)
 		}
 	}
+	// One pass is not a fixed point: merging s into out[i] can make out[i] reach
+	// an entry that was accepted before it, and that pair is never looked at
+	// again. Three spans that bridge each other - [0,10], [15,25], [8,18] - came
+	// out as [0,18] and [15,25], two overlapping entities on the wire that the
+	// reader sees as one. Repeat until nothing moves, the same way the merge-back
+	// above does, so the file has one idiom for "keep going until it settles".
+	for changed := true; changed; {
+		changed = false
+		for i := 0; i < len(out) && !changed; i++ {
+			for j := i + 1; j < len(out); j++ {
+				if out[i].typ != out[j].typ || out[i].off > out[j].end() || out[j].off > out[i].end() {
+					continue
+				}
+				from, to := out[i].off, out[i].end()
+				if out[j].off < from {
+					from = out[j].off
+				}
+				if out[j].end() > to {
+					to = out[j].end()
+				}
+				out[i].off = from
+				out[i].length = to - from
+				out = append(out[:j], out[j+1:]...)
+				changed = true
+				break
+			}
+		}
+	}
 	return out
 }
 

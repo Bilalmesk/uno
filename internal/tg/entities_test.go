@@ -93,6 +93,31 @@ func TestTextEntitiesStackOnOneRange(t *testing.T) {
 	}
 }
 
+func TestTextEntitiesJoinThreeSpansThatBridgeEachOther(t *testing.T) {
+	// The third span overlaps the first, and once they are one range it reaches
+	// the second as well. One merge pass leaves two overlapping bold entities,
+	// which the reader sees as one run of bold text and the wire carries twice.
+	text := "abcdefghijklmnopqrstuvwxyz"
+	got, err := TextEntities(text, []TextEntity{
+		{Type: "bold", Offset: 0, Length: 10},
+		{Type: "bold", Offset: 15, Length: 10},
+		{Type: "bold", Offset: 8, Length: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("entities = %d, want one joined range: %v", len(got), got)
+	}
+	bold, ok := got[0].(*tg.MessageEntityBold)
+	if !ok {
+		t.Fatalf("entity = %T, want bold", got[0])
+	}
+	if bold.Offset != 0 || bold.Length != 25 {
+		t.Fatalf("entity = offset %d length %d, want offset 0 length 25", bold.Offset, bold.Length)
+	}
+}
+
 func sortedKinds(kinds []string) []string {
 	out := append([]string(nil), kinds...)
 	sort.Strings(out)

@@ -385,7 +385,9 @@ if ($Mode -eq 'legacy') {
     if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha256) {
         throw 'Legacy Setup does not match the pinned release checksum'
     }
-    Invoke-Bundle $old (Join-Path $logs 'previous.log')
+    # MUTATION: the predecessor install is deliberately skipped, so the setup
+    # assertion has to fire and name the missing piece. Never merged.
+    # Invoke-Bundle $old (Join-Path $logs 'previous.log')
     # The legacy arm used to discover this state instead of asserting it: the
     # upgrade ran whatever the previous bundle had left behind, and a lost
     # registration surfaced only after the upgrade as "no Uno uninstall entry at

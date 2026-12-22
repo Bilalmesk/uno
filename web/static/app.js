@@ -468,6 +468,15 @@ const AR = {
   'Download folder settings are available in the Windows app.': 'إعدادات مجلد التنزيل متوفرة في تطبيق ويندوز.',
   'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
+  'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
+  'Reading the season…': 'جارٍ قراءة الموسم…',
+  'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
+  'not available': 'غير متاحة', 'Missing': 'الناقص',
+  'Queue them': 'أضفها إلى قائمة التنزيل', 'queued': 'في قائمة التنزيل',
+  'could not be queued': 'تعذّرت إضافتها',
+  'Uno could not read this season.': 'تعذّر على Uno قراءة هذا الموسم.',
+  'Uno could not queue this season.': 'تعذّر على Uno إضافة هذا الموسم إلى قائمة التنزيل.',
+  'The quality changed. The season was priced again - check the new total.': 'تغيّرت الجودة. أُعيد حساب الموسم - تحقّق من الإجمالي الجديد.',
   'Uno could not save the download settings.': 'تعذّر على Uno حفظ إعدادات التنزيل.',
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
@@ -14184,6 +14193,11 @@ function vaultSeasonQualities(season) {
 // costs and what is not there, then commit. Nothing is queued until the second
 // press.
 function vaultSeasonBulkRow(series, season) {
+  // A film is one file: it has no episode numbers, so there is nothing to take
+  // a season of, and the row it already has is the whole action. Offering the
+  // button here would be a control that exists to fail.
+  const episodes = (season.episodes || []).filter((v) => Number(v.episode) > 0);
+  if (!episodes.length) return '';
   const qualities = vaultSeasonQualities(season);
   if (!qualities.length) return '';
   const options = qualities.map((q) => `<option value="${esc(q)}">${esc(q)}</option>`).join('');
@@ -14237,6 +14251,9 @@ async function vaultBulkPreview(button) {
     confirm.textContent = t('Queue them');
     confirm.dataset.series = button.dataset.series || '';
     confirm.dataset.seasonN = String(season);
+    // The quality the total belongs to travels with the button, so the queue can
+    // never use a different one from the one that was priced.
+    confirm.dataset.quality = quality;
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'ghost vault-bulk-cancel';
@@ -16148,8 +16165,16 @@ function bindApp() {
       if (confirm) {
         ev.preventDefault();
         const season = confirm.closest('.vault-season');
-        const quality = season?.querySelector('.vault-bulk-quality')?.value || '';
-        vaultBulkQueue(confirm, quality);
+        const picked = season?.querySelector('.vault-bulk-quality')?.value || '';
+        const priced = confirm.dataset.quality || '';
+        if (picked !== priced) {
+          // The picker moved after the price was shown. Price the new quality
+          // rather than queue a set whose cost nobody has seen.
+          const bulkButton = season?.querySelector('.vault-bulk');
+          if (bulkButton) vaultBulkPreview(bulkButton);
+          return;
+        }
+        vaultBulkQueue(confirm, priced);
         return;
       }
       const cancel = ev.target.closest('.vault-bulk-cancel');

@@ -21,7 +21,16 @@ const puppeteer = require('puppeteer-core');
       const u = new URL(req.url());
       const send = (value, status = 200) => req.respond({ status, contentType: 'application/json', body: JSON.stringify(value) });
       if (u.pathname === '/api/vault/bulk' && req.method() === 'GET') {
-        previews.push(Object.fromEntries(u.searchParams));
+        const asked = Object.fromEntries(u.searchParams);
+        previews.push(asked);
+        // The price follows the quality, so a re-price is a different answer
+        // rather than the same numbers under a new label.
+        if (asked.quality === '720p') {
+          return send({
+            episodes: [{ msg_id: 12, episode: 2, quality: '720p', size: 900, title: 'The Gift' }],
+            missing: [3], to_queue: 1, bytes: 900,
+          });
+        }
         return send({
           episodes: [
             { msg_id: 11, episode: 1, quality: '1080p', size: 1000, title: 'The Gift', saved: true },
@@ -45,7 +54,10 @@ const puppeteer = require('puppeteer-core');
               { msg_id: 11, episode: 1, quality: '1080p', size: 1000, file_id: 1 },
               { msg_id: 12, episode: 2, quality: '1080p', size: 2000, file_id: 2 },
               { msg_id: 12, episode: 2, quality: '720p', size: 900, file_id: 3 },
-            ] }],
+            ] },
+            // A film: season 0, episode 0. It must offer no season download,
+            // because there is no season to take and the button could only fail.
+            { season: 0, episodes: [{ msg_id: 20, episode: 0, quality: '1080p', size: 5000, file_id: 9 }] }],
           }],
         });
       }
@@ -55,6 +67,14 @@ const puppeteer = require('puppeteer-core');
     await page.waitForSelector('.msg');
     await page.click('#btn-vault');
     await page.waitForSelector('.vault-season');
+
+    const filmControls = await page.$$eval('.vault-season', (sections) => sections.map((section) => ({
+      season: section.dataset.season,
+      controls: section.querySelectorAll('.vault-bulk').length,
+    })));
+    const film = filmControls.find((f) => f.season === '0');
+    assert.ok(film, 'the film is drawn');
+    assert.equal(film.controls, 0, 'a film offers no season download');
 
     const qualities = await page.$$eval('.vault-bulk-quality option', (els) => els.map((e) => e.value));
     assert.deepEqual(qualities, ['1080p', '720p'], 'the picker offers the qualities the season has');
@@ -79,6 +99,18 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('.vault-bulk-panel', (el) => el.hidden), true, 'cancel closes it and queues nothing');
     assert.equal(queued.length, 0);
 
+    await page.click('.vault-bulk');
+    await page.waitForSelector('.vault-bulk-confirm');
+
+    // Switch the quality after the price was shown: the queue must not use a
+    // set nobody priced, so the confirm re-prices instead of queueing.
+    await page.select('.vault-bulk-quality', '720p');
+    await page.click('.vault-bulk-confirm');
+    await page.waitForFunction(() => /1 to download/.test(document.querySelector('.vault-bulk-facts')?.textContent || ''));
+    assert.equal(queued.length, 0, 'a changed quality re-prices rather than queues');
+    assert.equal(previews[previews.length - 1].quality, '720p', 'the re-price asks for the quality now picked');
+
+    await page.select('.vault-bulk-quality', '1080p');
     await page.click('.vault-bulk');
     await page.waitForSelector('.vault-bulk-confirm');
     await page.click('.vault-bulk-confirm');

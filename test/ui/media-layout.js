@@ -172,11 +172,18 @@ const puppeteer = require('puppeteer-core');
 
       // A deleted mark and the superseded prefix are interface words, so they are
       // Arabic in the Arabic interface like everything else.
-      const marks = await page.evaluate(() => ({
-        deleted: document.querySelector('.deleted-mark')?.textContent || '',
-        superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
-      }));
-      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark is missing`);
+      const marks = await page.evaluate(() => {
+        const mark = document.querySelector('.deleted-mark');
+        return {
+          deleted: mark?.getAttribute('aria-label') || '',
+          deletedText: mark?.textContent?.trim() || '',
+          deletedIcon: !!mark?.querySelector('svg'),
+          superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
+        };
+      });
+      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark has no name`);
+      assert.ok(marks.deletedIcon, `${lang} ${width}: the deleted mark draws no icon`);
+      assert.equal(marks.deletedText, '', `${lang} ${width}: the deleted mark still shows a word`);
       if (lang === 'ar') {
         assert.ok(/[\u0600-\u06FF]/.test(marks.deleted), `ar: the deleted mark is still English: ${marks.deleted}`);
         assert.ok(/[\u0600-\u06FF]/.test(marks.superseded), `ar: the superseded prefix is still English: ${marks.superseded}`);

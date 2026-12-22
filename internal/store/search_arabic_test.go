@@ -89,10 +89,100 @@ func TestArabicSearchFindsAWordInsideALongerOne(t *testing.T) {
 	}
 }
 
-// The index answers on its own terms: a word is matched from its start, so
-// "deploy" finds "deploy" and not "redeploy". That is the behaviour the scan
-// sits behind, and this pins it.
-func TestTheWordIndexMatchesFromTheStartOfAWord(t *testing.T) {
+// The result set must not shrink when a message arrives. With one message the
+// word index found nothing and the scan found it; with two the index found one,
+// and returning only that dropped the hit the search had just started finding.
+func TestArabicSearchKeepsEveryHitWhenAnotherMessageArrives(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 409, "وبالكتاب خبر")
+	first, err := st.Search("كتاب", 10)
+	if err != nil {
+		t.Fatalf("search with one message: %v", err)
+	}
+	if len(first) != 1 || first[0].MsgID != 409 {
+		t.Fatalf("with one message: got %d hits, want the one that was sent", len(first))
+	}
+
+	putMessage(t, st, "user:1", 410, "كتاب على الطاولة")
+	both, err := st.Search("كتاب", 10)
+	if err != nil {
+		t.Fatalf("search with two messages: %v", err)
+	}
+	if len(both) != 2 {
+		t.Fatalf("a second message removed a hit: got %d hits, want 2", len(both))
+	}
+	seen := map[int]bool{}
+	for _, hit := range both {
+		if seen[hit.MsgID] {
+			t.Fatalf("message %d came back twice", hit.MsgID)
+		}
+		seen[hit.MsgID] = true
+	}
+	if !seen[409] || !seen[410] {
+		t.Fatalf("hits are %v, want both 409 and 410", seen)
+	}
+	// Newest first, the order both queries return and the order the list shows.
+	if both[0].MsgID != 410 || both[1].MsgID != 409 {
+		t.Fatalf("hits are %d then %d, want newest first", both[0].MsgID, both[1].MsgID)
+	}
+}
+
+// A page the word index can fill still comes back with no message twice in it,
+// now that the scan runs on top of it.
+func TestAFullPageComesBackWithoutDuplicates(t *testing.T) {
+	st := openTest(t)
+	for i := 0; i < 45; i++ {
+		putMessage(t, st, "user:1", 500+i, "كتاب رقم")
+	}
+	hits, err := st.Search("كتاب", 40)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) != 40 {
+		t.Fatalf("got %d hits, want a full page of 40", len(hits))
+	}
+	seen := map[int]bool{}
+	for _, hit := range hits {
+		if seen[hit.MsgID] {
+			t.Fatalf("message %d came back twice in a full page", hit.MsgID)
+		}
+		seen[hit.MsgID] = true
+	}
+}
+
+// A full page of word-index hits plus one newer message only the scan finds: the
+// newer one belongs on the page and the oldest index hit does not. Returning the
+// index's full page and skipping the scan passes every test above and loses
+// exactly this row, so this is the test that keeps the bound from coming back.
+func TestAFullPageStillFindsANewerHitTheIndexMissed(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 600, "كتاب رقم واحد")
+	putMessage(t, st, "user:1", 601, "كتاب رقم اثنين")
+	putMessage(t, st, "user:1", 602, "كتاب رقم ثلاثة")
+	// The article is attached, so the tokenizer sees one word and the index has
+	// nothing to say about it; the scan finds it inside the text.
+	putMessage(t, st, "user:1", 603, "وبالكتاب خبر")
+
+	hits, err := st.Search("كتاب", 3)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) != 3 {
+		t.Fatalf("got %d hits, want a page of 3", len(hits))
+	}
+	if hits[0].MsgID != 603 {
+		t.Fatalf("the newest hit is %d, want 603: the scan's hit was dropped because the index filled the page", hits[0].MsgID)
+	}
+	if hits[1].MsgID != 602 || hits[2].MsgID != 601 {
+		t.Fatalf("hits are %d, %d after the newest, want 602 then 601", hits[1].MsgID, hits[2].MsgID)
+	}
+}
+
+// The answer is the union, so a word inside a longer word is found even when the
+// word index has something to say: "deploy" finds "redeploy" as well as
+// "deploy". That is what Telegram does, and it is the visible behaviour now that
+// the two answers are merged.
+func TestASearchFindsAWordInsideAnotherWord(t *testing.T) {
 	st := openTest(t)
 	putMessage(t, st, "user:1", 405, "deploy is green")
 	putMessage(t, st, "user:1", 406, "the redeploy finished")
@@ -101,8 +191,25 @@ func TestTheWordIndexMatchesFromTheStartOfAWord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	if len(hits) != 1 || hits[0].MsgID != 405 {
-		t.Fatalf("got %d hits, want only the message whose word starts with it", len(hits))
+	if len(hits) != 2 {
+		t.Fatalf("got %d hits, want both the word and the longer word it sits in", len(hits))
+	}
+}
+
+// The two layers are pinned apart: the word index is the fast path and matches
+// from the start of a word, the scan is what widens it. An index that quietly
+// started matching substrings would be a silent cost, so it is a test.
+func TestTheWordIndexMatchesFromTheStartOfAWord(t *testing.T) {
+	st := openTest(t)
+	putMessage(t, st, "user:1", 407, "deploy is green")
+	putMessage(t, st, "user:1", 408, "the redeploy finished")
+
+	hits, err := st.searchPeerWords("deploy", "", 10)
+	if err != nil {
+		t.Fatalf("index search: %v", err)
+	}
+	if len(hits) != 1 || hits[0].MsgID != 407 {
+		t.Fatalf("the word index returned %d hits, want only the one whose word starts with it", len(hits))
 	}
 }
 

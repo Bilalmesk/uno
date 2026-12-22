@@ -153,37 +153,56 @@ def main():
     # that produced no bytes is not the same fault as a permission that was
     # refused, and neither is the same as a device that never appeared, so each
     # gets its own sentence rather than one "the probe failed".
-    verdict, detail = judge(a.expect, answer)
+    verdict, detail, code = judge(a.expect, answer)
     results["verdict"], results["detail"] = verdict, detail
+    # Named, so a reader does not have to parse the sentence to find out whether
+    # the control failed for a reason about audio or about the harness.
+    results["control_failure" if a.expect == "no-audio" else "outcome"] = code
     (a.out / "mic-probe.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"mic probe: {verdict} - {detail}")
     return 0 if verdict == "PASS" else 1
 
 
 def judge(expect, answer):
+    """Return (verdict, detail, code).
+
+    The code is the part a reader or a grep can use without reading prose.
+    For the control it names why the build could not record, and the four
+    answers mean different things: `permission_denied` would mean the handler
+    broke, `no_device` would mean the synthetic device never reached the shell,
+    `hung` is a request that neither succeeded nor failed, and `harness` means
+    the page could not be asked at all - try again, nothing was learned.
+    """
     if answer is None:
-        return "FAIL", "the page could not be asked: the debugger or the document never came up"
+        return "FAIL", "the page could not be asked: the debugger or the document never came up", "harness"
     error = answer.get("error") or ""
     if expect == "no-audio":
-        # The negative control passes only if the build really could not record.
-        # Which way it failed is worth naming: a refused permission is the
-        # handler saying no, a missing device is the runtime not offering one,
-        # and a hang is what a user would have met as a button that never
-        # appears.
         if answer.get("bytes", 0) > 0:
-            return "FAIL", "a build with no permission handling recorded audio, so the probe cannot tell the difference"
+            return ("FAIL",
+                    "a build with no permission handling recorded audio, so the probe cannot tell the difference",
+                    "recorded_anyway")
         if not error:
-            return "FAIL", "no audio and no error: the request neither succeeded nor failed, which is a hang"
-        return "PASS", f"the negative control could not record: {error}"
+            return "FAIL", "no audio and no error: the request neither succeeded nor failed, which is a hang", "hung"
+        return "PASS", f"the negative control could not record: {error}", code_for(error)
     if error:
-        return "FAIL", f"the microphone was refused in the shell: {error}"
+        return "FAIL", f"the microphone was refused in the shell: {error}", code_for(error)
     if answer.get("audio_inputs", 0) < 1:
-        return "FAIL", "no audio input was listed, so the synthetic device never reached the page"
+        return "FAIL", "no audio input was listed, so the synthetic device never reached the page", "no_device"
     if answer.get("bytes", 0) <= 0:
-        return "FAIL", "the recording produced no bytes, so capture started and delivered nothing"
+        return "FAIL", "the recording produced no bytes, so capture started and delivered nothing", "no_bytes"
     if not answer.get("tracks_stopped"):
-        return "FAIL", "the microphone was not released after the recording"
-    return "PASS", f"recorded {answer['bytes']} bytes from a listed input and released it"
+        return "FAIL", "the microphone was not released after the recording", "not_released"
+    return "PASS", f"recorded {answer['bytes']} bytes from a listed input and released it", "recorded"
+
+
+def code_for(error):
+    if error.startswith("NotAllowedError") or error.startswith("SecurityError"):
+        return "permission_denied"
+    if error.startswith("NotFoundError") or error.startswith("OverconstrainedError"):
+        return "no_device"
+    if error.startswith("NotReadableError") or error.startswith("AbortError"):
+        return "device_unavailable"
+    return "harness"
 
 
 if __name__ == "__main__":

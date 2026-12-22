@@ -181,6 +181,40 @@ async function testArabic(browser) {
   }
 }
 
+// Drive the published CSS contract, not a second implementation of the rail.
+async function testRailWidthContract(browser, lang) {
+  const { context, page, requests, errors } = await start(browser, lang,
+    { width: 901, height: 720 }, '528', true);
+  try {
+    await page.focus(selector);
+    const baselineRequests = requests.length;
+    const before = await page.$eval(chatSelector, el => el.dataset.id);
+    const verify = async (railWidth, listWidth) => {
+      await page.$eval('#app', (app, px) => app.style.setProperty('--uno-rail-desktop-width', px + 'px'), railWidth);
+      assert.equal(await page.$eval('#app > .rail', el => Math.round(el.getBoundingClientRect().width)),
+        railWidth, lang + ': divider grid consumes the rail width contract');
+      await waitWidth(page, listWidth);
+      const layout = await page.evaluate(() => {
+        const widthOf = sel => Math.round(document.querySelector(sel).getBoundingClientRect().width);
+        return [widthOf('#app > .rail'), widthOf('#chat'), document.activeElement.id];
+      });
+      assert.deepEqual(layout, [railWidth, 360, 'chat-list-divider'], lang + ': rail width contract, pane floor and focus');
+      assert.equal(await page.$eval(selector, el => Number(el.getAttribute('aria-valuemax'))), listWidth);
+      assert.equal(await readWidth(page), '528', lang + ': clamping must not overwrite the preference');
+    };
+    await verify(184, 357);
+    await verify(60, 481);
+    await verify(184, 357);
+    assert.equal(requests.length, baselineRequests, 'rail resize does not fetch history or send a read receipt');
+    assert.equal(await page.$eval(chatSelector, el => el.dataset.id), before);
+    await page.setViewport({ width: 1366, height: 768 });
+    await waitWidth(page, 528);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -190,6 +224,7 @@ async function testArabic(browser) {
   try {
     await testEnglish(browser);
     await testArabic(browser);
+    for (const lang of ['en', 'ar']) await testRailWidthContract(browser, lang);
     console.log('desktop chat divider: EN/AR pointer, keyboard, bounds, persistence, narrow layout and read isolation passed');
   } finally {
     await browser.close();

@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Does the microphone actually work in the built shell?
+
+The browser harnesses fake capture, so they say nothing about whether WebView2
+lets the page have a device at all. This launches the probe build of the shell
+on a Windows runner with a synthetic microphone, drives the real page through
+the debugger, and records for real.
+
+What it proves: in this shell, with this build's permission handling, WebView2
+grants the microphone to our page and a recording produces audio.
+
+What it cannot prove: that a real microphone on a real machine works (the device
+is synthetic), or that a note reaches Telegram (that needs an account).
+
+It must also fail on a build where the answer is known to be no - the head
+before the permission handler existed. Green alone is consistent with a probe
+that cannot fail, so the negative control is part of the evidence, not a bonus.
+
+The device is faked and the decision is not: --use-fake-device-for-media-stream
+supplies the audio, and --use-fake-ui-for-media-stream is deliberately absent
+because it answers the permission inside the runtime rather than through the
+host's handler, which is the thing under test.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "close-prompt"))
+
+import verify as close_verify  # noqa: E402  the launch and CDP machinery, already proven
+
+require = close_verify.require
+sha = close_verify.sha
+
+# The recording is short because a runner has no listener and nothing is being
+# listened to: what matters is that bytes arrive, not how many.
+RECORD_MS = 900
+
+# Everything the page is asked, in one expression, so the answer is one object
+# rather than four round trips that can disagree with each other.
+PROBE_JS = """
+(async () => {
+  const started = performance.now();
+  const answer = {audio_inputs: null, bytes: 0, error: null, tracks_stopped: false};
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    answer.audio_inputs = devices.filter(d => d.kind === 'audioinput').length;
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const chunks = [];
+    const recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = event => { if (event.data && event.data.size) chunks.push(event.data); };
+    recorder.start();
+    await new Promise(resolve => setTimeout(resolve, %d));
+    await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
+    const blob = new Blob(chunks, {type: recorder.mimeType || 'audio/webm'});
+    answer.bytes = await new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.byteLength);
+      reader.onerror = () => resolve(0);
+      reader.readAsArrayBuffer(blob);
+    });
+    stream.getTracks().forEach(track => track.stop());
+    answer.tracks_stopped = true;
+  } catch (error) {
+    answer.error = (error && error.name ? error.name : 'Error') + ': ' + (error && error.message ? error.message : '');
+  }
+  answer.elapsed_ms = Math.round(performance.now() - started);
+  return answer;
+})()
+""" % RECORD_MS
+
+
+def evaluate(cdp):
+    """Run the probe and return its answer, waiting for the promise to settle."""
+    # Twenty-five seconds: a cold getUserMedia on a loaded runner waits for the
+    # runtime to bring up its capture stack, and the recording itself is 900 ms.
+    return cdp.call("Runtime.evaluate", expression=PROBE_JS, returnByValue=True,
+                    awaitPromise=True, timeout=25)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root", required=True, type=Path, help="Uno source root with test/pipe/stub")
+    p.add_argument("--shell", required=True, type=Path, help="probe build of uno-shell.exe")
+    p.add_argument("--shell-sha", required=True, help="source commit the shell was built from")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--expect", choices=("audio", "no-audio"), default="audio",
+                   help="audio: the microphone must work. no-audio: the negative control, "
+                        "run against a build whose answer is known to be no")
+    p.add_argument("--execute", action="store_true")
+    a = p.parse_args()
+    if not a.execute:
+        print("refusing to launch a shell without --execute", file=sys.stderr)
+        return 2
+
+    a.out.mkdir(parents=True, exist_ok=True)
+    results = {"shell_source": a.shell_sha, "shell_exe_sha256": sha(a.shell), "expect": a.expect}
+
+    win = close_verify.Win()
+    with tempfile.TemporaryDirectory(prefix="uno-mic-probe-", ignore_cleanup_errors=True) as folder:
+        work = Path(folder)
+        stub = work / "synthetic-core.exe"
+        build_env = os.environ.copy()
+        build_env.update(GOPROXY="off", GOSUMDB="off", GOTOOLCHAIN="local")
+        subprocess.run(["go", "build", "-trimpath", "-o", str(stub), "./test/pipe/stub"],
+                       cwd=a.root, env=build_env, timeout=180, check=True)
+
+        app = close_verify.App(win, work / "mic", a.shell, stub)
+        # Before start(): the fixture builds its environment there, and the
+        # synthetic microphone has to be in it from the first launch.
+        app.env["UNO_DEV_PROBE_MEDIA"] = "1"
+        answer = None
+        try:
+            app.start()
+            started = time.monotonic()
+            answer = evaluate(app.cdp)
+            results["observed_ms"] = int((time.monotonic() - started) * 1000)
+            results["answer"] = answer
+        except Exception as exc:
+            # The failure text can carry a URL, and the URL carries the IPC
+            # token, so only the type is recorded.
+            results["failure"] = type(exc).__name__
+        finally:
+            app.cleanup()
+
+    # What the run means, in the words of the thing being asked. A recording
+    # that produced no bytes is not the same fault as a permission that was
+    # refused, and neither is the same as a device that never appeared, so each
+    # gets its own sentence rather than one "the probe failed".
+    verdict, detail = judge(a.expect, answer)
+    results["verdict"], results["detail"] = verdict, detail
+    (a.out / "mic-probe.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"mic probe: {verdict} - {detail}")
+    return 0 if verdict == "PASS" else 1
+
+
+def judge(expect, answer):
+    if answer is None:
+        return "FAIL", "the page could not be asked: the debugger or the document never came up"
+    error = answer.get("error") or ""
+    if expect == "no-audio":
+        # The negative control passes only if the build really could not record.
+        # Which way it failed is worth naming: a refused permission is the
+        # handler saying no, a missing device is the runtime not offering one,
+        # and a hang is what a user would have met as a button that never
+        # appears.
+        if answer.get("bytes", 0) > 0:
+            return "FAIL", "a build with no permission handling recorded audio, so the probe cannot tell the difference"
+        if not error:
+            return "FAIL", "no audio and no error: the request neither succeeded nor failed, which is a hang"
+        return "PASS", f"the negative control could not record: {error}"
+    if error:
+        return "FAIL", f"the microphone was refused in the shell: {error}"
+    if answer.get("audio_inputs", 0) < 1:
+        return "FAIL", "no audio input was listed, so the synthetic device never reached the page"
+    if answer.get("bytes", 0) <= 0:
+        return "FAIL", "the recording produced no bytes, so capture started and delivered nothing"
+    if not answer.get("tracks_stopped"):
+        return "FAIL", "the microphone was not released after the recording"
+    return "PASS", f"recorded {answer['bytes']} bytes from a listed input and released it"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

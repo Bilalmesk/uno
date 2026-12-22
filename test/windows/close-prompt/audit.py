@@ -203,6 +203,13 @@ FROZEN_JOBS = {
 # only change this lets through is an unrepaired publish job becoming a repaired
 # one.
 FREEZE_REPAIR = {
+    # The interface job's shard count. It is the critical path on every merge and
+    # a single job of ~900 s is the reason; the tree that splits it names the
+    # count, and the gate keeps its name through harness-gate. A baseline that
+    # already carries the split is compared byte for byte, so the exemption
+    # cannot be used twice, and dropping the split again is red because the
+    # baseline would then carry it and this tree would not.
+    "harness": "SHARD_COUNT: 3",
     # The line that refuses to publish without the reviewed notes. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes

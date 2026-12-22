@@ -1782,8 +1782,30 @@ jobs:
           cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-mic
           if ($LASTEXITCODE -ne 0) { throw 'the probe shell failed to build' }
           New-Item -ItemType Directory -Force -Path out/candidate | Out-Null
-          python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-mic/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/candidate --expect audio --execute
-          if ($LASTEXITCODE -ne 0) { throw 'the microphone does not work in the built shell' }
+          # A probe that could not ask the page is a fact about the runner, not
+          # about the build: the harness verdict means the debugger or the
+          # document never came up. That one gets a second attempt, once, and the
+          # attempt count goes into the summary so a retried run says it was
+          # retried rather than looking like a first-time pass. Everything else -
+          # a refusal, no device, no bytes, a device left running - is a result
+          # and is not retried.
+          $attempt = 0
+          $why = 'none'
+          while ($true) {
+            $attempt++
+            python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-mic/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/candidate --expect audio --execute
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            $why = 'unknown'
+            if (Test-Path 'out/candidate/mic-probe.json') {
+              $probe = Get-Content -LiteralPath 'out/candidate/mic-probe.json' -Raw | ConvertFrom-Json
+              if ($probe.outcome) { $why = $probe.outcome }
+            }
+            if ($why -ne 'harness' -or $attempt -ge 2) { break }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "The probe could not ask the page on attempt $attempt (harness), so it ran once more."
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Mic probe: $attempt attempt(s), outcome code $why."
+          if ($code -ne 0) { throw "the microphone does not work in the built shell (outcome $why after $attempt attempt(s))" }
       - name: Build the control with the permission policy removed, and expect it to fail
         shell: pwsh
         run: |

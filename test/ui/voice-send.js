@@ -1,0 +1,251 @@
+// A voice note has to actually leave the app. The capture half was proved with a
+// stubbed `sendAttachment`, which showed a blob reaching the hand-off and never
+// that the hand-off was the right shape - and it was not: `sendVoiceNote` passed
+// `textSendView`'s return value, a predicate, where the attachment path expects
+// a structured destination. Every note was discarded as "the conversation
+// changed" before it reached the API.
+//
+// So this harness stubs only the capture: `getUserMedia` and `MediaRecorder`.
+// The send path is the real one, down to `isAttachmentTarget` and the multipart
+// POST to /api/upload, and the stub core records what arrived.
+//
+//   node test/ui/voice-send.js
+//
+// Self-contained: it serves web/static itself and launches its own browser.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOW = Math.floor(Date.now() / 1000);
+const SELF = 5012345678;
+
+const peer = (key, title) => ({
+  key, kind: 'user', id: Number(key.split(':')[1]), access_hash: 0, title,
+  username: '', photo_id: 0, photo_dc: 0, bot: false, self: false,
+  verified: false, updated_at: NOW, status: 'online', status_at: NOW,
+});
+const FIRST = peer('user:1', 'Karim El Yaagoubi');
+const SECOND = peer('user:2', 'Youssef Bouziani');
+const PEERS = [FIRST, SECOND];
+
+const message = (peerKey, id, text) => ({
+  peer_key: peerKey, msg_id: id, sender_key: peerKey, ts: NOW - 600 + id,
+  text, media_kind: '', media_json: '', entities: '', out: false,
+  reply_to: 0, edit_ts: 0, reactions: '',
+});
+const LAST = { 'user:1': message('user:1', 901, 'plain incoming text'), 'user:2': message('user:2', 902, 'second chat') };
+
+const DIALOGS = PEERS.map((entry) => ({
+  peer: entry,
+  dialog: {
+    peer_key: entry.key, pinned: false, unread: 0, top_message: LAST[entry.key].msg_id,
+    read_outbox: LAST[entry.key].msg_id, read_inbox: LAST[entry.key].msg_id, folder: 0,
+    order_ts: LAST[entry.key].ts, mute_until: 0,
+  },
+  last: LAST[entry.key],
+}));
+
+// The multipart body, parsed the little that is needed: the text fields and the
+// byte length of the file part. The app builds this itself, so a field that goes
+// missing or a file that never got attached shows up here.
+function parseMultipart(body, contentType) {
+  const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || '');
+  if (!boundary) return null;
+  const marker = `--${boundary[1] || boundary[2]}`;
+  // latin1 keeps one character per byte, so the file part's length is its byte
+  // count without decoding the audio itself.
+  const raw = Buffer.isBuffer(body) ? body.toString('latin1') : String(body);
+  const fields = {};
+  let fileSize = 0;
+  for (const chunk of raw.split(marker)) {
+    const split = chunk.indexOf('\r\n\r\n');
+    if (split === -1) continue;
+    const headers = chunk.slice(0, split);
+    const name = /name="([^"]+)"/.exec(headers);
+    if (!name) continue;
+    let value = chunk.slice(split + 4);
+    if (value.slice(-2) === '\r\n') value = value.slice(0, -2);
+    if (/filename="/.test(headers)) fileSize = value.length;
+    else fields[name[1]] = value;
+  }
+  return { fields, fileSize };
+}
+
+function serve() {
+  const streams = [];
+  const uploads = [];
+  const json = (res, obj) => {
+    const payload = Buffer.from(JSON.stringify(obj));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': payload.length, 'Cache-Control': 'no-store' });
+    res.end(payload);
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
+        caps: { voice: true },
+        self: { id: SELF, first_name: 'Bilal', last_name: 'Meskine', username: 'bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, { dialogs: DIALOGS, chat_folders: { filters: [], mute_default: { group: 0 } }, senders: {} });
+    }
+    if (p === '/api/messages') {
+      const key = url.searchParams.get('peer') || 'user:1';
+      const peers = {};
+      PEERS.forEach((entry) => { peers[entry.key] = entry; });
+      return json(res, { messages: [LAST[key]], peers, read_outbox: 999, read_inbox: 999 });
+    }
+    if (p === '/api/about') {
+      return json(res, { name: 'Uno', version: '0.1.76', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    }
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      streams.push(res);
+      return;
+    }
+    if (p === '/test/uploads') return json(res, { uploads });
+    if (p === '/api/upload') {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        const parsed = parseMultipart(Buffer.concat(chunks), req.headers['content-type']);
+        uploads.push(parsed || { fields: {}, fileSize: 0 });
+        // No message in the reply: this harness is about the request that left
+        // the page, not about how a sent message is drawn.
+        json(res, { ok: true });
+      });
+      return;
+    }
+    if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  server.on('close', () => streams.forEach((s) => s.end()));
+  return { server, uploads };
+}
+
+// Only capture is faked. Everything after the blob - the destination check, the
+// form, the request - is the page's own code.
+const CAPTURE = () => {
+  window.__tracks = [];
+  navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fake-mic' }];
+  navigator.mediaDevices.getUserMedia = async () => {
+    const track = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+    window.__tracks.push(track);
+    return { getTracks: () => [track] };
+  };
+  window.MediaRecorder = class {
+    static isTypeSupported(type) { return type === 'audio/ogg;codecs=opus'; }
+    constructor(stream, options) { this.mimeType = (options && options.mimeType) || ''; this.state = 'inactive'; this.listeners = {}; }
+    addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      const blob = new Blob([new Uint8Array([1, 2, 3, 4, 5, 6])], { type: this.mimeType });
+      (this.listeners.dataavailable || []).forEach((fn) => fn({ data: blob }));
+      (this.listeners.stop || []).forEach((fn) => fn({}));
+    }
+  };
+};
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--window-size=1200,860'],
+    defaultViewport: { width: 1200, height: 860 },
+  });
+  const app = serve();
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404/.test(m.text())) errors.push(m.text()); });
+    await page.evaluateOnNewDocument(CAPTURE);
+    await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForSelector('#btn-mic', { timeout: 8000 });
+    await page.waitForFunction(() => !document.querySelector('#btn-mic').hidden, { timeout: 8000 });
+    const uploads = () => page.evaluate(async () => (await (await fetch('/test/uploads')).json()).uploads);
+
+    // 1. A voice note reaches the API, addressed to the chat it was recorded in.
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await sleep(1200);
+    await page.click('#voice-send');
+    await page.waitForFunction(() => document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await sleep(600);
+    const first = await uploads();
+    check('a voice note reaches the upload API', first.length === 1, `${first.length} upload(s)`);
+    const sent = first[0] || { fields: {}, fileSize: 0 };
+    check('it is addressed to the chat it was recorded in', sent.fields.peer === 'user:1', String(sent.fields.peer));
+    check('it goes on the audio path', sent.fields.audio === '1', String(sent.fields.audio));
+    check('it carries the duration the timer showed',
+      Number(sent.fields.duration) >= 1, String(sent.fields.duration));
+    check('it carries the recorded bytes', sent.fileSize === 6, String(sent.fileSize));
+    check('the microphone was released after sending',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+
+    // 2. Recorded in one chat, navigated to another, pressed Send: the note is
+    //    not posted into a conversation it was not recorded for.
+    await page.click('#btn-mic');
+    await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await sleep(400);
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:2"]');
+      if (row) row.click();
+    });
+    await sleep(500);
+    await page.evaluate(() => document.querySelector('#voice-send').click());
+    await sleep(800);
+    const second = await uploads();
+    check('a note is not posted into the chat the person navigated to',
+      second.length === 1, `${second.length} upload(s)`);
+    check('the microphone is released when that note is dropped',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+
+    // 3. A recorder that cannot be built must not leave the microphone open.
+    await page.evaluate(() => {
+      window.MediaRecorder = class { constructor() { throw new Error('no encoder'); } };
+    });
+    await page.evaluate(() => {
+      const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+      if (row) row.click();
+    });
+    await sleep(400);
+    await page.evaluate(() => {
+      const mic = document.querySelector('#btn-mic');
+      if (mic && !mic.hidden) mic.click();
+    });
+    await sleep(600);
+    check('a recorder that throws leaves no bar',
+      await page.evaluate(() => document.querySelector('#voice-bar').hidden), 'the bar stayed up');
+    check('a recorder that throws releases the microphone',
+      await page.evaluate(() => window.__tracks.every((track) => track.stopped)), 'a track was left open');
+    check('nothing was uploaded by the failed start',
+      (await uploads()).length === 1, `${(await uploads()).length} upload(s)`);
+
+    check('no page errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    await browser.close();
+    app.server.close();
+  }
+  const failed = results.filter((r) => !r.ok);
+  results.forEach((r) => console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${!r.ok && r.detail ? ' :: ' + r.detail : ''}`));
+  console.log(`${results.length - failed.length}/${results.length} passed`);
+  process.exit(failed.length ? 1 : 0);
+})();

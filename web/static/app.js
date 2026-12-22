@@ -362,6 +362,7 @@ const AR = {
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
   'Uno couldn’t read this file. Select it again.': 'تعذّر على Uno قراءة هذا الملف. اختره مجددًا.',
   'The conversation changed. Select the file again.': 'تغيّرت المحادثة. اختر الملف مرة أخرى.',
+  'The conversation changed. The voice note was not sent.': 'تغيّرت المحادثة. لم تُرسل الرسالة الصوتية.',
 
   'Editing message': 'تعديل الرسالة', 'Cancel edit': 'إلغاء التعديل', 'Forward': 'إعادة توجيه',
   'Selected message actions': 'إجراءات الرسائل المحددة', 'Select message': 'تحديد الرسالة',
@@ -10443,6 +10444,10 @@ function installVoiceCapture() {
   let recorder = null;
   let chunks = [];
   let startedAt = 0;
+  // The destination, bound before the microphone opens. A recording belongs to
+  // the chat it was started in: reading the destination when Send is pressed
+  // would post the note wherever the person had navigated to by then.
+  let target = null;
   const stopTracks = () => {
     try { stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
     stream = null;
@@ -10451,16 +10456,35 @@ function installVoiceCapture() {
     .find((type) => { try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; } }) || '';
   voiceCapture = {
     async start() {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = pickType();
-      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      chunks = [];
-      recorder.addEventListener('dataavailable', (event) => { if (event.data && event.data.size) chunks.push(event.data); });
-      recorder.start();
-      startedAt = Date.now();
+      // No destination, no recording: a note that cannot be sent anywhere must
+      // not open the microphone in the first place.
+      target = attachmentTarget();
+      if (!target) throw new Error('no conversation to record into');
+      const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = acquired;
+      try {
+        const type = pickType();
+        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        chunks = [];
+        recorder.addEventListener('dataavailable', (event) => { if (event.data && event.data.size) chunks.push(event.data); });
+        recorder.start();
+        startedAt = Date.now();
+      } catch (error) {
+        // The microphone is already open here. A recorder that cannot be built or
+        // started must not leave it open: the person granted capture to an app
+        // that would otherwise hold it with no bar to cancel and no way to give it
+        // back.
+        recorder = null;
+        chunks = [];
+        target = null;
+        stopTracks();
+        throw error;
+      }
     },
     stop() {
       const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      const destination = target;
+      target = null;
       return new Promise((resolve) => {
         if (!recorder) { stopTracks(); resolve(null); return; }
         const type = recorder.mimeType || 'audio/webm';
@@ -10472,7 +10496,7 @@ function installVoiceCapture() {
           resolve(blob);
         }, { once: true });
         try { recorder.stop(); } catch (e) { stopTracks(); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds));
+      }).then((blob) => sendVoiceNote(blob, seconds, destination));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
@@ -10480,6 +10504,7 @@ function installVoiceCapture() {
       try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* already stopped */ }
       chunks = [];
       recorder = null;
+      target = null;
       stopTracks();
     },
   };
@@ -10487,9 +10512,19 @@ function installVoiceCapture() {
 
 // A voice note goes out on the audio path that already exists, as a file the
 // review flow would have produced, with the duration the timer showed.
-async function sendVoiceNote(blob, seconds) {
-  const target = textSendView(state.active);
+async function sendVoiceNote(blob, seconds, target) {
+  // The attachment path takes a structured destination - the peer, the account,
+  // the scope and the loaded chat - and validates it against the live one before
+  // it uploads. `textSendView` returns a predicate, not that object: handing it
+  // over made every voice note look like a conversation that had changed, so the
+  // note was discarded before it ever reached the API.
   if (!blob || !blob.size || !target) return;
+  if (!isAttachmentTarget(target)) {
+    // Recorded here, sent somewhere else is not a send. The note is dropped and
+    // the person is told, rather than arriving in a chat they did not choose.
+    toast(t('The conversation changed. The voice note was not sent.'), true);
+    return;
+  }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
   pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false };

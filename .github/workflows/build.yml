@@ -804,12 +804,69 @@ jobs:
           path: upgrade-logs
           retention-days: 7
 
+  # The release gate's own upgrade. The build about to be published has to
+  # upgrade the release people are running today, in place, on Windows - not a
+  # fixture predecessor and not a build nobody ever shipped. It runs only for a
+  # tag: on a pull request the candidate is not newer than the published
+  # release, and an arm that cannot run must not be able to report a pass.
+  installer-upgrade-released:
+    name: Setup upgrades the published release in place
+    runs-on: windows-latest
+    needs: [windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: dist
+      - name: Upgrade the published release with a running previous shell
+        shell: pwsh
+        run: |
+          $candidate = @(Get-ChildItem dist/Uno-Setup-*.exe)
+          if ($candidate.Count -ne 1) { throw 'Expected exactly one candidate Setup EXE' }
+          ./test/windows/setup-upgrade.ps1 -Candidate $candidate[0].FullName -Mode released -DisposableRunner
+      - name: Record that this mode ran
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path proof | Out-Null
+          @{
+            mode = 'released'
+            candidate = (Get-ChildItem dist/Uno-Setup-*.exe | Select-Object -First 1).Name
+            result = 'passed'
+            run = '${{ github.run_id }}'
+            sha = '${{ github.sha }}'
+          } | ConvertTo-Json | Set-Content -LiteralPath 'proof/released.json' -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-proof-released
+          path: proof/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-upgrade-logs-released
+          path: upgrade-logs
+          retention-days: 7
+
   # Keep the protected check and release dependency name, while requiring both
   # Windows matrix cases (including an upstream build failure) to pass.
   installer-upgrade:
     name: Setup upgrades a previous Windows release
     runs-on: windows-latest
-    needs: [installer-upgrade-predecessor, installer-upgrade-cases]
+    needs: [installer-upgrade-predecessor, installer-upgrade-cases, installer-upgrade-released]
     if: always()
     steps:
       - name: Require both upgrade cases, by name
@@ -817,12 +874,20 @@ jobs:
         env:
           PREDECESSOR_RESULT: ${{ needs.installer-upgrade-predecessor.result }}
           CASES_RESULT: ${{ needs.installer-upgrade-cases.result }}
+          RELEASED_RESULT: ${{ needs.installer-upgrade-released.result }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           if ($env:PREDECESSOR_RESULT -ne 'success') {
             throw "The helper-capable predecessor fixture did not build: installer-upgrade-predecessor was $($env:PREDECESSOR_RESULT)"
           }
           if ($env:CASES_RESULT -ne 'success') {
             throw "An upgrade case failed: installer-upgrade-cases was $($env:CASES_RESULT)"
+          }
+          # A tag ships, so the published-release upgrade has to have run and
+          # passed. On a pull request that arm is skipped by design, and a skip
+          # there is the arm being inapplicable, not a pass.
+          if ($env:IS_TAG -eq 'true' -and $env:RELEASED_RESULT -ne 'success') {
+            throw "The published-release upgrade did not run or did not pass: installer-upgrade-released was $($env:RELEASED_RESULT)"
           }
       - uses: actions/download-artifact@v4
         with:

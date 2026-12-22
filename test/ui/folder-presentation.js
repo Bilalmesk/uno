@@ -50,6 +50,12 @@ const puppeteer = require('puppeteer-core');
         });
         await page.goto(url, { waitUntil: 'networkidle2' });
         await page.waitForSelector(arabic, { visible: true });
+        // Below 520 the window forces the compact width. The expanded row is
+        // still reachable by hand, and that is the shape this pass measures.
+        if (await page.$eval('#sidebar', el => el.dataset.width) === 'compact') {
+          await page.click('#btn-sidebar-collapse');
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        }
         await page.focus(arabic);
         await page.keyboard.press('Enter');
         assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true');

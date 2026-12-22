@@ -238,6 +238,23 @@ const puppeteer = require('puppeteer-core');
     await page.setViewport({ width: 1120, height: 760 });
 
     assert.equal(readRequests.length, readsBeforeNarrow, 'choosing or moving a folder must not mark a chat read');
+    // The rail's Chats button is gone, so the way out of a conversation at a
+    // width where the sidebar is on screen is the folder you are already in.
+    // Choosing a DIFFERENT folder must not close the conversation.
+    await page.setViewport({ width: 1120, height: 760 });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folders .chip', { visible: true });
+    const isReading = () => page.evaluate(() => document.querySelector('#app').classList.contains('reading'));
+    await page.click('#chatlist .row');
+    await page.waitForFunction(() => document.querySelector('#app').classList.contains('reading'));
+    assert.equal(await isReading(), true);
+    await page.click('#folders .chip.active');
+    assert.equal(await isReading(), false, 'choosing the folder you are already in leaves the conversation');
+    await page.click('#chatlist .row');
+    await page.waitForFunction(() => document.querySelector('#app').classList.contains('reading'));
+    const other = await page.$eval('#folders .chip:not(.active)', el => el.dataset.folder);
+    await page.click(`#folders .chip[data-folder="${other}"]`);
+    assert.equal(await isReading(), true, 'choosing a different folder keeps the conversation open: ' + other);
     assert.deepEqual(errors, []);
     console.log('Synced folder order, sharing, rules, independent pins, live changes and keyboard behavior passed.');
   } finally {

@@ -17258,13 +17258,17 @@ function bindApp() {
   // The rail's Chats button is gone: the sidebar is the list's own chrome now.
   // Choosing the folder you are already in leaves the conversation and returns to
   // the list, which is what that button did, and the draft stays where it was.
+  // Capture phase, deliberately: the bubble handlers below switch the folder, so
+  // by the time they have run the chip that was clicked always looks like the
+  // active one and choosing a DIFFERENT folder would also close the conversation.
+  // In the capture phase state.folder is still the folder the person was in.
   $('#folders').addEventListener('click', (event) => {
     const chip = event.target.closest('.chip');
     if (!chip || chip.dataset.folder !== state.folder) return;
     if (!$('#app').classList.contains('reading')) return;
     $('#app').classList.remove('reading');
     ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || chip).focus();
-  });
+  }, true);
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   const readRetry = document.createElement('button');
   readRetry.type = 'button';

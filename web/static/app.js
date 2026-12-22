@@ -360,6 +360,13 @@ const AR = {
   'Sending without sound': 'يُرسل دون صوت',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
+  'Shared media': 'الوسائط المشتركة',
+  'Close shared media': 'إغلاق الوسائط المشتركة',
+  'Loaded in this chat': 'محمّلة في هذه المحادثة',
+  'Unknown date': 'تاريخ غير معروف',
+  'Show in chat': 'عرض في المحادثة',
+  'No items from loaded messages.': 'لا توجد عناصر في الرسائل المحمّلة.',
+  'Showing the newest 80 items from loaded messages.': 'تُعرض أحدث ٨٠ عنصرًا في الرسائل المحمّلة.',
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
@@ -9302,6 +9309,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  sharedMedia?.close(false);
   cancelDraftSave();
   cancelServerDraft();
   closeJoinRequests();
@@ -9410,6 +9418,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
@@ -13096,6 +13105,7 @@ function handleEvent(name, payload) {
       const previousSupportOwner = signedInAccount();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
         clearStoriesView();
         invalidateAccountSessions();
@@ -16246,7 +16256,39 @@ function bindStories() {
 
 /* ---------- wiring ---------- */
 
+let sharedMedia = null;
+function bindSharedMedia() {
+  if (!window.createSharedMedia) return;
+  sharedMedia = window.createSharedMedia({
+    t, locale: dateLocale, mediaInfo: mediaInfoOf, duration: mediaDuration, bytes, safeHref,
+    canView: viewerCanNavigate,
+    capture: visibleMessageAnchors, restore: restoreMessageAnchor,
+    captureContext: () => {
+      const peer = state.active, account = signedInAccount(), scope = chatMenuScope();
+      return peer && account && scope ? { peer, account, scope, load: state.chatLoad } : null;
+    },
+    current: token => token.peer === state.active && token.account === signedInAccount() &&
+      token.scope === chatMenuScope() && token.load === state.chatLoad &&
+      state.status?.state === 'ready' && !accountView.changing && !state.selectMode,
+    messages: () => state.messages,
+    message: id => state.messages.find(m => m.msg_id === id && m.peer_key === state.active),
+    thumbnail: (m, revision, current, scope) =>
+      mediaSrc(viewerMediaPath(m.peer_key, m.msg_id, true, revision), false, current, scope),
+    openPhoto: openViewer,
+    openVideo: (m, button) => {
+      button.dataset.peer = m.peer_key;
+      button.dataset.id = String(m.msg_id);
+      openVideoPlayer(button);
+    },
+    jump: id => {
+      landOnMessage(id);
+      $('#messages').focus({ preventScroll: true });
+    },
+  });
+}
+
 function bindApp() {
+  bindSharedMedia();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -17310,6 +17352,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
     cancelUnknownChatRefresh();

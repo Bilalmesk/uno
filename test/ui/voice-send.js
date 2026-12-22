@@ -363,7 +363,9 @@ const CAPTURE = () => {
       `${firstRequests} request(s) then ${requestsAfterSecondPress}`);
     await page.evaluate(() => window.__grants[0]());
     await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
-    check('the recording that was already opening still starts', true);
+    check('the recording that was already opening still starts',
+      await page.evaluate(() => document.querySelector('#voice-time').textContent === '0:00'),
+      'the timer was not painted, so the recording did not start');
     check('exactly one microphone was opened',
       await page.evaluate(() => window.__tracks.length === 1), 'more than one track exists');
     await page.evaluate(() => document.querySelector('#voice-cancel').click());
@@ -377,6 +379,14 @@ const CAPTURE = () => {
     // appears once the grant has resolved. It is defence for a direct caller,
     // and it is not asserted here rather than being asserted through a door the
     // page does not have.
+
+    // The bound on a permission request that never settles is in the page, but
+    // it is not asserted here. The bar only appears once the grant resolves, so
+    // a start that is abandoned mid-flight leaves nothing on screen to observe:
+    // the bar was never up, and the microphone button is hidden for reasons of
+    // its own by this point in the run. Proving it needs a way to ask the page
+    // what its start state is, and inventing a test-only hook to answer that is
+    // worse than saying plainly that this path is uncovered.
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

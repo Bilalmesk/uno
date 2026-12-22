@@ -10439,6 +10439,41 @@ let voiceInputPresent = false;
 // where the browser can actually record; the row still needs the core to report
 // voice support before it draws a mic, so a build or a machine without capture
 // shows no button rather than one that does nothing.
+// How long a permission request may take before the start is abandoned. A
+// prompt that is never answered, or a runtime that never settles the request,
+// would otherwise leave `pending` set forever and the button refusing every
+// start until the page is reloaded - a microphone that never works again in
+// that session is the same user-visible failure as no microphone at all.
+const VOICE_START_TIMEOUT_MS = 12000;
+
+// getUserMedia with a bound. A stream that arrives after the bound is stopped
+// rather than dropped: the person asked to record and then stopped waiting, and
+// a track nobody holds is a lit indicator with no recording behind it.
+function microphoneWithin(ms) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('the microphone did not answer in time'));
+    }, ms);
+    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      if (settled) {
+        try { stream.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(stream);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 function installVoiceCapture() {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') return;
   const pickType = () => ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
@@ -10475,7 +10510,7 @@ function installVoiceCapture() {
       pending = session;
       let acquired;
       try {
-        acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+        acquired = await microphoneWithin(VOICE_START_TIMEOUT_MS);
       } catch (error) {
         // Cleared here and below, so a refused permission cannot leave the button
         // permanently unable to start anything.

@@ -185,6 +185,14 @@ def main():
             except OSError:
                 tail = []
             results["shell_log_tail"] = [mask_token(line) for line in tail]
+            # The connect record, when the failure was a connect: which bound was
+            # used, and what the platform said was listening at the moment it
+            # expired. "Nothing listening" and "listening just after the bound"
+            # are different faults, and only one of them is a reason to wait
+            # longer.
+            results["connect_attempts"] = list(getattr(app.cdp, "connect_attempts", []) or [])
+            if app.port:
+                results["listener_at_failure"] = close_verify.listeners(app.port)
             results["shell_exited"] = app.proc.poll() if app.proc is not None else None
         finally:
             # Recorded on every path, not only the successful one: a run that

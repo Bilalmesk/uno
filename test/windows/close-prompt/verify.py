@@ -300,9 +300,12 @@ class Win:
 
 class LoopbackWebSocket:
     """Small stdlib-only CDP client for a verified local WebView2 endpoint."""
-    def __init__(self, url, port):
+    def __init__(self, url, port, connect_timeout=5):
         require(is_fixture_socket(url, port), "CDP socket is not the exact loopback fixture")
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        # The bound is a parameter because a cold runtime on a loaded runner can
+        # take longer to open its debug port than any DOM query; five seconds
+        # stays the default so every existing caller is unchanged.
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=connect_timeout)
         self.stream = self.sock.makefile("rb")
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -378,8 +381,27 @@ class LoopbackWebSocket:
         self.sock.close()
 
 
+def listeners(port):
+    """What the platform says is listening on a port, at this moment.
+
+    Used when a connect fails: "nothing was listening" and "something was
+    listening but not yet answering" are different faults, and the difference is
+    the whole question when a cold runtime is slow to open its debug port.
+    """
+    try:
+        done = subprocess.run(
+            [system_powershell(), "-NoProfile", "-NonInteractive", "-Command",
+             f"Get-NetTCPConnection -State Listen -LocalPort {int(port)} -ErrorAction SilentlyContinue | "
+             "Select-Object -Property LocalAddress,LocalPort,OwningProcess | Format-Table -AutoSize | Out-String"],
+            capture_output=True, text=True, timeout=12)
+        text = (done.stdout or "").strip()
+        return text or f"nothing is listening on port {port}"
+    except Exception as exc:  # the check must never be the thing that breaks the run
+        return f"the listener on port {port} could not be read: {type(exc).__name__}: {exc}"
+
+
 class Cdp:
-    def __init__(self, port, shell_pid, alive):
+    def __init__(self, port, shell_pid, alive, connect_timeout=5, retry_timeout=20):
         # The three ways this can fail are different faults with different fixes,
         # and one sentence for all of them is not a diagnosis. Keep the last state
         # seen and put it in the timeout message.
@@ -436,7 +458,22 @@ class Cdp:
                        check=True, timeout=12, capture_output=True)
         uri = p.get("webSocketDebuggerUrl")
         require(is_fixture_socket(uri, port), "non-loopback or unrecognized CDP endpoint")
-        self.ws = LoopbackWebSocket(uri, port)
+        # One retry, and what was listening on each attempt, because a connect
+        # that times out on a cold runtime has two very different readings: no
+        # listener at all (the runtime never opened its port) or a listener that
+        # appeared just after the bound expired (the bound was too short). The
+        # record says which, so the fix is a decision rather than a guess.
+        self.connect_attempts = []
+        for attempt, bound in enumerate((connect_timeout, retry_timeout)):
+            try:
+                self.ws = LoopbackWebSocket(uri, port, bound)
+                self.connect_attempts.append(f"attempt {attempt + 1}: connected within {bound}s")
+                break
+            except OSError as exc:
+                self.connect_attempts.append(
+                    f"attempt {attempt + 1} ({bound}s): {type(exc).__name__}: {exc}; listening: {listeners(port)}")
+                if attempt:
+                    raise
         self.counter = 0
 
     def call(self, method, **params):
@@ -510,7 +547,7 @@ class App:
         (fixture / "local").mkdir()
         self.port = self.hwnd = None
 
-    def start(self, web=True):
+    def start(self, web=True, connect_timeout=5):
         self.win.require_clean_namespace()
         require(self.proc is None, "an earlier fixture process is still registered")
         with socket.socket() as s:
@@ -529,7 +566,8 @@ class App:
         self.hwnd = await_(lambda: self.win.windows(self.proc.pid, "Uno"), "main Uno window absent")
         if web:
             report_webview2(self.proc.pid)
-            self.cdp = Cdp(self.port, self.proc.pid, lambda: self.proc.poll() is None)
+            self.cdp = Cdp(self.port, self.proc.pid, lambda: self.proc.poll() is None,
+                           connect_timeout=connect_timeout)
             await_(lambda: self.cdp.js("document.readyState === 'complete' && !!document.querySelector('#tb-close')"),
                    "fixture document is not interactive")
         return self

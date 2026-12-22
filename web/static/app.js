@@ -7077,6 +7077,15 @@ async function playVideo(btn) {
   player.src = source;
 }
 
+// The shortest bar a quiet slice draws, as a percentage of the wave's height,
+// and the two states of the one control the player has. A silent slice is still
+// a bar: the floor is the drawing's, not a claim about the audio.
+const AUDIO_FLOOR = 6;
+const AUDIO_ICON = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5h3.4v13H7zM13.6 5.5H17v13h-3.4z" fill="currentColor"/></svg>',
+};
+
 // Voice messages and audio tracks use the same local audio controls, but
 // leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
@@ -7101,23 +7110,23 @@ async function playMedia(btn) {
     if (!current() || !btn.isConnected) return;
     const src = playbackURL(result?.url);
     if (!src) { failed(); return; }
-    const player = document.createElement('audio');
-    player.className = 'player';
-    player.controls = true;
-    player.preload = 'auto';
-    player.tabIndex = 0;
-    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
-    const visible = () => current() && player.isConnected;
-    let scrub = null;
+    // Named before the button leaves the row: after the swap the button has no
+    // ancestor, so the sender and the time would both come back empty and the
+    // name would fall back to the chat for every note in it.
+    const label = audioScrubLabel(btn);
+    const focused = document.activeElement === btn;
+    const ui = audioPlayer(btn, label);
+    const player = ui.player;
+    const visible = () => current() && ui.row.isConnected;
     player.addEventListener('error', () => {
       if (!visible()) return;
-      const focused = document.activeElement === player;
-      if (scrub && scrub.isConnected) scrub.remove();
-      player.replaceWith(btn);
+      const wasFocused = ui.ownsFocus();
+      ui.destroy();
+      ui.row.replaceWith(btn);
       player.removeAttribute('src');
       player.load();
       failed();
-      if (focused) btn.focus({ preventScroll: true });
+      if (wasFocused) btn.focus({ preventScroll: true });
     }, { once: true });
     player.addEventListener('canplay', () => {
       if (!visible()) return;
@@ -7130,15 +7139,8 @@ async function playMedia(btn) {
       }
     }, { once: true });
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
-    const focused = document.activeElement === btn;
-    // Named before the button leaves the row: after replaceWith the button has
-    // no ancestor, so the sender and the time would both come back empty and
-    // the name would fall back to the chat for every note in it.
-    const label = audioScrubLabel(btn);
-    btn.replaceWith(player);
-    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, label);
-    player.after(scrub);
-    if (focused) player.focus({ preventScroll: true });
+    btn.replaceWith(ui.row);
+    if (focused) ui.toggle.focus({ preventScroll: true });
     player.src = src;
   } catch (_) {
     failed();
@@ -7148,46 +7150,113 @@ async function playMedia(btn) {
   }
 }
 
-/* Scrubbing inside a voice note or an audio track. The audio element stays the
-   source of truth: this reads its duration and its currentTime and writes only
-   currentTime, so moving the pointer over it fetches nothing and starts
-   nothing, and a click sets a position rather than playing. */
-/* What the slider is for, in words a screen reader can use: the note is named
-   by whoever sent it and when, because a chat can hold a dozen of them and
-   "seek in the audio" alone says nothing about which. */
-function audioScrubLabel(btn) {
-  const row = btn.closest('.msg');
-  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
-  const chat = sender || ($('#chat-title')?.textContent || '').trim();
-  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
-  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
-  const parts = [t('Seek in the audio')];
-  if (chat) parts.push(chat);
-  if (time) parts.push(time);
-  return parts.join(', ');
+/* One bar per slice the note carries, in the order it carries them. The count
+   is the sender's, not the card's: a note with sixty-three slices draws
+   sixty-three bars and the row sizes them, so nothing about the sound is
+   averaged away to fit a width. */
+function audioWaveBars(peaks) {
+  let out = '';
+  for (const peak of peaks) {
+    const height = Math.max(AUDIO_FLOOR, Math.min(100, Math.round(peak)));
+    out += `<i style="height:${height}%"></i>`;
+  }
+  return out;
 }
 
-function audioScrubber(player, seed, seconds, label) {
+/* One drawing of the wave, used twice: the quiet bars, and a copy above them
+   that is clipped to the played part. Two copies rather than a class on each
+   bar, because the playhead moves on every animation frame and repainting
+   thirty-six bars sixty times a second is a cost the sound does not need.
+
+   No peaks is a real case - an old message, or a client that never set the
+   attribute - and it draws no bars at all: the slot stays empty and asks for
+   them, and a shape that would pass for a real one is the thing this
+   replaces. */
+function waveSpan(peaks, played) {
+  const bars = Array.isArray(peaks) && peaks.length ? audioWaveBars(peaks) : '';
+  return `<span class="wave${bars ? '' : ' is-empty'}${played ? ' wave-played' : ''}"${bars ? '' : ' data-wave="pending"'} aria-hidden="true">${bars}</span>`;
+}
+
+/* The player that replaces the card's play control. It is one component: the
+   conversation and the sender's own bubble are drawn by the same function, so
+   they cannot drift apart, and the only difference between them is the bubble's
+   own colours.
+
+   The audio element stays the source of truth for the length and the position.
+   This draws it: the playhead is read on an animation frame so it moves with
+   the sound instead of stepping four times a second, and a drag paints where
+   the pointer is without writing anything until it is released. */
+function audioPlayer(btn, label) {
+  const voice = btn.dataset.kind === 'voice';
+  const seconds = Math.max(0, Number(btn.dataset.seconds) || 0);
+  const row = document.createElement('div');
+  row.className = 'audio-player';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'audio-toggle';
+  const main = document.createElement('div');
+  main.className = 'audio-main';
+  // An audio track keeps its name and its size while it plays; a voice note has
+  // nothing to say beyond its length, which the clock now says twice over.
+  const facts = $('.play-text', btn);
+  if (!voice && facts) main.appendChild(facts.cloneNode(true));
   const scrub = document.createElement('div');
   scrub.className = 'audio-scrub';
   scrub.tabIndex = 0;
   scrub.setAttribute('role', 'slider');
   scrub.setAttribute('aria-label', label || t('Seek in the audio'));
   scrub.setAttribute('aria-valuemin', '0');
-  scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(seconds))));
+  scrub.setAttribute('aria-valuemax', String(Math.round(seconds)));
   scrub.setAttribute('aria-valuenow', '0');
-  scrub.innerHTML = `<span class="wave" aria-hidden="true">${waveform(seed, seconds)}</span><i class="audio-scrub-fill"></i>`;
+  // The bars the card is already drawing travel into the player, so the two
+  // cannot disagree, and a note whose peaks arrive later fills both at once.
+  const card = $('.wave', btn);
+  const quiet = card ? card.cloneNode(true) : null;
+  const lit = quiet ? quiet.cloneNode(true) : null;
+  if (lit) lit.classList.add('wave-played');
+  scrub.innerHTML = (quiet ? quiet.outerHTML : waveSpan(null, false)) +
+    (lit ? lit.outerHTML : waveSpan(null, true)) + '<i class="audio-scrub-fill"></i>';
   const fill = $('.audio-scrub-fill', scrub);
+  const times = document.createElement('span');
+  times.className = 'audio-times';
+  times.innerHTML = '<span class="audio-elapsed">0:00</span>' +
+    `<span class="audio-remaining">-${mediaDuration(Math.round(seconds)) || '0:00'}</span>`;
+  const elapsed = $('.audio-elapsed', times), remaining = $('.audio-remaining', times);
+  const player = document.createElement('audio');
+  player.className = 'player';
+  player.preload = 'auto';
+  // The page draws the transport, so the engine carries no chrome of its own and
+  // stays out of the tab order: the play control and the slider are the two
+  // things a keyboard reaches, in that order.
+  player.tabIndex = -1;
+  player.hidden = true;
+  main.append(scrub, times);
+  row.append(toggle, main, player);
+
   const clock = (value) => mediaDuration(Math.round(value)) || '0:00';
-  let dragging = false;
   const length = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : seconds);
+  let dragging = false;
+  let frame = 0;
+  let lastSecond = -1;
+  let lastTotal = -1;
   const paint = (value) => {
     const total = length();
     const fraction = total > 0 ? Math.min(1, Math.max(0, value / total)) : 0;
     fill.style.width = (fraction * 100) + '%';
+    scrub.style.setProperty('--played', (fraction * 100) + '%');
     scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(total))));
     scrub.setAttribute('aria-valuenow', String(Math.max(0, Math.round(value))));
     scrub.setAttribute('aria-valuetext', `${clock(value)} / ${clock(total)}`);
+    // The two clocks are text, so they are written when the second or the
+    // length changes rather than on every frame.
+    const second = Math.floor(value);
+    const whole = Math.round(total);
+    if (second !== lastSecond || whole !== lastTotal) {
+      lastSecond = second;
+      lastTotal = whole;
+      elapsed.textContent = clock(value);
+      remaining.textContent = '-' + clock(Math.max(0, total - value));
+    }
   };
   const seek = (value) => {
     const total = length();
@@ -7201,7 +7270,6 @@ function audioScrubber(player, seed, seconds, label) {
     const raw = (event.clientX - rect.left) / rect.width;
     return Math.min(1, Math.max(0, rtl() ? 1 - raw : raw)) * length();
   };
-  const preview = (value) => { fill.dataset.preview = String(value); paint(value); };
   const finish = (commit) => {
     if (!dragging) return;
     dragging = false;
@@ -7214,10 +7282,15 @@ function audioScrubber(player, seed, seconds, label) {
     if (!(length() > 0)) return;
     dragging = true;
     try { scrub.setPointerCapture(event.pointerId); } catch (_) { /* capture is a convenience */ }
-    preview(at(event));
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
     event.preventDefault();
   });
-  scrub.addEventListener('pointermove', (event) => { if (dragging) preview(at(event)); });
+  scrub.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
+  });
   scrub.addEventListener('pointerup', () => finish(true));
   // A cancelled pointer, or one the window took away, puts the marker back
   // where the audio actually is instead of leaving a position nothing
@@ -7241,11 +7314,68 @@ function audioScrubber(player, seed, seconds, label) {
     seek(value);
     paint(player.currentTime || value);
   });
+
+  // The playhead follows the sound, so it is read from the element rather than
+  // from an event that arrives four times a second.
+  const tick = () => {
+    frame = 0;
+    if (!player.isConnected || player.paused) return;
+    if (!dragging) paint(player.currentTime || 0);
+    frame = requestAnimationFrame(tick);
+  };
+  const run = () => {
+    if (!frame && !player.paused && player.isConnected) frame = requestAnimationFrame(tick);
+  };
+  const paintToggle = () => {
+    const paused = player.paused;
+    toggle.innerHTML = `<span class="play-ico">${paused ? AUDIO_ICON.play : AUDIO_ICON.pause}</span>`;
+    // The name is the action the press takes, not the state it is in.
+    toggle.setAttribute('aria-label', t(paused ? 'Play' : 'Pause'));
+    row.dataset.state = paused ? 'paused' : 'playing';
+  };
+  toggle.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (player.paused) player.play().catch(() => { /* the status line says why */ });
+    else player.pause();
+  });
   for (const name of ['timeupdate', 'loadedmetadata', 'seeked', 'durationchange']) {
     player.addEventListener(name, () => { if (!dragging) paint(player.currentTime || 0); });
   }
-  paint(player.currentTime || 0);
-  return scrub;
+  player.addEventListener('play', () => { paintToggle(); run(); });
+  player.addEventListener('playing', () => { paintToggle(); run(); });
+  player.addEventListener('pause', () => { paintToggle(); paint(player.currentTime || 0); });
+  player.addEventListener('ended', () => {
+    player.currentTime = 0;
+    paintToggle();
+    paint(0);
+  });
+  paintToggle();
+  paint(0);
+  return {
+    row, toggle, scrub, player,
+    ownsFocus: () => document.activeElement === toggle || document.activeElement === scrub,
+    destroy: () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      try { player.pause(); } catch (_) { /* already stopped */ }
+    },
+  };
+}
+
+/* What the slider is for, in words a screen reader can use: the note is named
+   by whoever sent it and when, because a chat can hold a dozen of them and
+   "seek in the audio" alone says nothing about which. */
+function audioScrubLabel(btn) {
+  const row = btn.closest('.msg');
+  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
+  const chat = sender || ($('#chat-title')?.textContent || '').trim();
+  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
+  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
+  const parts = [t('Seek in the audio')];
+  if (chat) parts.push(chat);
+  if (time) parts.push(time);
+  return parts.join(', ');
 }
 
 // What the window says about a mouse, in the same line the playback probe
@@ -7427,12 +7557,17 @@ async function decodeVoicePeaks(peerKey, msgID) {
 const VOICE_WAVE_QUEUE_LIMIT = 24;
 const voiceWaveQueue = { waiting: [], running: 0, asked: new Set() };
 function paintStoredWave(peerKey, msgID) {
-  const el = document.querySelector(`.msg[data-id="${msgID}"] .wave`);
-  if (!el) return;
+  const row = document.querySelector(`.msg[data-id="${msgID}"]`);
   const peaks = voiceWave(peerKey, msgID);
-  if (!peaks) return;
-  el.innerHTML = waveform(msgID, 0, peaks || []);
-  el.classList.remove('pending');
+  if (!row || !peaks) return;
+  // Every wave in the row: a note that is playing holds two copies of one
+  // drawing - the quiet one, and the played one clipped over it - and the card
+  // holds a third until it is pressed.
+  for (const el of row.querySelectorAll('.wave')) {
+    el.innerHTML = audioWaveBars(peaks);
+    el.classList.remove('is-empty');
+    el.removeAttribute('data-wave');
+  }
 }
 function pumpVoiceWaves() {
   while (voiceWaveQueue.running < 2 && voiceWaveQueue.waiting.length) {
@@ -7469,28 +7604,6 @@ function queueVoiceWaves() {
   }
 }
 
-// A stable shape for a voice note. When this device recorded it, the shape is the
-// captured peaks; otherwise it is derived from the id and length so it does not
-// change between redraws - a drawing, not an analysis of the audio.
-function waveform(seed, seconds, peaks) {
-  if (Array.isArray(peaks)) {
-    // An empty list means the audio has not been read yet: draw nothing and fill
-    // in when it lands. A shape derived from the message id would look exactly
-    // like a real one while saying nothing about the sound.
-    let bars = '';
-    for (const height of peaks) bars += `<i style="height:${Math.max(6, Math.min(100, height))}%"></i>`;
-    return bars;
-  }
-  let x = (seed * 2654435761) % 4294967296;
-  const count = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
-  let out = '';
-  for (let i = 0; i < count; i++) {
-    x = (x * 1103515245 + 12345) % 4294967296;
-    const h = 20 + Math.round((x / 4294967296) * 80);
-    out += `<i style="height:${h}%"></i>`;
-  }
-  return out;
-}
 
 function mediaInfoOf(m) {
   try {
@@ -7944,18 +8057,23 @@ function bubbleContent(m) {
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
       const voice = m.media_kind === 'voice';
       const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
-      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const title = named || t('Audio');
       const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
+      // The envelope Telegram carried with the note, or the peaks this device
+      // kept from its own recording. Neither is a shape derived from the id.
       const carried = voice ? voiceWaveFromInfo(info) : null;
       const kept = voice ? voiceWave(m.peer_key, m.msg_id) : null;
-      const bars = voice
-        ? `<span class="wave"${carried || kept ? '' : ' data-wave="pending"'} aria-hidden="true">${waveform(m.msg_id, info.duration || 0, carried || kept || [])}</span>`
-        : '';
+      const peaks = carried || kept;
+      // A voice note says how long it is and nothing more: "Voice message" is a
+      // label for a shape everyone already recognises, and the size of a note is
+      // not a fact anyone reads. A track keeps its name, its size and its length.
+      const facts = voice ? length : sub;
+      const bars = voice ? waveSpan(peaks, false) : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
-          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
-          <span class="play-ico">${ico}</span>${bars}
-          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${AUDIO_ICON.play}</span>${bars}
+          <span class="play-text">${voice ? '' : `<span class="play-title" dir="auto">${esc(title)}</span>`}${facts ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(facts)}</span>` : ''}</span>
         </button>
         <p class="audio-status" role="status"></p>
       </div>`;

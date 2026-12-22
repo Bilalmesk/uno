@@ -12184,10 +12184,33 @@ function closeOverlays() {
   state.worldWaitTimer = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
-  const folderReturn = settings.open ? folderSettingsReturn : null;
+  const wasSettings = settings.open;
+  const folderReturn = wasSettings ? folderSettingsReturn : null;
   folderSettingsReturn = null;
   settings.close();
   restoreFolderSettingsFocus(folderReturn);
+  // The sidebar re-renders when the window crosses a width, which replaces the
+  // control that opened Settings; the browser's own restore then points at a
+  // detached node and focus stays inside a dialog that has closed. Restore by
+  // identity instead, with a defined fallback rather than nowhere.
+  if (wasSettings) {
+    const openerID = settingsOpenerID;
+    settingsOpenerID = '';
+    // The browser's own restore runs after close() returns and points at the
+    // node that opened the dialog, which a re-render may have replaced. Give it
+    // the frame, then put focus somewhere real if it landed nowhere.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && !settings.contains(active)) return;
+      const opener = openerID ? document.getElementById(openerID) : null;
+      // In order: the control that opened it, the gear, the way back to the list
+      // when the sidebar is not on screen, then the applied folder chip. Focus
+      // always lands on something real.
+      const target = [opener, $('#btn-settings'), $('#chat-back'), $('#folders .chip.active')]
+        .find(el => el && el.getClientRects().length);
+      if (target) target.focus({ preventScroll: true });
+    });
+  }
   invalidateSupportView();
   readTimeSettings.request++;
   invalidateAccountSessions();
@@ -12926,9 +12949,14 @@ function translateSettingsCaptions(root) {
   }
 }
 
+// Which control opened Settings, so closing it can return focus there even after
+// a re-render has replaced that control.
+let settingsOpenerID = '';
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  settingsOpenerID = document.activeElement?.id || '';
   // Settings opens unfiltered: a filter left from last time would hide the
   // section the reader was sent to.
   const search = $('#settings-search');

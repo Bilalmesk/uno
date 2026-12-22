@@ -49,7 +49,7 @@ function contrast(a, b) {
       await page.waitForSelector('#composer', { visible: true });
       assert.equal(await page.$eval('html', node => node.dir), lang === 'ar' ? 'rtl' : 'ltr');
       const plusLabel = await page.$eval('#btn-plus', el => el.getAttribute('aria-label'));
-      assert.ok(plusLabel && (lang === 'ar' ? plusLabel !== 'Attach' : plusLabel === 'Attach'), 'the plus is labelled');
+      assert.equal(plusLabel, lang === 'ar' ? 'إرفاق' : 'Attach', 'the plus is labelled in the interface language');
       assert.equal(await page.$eval('#btn-emoji', el => el.getAttribute('aria-label')),
         lang === 'ar' ? 'الرموز التعبيرية' : 'Emoji');
       const observations = await page.evaluate(() => {

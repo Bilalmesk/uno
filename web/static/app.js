@@ -97,6 +97,9 @@ const state = {
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
   'Indexed here': 'المفهرس هنا',
+  'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
+  'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
+  'Showing indexed posts before a scan has finished.': 'تُعرض المنشورات المفهرسة قبل اكتمال الفحص.',
   'Indexed posts': 'المنشورات المفهرسة',
   'Indexed variants': 'النُسخ المفهرسة',
   'Known size total': 'إجمالي الأحجام المعروفة',
@@ -14130,12 +14133,17 @@ function renderVaultIndex() {
   const expanded = vaultIndexCurrent(view) && view.expanded;
   $('#vault-index-toggle').setAttribute('aria-expanded', String(expanded));
   $('#vault-index-panel').hidden = !expanded;
+  const summary = expanded && view.data;
   $('#vault-index-status').textContent = !expanded ? '' :
     vaultIndexMatchesScan(view, vaultIndexScan) ? t('Waiting for the channel scan to finish…') :
     view.pending ? t('Reading the Vault index…') :
-    view.failed ? t('Uno could not read the Vault index.') : '';
+    view.failed ? t('Uno could not read the Vault index.') :
+    summary && !summary.scan_completed && !summary.indexed_posts ? t('No scan has finished for this channel yet.') :
+    summary && !summary.scan_completed ? t('Showing indexed posts before a scan has finished.') :
+    summary && !summary.indexed_posts ? t('No posts are indexed here.') : '';
   $('#vault-index-retry').hidden = !expanded || !view.failed;
-  const data = expanded && view.data;
+  // An unscanned empty result is not evidence of an empty scanned index.
+  const data = summary && (summary.scan_completed || summary.indexed_posts > 0) && summary;
   $('#vault-index-totals').hidden = !data;
   const number = data && new Intl.NumberFormat(dateLocale());
   $('#vault-index-posts').textContent = data ? number.format(data.indexed_posts) : '';
@@ -14165,7 +14173,8 @@ async function requestVaultIndex(view) {
   try {
     const data = await api(`/api/vault/stats?peer=${encodeURIComponent(view.peer)}`);
     if (!current() || !view.expanded) return;
-    if (!data || !['indexed_posts', 'indexed_variants', 'known_bytes', 'unknown_size_variants']
+    if (!data || typeof data.scan_completed !== 'boolean' ||
+        !['indexed_posts', 'indexed_variants', 'known_bytes', 'unknown_size_variants']
         .every(key => Number.isInteger(data[key]) && data[key] >= 0)) throw new Error();
     view.data = data;
   } catch (_) {

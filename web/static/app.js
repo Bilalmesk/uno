@@ -7346,25 +7346,145 @@ function saveVoiceWave(peerKey, msgID, peaks) {
   for (const stale of keys.slice(0, Math.max(0, keys.length - VOICE_WAVE_LIMIT))) delete store[stale];
   try { localStorage.setItem(profileKey('uno-voice-waves'), JSON.stringify(store)); } catch (e) { /* full or blocked */ }
 }
+// The envelope Telegram carries with a voice note: one byte per slice, each
+// 0..31, base64 in media_json. It is the same bytes on both ends, so the shape
+// the sender's client measured is the shape the other side draws.
+function voiceWaveFromInfo(info) {
+  const raw = info && typeof info.waveform === 'string' ? info.waveform : '';
+  if (!raw) return null;
+  try {
+    const binary = atob(raw);
+    if (!binary.length) return null;
+    const out = [];
+    for (let i = 0; i < binary.length; i++) out.push(Math.round((binary.charCodeAt(i) / 31) * 100));
+    return out;
+  } catch (e) { return null; }
+}
+
+// The recording's peaks, in the form Telegram carries them: one byte per slice.
+function voiceWaveformField(peaks) {
+  if (!Array.isArray(peaks) || !peaks.length) return '';
+  const bytes = peaks.map((height) => Math.max(0, Math.min(31, Math.round((height / 100) * 31))));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
 function voiceWave(peerKey, msgID) {
   if (!peerKey || !Number.isSafeInteger(msgID)) return null;
   const peaks = voiceWaveStore()[`${peerKey}:${msgID}`];
   return Array.isArray(peaks) && peaks.length ? peaks : null;
 }
 
+// The wave of a note this device did not record comes from the audio: decode it
+// once, take the peaks from the samples, and keep them in the same store the
+// recording fills. Nothing is added to the wire and the core's upload path does
+// not change, because the audio is already there.
+function peaksFromAudioBuffer(buffer, bars) {
+  const count = bars || 32;
+  const channel = buffer.getChannelData(0);
+  const size = Math.max(1, Math.floor(channel.length / count));
+  const out = [];
+  let loudest = 0;
+  for (let i = 0; i < count; i++) {
+    const start = i * size;
+    const end = Math.min(channel.length, start + size);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += channel[j] * channel[j];
+    const rms = end > start ? Math.sqrt(sum / (end - start)) : 0;
+    out.push(rms);
+    if (rms > loudest) loudest = rms;
+  }
+  // Normalised against the loudest part of the note: a quiet recording still
+  // reads as a shape, and silence is silence.
+  if (!(loudest > 0)) return out.map(() => 0);
+  return out.map((value) => Math.round(Math.min(1, value / loudest) * 100));
+}
+
+async function decodeVoicePeaks(peerKey, msgID) {
+  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}`);
+  if (!response.ok) throw new Error('the note could not be read');
+  const body = await response.json();
+  const binary = atob(body.data || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) throw new Error('no decoder');
+  const ctx = new Context();
+  try {
+    const buffer = await ctx.decodeAudioData(bytes.buffer);
+    return peaksFromAudioBuffer(buffer);
+  } finally {
+    try { ctx.close(); } catch (e) { /* already closed */ }
+  }
+}
+
+// Decoding is off the drawing path: a conversation with twenty voice notes must
+// not decode twenty files before it paints. Two at a time, and a queue that drops
+// its oldest waiters rather than growing without bound - a note whose peaks never
+// arrive keeps the empty slot, which is honest, instead of a shape that is not
+// the audio.
+const VOICE_WAVE_QUEUE_LIMIT = 24;
+const voiceWaveQueue = { waiting: [], running: 0, asked: new Set() };
+function paintStoredWave(peerKey, msgID) {
+  const el = document.querySelector(`.msg[data-id="${msgID}"] .wave`);
+  if (!el) return;
+  const peaks = voiceWave(peerKey, msgID);
+  if (!peaks) return;
+  el.innerHTML = waveform(msgID, 0, peaks || []);
+  el.classList.remove('pending');
+}
+function pumpVoiceWaves() {
+  while (voiceWaveQueue.running < 2 && voiceWaveQueue.waiting.length) {
+    const next = voiceWaveQueue.waiting.shift();
+    voiceWaveQueue.running++;
+    decodeVoicePeaks(next.peerKey, next.msgID)
+      .then((peaks) => { saveVoiceWave(next.peerKey, next.msgID, peaks); paintStoredWave(next.peerKey, next.msgID); })
+      .catch(() => { /* the slot stays empty rather than showing a shape */ })
+      .then(() => { voiceWaveQueue.running--; pumpVoiceWaves(); });
+  }
+}
+function scheduleVoiceWave(peerKey, msgID) {
+  if (!peerKey || !Number.isSafeInteger(msgID)) return;
+  const key = `${peerKey}:${msgID}`;
+  if (voiceWave(peerKey, msgID) || voiceWaveQueue.asked.has(key)) return;
+  voiceWaveQueue.asked.add(key);
+  voiceWaveQueue.waiting.push({ peerKey, msgID });
+  while (voiceWaveQueue.waiting.length > VOICE_WAVE_QUEUE_LIMIT) {
+    const dropped = voiceWaveQueue.waiting.shift();
+    voiceWaveQueue.asked.delete(`${dropped.peerKey}:${dropped.msgID}`);
+  }
+  pumpVoiceWaves();
+}
+// Every voice or audio note in the window that has no peaks yet asks for them.
+// Called after the list is drawn, so the drawing path never waits on a decode.
+function queueVoiceWaves() {
+  for (const row of document.querySelectorAll('.msg[data-id]')) {
+    const id = Number(row.dataset.id);
+    const peerKey = row.dataset.peer || state.active;
+    if (!Number.isSafeInteger(id) || !peerKey) continue;
+    const wave = row.querySelector('.wave');
+    if (!wave || wave.getAttribute('data-wave') !== 'pending') continue;
+    scheduleVoiceWave(peerKey, id);
+  }
+}
+
 // A stable shape for a voice note. When this device recorded it, the shape is the
 // captured peaks; otherwise it is derived from the id and length so it does not
 // change between redraws - a drawing, not an analysis of the audio.
 function waveform(seed, seconds, peaks) {
-  if (Array.isArray(peaks) && peaks.length) {
+  if (Array.isArray(peaks)) {
+    // An empty list means the audio has not been read yet: draw nothing and fill
+    // in when it lands. A shape derived from the message id would look exactly
+    // like a real one while saying nothing about the sound.
     let bars = '';
     for (const height of peaks) bars += `<i style="height:${Math.max(6, Math.min(100, height))}%"></i>`;
     return bars;
   }
   let x = (seed * 2654435761) % 4294967296;
-  const bars = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
+  const count = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
   let out = '';
-  for (let i = 0; i < bars; i++) {
+  for (let i = 0; i < count; i++) {
     x = (x * 1103515245 + 12345) % 4294967296;
     const h = 20 + Math.round((x / 4294967296) * 80);
     out += `<i style="height:${h}%"></i>`;
@@ -7826,7 +7946,11 @@ function bubbleContent(m) {
       const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
       const title = named || t(voice ? 'Voice message' : 'Audio');
       const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
-      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0, voiceWave(m.peer_key, m.msg_id))}</span>` : '';
+      const carried = voice ? voiceWaveFromInfo(info) : null;
+      const kept = voice ? voiceWave(m.peer_key, m.msg_id) : null;
+      const bars = voice
+        ? `<span class="wave"${carried || kept ? '' : ' data-wave="pending"'} aria-hidden="true">${waveform(m.msg_id, info.duration || 0, carried || kept || [])}</span>`
+        : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
           data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
@@ -9218,6 +9342,8 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
+  // The waves that are not known yet are asked for after the paint, never before.
+  queueVoiceWaves();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.
@@ -10548,7 +10674,7 @@ function startVoiceMeter(session) {
 // The harness reads the same two functions the meter uses, so the mapping is
 // tested as a number rather than by looking at pixels: a louder signal must read
 // higher and silence must read flat, whatever the drawing does with it.
-window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable, save: saveVoiceWave, wave: voiceWave };
+window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable, save: saveVoiceWave, wave: voiceWave, peaks: peaksFromAudioBuffer, fromInfo: voiceWaveFromInfo, field: voiceWaveformField };
 function stopVoiceMeter(session) {
   const meter = session.meter;
   session.meter = null;
@@ -11465,6 +11591,10 @@ async function sendAttachment() {
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
+    // The envelope the recording measured, in the form Telegram carries it, so
+    // the other side draws the shape that was actually recorded.
+    const envelope = voiceWaveformField(draft.wave);
+    if (envelope) form.append('waveform', envelope);
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;

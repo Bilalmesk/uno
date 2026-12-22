@@ -116,8 +116,60 @@ const sine = (amplitude) => `Array.from({length: 1024}, (_, i) => ${amplitude} *
     stored.loud.length === 28 && stored.loud.every((h) => h === 100), `${stored.loud.length} bars, max ${Math.max(...stored.loud)}%`);
   check('the shape follows the peaks rather than being flat',
     Math.max(...stored.mixed) > 80 && Math.min(...stored.mixed) < 30, `min ${Math.min(...stored.mixed)}% max ${Math.max(...stored.mixed)}%`);
-  check('a note with no stored peaks keeps its derived shape',
-    stored.derived.length > 0 && !stored.derived.every((h) => h === 100), `${stored.derived.length} bars`);
+  // A note whose audio has not been read yet draws nothing. A shape derived from
+  // the message id would look like the others and say nothing about the sound.
+  check('a note with no peaks yet draws no shape',
+    stored.derived.length === 0, `${stored.derived.length} bars drawn`);
+
+  // 2c-bis. The envelope Telegram carries with the note is the shape the sender
+  // measured, and the recording's peaks go back out in that same form.
+  const carried = await page.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000);
+    const base = { peer_key: 'user:1', media_kind: 'voice', reply_to: 0, edit_ts: 0, sender_key: 'user:1', out: false, text: '', entities: '', reactions: '', ttl: 0 };
+    const envelope = btoa(String.fromCharCode(...Array.from({ length: 63 }, (_, i) => (i < 32 ? 31 : 0))));
+    window.__unoEvent('message', { peer_key: 'user:1', message: { ...base, msg_id: 9110, ts: now + 9110, media_json: JSON.stringify({ duration: 4, waveform: envelope }) } });
+    const heights = Array.from(document.querySelectorAll('.msg[data-id="9110"] .wave i')).map((e) => parseFloat(e.style.height));
+    // The same peaks, in the form the upload sends, and back again.
+    const peaks = [100, 50, 0, 75];
+    const field = window.__unoVoice.field(peaks);
+    const back = window.__unoVoice.fromInfo({ waveform: field });
+    return { heights, bars: heights.length, max: Math.max(...heights), min: Math.min(...heights), field, back, pending: document.querySelector('.msg[data-id="9110"] .wave').getAttribute('data-wave') };
+  });
+  // A slice of zero draws the same 6% floor every bar has, so a silent slice is
+  // still a bar: the floor is the drawing's, not a number invented about the audio.
+  check('a note that arrives with Telegram\'s envelope draws that shape',
+    carried.bars > 0 && carried.max === 100 && carried.min === 6, `${carried.bars} bars, ${carried.min}%..${carried.max}%`);
+  check('a note that carried its envelope is not queued for a decode',
+    carried.pending === null, `data-wave=${carried.pending}`);
+  // Quantised to 0..31 on the wire, so a value can come back within two points of
+  // where it went out; anything further would be a mapping bug rather than rounding.
+  check('the recording\'s peaks go out in the same form and come back within rounding',
+    carried.back.length === 4 && carried.back.every((v, i) => Math.abs(v - [100, 50, 0, 75][i]) <= 2),
+    `${carried.field} -> ${carried.back.join(',')}`);
+
+  // 2d. The peaks of a note this device did not record come from its audio. The
+  // harness cannot fetch and decode a file, but it can hand the same function a
+  // real decoded buffer and check that the shape follows the samples.
+  const decoded = await page.evaluate(async () => {
+    const make = async (amplitude) => {
+      const ctx = new OfflineAudioContext(1, 44100, 44100);
+      const buffer = ctx.createBuffer(1, 44100, 44100);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = amplitude * Math.sin(i / 8);
+      return window.__unoVoice.peaks(buffer);
+    };
+    const silent = await make(0);
+    const quiet = await make(0.05);
+    const loud = await make(0.5);
+    return { silent, quiet, loud };
+  });
+  check('a decoded silence has no shape at all',
+    decoded.silent.length > 0 && decoded.silent.every((v) => v === 0), `max ${Math.max(...decoded.silent)}`);
+  check('a decoded note has bars of the shape the samples give',
+    decoded.loud.length > 0 && decoded.loud.every((v) => v >= 0 && v <= 100) && Math.max(...decoded.loud) === 100,
+    `${decoded.loud.length} bars, max ${Math.max(...decoded.loud)}`);
+  check('a decoded signal fills the same shape at any amplitude, because it is normalised',
+    decoded.quiet.join(',') === decoded.loud.join(','), 'quiet and loud differ');
 
   // 3. Theme and direction: the bars take the theme's accent, and in Arabic they
   // run from the right, which is the inline start in that direction.

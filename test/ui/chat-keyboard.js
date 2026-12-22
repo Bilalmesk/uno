@@ -89,7 +89,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
     assert.equal(await page.$('[data-nav="search"]'), null);
     const beforeBack = readRequests.length;
-    await page.click('[data-nav="chats"]');
+    await page.click('#folders .chip.active');
     assert.notEqual(await page.$eval('.list', (el) => getComputedStyle(el).display), 'none');
     assert.equal(await focused(), rows.at(-2));
     assert.equal(await active(), rows.at(-2));
@@ -121,7 +121,7 @@ const puppeteer = require('puppeteer-core');
       };
       try {
         const pending = openPeer('user:1');
-        document.querySelector('[data-nav="chats"]').click();
+        document.querySelector('#folders .chip.active').click();
         releaseHistory();
         await pending;
         return reads;

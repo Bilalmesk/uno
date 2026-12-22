@@ -81,7 +81,7 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Escape');
 
       // A compact reading pane hides the list. The real Back button exposes it.
-      await page.click('[data-nav="chats"]');
+      await page.click('#folders .chip.active');
       await page.click('.row[data-peer="chat:19"]');
       await page.waitForSelector('.msg[data-id="803"]');
       await page.waitForFunction(() => !state.pendingHistory);

@@ -1019,6 +1019,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .empty-chat h3 { margin: 6px 0 0; font-size: 16px; }
 .empty-chat p { margin: 0; max-width: 340px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 
+/* The way back from a chat at widths where the sidebar is hidden with it; the
+   narrow block below turns it on. */
+.chat-head .chat-back { display: none; }
 .chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; position: relative; }
 /* The list scrolls to the newest message, so the top edge cuts whatever was
    above it. A short fade makes that edge deliberate instead of a sliced bubble
@@ -1739,9 +1742,6 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   /* The column follows the sidebar's own width. A fixed 60px here left the
      chat list under a 184px sidebar by 124px whenever it was expanded. */
   .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
-  /* A chat back control exists for the widths where the sidebar is out of the
-     way; above them the list is on screen and the button has no job. */
-  .chat-back { display: none; }
   /* In the compact side rail, text is more useful than a decorative icon. */
   /* Narrower window: the icon is dropped, the icon slot is not - the label
      stays on the same axis, so a row does not change shape when the window

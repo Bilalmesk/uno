@@ -380,13 +380,40 @@ const CAPTURE = () => {
     // and it is not asserted here rather than being asserted through a door the
     // page does not have.
 
-    // The bound on a permission request that never settles is in the page, but
-    // it is not asserted here. The bar only appears once the grant resolves, so
-    // a start that is abandoned mid-flight leaves nothing on screen to observe:
-    // the bar was never up, and the microphone button is hidden for reasons of
-    // its own by this point in the run. Proving it needs a way to ask the page
-    // what its start state is, and inventing a test-only hook to answer that is
-    // worse than saying plainly that this path is uncovered.
+    // 7. A permission request that never settles. The user-visible property is
+    //    not the abandoned start - nothing is on screen to see - but that the
+    //    button works again afterwards. The stub counts its calls, so a second
+    //    click that produces a second call is the assertion; without clearing
+    //    the in-flight state the second click does nothing at all.
+    await page.evaluate(() => {
+      window.__tracks = [];
+      window.__grants = [];
+      window.__requests = 0;
+      navigator.mediaDevices.getUserMedia = () => {
+        window.__requests += 1;
+        return new Promise((resolve) => {
+          window.__grants.push(() => {
+            const track = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+            window.__tracks.push(track);
+            resolve({ getTracks: () => [track] });
+          });
+        });
+      };
+    });
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    // Past the page's own bound. Twelve seconds plus a margin for the timer.
+    await sleep(13500);
+    const afterBound = await page.evaluate(() => window.__requests);
+    await page.evaluate(() => document.querySelector('#btn-mic').click());
+    await sleep(400);
+    const afterSecondClick = await page.evaluate(() => window.__requests);
+    check('after a hung grant the button asks for the microphone again',
+      afterBound === 1 && afterSecondClick === 2, `${afterBound} then ${afterSecondClick} request(s)`);
+    await page.evaluate(() => window.__grants[0] && window.__grants[0]());
+    await sleep(400);
+    check('the stream that arrives after the bound is stopped, not dropped',
+      await page.evaluate(() => window.__tracks.length === 1 && window.__tracks.every((track) => track.stopped)),
+      JSON.stringify(await page.evaluate(() => ({ tracks: window.__tracks.length, stopped: window.__tracks.map((t) => t.stopped) }))));
 
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {

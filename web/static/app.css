@@ -563,8 +563,18 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
 .folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+/* The row spec for the rail, in one place so the next person does not invent a
+   fourth alignment. Every row is the same box: one height, one padding, one
+   icon slot on a fixed axis, one label that starts at the same edge, and the
+   count where a count goes. The slot is drawn whether or not the folder has an
+   icon - an empty slot is what keeps a folder with no icon in the same column
+   as its neighbours instead of sliding its name into the icon's place. */
 .folder-rail .chip { min-block-size: 36px; gap: 4px; padding: 5px; padding-inline-start: 7px; border-radius: 8px; font-size: 12.5px; }
-.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 1px auto; inline-size: 2px; block-size: auto; }
+/* The active row is the same box as its neighbours, marked by its surface and
+   one accent bar at the inline start - not by a different inset or height,
+   which is what made it look like it belonged to another list. */
+.folder-rail .chip.active { background: var(--fill-2); }
+.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 0 auto; inline-size: 2px; block-size: auto; border-radius: 2px; }
 .folder-rail .folder-icon { inline-size: 13px; }
 .folder-rail .folder-icon-default { display: inline-grid; }
 /* Reserve the capped count plus padding even in wider system fonts. A new
@@ -1364,6 +1374,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
   .app.reading .folder-rail { display: none; }
   /* In the compact side rail, text is more useful than a decorative icon. */
+  /* Narrower window: the icon is dropped, the icon slot is not - the label
+     stays on the same axis, so a row does not change shape when the window
+     does. */
   .folder-rail .folder-icon { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
   .chat { display: none; }
@@ -3148,6 +3161,33 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
   .player-time { font-size: 11px; }
 }
+
+/* The folder rail: one card per folder, each with its own tint, the applied
+   one lifted with a shadow and a hairline accent. One shape ships - there is no
+   style switch and no stored key, so a fresh install and an existing account
+   see the same rail. */
+.folder-rail .folders { gap: 8px; }
+.folder-rail .chip {
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--fill-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.folder-rail .chip:nth-child(3n+2) { background: color-mix(in srgb, var(--accent) 4%, var(--fill-1)); }
+.folder-rail .chip:nth-child(3n) { background: color-mix(in srgb, var(--accent) 10%, var(--fill-1)); }
+.folder-rail .chip > .folder-label { font-weight: 600; }
+.folder-rail .chip > .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-rail .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+.folder-rail .chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .3), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* The applied card keeps the accent bar as well as its lift: a difference in
+   shape and position, not only in colour, for anyone who cannot separate the
+   tints. */
+.folder-rail .chip.active::before { inset-block: 10px; inset-inline: 0 auto; inline-size: 3px; block-size: auto; border-radius: 2px; }
 
 /* A whole season at one quality. The picker and the button sit on the season's
    own line; the panel below them is where the cost is shown before anything is

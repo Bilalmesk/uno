@@ -7710,13 +7710,25 @@ function namedMediaHTML(kind, info) {
   return '';
 }
 
+// A speech bubble with a line through it: the message is gone from Telegram and
+// this copy is the only one left. Drawn at 12px, so the stroke is heavy enough to
+// read at that size and the pill around it keeps it off the message text.
+function deletedMarkIcon() {
+  return '<svg class="deleted-mark-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+    + '<path d="M2.9 3.4h10.2v6.1a1 1 0 0 1-1 1H7.1L4 13.1V10.5h-.1a1 1 0 0 1-1-1z"/>'
+    + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
+}
+
 function bubbleContent(m) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
   let after = '';
   if (m.deleted) {
-    html += `<span class="deleted-mark" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${esc(t('deleted'))}</span>`;
+    // An icon rather than the word: one mark reads the same in every language, so
+    // Arabic does not need its own word for it. The name stays for a screen
+    // reader, and the title explains the whole situation on hover.
+    html += `<span class="deleted-mark" role="img" aria-label="${esc(t('deleted'))}" title="${esc(t('The other person deleted this message. Uno kept its own copy.'))}">${deletedMarkIcon()}</span>`;
   }
   let timeOverlaid = false;
   let cinemaPhoto = false;

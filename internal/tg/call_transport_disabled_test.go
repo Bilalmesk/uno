@@ -8,6 +8,10 @@ import (
 )
 
 func TestUnpatchedOutgoingTransportHeld(t *testing.T) {
+	ready := (&Manager{state: StateReady, self: &Self{ID: 42}, canCall: true}).Status()
+	if ready.OutgoingCallsReady || !ready.CanCall {
+		t.Fatalf("held transport must not advertise outgoing capture or change phone sign-in: %+v", ready)
+	}
 	// A zero manager has no store or client. The hold must be checked before
 	// either is accessed, regardless of the requested media.
 	for _, video := range []bool{false, true} {

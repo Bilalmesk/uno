@@ -342,7 +342,7 @@ FIXTURE_ASSERTIONS = {
         "throw 'The candidate must be newer than the test-only predecessor Setup'",
     ),
     'the exact prior installation was registered once': (
-        "if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }",
+        'throw "Setup: the $Label predecessor at $Version was not registered before the upgrade (saw $($entry.Count) matching entries - $allSeen)."',
     ),
     'the installed predecessor binaries match the manifest payloads': (
         'throw "Installed predecessor $exe did not match the fixture payload"',

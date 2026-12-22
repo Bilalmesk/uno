@@ -10,9 +10,14 @@ fail=0
 
 case_run() { # name, exit code, stderr text, expected output (or "" for failure)
   local out code
-  printf '%s' "$3" > /tmp/guard-source-err.txt
-  out=$(bash "$script" "$2" /tmp/guard-source-err.txt 2>/dev/null)
+  # A file of this run's own: a fixed path is a file two runs could share, and
+  # then one run's case can pass on the other run's stderr.
+  local errfile
+  errfile=$(mktemp)
+  printf '%s' "$3" > "$errfile"
+  out=$(bash "$script" "$2" "$errfile" 2>/dev/null)
   code=$?
+  rm -f "$errfile"
   if [ "$4" = "" ]; then
     if [ "$code" = 1 ]; then pass=$((pass+1)); echo "ok   $1 (failed closed)"; else fail=$((fail+1)); echo "FAIL $1: expected a refusal, got '$out'"; fi
   elif [ "$code" = 0 ] && [ "$out" = "$4" ]; then

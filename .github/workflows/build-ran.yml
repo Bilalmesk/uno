@@ -61,10 +61,11 @@ jobs:
           # pull request, and everything else fails closed. See
           # scripts/guard-source-test.sh.
           #
-          # The decider has to be fetched before it can decide anything, so its
-          # own bootstrap is written out here once - and only its own. There is
-          # no third copy of this rule: every other file goes through the tested
-          # script.
+          # This block is inline on purpose, not by oversight: the decider
+          # cannot bootstrap itself, because there is nothing to decide with
+          # until it exists. It is the one copy of the rule outside the tested
+          # script, it applies to guard-source.sh alone, and every other file
+          # goes through guard-source.sh.
           err=$(mktemp)
           set +e
           gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=main" --jq .content 2>"$err" | base64 -d > guard/guard-source.sh
@@ -73,7 +74,10 @@ jobs:
           if [ "$rc" != 0 ]; then
             if grep -q "HTTP 404" "$err"; then
               echo "::warning::main has no scripts/guard-source.sh yet; using this pull request's copy (bootstrap only)"
-              gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=$HEAD" --jq .content | base64 -d > guard/guard-source.sh
+              if ! gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=$HEAD" --jq .content | base64 -d > guard/guard-source.sh; then
+                echo "::error::scripts/guard-source.sh could not be read from this pull request either; nothing to decide with"
+                exit 1
+              fi
             else
               echo "::error::scripts/guard-source.sh could not be read from main and it is not missing: $(head -3 "$err")"
               exit 1
@@ -96,7 +100,13 @@ jobs:
               return 0
             fi
             echo "::warning::main has no scripts/$name yet; using this pull request's copy (bootstrap only)"
-            gh api "repos/$REPO/contents/scripts/$name?ref=$HEAD" --jq .content | base64 -d > "guard/$name"
+            # The fallback checks its own exit code for the same reason the
+            # first fetch does: a fetch whose result is not checked hands the
+            # decision to whatever runs next.
+            if ! gh api "repos/$REPO/contents/scripts/$name?ref=$HEAD" --jq .content | base64 -d > "guard/$name"; then
+              echo "::error::scripts/$name could not be read from this pull request either"
+              return 1
+            fi
           }
           take_from_main build-ran.sh
           take_from_main build-ran-test.sh

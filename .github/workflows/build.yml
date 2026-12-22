@@ -614,9 +614,26 @@ jobs:
           Start-Sleep -Seconds 8
           Write-Host "started the app, pid $($shell.Id)"
 
+          # Before uninstalling anything, prove there is something to close. A
+          # run where the app never finished starting also ends with zero
+          # surviving processes, and "the uninstall closed both" would then be a
+          # claim about a launch that never happened. Both are named, so the
+          # failure says which one is missing.
+          $live = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+          if (-not ($live | Where-Object { $_.Name -eq 'uno-shell' })) {
+            throw "the shell was not running before the uninstall, so nothing here would prove the uninstall closed it"
+          }
+          if (-not ($live | Where-Object { $_.Name -eq 'uno' })) {
+            throw "the shell's core was not running before the uninstall, so nothing here would prove the uninstall closed it"
+          }
+          Write-Host "before the uninstall: $(($live | ForEach-Object { "$($_.Name) pid $($_.Id)" }) -join ', ')"
+
           # The uninstall command is the bundle itself with a quoted path, so
           # it is run through cmd rather than split by hand.
           $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -Wait -PassThru
+          # The instant the command returned, taken here rather than after the
+          # file checks below: the message about the wait is about this moment.
+          $uninstallReturned = [DateTime]::Now
           Write-Host "uninstall exit code: $($proc.ExitCode)"
 
           $ok = $true
@@ -664,6 +681,9 @@ jobs:
             Write-Host "the uninstaller's quit helper left no line in $appLog; CloseApplication with TerminateProcess is the backstop that closed the app"
           }
 
+          # Two different instants, and the message below is about the second:
+          # when the uninstall command returned. Subtracting StartTime measured
+          # the whole uninstall and reported it as a wait after the return.
           $uninstallStarted = $proc.StartTime
           $deadline = [DateTime]::Now.AddSeconds(30)
           $left = @()
@@ -684,7 +704,9 @@ jobs:
             }
             $ok = $false
           } else {
-            Write-Host "both Uno processes were gone $([int](([DateTime]::Now - $proc.StartTime).TotalSeconds)) s after the uninstall command returned"
+            $goneAt = [DateTime]::Now
+            Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later" -f `
+              $uninstallReturned, $goneAt, [int](($goneAt - $uninstallReturned).TotalMilliseconds))
           }
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"

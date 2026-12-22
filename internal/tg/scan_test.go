@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -247,4 +248,65 @@ func TestVaultScanContinuesAfterAnAdvancingShortPage(t *testing.T) {
 		t.Fatalf("short page ended the scan too soon: offsets=%v indexed=%d older=%v watermark=%d scan=%v read=%v state=%v",
 			offsets, count, older, state.WatermarkID, err, readErr, stateErr)
 	}
+}
+
+func TestVaultScanRejectsOverlapAndReleasesOnCancellation(t *testing.T) {
+	newManager := func() *Manager {
+		st, err := store.Open(t.TempDir() + "/uno.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		return &Manager{st: st}
+	}
+	m, other := newManager(), newManager()
+	ctx, cancel := context.WithCancel(t.Context())
+	started, finished := make(chan struct{}), make(chan struct{})
+	result := make(chan error, 1)
+	t.Cleanup(func() {
+		cancel()
+		<-finished
+	})
+	go func() {
+		defer close(finished)
+		_, err := m.scanChannel(ctx, "chat:9", func(string) (vaultHistoryFetch, error) {
+			return func(ctx context.Context, _, _ int) ([]tg.MessageClass, error) {
+				close(started)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}, nil
+		}, nil)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("first scan finished before reaching history: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first scan never reached history")
+	}
+
+	try := func(m *Manager, peer string, wantErr error, wantCount int) {
+		t.Helper()
+		prepared := false
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		count, err := m.scanChannel(ctx, peer, func(string) (vaultHistoryFetch, error) {
+			prepared = true
+			return func(context.Context, int, int) ([]tg.MessageClass, error) { return nil, nil }, nil
+		}, nil)
+		if !errors.Is(err, wantErr) || prepared != (wantErr == nil) || count != wantCount {
+			t.Fatalf("scan for %s = count %d, prepared %v, err %v; want count %d, err %v",
+				peer, count, prepared, err, wantCount, wantErr)
+		}
+	}
+	try(m, "chat:9", ErrVaultScanBusy, 0)
+	try(m, "chat:10", nil, 0)
+	try(other, "chat:9", nil, 0)
+
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted scan returned %v", err)
+	}
+	try(m, "chat:9", nil, 0)
 }

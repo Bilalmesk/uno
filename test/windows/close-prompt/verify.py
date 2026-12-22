@@ -440,15 +440,10 @@ class Cdp:
         self.counter = 0
 
     def call(self, method, **params):
-        # The bound is a parameter because a cold getUserMedia on a loaded runner
-        # is slower than any DOM query, and the worst legitimate case is what a
-        # bound comes from. Eight seconds stays the default, so every existing
-        # caller is unchanged.
-        timeout = params.pop("timeout", 8)
         self.counter += 1
         i = self.counter
         self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
-        until = time.monotonic() + timeout
+        until = time.monotonic() + 8
         while time.monotonic() < until:
             msg = json.loads(self.ws.recv())
             if msg.get("id") != i:

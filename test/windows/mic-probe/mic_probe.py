@@ -80,8 +80,14 @@ def evaluate(cdp):
     """Run the probe and return its answer, waiting for the promise to settle."""
     # Twenty-five seconds: a cold getUserMedia on a loaded runner waits for the
     # runtime to bring up its capture stack, and the recording itself is 900 ms.
-    return cdp.call("Runtime.evaluate", expression=PROBE_JS, returnByValue=True,
-                    awaitPromise=True, timeout=25)
+    reply = cdp.call("Runtime.evaluate", expression=PROBE_JS, returnByValue=True,
+                     awaitPromise=True, timeout=25)
+    # Runtime.evaluate answers with an envelope, and reading the answer out of the
+    # wrong level of it is how the first run reported "no audio input" for a page
+    # that had just recorded 7170 bytes. The value is the value.
+    value = (reply.get("result") or {}).get("value")
+    require(isinstance(value, dict), "the page answered with something that is not an object")
+    return value
 
 
 def main():

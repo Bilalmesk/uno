@@ -183,7 +183,7 @@ fn developer_close_answer() -> Option<bool> {
 /// no shipped build turns on: the release binary has no code path that can open
 /// a port, whatever its environment says.
 #[cfg(feature = "probe")]
-fn probe_browser_args(probe: bool, port: Option<&str>, media: bool) -> Option<String> {
+fn probe_browser_args(probe: bool, port: Option<&str>) -> Option<String> {
     if !probe {
         return None;
     }
@@ -191,30 +191,15 @@ fn probe_browser_args(probe: bool, port: Option<&str>, media: bool) -> Option<St
     if port == 0 {
         return None;
     }
-    let mut args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
-    // A synthetic microphone, so a recording can be made on a runner that has no
-    // sound card. Only the device is faked and never the decision:
-    // --use-fake-ui-for-media-stream answers the permission prompt inside the
-    // runtime rather than through the host's handler, so a build whose handler
-    // had been deleted could still pass. Whether the shell answered is the one
-    // thing this probe exists to find out.
-    if media {
-        args.push_str(" --use-fake-device-for-media-stream");
-    }
-    Some(args)
-}
-
-/// Whether the run wants the synthetic microphone. Read only by a build that
-/// carries the debugger, so a shipped binary has no code path that reads it.
-#[cfg(feature = "probe")]
-fn media_probe_requested(value: Option<&str>) -> bool {
-    value == Some("1")
+    Some(format!(
+        "--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
+    ))
 }
 
 /// Without the `probe` feature there is no debugger to ask for.
 #[cfg(not(feature = "probe"))]
 #[allow(dead_code)]
-fn probe_browser_args(_probe: bool, _port: Option<&str>, _media: bool) -> Option<String> {
+fn probe_browser_args(_probe: bool, _port: Option<&str>) -> Option<String> {
     None
 }
 
@@ -224,8 +209,7 @@ fn probe_browser_args(_probe: bool, _port: Option<&str>, _media: bool) -> Option
 #[cfg_attr(not(windows), allow(dead_code))]
 fn developer_probe_args() -> Option<String> {
     let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
-    let media = media_probe_requested(std::env::var("UNO_DEV_PROBE_MEDIA").ok().as_deref());
-    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref(), media)
+    probe_browser_args(probe, std::env::var("UNO_DEV_PROBE_PORT").ok().as_deref())
 }
 
 #[cfg(not(feature = "probe"))]
@@ -2064,31 +2048,5 @@ mod permission_tests {
                 "{page}"
             );
         }
-    }
-}
-
-/// The probe's own arguments, which decide what the Windows run can prove.
-#[cfg(all(test, feature = "probe"))]
-mod probe_args_tests {
-    use super::*;
-
-    #[test]
-    fn the_media_probe_fakes_the_device_and_never_the_decision() {
-        let args = probe_browser_args(true, Some("9222"), true).unwrap();
-        assert!(args.contains("--remote-debugging-port=9222"), "{args}");
-        assert!(args.contains("--use-fake-device-for-media-stream"), "{args}");
-        assert!(
-            !args.contains("--use-fake-ui-for-media-stream"),
-            "the fake UI answers the permission inside the runtime rather than through the handler, so a build without the handler could still pass: {args}"
-        );
-    }
-
-    #[test]
-    fn a_run_without_the_media_flag_gets_no_fake_device() {
-        let args = probe_browser_args(true, Some("9222"), false).unwrap();
-        assert!(!args.contains("use-fake-device"), "{args}");
-        assert!(media_probe_requested(Some("1")));
-        assert!(!media_probe_requested(Some("0")));
-        assert!(!media_probe_requested(None));
     }
 }

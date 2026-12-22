@@ -228,6 +228,9 @@ FREEZE_REPAIR = {
     # Reviewed in #546, which replaced a fixed sleep in the uninstall step with a
     # bounded wait that starts false and ends true.
     "installer": '# freeze-repair: uninstall-precondition',
+    # Reviewed in #540, which added the microphone probe, and here, which makes
+    # the release wait for it: a probe that cannot stop a release is a report.
+    "manifest": '# freeze-repair: manifest-needs-mic-probe',
     # The pipe job's photographs. It drives the packaged shell, and the four
     # files that job finally serves change the layout it renders, so the job has
     # to photograph two explicit window sizes with the pointer moved away. Keyed

@@ -252,6 +252,40 @@ class AuditNormalisation(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("the release-path job windows", result.stderr)
 
+    def test_the_manifest_may_wait_for_the_probe_only_with_its_marker(self):
+        # The microphone probe is a gate only if the release waits for it. That is
+        # a change to a frozen job, so it is allowed by its marker - and the
+        # exemption has to be load-bearing: delete the marker, keep the needs
+        # change, and the audit must refuse. A marker that is not required is a
+        # comment, not a key.
+        with_marker = WORKFLOW.replace(
+            "  manifest:\n    name: The release manifest names the commit and the hashes",
+            "  manifest:\n    # freeze-repair: manifest-needs-mic-probe\n"
+            "    name: The release manifest names the commit and the hashes")
+        self.assertNotEqual(with_marker, WORKFLOW, "the fixture's manifest job moved; fix this case")
+        marked = with_marker.replace(
+            "    needs: [windows, setup-ui, setup-window]",
+            "    needs: [windows, setup-ui, setup-window, mic-probe]")
+        # Both replacements are asserted, because either one silently not
+        # applying would leave this case green while testing nothing: without
+        # the marker there is no exemption to prove load-bearing, and without
+        # the needs change there is no change to exempt.
+        self.assertNotEqual(marked, with_marker, "the fixture's manifest needs line moved; fix this case")
+        self.write(marked)
+        allowed = self.commit("wait for the probe, with the marker")
+        result = self.audit(self.first, allowed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("manifest-needs-mic-probe", result.stdout)
+
+        # Same change, marker deleted.
+        without_marker = marked.replace("    # freeze-repair: manifest-needs-mic-probe\n", "")
+        self.assertNotEqual(without_marker, marked, "the marker line moved; fix this case")
+        self.write(without_marker)
+        unmarked = self.commit("drop the marker")
+        refused = self.audit(allowed, unmarked)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("the release-path job manifest", refused.stderr)
+
     def test_a_job_off_the_release_path_may_change_and_is_named(self):
         # The guard is about the release path. A harness job that is not on it
         # may be fixed, and the log has to say which job changed and why that is

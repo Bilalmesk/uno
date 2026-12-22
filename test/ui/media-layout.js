@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 // How media looks, not just that it is there: a photo runs to the bubble edge with
 // its time on the picture, a voice note has a shape, a video has a poster and a
@@ -211,7 +212,8 @@ const puppeteer = require('puppeteer-core');
         return row.left >= chat.left && row.right <= chat.right;
       }), `${lang} ${width}: the video card overflows sideways`);
       if (width !== 390) {
-        assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+        const rows = await overflow(page, '#messages', 2);
+        assert.equal(rows.horizontal, false, `${lang} ${width}: the media rows overflow sideways: ${JSON.stringify(rows)}`);
       }
       const caption = await page.evaluate(() => {
         document.documentElement.setAttribute('data-wide-messages', '');

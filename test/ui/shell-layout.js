@@ -12,6 +12,13 @@ const readWidth = (page) => page.evaluate((key) => localStorage.getItem(key), ke
 const settle = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const chatSelector = '#chat-pane .msg';
+// Which panes are actually present. Below the breakpoint that is a thing a
+// person can check by looking; two widths that add up are not.
+const panes = (page) => page.evaluate(() => {
+  const display = sel => getComputedStyle(document.querySelector(sel)).display;
+  return { sidebar: display('#sidebar'), list: display('#chat-list-pane'),
+    chat: display('#chat'), divider: display('#chat-list-divider') };
+});
 const watchRequest = (request) => /^\/api\/(?:messages|read(?:-partial)?)$/.test(new URL(request.url()).pathname);
 
 async function start(browser, lang, viewport, saved, side = false) {
@@ -147,12 +154,18 @@ async function testEnglish(browser) {
       document.getElementById('chat-list-pane').getBoundingClientRect().width < 544);
     assert.equal(await readWidth(page), '544', 'clamping does not destroy the saved preference');
 
-    // Below the desktop breakpoint the conversation is what goes away; the list
-    // keeps the window, so the divider has nothing left to divide.
+    // Below the desktop breakpoint exactly one pane is present, so the divider
+    // has nothing left to divide. Reading view: the conversation, full width.
     await page.setViewport({ width: 900, height: 720 });
     await page.waitForSelector(selector, { hidden: true });
-    assert.equal(await page.$eval('#chat', (el) => getComputedStyle(el).display), 'none');
-    assert.ok(await page.$eval('#chat-list-pane', (el) => el.getBoundingClientRect().width > 500));
+    assert.deepEqual(await panes(page), { sidebar: 'none', list: 'none', chat: 'flex', divider: 'none' },
+      'reading view below the breakpoint is the conversation alone');
+    assert.equal(await page.$eval('#chat', (el) => Math.round(el.getBoundingClientRect().width)), 900);
+    // List view: the list alone, and no chat pane left at zero width to focus.
+    await page.click('#chat-back');
+    await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+    assert.deepEqual(await panes(page), { sidebar: 'flex', list: 'flex', chat: 'none', divider: 'none' },
+      'list view below the breakpoint is the list alone');
 
     await page.setViewport({ width: 1920, height: 1080 });
     await waitWidth(page, 544);
@@ -172,7 +185,10 @@ async function testArabic(browser) {
   try {
     await waitWidth(page, 320);
     assert.equal(await page.$eval('html', (el) => el.dir), 'rtl');
-    assert.equal(await page.$eval('#app', (el) => el.dataset.folderPosition), 'side');
+    // The folder-position attribute went with the strip; what still matters in
+    // RTL is that the sidebar mirrors to the right edge.
+    assert.equal(await page.$eval('#sidebar', (el) => Math.round(el.getBoundingClientRect().right) >= innerWidth - 1), true,
+      'the sidebar mirrors to the right in RTL');
     assert.equal(await page.$eval(selector, (el) => el.getAttribute('aria-label')), 'تغيير عرض قائمة المحادثات');
     assert.ok(await page.$eval(selector, (el) => el.getAttribute('aria-valuetext').includes('بكسل')));
     assert.equal(await width(page), 320);

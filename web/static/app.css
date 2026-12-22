@@ -1748,16 +1748,17 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
      does. */
   .folder-rail .folder-icon { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
+  /* Exactly one pane below the breakpoint, and the one that is absent is
+     absent properly: a chat pane at zero width that is still displayed holds
+     focus and can be tabbed into. */
   .chat { display: none; }
-  .app.reading .list { display: none; }
+  .app.reading .list, .app.reading .sidebar { display: none; }
+  .app.reading { grid-template-columns: minmax(0, 1fr); }
   .app.reading .chat { display: flex; }
-  /* Below 520 the window decides: the sidebar is compact, and a chat takes the
-     whole width with a back control instead of a visible sidebar. */
-  @media (max-width: 519.98px) {
-    .app.reading { grid-template-columns: minmax(0, 1fr); }
-    .app.reading .sidebar { display: none; }
-    .app.reading .chat-back { display: inline-grid; }
-  }
+  /* The way back, since the sidebar that carries the folder list is gone here. */
+  .app.reading .chat-back { display: inline-grid; }
+  /* Nothing to divide when the conversation is not on screen. */
+  #chat-list-divider { display: none; }
 }
 @media (max-width: 460px) {
   .app[data-folder-position="side"] .search-field kbd { display: none; }

@@ -194,10 +194,10 @@ fn probe_browser_args(probe: bool, port: Option<&str>, media: bool) -> Option<St
     let mut args = format!("--remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
     // A synthetic microphone, so a recording can be made on a runner that has no
     // sound card. Only the device is faked and never the decision:
-    // --use-fake-ui-for-media-stream would answer the permission inside the
-    // runtime, which is the one thing this probe exists to find out - whether the
-    // shell's own handler ran and said yes. With that flag the probe would pass
-    // on a build whose handler was deleted.
+    // --use-fake-ui-for-media-stream answers the permission prompt inside the
+    // runtime rather than through the host's handler, so a build whose handler
+    // had been deleted could still pass. Whether the shell answered is the one
+    // thing this probe exists to find out.
     if media {
         args.push_str(" --use-fake-device-for-media-stream");
     }
@@ -2079,7 +2079,7 @@ mod probe_args_tests {
         assert!(args.contains("--use-fake-device-for-media-stream"), "{args}");
         assert!(
             !args.contains("--use-fake-ui-for-media-stream"),
-            "the fake UI answers the permission inside the runtime, which hides whether the shell answered it: {args}"
+            "the fake UI answers the permission inside the runtime rather than through the handler, so a build without the handler could still pass: {args}"
         );
     }
 

@@ -757,13 +757,6 @@
     </div>
   </dialog>
 
-  <aside id="update-notice" class="update-notice" aria-label="Uno updates" hidden>
-    <strong id="update-notice-title" role="status"></strong>
-    <div class="update-actions">
-      <button type="button" class="ghost" id="update-notice-open">View update</button>
-      <button type="button" class="ghost" id="update-dismiss">Dismiss</button>
-    </div>
-  </aside>
   <dialog id="update-details" class="modal update-details" aria-labelledby="update-details-title">
     <header>
       <h3 id="update-details-title">What’s new</h3>
@@ -938,7 +931,18 @@
     <div class="folder-preview-list" id="folder-preview-list"></div>
   </aside>
 
-  <div id="toasts" class="toasts"></div>
+  <!-- One corner stack: the update notice and the toasts share it, so neither
+       can be laid on top of the other. -->
+  <div id="corner-stack" class="corner-stack">
+    <aside id="update-notice" class="update-notice" aria-label="Uno updates" hidden>
+      <strong id="update-notice-title" role="status"></strong>
+      <div class="update-actions">
+        <button type="button" class="ghost" id="update-notice-open">View update</button>
+        <button type="button" class="ghost" id="update-dismiss">Dismiss</button>
+      </div>
+    </aside>
+    <div id="toasts" class="toasts"></div>
+  </div>
 
   <!-- A photo opened at full size. The list shows the thumbnail; this shows the
        photo itself, on its own, with the chat behind it dimmed. -->

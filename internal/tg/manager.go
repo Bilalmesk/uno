@@ -159,6 +159,11 @@ type Manager struct {
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
 
+	// pinSource answers "which message does this chat pin now" for the tests
+	// that drive a pin update without a signed-in session. Nil in a real run,
+	// where the chat itself is asked.
+	pinSource pinSource
+
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
 	// one view receipt at a time without serializing unrelated requests.

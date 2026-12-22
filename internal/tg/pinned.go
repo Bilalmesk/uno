@@ -11,6 +11,10 @@ type pinRPC interface {
 	MessagesUpdatePinnedMessage(context.Context, *tg.MessagesUpdatePinnedMessageRequest) (tg.UpdatesClass, error)
 }
 
+// pinSource answers "which message does this chat pin now". An unpin update
+// names only what it removed, so the chat has to be asked what remains.
+type pinSource func(context.Context, string) (int, bool)
+
 // PinMessage binds the mutation and its result to the same signed-in session.
 func (m *Manager) PinMessage(ctx context.Context, peerKey string, msgID int, pin bool) error {
 	client, current := m.linkReadSession(ctx)
@@ -83,10 +87,60 @@ func (m *Manager) applyPinUpdate(key string, pinned bool, ids []int) error {
 		if err != nil || !cleared {
 			return err
 		}
+		// The banner was showing the message this update removed. That is only
+		// the end of it when the chat pins nothing else: a chat with two pins
+		// would lose the indicator while a message is still pinned, which is a
+		// banner that lies about the conversation.
+		if remaining, known := m.pinnedFromChat(context.Background(), key); known && remaining > 0 {
+			id = remaining
+			if err := m.st.SetDialogPinnedMessage(key, id); err != nil {
+				return err
+			}
+		}
 	}
 	m.hub.Publish(Event{Type: "dialog_meta", Data: map[string]any{
 		"peer_key":       key,
 		"pinned_message": id,
 	}})
 	return nil
+}
+
+// pinnedFromChat asks the chat which message it pins. A chat that does not
+// answer leaves the banner as it is rather than clearing it on a guess.
+func (m *Manager) pinnedFromChat(ctx context.Context, key string) (int, bool) {
+	if m.pinSource != nil {
+		return m.pinSource(ctx, key)
+	}
+	client, current := m.linkReadSession(ctx)
+	if !current() {
+		return 0, false
+	}
+	peer, err := m.messagePeer(key)
+	if err != nil {
+		return 0, false
+	}
+	api := client.API()
+	switch p := peer.(type) {
+	case *tg.InputPeerChat:
+		full, err := api.MessagesGetFullChat(ctx, p.ChatID)
+		if err != nil || full == nil {
+			return 0, false
+		}
+		info, ok := full.FullChat.(*tg.ChatFull)
+		if !ok || info == nil || info.ID != p.ChatID {
+			return 0, false
+		}
+		return info.PinnedMsgID, true
+	case *tg.InputPeerChannel:
+		full, err := api.ChannelsGetFullChannel(ctx, &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash})
+		if err != nil || full == nil {
+			return 0, false
+		}
+		info, ok := full.FullChat.(*tg.ChannelFull)
+		if !ok || info == nil || info.ID != p.ChannelID {
+			return 0, false
+		}
+		return info.PinnedMsgID, true
+	}
+	return 0, false
 }

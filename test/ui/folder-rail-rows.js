@@ -132,7 +132,12 @@ const puppeteer = require('puppeteer-core');
         assert.equal(arabic.dir, 'rtl', name + ' the Arabic name runs right to left');
         assert.equal(latin.dir, 'ltr', name + ' the Latin name runs left to right');
       } finally {
-        await context.close();
+        // The checks above are the verdict. A browser that has already exited
+        // is a teardown race, not a failed assertion, and it must not turn a
+        // pass into a red build - but any other close error still escapes.
+        await context.close().catch((error) => {
+          if (!/Connection closed|Target closed/i.test(error.message)) throw error;
+        });
       }
     }
     console.log('Every rail row is one box on one axis, with or without an icon, in both directions.');

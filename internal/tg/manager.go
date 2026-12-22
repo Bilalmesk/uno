@@ -326,7 +326,7 @@ func (m *Manager) Status() Status {
 		DeviceName:                  m.cfg.DeviceName,
 		// Keep capture off until one operation owns the device and bytes through
 		// delayed start/stop, and keyboard Cancel cannot trigger Send.
-		Caps:                        map[string]bool{"voice": true},
+		Caps:                        map[string]bool{"voice": false},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

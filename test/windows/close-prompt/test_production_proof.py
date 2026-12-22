@@ -90,9 +90,9 @@ class ProductionProof(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate field"):
             self.verify()
 
-    def test_production_artifact_cannot_be_the_baseline(self):
+    def test_the_shipped_artifact_cannot_be_the_baseline(self):
         self.result["baseline_exe_sha256"] = sha(self.shell)
-        with self.assertRaisesRegex(ValueError, "distinct executable digests"):
+        with self.assertRaisesRegex(ValueError, "is the baseline shell"):
             self.finish()
 
     def test_hash_fields_and_proof_bytes_must_be_valid(self):

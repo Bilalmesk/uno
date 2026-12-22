@@ -55,6 +55,9 @@ def check_proof(proof, production_shell, executed_shell, lockfile, baseline, can
     if shipped == executed:
         raise ValueError(
             "the shipped artifact is the binary the cases ran on, which cannot be true: the cases need the probe build")
+    if shipped == digests[0]:
+        raise ValueError(
+            "the shipped artifact is the baseline shell, which cannot be true: the baseline is the build before the change")
     return {"executed": executed, "shipped": shipped, "lockfile": sha(lockfile)}
 
 

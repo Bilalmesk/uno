@@ -1393,7 +1393,13 @@ jobs:
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
           Start-Sleep -Seconds 1
-          [void][M]::SetCursorPos(150, 222)
+          # The chat list now starts after the sidebar and is the width the page
+          # gives it: the divider was never served before, so this window used to
+          # lay out without it and 150 landed on the first chat. With the real
+          # layout the sidebar ends at about 190 and the list runs to about 510,
+          # so the click goes in the middle of the list rather than at a number
+          # that happened to work when a stylesheet was missing.
+          [void][M]::SetCursorPos(350, 222)
           [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
           [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
           $want = @("asked-avatar.txt", "asked-messages.txt", "asked-photo.txt")

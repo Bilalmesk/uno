@@ -41,9 +41,22 @@ def gate(event, expected, *, before="", pr_base="", pr_head="", cwd=None):
     if commit != expected:
         raise ValueError("The checkout is not the event's exact candidate")
     if event == "pull_request":
-        if not (valid_sha(pr_base) and valid_sha(pr_head) and parents == [pr_base, pr_head]):
+        if not (valid_sha(pr_base) and valid_sha(pr_head) and len(parents) == 2 and parents[1] == pr_head):
             raise ValueError("The candidate is not the proposed merge of the event's base and head")
-        base = pr_base
+        # GitHub writes the test merge against the base branch as it stands when
+        # the merge ref is cut, which can be later than the base the event
+        # carried: on a busy main the two differ and this refused a merge that
+        # was exactly right, leaving the probe with no result file at all. A
+        # first parent that descends from the event's base is the same question
+        # asked of a slightly newer base, and that first parent is the tree the
+        # probe actually tested, so the diff and the audit use it.
+        if parents[0] != pr_base:
+            descendant = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", pr_base, parents[0]], cwd=cwd,
+            )
+            if descendant.returncode != 0:
+                raise ValueError("The candidate's base does not descend from the event's base")
+        base = parents[0]
     elif event == "push":
         if not valid_sha(before):
             raise ValueError("The main push did not provide an exact previous SHA")

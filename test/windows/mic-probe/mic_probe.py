@@ -79,7 +79,9 @@ PROBE_JS = """
 
 def mask_token(line):
     """The page URL carries the IPC token; it is not evidence, it is a secret."""
-    return re.sub(r"(t=)[0-9a-fA-F]+", r"\1<masked>", line)
+    # Only a query parameter called t is the token. Matching a bare "t=" masked
+    # the debugger port, because "remote-debugging-port=55179" ends with it.
+    return re.sub(r"([?&]t=)[0-9a-fA-F]+", r"\1<masked>", line)
 
 
 def evaluate(cdp):
@@ -151,7 +153,12 @@ def main():
         except Exception as exc:
             # The failure text can carry a URL, and the URL carries the IPC
             # token, so only the type is recorded.
+            # The message, not only the type: the fixture's own waits raise
+            # TimeoutError for three different reasons ("synthetic core PID not
+            # recorded", "main Uno window absent", "real WebView2 CDP fixture
+            # target did not start") and the message is the one that says which.
             results["failure"] = type(exc).__name__
+            results["failure_detail"] = mask_token(str(exc))
             # The shell's own log is the only witness when the page never comes
             # up, and it dies with the temporary directory. Keep the last lines,
             # with the token-bearing URL masked, so "the page could not be asked"

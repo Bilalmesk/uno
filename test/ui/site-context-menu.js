@@ -153,6 +153,14 @@ async function testLanguage(context, root, lang, width, height) {
       const rect = button.getBoundingClientRect();
       const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       if (center?.closest('button') !== button) errors.push('blocked message menu');
+      const quoted = history.querySelectorAll('.msg > .bubble:has(> .quote)');
+      if (!quoted.length) errors.push('missing quoted bubble');
+      for (const bubble of quoted) {
+        const box = bubble.getBoundingClientRect();
+        if (box.left < bounds.left - 1 || box.right > bounds.right + 1) {
+          errors.push('quoted bubble outside history');
+        }
+      }
       if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
       for (const button of document.querySelectorAll('.chat-head button')) {
         // The back control only exists below the breakpoint; a control that is

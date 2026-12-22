@@ -10429,6 +10429,82 @@ function messageTextUnits(text) {
 // the page keeps at state.status: `caps: { voice: true }`, absent or empty when
 // nothing is supported. Video calls will want the same seam.
 let voiceCapture = null;
+// The meter's number is the microphone's own level, not an animation: the root
+// mean square of the samples the analyser delivered, on a 0..1 scale. A muted or
+// dead microphone delivers zeros and the meter reads flat, which is the point - a
+// meter that moves when nothing is captured is worse than no meter at all.
+const VOICE_SILENCE_RMS = 0.004;
+const VOICE_FULL_RMS = 0.25;
+const VOICE_METER_BARS = 28;
+function voiceLevelFromSamples(samples) {
+  if (!samples || !samples.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  const rms = Math.sqrt(sum / samples.length);
+  if (!(rms > VOICE_SILENCE_RMS)) return 0;
+  // A conversational voice sits well below full scale, so the curve is a square
+  // root: quiet speech still shows, and a loud one stops short of the ceiling.
+  return Math.min(1, Math.sqrt((rms - VOICE_SILENCE_RMS) / VOICE_FULL_RMS));
+}
+// The meter is a short history of those numbers, oldest first, the newest at the
+// inline end. Heights are percentages so the drawing follows the theme's box.
+function voiceMeterShape(levels) {
+  const out = [];
+  for (let i = 0; i < VOICE_METER_BARS; i++) {
+    const level = (levels && levels[levels.length - VOICE_METER_BARS + i]) || 0;
+    out.push(Math.round(Math.max(6, Math.min(100, level * 100))));
+  }
+  return out;
+}
+function paintVoiceMeter(levels) {
+  const meter = $('#voice-meter');
+  if (!meter) return;
+  let html = '';
+  for (const height of voiceMeterShape(levels)) html += `<i style="height:${height}%"></i>`;
+  meter.innerHTML = html;
+}
+// The analyser reads the same stream the recorder is writing, so the meter cannot
+// disagree with the recording. If the runtime has no analyser the recording goes
+// ahead and the meter stays flat, rather than showing a level nothing measured.
+function startVoiceMeter(session) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context || !session.stream) return;
+  try {
+    const ctx = new Context();
+    const source = ctx.createMediaStreamSource(session.stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const levels = [];
+    session.meter = {
+      ctx,
+      timer: setInterval(() => {
+        try {
+          analyser.getFloatTimeDomainData(samples);
+          levels.push(voiceLevelFromSamples(samples));
+          if (levels.length > VOICE_METER_BARS) levels.shift();
+          session.peaks = levels.slice();
+          paintVoiceMeter(levels);
+        } catch (e) { /* a meter that cannot read must not stop the recording */ }
+      }, 60),
+    };
+  } catch (e) {
+    session.meter = null;
+  }
+}
+// The harness reads the same two functions the meter uses, so the mapping is
+// tested as a number rather than by looking at pixels: a louder signal must read
+// higher and silence must read flat, whatever the drawing does with it.
+window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter };
+function stopVoiceMeter(session) {
+  const meter = session.meter;
+  session.meter = null;
+  if (!meter) return;
+  clearInterval(meter.timer);
+  try { meter.ctx.close(); } catch (e) { /* already closed */ }
+  paintVoiceMeter([]);
+}
 let voiceRecording = null;   // { startedAt, tick }
 // A recorder that could use a microphone is not a microphone. The row asks for
 // the device list at boot and again whenever it changes, so a machine with no
@@ -10493,6 +10569,7 @@ function installVoiceCapture() {
   // an immediate allow, because the runtime still has to bring capture up.
   let pending = null;
   const release = (session) => {
+    stopVoiceMeter(session);
     try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
     session.stream = null;
   };
@@ -10543,6 +10620,7 @@ function installVoiceCapture() {
         release(session);
         throw error;
       }
+      startVoiceMeter(session);
       current = session;
       return session;
     },

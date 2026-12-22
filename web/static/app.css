@@ -1399,6 +1399,12 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .voice-bar[hidden] { display: none; }
 .voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: voice-pulse 1.2s ease-in-out infinite; }
 .voice-time { font-variant-numeric: tabular-nums; font-size: 15px; min-width: 44px; }
+/* The meter follows the microphone's level, one bar per reading, the newest at
+   the inline end. It is drawn in the theme's accent so it belongs to the row it
+   sits in, and it mirrors with the rest of the layout because the bars are laid
+   out in the row's own direction rather than in physical order. */
+.voice-meter { display: flex; align-items: center; gap: 2px; flex: 1; max-width: 140px; height: 22px; color: var(--accent); }
+.voice-meter i { display: block; flex: 1 1 0; min-width: 1px; border-radius: 1px; background: currentColor; opacity: .9; }
 /* Stop-and-send sits at the reading end, where Send sits in the row. */
 .voice-bar #voice-send { margin-inline-start: auto; }
 @keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

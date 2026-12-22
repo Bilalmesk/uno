@@ -1347,6 +1347,13 @@ jobs:
   # with a stand-in core and real picture bytes, so the app's own picture route
   # is exercised on every build instead of being assumed.
   pipe:
+    # freeze-repair: pipe-screenshots
+    #
+    # This job now photographs the packaged window at two explicit sizes with the
+    # pointer moved away, because the four files it finally serves change the
+    # layout it renders. The repair is keyed to the marker above rather than to
+    # any sentence in the job, so improving the wording later cannot silently put
+    # this job back under byte comparison.
     name: The shell's own picture path is exercised
     runs-on: windows-latest
     needs: shell

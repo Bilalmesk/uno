@@ -224,6 +224,11 @@ FREEZE_REPAIR = {
     # under byte comparison. A marker exists to be matched, so it is written to
     # be matched, and the prose around it stays free to be read by a person.
     "installer": '# freeze-repair: uninstall-precondition',
+    # The pipe job's photographs. It drives the packaged shell, and the four
+    # files that job finally serves change the layout it renders, so the job has
+    # to photograph two explicit window sizes with the pointer moved away. Keyed
+    # to a marker for the same reason as the entry above: prose is not a key.
+    "pipe": '# freeze-repair: pipe-screenshots',
     # The line that refuses to publish without the reviewed notes. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes

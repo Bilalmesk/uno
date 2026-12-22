@@ -576,6 +576,10 @@ run node test/ui/chat-list-paging.js
 # chat-list reply that was already in flight, moves the cursor so the next
 # arrival counts once, and takes the unread divider with it.
 run node test/ui/unread-read-confirm.js
+# Self-contained: it serves web/static itself. A sticker and a gif are drawn in
+# their own shape while the picture loads, with the words left to a screen
+# reader, and one with no reported dimensions keeps the card.
+run node test/ui/media-shapes.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js

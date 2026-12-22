@@ -7380,9 +7380,13 @@ function inlineImage(m, kind) {
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
   // When metadata is missing or invalid, keep the bounded CSS ratio for
   // the life of this row. A decoded image fits inside it without cropping.
+  // The dimensions belong to the picture, not to the kind of picture: a sticker
+  // arrives with them too, so it can hold its own shape while it loads instead
+  // of being drawn as a card of some other size.
   const w = Number(info.w);
   const h = Number(info.h);
-  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const knownRatio = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const ratio = knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : '';
   // A photo whose file is gone is still a photo: the same shape, with what the
   // reader needs to know inside it, rather than a card of a different size that
   // replaces the picture the message used to be.
@@ -7392,7 +7396,10 @@ function inlineImage(m, kind) {
   // after a script has looked at it: a row drawn by any path - a live message, a
   // re-render, a restored cache - says why it is empty, and the retry is offered
   // without waiting for a loader that has nothing to load.
-  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  const classes = photo
+    ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
+    : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
+  return `<div class="${classes}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -7418,11 +7425,19 @@ function animationHTML(m, label) {
       <button type="button" data-anim-speed aria-label="${esc(t('Playback speed'))}">${esc(t('1x'))}</button>
     </div>`
     : '';
-  return `<div class="inline-preview inline-anim" data-state="new">
+  // A gif or a video sticker holds its own shape while it decodes, so the row
+  // does not jump when it arrives. Where Telegram reported no dimensions the
+  // label stays, because a card is all there is to draw.
+  const info = mediaInfoOf(m);
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
-      <strong>${esc(label)}</strong>
+      ${shaped ? glyph : `<strong>${esc(label)}</strong>`}
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
       <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
     </div>

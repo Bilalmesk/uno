@@ -2737,9 +2737,30 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
+/* A sticker keeps its own shape while it loads, taken from the sticker's own
+   dimensions, so the row does not change size when the picture arrives. The
+   words move to the shape: a glyph fills it and the status is only spoken. */
+.inline-sticker.shaped { position: relative; aspect-ratio: var(--shot-ratio, 1 / 1); inline-size: min(150px, 40vw); }
+.inline-sticker.shaped img { inline-size: 100%; block-size: 100%; max-inline-size: 100%; object-fit: contain; }
+.inline-sticker.shaped:not([data-state="ready"]) .inline-preview-fallback {
+  position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
+  place-content: center; padding: 0; background: transparent;
+}
 /* A playing gif or video sticker sits where the picture would. */
 .inline-anim { display: block; line-height: 0; max-inline-size: min(320px, 70vw); }
 .inline-anim video { display: block; max-inline-size: 100%; height: auto; border-radius: 10px; }
+/* The same for a gif or a video sticker: the box is the picture's own shape, and
+   the picture fills it once it decodes, so nothing below it moves. */
+.inline-anim.shaped { position: relative; aspect-ratio: var(--shot-ratio, 16 / 9); inline-size: min(320px, 70vw); }
+.inline-anim.shaped video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+.inline-anim.shaped .inline-preview-fallback {
+  position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
+  place-content: center; padding: 0; background: transparent;
+}
+.inline-anim.shaped .inline-preview-status {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
 /* A gif plays by itself; these are the two things a person wants to do about
    that. They sit under the picture, not over it, so nothing is covered at any
    size, and they are real buttons so the keyboard reaches them. */

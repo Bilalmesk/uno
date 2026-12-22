@@ -502,6 +502,7 @@ const AR = {
   'Give long messages more room on this device. Off by default; turn it on and it stays on here.': 'اعرض الرسائل الطويلة بمساحة أوسع على هذا الجهاز. غير مفعّل افتراضيًا؛ فعّله ليبقى مفعّلًا هنا.',
   'Telegram Dark': 'تيليجرام داكن', 'Telegram Light': 'تيليجرام فاتح', 'Graphite': 'جرافيت',
   'Parchment': 'ورق دافئ', 'Tideline': 'أزرق البحر', 'Fern': 'أخضر السرخس',
+  'Uno Mint': 'نعناع أونو', 'Cinema': 'سينما',
   'Language': 'اللغة', 'The language of the interface. Changing it reloads the window.': 'لغة الواجهة. تغييرها يعيد تحميل النافذة.',
   'Message font': 'خط الرسائل',
   'Typeface for message bubbles on this device only. Code keeps its monospace face.': 'شكل حروف فقاعات الرسائل على هذا الجهاز فقط. تبقى الشيفرة بخطها الثابت.',
@@ -16975,8 +16976,24 @@ function bindApp() {
     });
   }
 
-  const savedTheme = localStorage.getItem(profileKey('uno-theme')) || 'telegram-dark';
+  // Uno Mint is the palette the redesign is read in, so a fresh install starts
+  // there. An account that never chose a theme is sitting on the old default, so
+  // it follows once; a stored choice is otherwise untouched, and the marker means
+  // a person who goes back to the old default stays there.
+  const THEME_DEFAULT = 'uno-mint';
+  const LEGACY_THEME_DEFAULT = 'telegram-dark';
+  const followedDefault = profileKey('uno-theme-followed-default');
+  let savedTheme = localStorage.getItem(profileKey('uno-theme'));
+  if (!savedTheme) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+  } else if (savedTheme === LEGACY_THEME_DEFAULT && !localStorage.getItem(followedDefault)) {
+    savedTheme = THEME_DEFAULT;
+    localStorage.setItem(profileKey('uno-theme'), savedTheme);
+    localStorage.setItem(followedDefault, '1');
+  }
   document.documentElement.dataset.theme = savedTheme;
+  $('#theme').value = savedTheme;
   $('#theme').value = savedTheme;
   $('#theme').addEventListener('change', (e) => {
     document.documentElement.dataset.theme = e.target.value;

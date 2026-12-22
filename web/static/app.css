@@ -347,10 +347,116 @@
   --deleted-border: rgba(255, 205, 140, .42);
 }
 
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) :is(.primary, .send, .badge, .bubble .play-ico) {
+/* The two palettes from Bilal's redesign references. Uno Mint is design 1's
+   charcoal and mint, the palette the whole window is read in; Cinema is design
+   4's violet with the apricot Send. Both name every token the shared rules read,
+   for the reason Tideline and Fern do: :root is Telegram Dark, so a token a
+   theme leaves out is not neutral, it is another theme's value. */
+[data-theme="uno-mint"] {
+  color-scheme: dark;
+  --bg: #101419;
+  --bg-2: #0b0f13;
+  --panel: #191f26;
+  --panel-2: #212932;
+  --line: #2b3440;
+  --line-soft: #232b35;
+  --text: #f2f7f8;
+  --text-2: #a8b6bd;
+  --muted: #7a8c95;
+  --accent: #63e5cb;
+  --accent-2: #3fbfa7;
+  --accent-soft: #163936;
+  --accent-foreground: #08211c;
+  --danger: #ff8f8f;
+  --ok: #3ecf8e;
+  --bubble-in: #191f26;
+  --chat-bg: #0b0f13;
+  --bubble-out: #1b4a43;
+  --bubble-out-text: #f0fffc;
+  --bubble-out-meta: #b9e8e0;
+  --bubble-in-time: #93a4ac;
+  --bubble-out-time: #cfeee8;
+  --bubble-out-link: #9df3e3;
+  --quote-text: #8b9ea7;
+  --quote-out-text: rgba(240, 255, 252, 0.78);
+  --popup-bg: #191f26;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.10);
+  --fill-3: rgba(255, 255, 255, 0.14);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb3b3;
+  --error-bg: rgba(255, 107, 107, .10);
+  --error-border: rgba(255, 107, 107, .28);
+  --reaction-mine-fg: #b8fff2;
+  --reaction-mine-bg: rgba(99, 229, 203, .16);
+  --reaction-mine-border: rgba(99, 229, 203, .42);
+  --deleted-foreground: #ffcf9a;
+  --deleted-background: rgba(255, 180, 110, .12);
+  --deleted-border: rgba(255, 180, 110, .42);
+}
+
+[data-theme="cinema"] {
+  color-scheme: dark;
+  --bg: #15151d;
+  --bg-2: #111118;
+  --panel: #22222d;
+  --panel-2: #2a2a37;
+  --line: #35353f;
+  --line-soft: #2a2a34;
+  --text: #f3f1fb;
+  --text-2: #b9b4cc;
+  --muted: #918ba8;
+  --accent: #b7a4ff;
+  --accent-2: #9a83f0;
+  --accent-soft: #2a2440;
+  --accent-foreground: #1a1330;
+  /* Design 4 keeps lavender for selection and unread counts and reserves the
+     apricot for Send, so Send stops borrowing the accent here. */
+  --composer-send: #ffa477;
+  --danger: #ff9aa8;
+  --ok: #7fe3c0;
+  --bubble-in: #22222d;
+  --chat-bg: #111118;
+  --bubble-out: #2b2340;
+  --bubble-out-text: #f6f2ff;
+  --bubble-out-meta: #d9cffa;
+  --bubble-in-time: #b0aac4;
+  --bubble-out-time: #d9cffa;
+  --bubble-out-link: #d3c4ff;
+  --quote-text: #9d97b3;
+  --quote-out-text: rgba(246, 242, 255, 0.78);
+  --popup-bg: #22222d;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(243, 241, 251, 0.06);
+  --fill-2: rgba(243, 241, 251, 0.10);
+  --fill-3: rgba(243, 241, 251, 0.15);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb6c0;
+  --error-bg: rgba(255, 154, 168, .12);
+  --error-border: rgba(255, 154, 168, .34);
+  --reaction-mine-fg: #ded2ff;
+  --reaction-mine-bg: rgba(183, 164, 255, .18);
+  --reaction-mine-border: rgba(183, 164, 255, .42);
+  --deleted-foreground: #ffc79a;
+  --deleted-background: rgba(255, 165, 110, .12);
+  --deleted-border: rgba(255, 165, 110, .42);
+}
+
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) :is(.primary, .send, .badge, .bubble .play-ico) {
   color: var(--accent-foreground);
 }
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) .msg.out .bubble :is(a, .mention) {
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) .msg.out .bubble :is(a, .mention) {
   color: var(--bubble-out-link);
 }
 

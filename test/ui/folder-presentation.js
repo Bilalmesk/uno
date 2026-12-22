@@ -34,7 +34,9 @@ const puppeteer = require('puppeteer-core');
         await page.setViewport({ width, height: width < 900 ? 570 : 780 });
         await page.evaluateOnNewDocument((lang, theme) => {
           localStorage.setItem('uno-lang', lang);
+          // Chosen, not defaulted, so the one-time move of the old default stays out of it.
           localStorage.setItem('uno-theme', theme);
+          localStorage.setItem('uno-theme-followed-default', '1');
         }, lang, theme);
         await page.setRequestInterception(true);
         page.on('request', req => {

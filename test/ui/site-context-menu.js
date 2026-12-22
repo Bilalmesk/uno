@@ -155,6 +155,9 @@ async function testLanguage(context, root, lang, width, height) {
       if (center?.closest('button') !== button) errors.push('blocked message menu');
       if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
       for (const button of document.querySelectorAll('.chat-head button')) {
+        // The back control only exists below the breakpoint; a control that is
+        // not rendered has no box to check.
+        if (!button.getClientRects().length) continue;
         const b = button.getBoundingClientRect();
         if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') !== button) errors.push(button.id);
       }

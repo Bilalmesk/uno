@@ -23,8 +23,15 @@ const puppeteer = require('puppeteer-core');
       return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ account_id: '5012345678', hide_read_time: hide }) });
     });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#btn-settings', { visible: true });
     const check = () => page.waitForFunction(() => !document.querySelector('#read-time-privacy').disabled);
+    // Reading view below 900 hides the sidebar and the gear on it: back first.
+    if (await page.evaluate(() => {
+      const gear = document.querySelector('#btn-settings');
+      return !!gear && gear.getBoundingClientRect().width === 0;
+    })) {
+      await page.click('#chat-back');
+      await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+    }
     await page.click('#btn-settings');
     await page.click('#settings-tab-privacy');
     await check();

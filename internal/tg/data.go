@@ -2640,7 +2640,18 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		inc = 1
 	}
 	_ = m.st.TouchDialog(key, msg.ID, int64(msg.Date), inc)
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	// The message carries the time Telegram stamped it with; this is when the
+	// process saw the update. Published together so a delay can be attributed to
+	// a side instead of guessed at: a large lag_ms means the update reached us
+	// late, and a large gap between received_at and the page drawing it means the
+	// delay was here or in the pipe between the core and the window.
+	received := time.Now()
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     sm,
+		"received_at": received.UnixMilli(),
+		"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+	}})
 	return nil
 }
 
@@ -2671,7 +2682,12 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     m.withForwardTitle(sm),
+		"edited":      true,
+		"received_at": time.Now().UnixMilli(),
+	}})
 	return nil
 }
 

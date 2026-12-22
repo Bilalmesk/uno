@@ -96,6 +96,16 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
+  'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
+  'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
+  'This channel is already scanning. Wait for it to finish and try again.': 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.',
+  'Posts indexed in this scan: {count}.': 'عدد المنشورات التي فُهرست في هذا الفحص: {count}.',
+  'Index saved through message {id}. Indexed series: {count}.': 'حُفظ الفهرس حتى الرسالة {id}. عدد المسلسلات المفهرسة: {count}.',
+  'Last scan finished. Indexed series: {count}.': 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: {count}.',
+  'Indexed series so far: {count}. Select Scan channel to continue.': 'عدد المسلسلات المفهرسة حتى الآن: {count}. اختر «فحص القناة» للمتابعة.',
+  'Nothing indexed here yet. Select Scan channel.': 'لم تُفهرس أي منشورات هنا بعد. اختر «فحص القناة».',
+  'No series in this index yet.': 'لا توجد مسلسلات في هذا الفهرس بعد.',
   'Indexed here': 'المفهرس هنا',
   'No scan has finished for this channel yet.': 'لم يكتمل فحص هذه القناة بعد.',
   'No posts are indexed here.': 'لا توجد منشورات مفهرسة هنا.',
@@ -14209,7 +14219,7 @@ async function openVault(peer) {
   box.hidden = false;
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
-  $('#vault-sub').textContent = 'Reading what this channel posted…';
+  $('#vault-sub').textContent = t('Loading the Vault index…');
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
   await refreshVault();
@@ -14224,16 +14234,16 @@ function closeVault() {
   ++vaultState.request;
 }
 
-async function refreshVault() {
+async function refreshVault(scannedPosts) {
   if (!vaultState.peer) return;
   const request = ++vaultState.request;
   try {
     const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
     if (request !== vaultState.request) return;
     vaultState.data = data;
-    renderVault(data);
-  } catch (err) {
-    if (request === vaultState.request) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+    renderVault(data, scannedPosts);
+  } catch (_) {
+    if (request === vaultState.request) $('#vault-sub').textContent = t('Uno could not read the Vault index.');
     return;
   }
   await refreshDownloads();
@@ -14395,20 +14405,35 @@ async function vaultBulkQueue(button, quality) {
   }
 }
 
-function renderVault(data) {
+function vaultSubtitle(scan, seriesCount, scannedPosts) {
+  const count = new Intl.NumberFormat(dateLocale());
+  const watermark = scan.watermark_id;
+  let summary = t('Nothing indexed here yet. Select Scan channel.');
+  if (scan.complete) {
+    // A message ID is an identifier, not a grouped quantity.
+    summary = (Number.isSafeInteger(watermark) && watermark > 0
+      ? t('Index saved through message {id}. Indexed series: {count}.')
+        .replace('{id}', new Intl.NumberFormat(dateLocale(), { useGrouping: false }).format(watermark))
+      : t('Last scan finished. Indexed series: {count}.'))
+      .replace('{count}', count.format(seriesCount));
+  } else if (seriesCount > 0) {
+    summary = t('Indexed series so far: {count}. Select Scan channel to continue.')
+      .replace('{count}', count.format(seriesCount));
+  }
+  if (Number.isSafeInteger(scannedPosts) && scannedPosts >= 0) {
+    return t('Posts indexed in this scan: {count}.').replace('{count}', count.format(scannedPosts)) + ' ' + summary;
+  }
+  return summary;
+}
+
+function renderVault(data, scannedPosts) {
   closeVaultMenu(false);
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
-  if (scan.complete) {
-    $('#vault-sub').textContent = `Read up to message ${scan.watermark_id}. ${series.length} ${series.length === 1 ? 'series' : 'series'}.`;
-  } else if (series.length) {
-    $('#vault-sub').textContent = `${series.length} series so far. Press Scan channel to read the history.`;
-  } else {
-    $('#vault-sub').textContent = 'Nothing read from this channel yet. Press Scan channel.';
-  }
+  $('#vault-sub').textContent = vaultSubtitle(scan, series.length, scannedPosts);
   if (!series.length) {
-    body.innerHTML = '<p class="vault-empty">No series found here yet.</p>';
+    body.innerHTML = `<p class="vault-empty">${esc(t('No series in this index yet.'))}</p>`;
     return;
   }
   body.innerHTML = series.map((s) => {
@@ -16251,15 +16276,18 @@ function bindApp() {
       const scan = vaultIndexScan;
       const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
-      $('#vault-sub').textContent = 'Reading this channel…';
+      $('#vault-sub').textContent = t('Scanning this channel for the Vault…');
       try {
         const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
-        if (current()) {
-          $('#vault-sub').textContent = `Read ${res.scanned || 0} posts.`;
-          await refreshVault();
-        }
+        if (current()) await refreshVault(res?.scanned);
       } catch (err) {
-        if (current()) $('#vault-sub').textContent = err.message || 'That channel could not be read.';
+        if (current()) {
+          // The duplicate-scan guard may report this known retry instruction.
+          // Other raw upstream errors are not user-facing status text.
+          $('#vault-sub').textContent = err.message === 'This channel is already scanning. Wait for it to finish and try again.'
+            ? t('This channel is already scanning. Wait for it to finish and try again.')
+            : t('Uno could not scan this channel. Try again.');
+        }
       } finally {
         const refreshIndex = current() && vaultIndexView.expanded;
         vaultIndexScan = null;

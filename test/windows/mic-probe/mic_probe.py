@@ -25,6 +25,7 @@ host's handler, which is the thing under test.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,11 @@ PROBE_JS = """
   return answer;
 })()
 """ % RECORD_MS
+
+
+def mask_token(line):
+    """The page URL carries the IPC token; it is not evidence, it is a secret."""
+    return re.sub(r"(t=)[0-9a-fA-F]+", r"\1<masked>", line)
 
 
 def evaluate(cdp):
@@ -146,6 +152,17 @@ def main():
             # The failure text can carry a URL, and the URL carries the IPC
             # token, so only the type is recorded.
             results["failure"] = type(exc).__name__
+            # The shell's own log is the only witness when the page never comes
+            # up, and it dies with the temporary directory. Keep the last lines,
+            # with the token-bearing URL masked, so "the page could not be asked"
+            # can be told apart from "the shell exited" and from "the runtime
+            # never started".
+            try:
+                tail = app.log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+            except OSError:
+                tail = []
+            results["shell_log_tail"] = [mask_token(line) for line in tail]
+            results["shell_exited"] = app.proc.poll() if app.proc is not None else None
         finally:
             app.cleanup()
 

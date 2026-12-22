@@ -237,8 +237,12 @@ window.createSharedMedia = function createSharedMedia(deps) {
     preserveHistory(() => { root.dataset.sharedMedia = mode; });
     if (mode === 'overlay' && !restorePane) {
       const before = pane.inert;
+      const moveFocus = !before && pane.contains(document.activeElement);
       pane.inert = true;
       restorePane = () => { pane.inert = before; restorePane = null; };
+      // Resizing can make the focused composer (or drawer trigger) inert.
+      // Keep focus reachable without moving it when it is already in the drawer.
+      if (moveFocus) closeButton.focus({ preventScroll: true });
     } else if (mode === 'side') restorePane?.();
   }
 

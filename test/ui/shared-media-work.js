@@ -14,12 +14,16 @@ class Node {
   setAttribute() {}
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
-  contains() { return false; }
-  focus() {}
+  contains(node) { return this === node || this.children.some(child => child.contains(node)); }
+  focus() { document.activeElement = this; }
 }
 class Observer {
   observe() {}
   disconnect() {}
+}
+let resize;
+class ResizeObserver extends Observer {
+  constructor(callback) { super(); resize = callback; }
 }
 const ids = ['chat', 'messages', 'chat-pane', 'shared-media', 'btn-shared-media',
   'shared-media-close', 'shared-media-results', 'viewer', 'player'];
@@ -39,7 +43,7 @@ const document = {
 let parses = 0;
 const env = {
   document, window: {}, JSON: { ...JSON, stringify: JSON.stringify, parse(text) { parses++; return JSON.parse(text); } },
-  IntersectionObserver: Observer, MutationObserver: Observer, ResizeObserver: Observer,
+  IntersectionObserver: Observer, MutationObserver: Observer, ResizeObserver,
   requestAnimationFrame: fn => fn(),
 };
 const source = (require.main === module && process.argv[2]) || path.join(__dirname, '../../web/static/shared-media.js');
@@ -91,3 +95,35 @@ assert.deepEqual(tileIDs(output), [20003, 20002, 20001], 'keep caption links and
 assert.deepEqual(metadata, [20003], 'Links read metadata only for eligible card fallback');
 assert.equal(parses, 4, 'Links should parse only nonempty entity lists, not 20,000 empty arrays');
 console.log('Shared Media: sparse history bounded metadata parsing; caption/spoiler eligibility preserved.');
+
+// Resize the model at the exact drawer breakpoint, with real focus bookkeeping
+// and an explicit Escape dispatch. This does not emulate Chromium layout.
+const pane = nodes['chat-pane'];
+const toggle = nodes['btn-shared-media'];
+const close = nodes['shared-media-close'];
+const composer = new Node();
+composer.value = 'Unsaved draft';
+pane.append(toggle, composer);
+composer.focus();
+nodes.chat.clientWidth = 800;
+resize();
+assert.equal(nodes.chat.dataset.sharedMedia, 'side');
+assert.equal(document.activeElement, composer, 'side layout leaves the composer focused');
+nodes.chat.clientWidth = 799;
+resize();
+assert.equal(pane.inert, true);
+assert.equal(document.activeElement, close, 'focus moves out of the newly inert conversation');
+assert.equal(composer.value, 'Unsaved draft');
+tabs[2].focus();
+nodes.chat.clientWidth = 800;
+resize();
+nodes.chat.clientWidth = 799;
+resize();
+assert.equal(document.activeElement, tabs[2], 'resize preserves focus already in the drawer');
+nodes['shared-media'].handlers.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+assert.equal(nodes['shared-media'].hidden, true);
+assert.ok(!pane.inert);
+assert.equal(document.activeElement, toggle, 'Escape focuses the now-interactive trigger');
+assert.equal(composer.value, 'Unsaved draft');
+assert.equal(nodes.messages.scrollTop, 100, 'focus repair keeps the bottom reading anchor');
+console.log('Shared Media: resize restores keyboard access without changing the draft or reading anchor.');

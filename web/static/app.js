@@ -14123,13 +14123,19 @@ function handleEvent(name, payload) {
       // or retries anything; it only records what happened.
       if (Number.isFinite(payload.lag_ms) || Number.isFinite(payload.received_at)) {
         const now = Date.now();
-        window.__unoLatency = {
+        // A ring, not a single value: an intermittent delay is exactly the kind
+        // that a last-value-only record has already overwritten by the time
+        // anyone looks. The last twenty arrivals are kept.
+        const samples = Array.isArray(window.__unoLatency) ? window.__unoLatency : [];
+        samples.push({
           msgID: msg.msg_id,
           peerKey: msg.peer_key,
           telegramToCoreMs: Number.isFinite(payload.lag_ms) ? payload.lag_ms : null,
           coreToPageMs: Number.isFinite(payload.received_at) ? now - payload.received_at : null,
           at: now,
-        };
+        });
+        while (samples.length > 20) samples.shift();
+        window.__unoLatency = samples;
       }
       // A message landing while the reader is in a historical view (an unread
       // jump, a linked post or a search hit) is not on screen: it belongs on

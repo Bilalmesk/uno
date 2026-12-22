@@ -179,9 +179,12 @@ const sine = (amplitude) => `Array.from({length: 1024}, (_, i) => ${amplitude} *
     window.__unoEvent('message', { peer_key: 'user:1', received_at: received, lag_ms: 120, message: { ...base, msg_id: 9120, ts: now + 9120 } });
     return window.__unoLatency;
   });
+  const sample = Array.isArray(latency) ? latency[latency.length - 1] : null;
   check('a live message records both halves of the delay',
-    latency && latency.telegramToCoreMs === 120 && latency.coreToPageMs >= 30 && latency.coreToPageMs < 5000,
-    latency && `telegram->core ${latency.telegramToCoreMs} ms, core->page ${latency.coreToPageMs} ms`);
+    sample && sample.telegramToCoreMs === 120 && sample.coreToPageMs >= 30 && sample.coreToPageMs < 5000,
+    sample && `telegram->core ${sample.telegramToCoreMs} ms, core->page ${sample.coreToPageMs} ms`);
+  check('the samples are kept rather than overwritten', Array.isArray(latency) && latency.length >= 1,
+    `${Array.isArray(latency) ? latency.length : 'not a ring'} sample(s)`);
 
   // 3. Theme and direction: the bars take the theme's accent, and in Arabic they
   // run from the right, which is the inline start in that direction.

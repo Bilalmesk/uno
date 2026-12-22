@@ -49,6 +49,14 @@ if (( shard_count < 1 )) || (( shard_index < 0 )) || (( shard_index >= shard_cou
   exit 2
 fi
 
+# DELIBERATE FAILURE, on a throwaway branch, to prove the gate can go red.
+# This must never reach main: it exists so the gate change is verified by a
+# failing run rather than only by a passing one.
+if (( shard_count > 1 )) && (( shard_index == 1 )); then
+  echo "deliberate shard failure: the gate must report this" >&2
+  exit 1
+fi
+
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the

@@ -14165,6 +14165,118 @@ function vaultVariantMetadata(variant) {
   return { source: vaultSources.get(key) || '', hdr: variant.hdr === true };
 }
 
+/* ---------- a whole season at one quality ---------- */
+
+// The qualities this season actually has, so the picker offers what can be
+// queued rather than a fixed list that may not exist here.
+function vaultSeasonQualities(season) {
+  const seen = [];
+  for (const group of vaultEpisodeGroups(season.episodes)) {
+    for (const v of group) {
+      const q = v.quality || '';
+      if (q && !seen.includes(q)) seen.push(q);
+    }
+  }
+  return seen;
+}
+
+// The row a person uses to take the whole season: pick the quality, see what it
+// costs and what is not there, then commit. Nothing is queued until the second
+// press.
+function vaultSeasonBulkRow(series, season) {
+  const qualities = vaultSeasonQualities(season);
+  if (!qualities.length) return '';
+  const options = qualities.map((q) => `<option value="${esc(q)}">${esc(q)}</option>`).join('');
+  return `<div class="vault-season-actions">
+    <label class="vault-season-quality"><span>${esc(t('Quality'))}</span>
+      <select class="vault-bulk-quality" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${options}</select>
+    </label>
+    <button type="button" class="ghost vault-bulk" data-series="${esc(series.key)}" data-season-n="${Number(season.season)}">${esc(t('Download season'))}</button>
+  </div>
+  <div class="vault-bulk-panel" hidden></div>`;
+}
+
+function vaultBulkPanel(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-panel') || null;
+}
+
+function vaultBulkQuality(button) {
+  return button.closest('.vault-season')?.querySelector('.vault-bulk-quality')?.value || '';
+}
+
+async function vaultBulkPreview(button) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  const season = Number(button.dataset.seasonN || 0);
+  const quality = vaultBulkQuality(button);
+  panel.hidden = false;
+  panel.setAttribute('aria-busy', 'true');
+  panel.textContent = t('Reading the season…');
+  try {
+    const query = `peer=${encodeURIComponent(vaultState.peer)}&series=${encodeURIComponent(button.dataset.series || '')}` +
+      `&season=${season}&quality=${encodeURIComponent(quality)}`;
+    const data = await api(`/api/vault/bulk?${query}`);
+    const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+    const saved = episodes.filter((e) => e.saved).length;
+    const unavailable = episodes.filter((e) => e.unavailable).length;
+    const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
+    const facts = [
+      `${Number(data.to_queue || 0)} ${t('to download')}`,
+      Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
+      saved ? `${saved} ${t('already saved')}` : '',
+      unavailable ? `${unavailable} ${t('not available')}` : '',
+      missing ? `${t('Missing')}: ${missing}` : '',
+    ].filter(Boolean);
+    panel.replaceChildren();
+    const line = document.createElement('p');
+    line.className = 'vault-bulk-facts';
+    line.textContent = facts.join(' · ');
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.className = 'ghost vault-bulk-confirm';
+    confirm.textContent = t('Queue them');
+    confirm.dataset.series = button.dataset.series || '';
+    confirm.dataset.seasonN = String(season);
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ghost vault-bulk-cancel';
+    cancel.textContent = t('Cancel');
+    const actions = document.createElement('div');
+    actions.className = 'vault-bulk-actions';
+    actions.append(confirm, cancel);
+    panel.append(line, actions);
+    panel.setAttribute('aria-busy', 'false');
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not read this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
+async function vaultBulkQueue(button, quality) {
+  const panel = vaultBulkPanel(button);
+  if (!panel || !vaultState.peer) return;
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api('/api/vault/bulk', { method: 'POST', body: JSON.stringify({
+      peer: vaultState.peer, series: button.dataset.series || '',
+      season: Number(button.dataset.seasonN || 0), quality,
+    }) });
+    const failed = Array.isArray(data.failed) ? data.failed : [];
+    // Say what happened, not what was planned: nine of twelve is nine, and the
+    // three that did not go in are counted rather than swallowed.
+    panel.textContent = `${Number(data.queued || 0)} ${t('queued')}` +
+      (Number(data.bytes || 0) > 0 ? ` · ${bytes(Number(data.bytes))}` : '') +
+      (failed.length ? ` · ${failed.length} ${t('could not be queued')}` : '');
+    panel.setAttribute('aria-busy', 'false');
+    // The queue list is redrawn from the same message, not by reloading the
+    // whole vault: reloading would wipe the answer the person just asked for.
+    void refreshDownloads();
+  } catch (err) {
+    panel.textContent = err.message || t('Uno could not queue this season.');
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
 function renderVault(data) {
   closeVaultMenu(false);
   const body = $('#vault-body');
@@ -14195,6 +14307,7 @@ function renderVault(data) {
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
           <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>
+          ${vaultSeasonBulkRow(s, season)}
           <div class="vault-eps">
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
@@ -16024,6 +16137,28 @@ function bindApp() {
     vaultBody.addEventListener('click', (ev) => {
       const lookup = ev.target.closest('.vault-tmdb-open');
       if (lookup) { showTMDBLookup(lookup); return; }
+      // A whole season: price it first, queue it only on the second press.
+      const bulk = ev.target.closest('.vault-bulk');
+      if (bulk) {
+        ev.preventDefault();
+        vaultBulkPreview(bulk);
+        return;
+      }
+      const confirm = ev.target.closest('.vault-bulk-confirm');
+      if (confirm) {
+        ev.preventDefault();
+        const season = confirm.closest('.vault-season');
+        const quality = season?.querySelector('.vault-bulk-quality')?.value || '';
+        vaultBulkQueue(confirm, quality);
+        return;
+      }
+      const cancel = ev.target.closest('.vault-bulk-cancel');
+      if (cancel) {
+        ev.preventDefault();
+        const panel = vaultBulkPanel(cancel);
+        if (panel) { panel.hidden = true; panel.replaceChildren(); }
+        return;
+      }
       const btn = ev.target.closest && ev.target.closest('.vault-ep');
       if (!btn) return;
       ev.preventDefault();

@@ -3127,3 +3127,36 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
   .player-time { font-size: 11px; }
 }
+
+/* A whole season at one quality. The picker and the button sit on the season's
+   own line; the panel below them is where the cost is shown before anything is
+   queued, and it stays hidden until the button is pressed. */
+.vault-season-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-block: 6px 2px;
+}
+.vault-season-quality { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.vault-season-quality select {
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  color: var(--text);
+  font: inherit;
+}
+.vault-bulk-panel {
+  margin-block-start: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  font-size: 12.5px;
+  display: grid;
+  gap: 8px;
+}
+.vault-bulk-panel[hidden] { display: none; }
+.vault-bulk-facts { margin: 0; color: var(--text-2); }
+.vault-bulk-actions { display: flex; gap: 8px; }

@@ -17569,14 +17569,28 @@ function bindApp() {
     applyMessageTypography(messageFont.value, messageSize.value);
     try { localStorage.setItem(profileKey('uno-message-size'), messageSize.value); } catch (e) { /* keep for this window */ }
   });
-  let sidebarWidth = 'expanded';
+  const narrowSidebar = window.matchMedia('(max-width: 519.98px)');
+  const storedSidebarWidth = () => {
+    try { return localStorage.getItem(profileKey('uno-sidebar-width')) === 'compact' ? 'compact' : 'expanded'; }
+    catch (e) { return 'expanded'; }
+  };
   try {
-    if (localStorage.getItem(profileKey('uno-sidebar-width')) === 'compact') sidebarWidth = 'compact';
     // The old position setting chose between two shapes, one of which no longer
     // exists; the width is its replacement, so the stale key goes.
     localStorage.removeItem(profileKey('uno-folder-position'));
-  } catch (e) { /* start expanded */ }
-  setSidebarWidth(sidebarWidth);
+  } catch (e) { /* nothing to clear */ }
+  // Below 520 the window decides the width, not the stored choice: the sidebar
+  // renders compact there and the choice is left untouched, so crossing back
+  // over the breakpoint puts what the person picked back on screen.
+  setSidebarWidth(narrowSidebar.matches ? 'compact' : storedSidebarWidth());
+  narrowSidebar.addEventListener('change', (event) => {
+    setSidebarWidth(event.matches ? 'compact' : storedSidebarWidth());
+  });
+  // The way back from a chat at widths where the sidebar is hidden with it.
+  $('#chat-back').addEventListener('click', () => {
+    $('#app').classList.remove('reading');
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || $('#folders .chip')).focus();
+  });
   $('#btn-sidebar-collapse').addEventListener('click', () => {
     const compact = $('#sidebar').dataset.width === 'compact';
     setSidebarWidth(compact ? 'expanded' : 'compact', { remember: true });

@@ -1739,6 +1739,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   /* The column follows the sidebar's own width. A fixed 60px here left the
      chat list under a 184px sidebar by 124px whenever it was expanded. */
   .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
+  /* A chat back control exists for the widths where the sidebar is out of the
+     way; above them the list is on screen and the button has no job. */
+  .chat-back { display: none; }
   /* In the compact side rail, text is more useful than a decorative icon. */
   /* Narrower window: the icon is dropped, the icon slot is not - the label
      stays on the same axis, so a row does not change shape when the window
@@ -1748,6 +1751,13 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .chat { display: none; }
   .app.reading .list { display: none; }
   .app.reading .chat { display: flex; }
+  /* Below 520 the window decides: the sidebar is compact, and a chat takes the
+     whole width with a back control instead of a visible sidebar. */
+  @media (max-width: 519.98px) {
+    .app.reading { grid-template-columns: minmax(0, 1fr); }
+    .app.reading .sidebar { display: none; }
+    .app.reading .chat-back { display: inline-grid; }
+  }
 }
 @media (max-width: 460px) {
   .app[data-folder-position="side"] .search-field kbd { display: none; }

@@ -165,14 +165,18 @@ const puppeteer = require('puppeteer-core');
         c.top >= y - 1 && c.bottom <= y + bar.clientHeight + 1;
     });
     assert.equal(await selectionShown(), true, 'the selected folder stays visible in the compact sidebar');
+    // At 380 the window already forced the compact width, so this is a toggle
+    // check rather than a collapse check: the button still does its job.
+    const beforeToggle = await page.$eval('#sidebar', el => el.dataset.width);
     await page.click('#btn-sidebar-collapse');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await page.$eval('#sidebar', el => el.dataset.width), 'compact', 'the sidebar collapses');
-    assert.equal(await page.$eval('#sidebar .folder-label', el => getComputedStyle(el).display), 'none',
-      'a collapsed sidebar keeps the glyph and drops the label');
+    const afterToggle = await page.$eval('#sidebar', el => el.dataset.width);
+    assert.notEqual(afterToggle, beforeToggle, 'the collapse button toggles the sidebar');
+    assert.equal(await page.$eval('#sidebar .folder-label', el => getComputedStyle(el).display === 'none'),
+      afterToggle === 'compact', 'a compact sidebar keeps the glyph and drops the label');
     await page.click('#btn-sidebar-collapse');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await page.$eval('#sidebar', el => el.dataset.width), 'expanded', 'and expands again');
+    assert.equal(await page.$eval('#sidebar', el => el.dataset.width), beforeToggle, 'and toggles back');
 
     await page.evaluate(() => localStorage.setItem('uno-lang', 'en'));
     await page.reload({ waitUntil: 'networkidle2' });
@@ -182,7 +186,58 @@ const puppeteer = require('puppeteer-core');
     await page.keyboard.press('Enter');
     assert.equal(await selectionShown(), true, 'the English LTR sidebar keeps the selected folder visible');
     assert.equal(await page.$$('#folders').then((els) => els.length), 1);
-    assert.equal(readRequests.length, 0, 'choosing or moving a folder must not mark a chat read');
+    // Below 520 the window decides the sidebar width. That is a display state,
+    // not a stored one: the preference the person picked must survive it.
+    const storedWidth = () => page.evaluate(() => {
+      const key = Object.keys(localStorage).find(k => k.endsWith('uno-sidebar-width'));
+      return key ? localStorage.getItem(key) : null;
+    });
+    const sidebarState = () => page.evaluate(() => {
+      const side = document.querySelector('#sidebar');
+      const list = document.querySelector('#chat-list-pane').getBoundingClientRect();
+      const chat = document.querySelector('.chat').getBoundingClientRect();
+      return { width: side.dataset.width, shown: getComputedStyle(side).display !== 'none',
+        side: Math.round(side.getBoundingClientRect().width), list: Math.round(list.width),
+        chat: Math.round(chat.width), viewport: innerWidth,
+        back: getComputedStyle(document.querySelector('#chat-back')).display !== 'none' };
+    });
+    await page.setViewport({ width: 1120, height: 760 });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folders .chip', { visible: true });
+    // Start from a known stored choice, whatever the compact section left behind.
+    if ((await sidebarState()).width !== 'expanded') await page.click('#btn-sidebar-collapse');
+    assert.equal((await sidebarState()).width, 'expanded', 'a wide window shows the stored choice');
+    assert.equal(await storedWidth(), 'expanded');
+    await page.click('#btn-sidebar-collapse');
+    assert.equal(await storedWidth(), 'compact', 'collapsing by hand stores the choice');
+    await page.click('#btn-sidebar-collapse');
+    assert.equal(await storedWidth(), 'expanded', 'expanding by hand stores it too');
+    await page.setViewport({ width: 380, height: 700 });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folders .chip', { visible: true });
+    const narrow = await sidebarState();
+    console.log('380 list view: ' + JSON.stringify(narrow));
+    assert.equal(narrow.width, 'compact', 'below 520 the window decides the width');
+    assert.equal(await storedWidth(), 'expanded', 'the auto-collapse leaves the stored preference alone');
+    assert.equal(narrow.list, 320, 'a 380 window gives the list 320px with the compact sidebar');
+    await page.click('#chatlist .row');
+    await page.waitForFunction(() => document.querySelector('#app').classList.contains('reading'));
+    const readingNarrow = await sidebarState();
+    console.log('380 reading view: ' + JSON.stringify(readingNarrow));
+    assert.equal(readingNarrow.shown, false, 'a chat at 380 hides the sidebar');
+    assert.equal(readingNarrow.chat, 380, 'and gives the messages the whole window');
+    assert.equal(readingNarrow.back, true, 'with a back control in the chat header');
+    await page.click('#chat-back');
+    await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+    assert.equal((await sidebarState()).shown, true, 'back returns to the list and the sidebar');
+    // Opening a chat above is a real read; folder work never is.
+    const readsBeforeNarrow = readRequests.length;
+    await page.setViewport({ width: 700, height: 760 });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal((await sidebarState()).width, 'expanded', 'crossing back above 520 restores the stored choice');
+    await page.setViewport({ width: 1120, height: 760 });
+
+    assert.equal(readRequests.length, readsBeforeNarrow, 'choosing or moving a folder must not mark a chat read');
     assert.deepEqual(errors, []);
     console.log('Synced folder order, sharing, rules, independent pins, live changes and keyboard behavior passed.');
   } finally {

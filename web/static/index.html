@@ -221,6 +221,11 @@
 
       <div class="chat-pane" id="chat-pane" hidden>
         <header class="chat-head">
+          <!-- Narrow windows hide the sidebar while a chat is open, so the way
+               back to the list lives in the chat header and only shows there. -->
+          <button type="button" class="icon-btn chat-back" id="chat-back" title="Back to chats" aria-label="Back to chats">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          </button>
           <div class="peer-profile-entry">
             <div class="avatar" id="chat-avatar"></div>
             <div class="chat-head-text">

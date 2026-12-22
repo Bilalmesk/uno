@@ -1,3 +1,4 @@
+require('./shared-media-work');
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';

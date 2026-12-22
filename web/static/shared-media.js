@@ -29,10 +29,12 @@ window.createSharedMedia = function createSharedMedia(deps) {
       m.msg_id > 0 && m.msg_id <= 2147483647 && !m.deleted && !m.noforwards && !m.ttl;
   }
 
-  function links(m, info) {
+  function links(m) {
     const text = typeof m.text === 'string' ? m.text : '';
+    const raw = m.entities;
+    if (m.media_kind !== 'page' && (!raw || raw === '[]')) return [];
     let entities;
-    try { entities = JSON.parse(m.entities || '[]'); } catch { return []; }
+    try { entities = raw && raw !== '[]' ? JSON.parse(raw) : []; } catch { return []; }
     if (!Array.isArray(entities)) return [];
     entities = entities.filter(e => e && Number.isInteger(e.o) && Number.isInteger(e.l) &&
       e.o >= 0 && e.l > 0 && e.o + e.l <= text.length);
@@ -49,30 +51,33 @@ window.createSharedMedia = function createSharedMedia(deps) {
     }
     // A web-card URL may be the same thing as a concealed entity. If any
     // spoiler is present, only use explicit visible URL entities.
-    if (m.media_kind === 'page' && !spoilers.length) add(info.url);
+    if (m.media_kind === 'page' && !spoilers.length) add(deps.mediaInfo(m).url);
     return [...found];
   }
 
   function itemFor(m, token, tab) {
     if (!allowed(m, token.peer)) return null;
     const kind = m.media_kind;
-    const info = deps.mediaInfo(m);
     if (tab === 'photos') {
       if (kind === 'photo' && deps.canView(m)) {
         return { m, kind, label: t('Photo'), revision: String(m.photo_revision || ''), duration: '', thumb: true };
       }
-      if (kind === 'video' && info.missing !== true) {
+      if (kind === 'video') {
+        const info = deps.mediaInfo(m);
+        if (info.missing === true) return null;
         return { m, kind, label: t('Play video'), revision: '',
           duration: deps.duration(info.duration), thumb: typeof info.thumb_type === 'string' && info.thumb_type !== '' };
       }
       return null;
     }
     if (tab === 'files') {
-      if (!['file', 'audio'].includes(kind) || info.missing === true) return null;
+      if (kind !== 'file' && kind !== 'audio') return null;
+      const info = deps.mediaInfo(m);
+      if (info.missing === true) return null;
       return { m, kind, label: String(info.name || t('File')),
         detail: Number.isFinite(info.size) && info.size > 0 ? deps.bytes(info.size) : '' };
     }
-    const urls = links(m, info);
+    const urls = links(m);
     if (!urls.length) return null;
     return { m, kind: 'link', label: urls[0], detail: urls.length > 1 ? String(urls.length) : '' };
   }

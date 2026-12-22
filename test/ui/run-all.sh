@@ -325,6 +325,7 @@ run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/shared-media-work.js
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1

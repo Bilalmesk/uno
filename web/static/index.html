@@ -308,7 +308,15 @@
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
           <div class="shortcode-pop" id="shortcode-pop" role="listbox" aria-label="Emoji" hidden></div>
-          <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="group" aria-labelledby="btn-emoji" hidden></div>
+          <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="dialog" aria-label="Emoji" hidden>
+            <div class="emoji-head">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+              <input type="search" id="emoji-search" placeholder="Search emoji" autocomplete="off" aria-label="Search emoji" />
+            </div>
+            <div class="emoji-tabs" id="emoji-tabs" role="tablist" aria-label="Emoji categories"></div>
+            <div class="emoji-body" id="emoji-body" role="tabpanel" tabindex="-1"></div>
+            <div class="emoji-foot" id="emoji-foot"></div>
+          </div>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
           <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
           <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>

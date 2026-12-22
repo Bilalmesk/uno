@@ -102,6 +102,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.click('#btn-emoji');
   await page.waitForSelector('#emoji-pop button[data-emoji]', { timeout: 3000 });
   const emojiCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  // Fire lives in the picker's Things tab, so the tab switch is part of the path.
+  await page.click('#emoji-tabs [data-emoji-tab="things"]');
   await page.click('#emoji-pop button[data-emoji="🔥"]');
   const composed = await page.$eval('#composer', (el) => el.value);
   const popHidden = await page.$eval('#emoji-pop', (el) => el.hidden);

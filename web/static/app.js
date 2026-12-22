@@ -313,6 +313,9 @@ const AR = {
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
+  'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
+  'Recent': 'الأحدث', 'Faces': 'الوجوه', 'Hands and hearts': 'الأيدي والقلوب',
+  'Things': 'الأشياء', 'No emoji found': 'لا توجد رموز مطابقة', 'Skin tone': 'لون البشرة',
   'Attach': 'إرفاق',
   'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
   'Photo or video': 'صورة أو فيديو', 'Music': 'موسيقى',
@@ -5197,12 +5200,74 @@ function restoreDraft() {
   renderComposerMirror();
 }
 
-// A local emoji set: no API call, no picker state to sync, works offline.
-const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤗 🤭 🤔 🤐 😐 😑 😶 ' +
+// The picker's own data: a local set, grouped the way the tabs draw it. No
+// API call, no network, nothing to sync, works offline.
+const EMOJI_GROUPS = [
+  { id: 'faces', label: 'Faces', items: ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤗 🤭 🤔 🤐 😐 😑 😶 ' +
   '😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🤧 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 ' +
-  '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ' +
-  '👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ' +
-  '🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ');
+  '🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 ').split(' ') },
+  { id: 'people', label: 'Hands and hearts', items: ('👍 👎 👌 ✌️ 🤞 🤟 🤘 👊 ✊ 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ').split(' ') },
+  { id: 'things', label: 'Things', items: ('🔥 ✨ 🎉 🎊 💯 ⚡ 💥 ✅ ❌ ⭐ 🌟 🌈 ☀️ 🌙 ☕ 🍕 🍔 🍟 🍰 🎂 🍺 🍷 🎵 🎧 📎 📌 🔗 📷 🎮 🏆 🚀').split(' ') },
+];
+const EMOJI = EMOJI_GROUPS.flatMap((group) => group.items);
+// The hand shapes that carry a skin tone, and the five modifiers after the
+// default one. A tone is appended to the base glyph, never to the variation
+// selector, which is why the selector is stripped first.
+const EMOJI_TONED = new Set(['\u{1F44D}', '\u{1F44E}', '\u{1F44C}', '\u{270C}\u{FE0F}', '\u{1F91E}', '\u{1F91F}', '\u{1F918}', '\u{1F44A}', '\u{270A}', '\u{1F91B}', '\u{1F91C}', '\u{1F44F}', '\u{1F64C}', '\u{1F450}', '\u{1F932}', '\u{1F91D}', '\u{1F64F}', '\u{1F4AA}']);
+const EMOJI_TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
+// The shortcode table is declared further down the file, so the name map is
+// built on first use rather than at load time.
+let emojiNameMap = null;
+function emojiNames() {
+  if (emojiNameMap) return emojiNameMap;
+  emojiNameMap = new Map();
+  for (const [name, char] of Object.entries(EMOJI_SHORTCODES)) {
+    if (!emojiNameMap.has(char)) emojiNameMap.set(char, []);
+    emojiNameMap.get(char).push(name);
+  }
+  return emojiNameMap;
+}
+let emojiTab = 'recent';
+let emojiQuery = '';
+let emojiTone = localStorage.getItem(profileKey('emoji-tone')) || '';
+function emojiRecents() {
+  try {
+    const list = JSON.parse(localStorage.getItem(profileKey('emoji-recents')) || '[]');
+    return Array.isArray(list) ? list.filter((char) => typeof char === 'string' && EMOJI.includes(char)) : [];
+  } catch { return []; }
+}
+function rememberEmoji(char) {
+  const next = [char, ...emojiRecents().filter((seen) => seen !== char)].slice(0, 24);
+  localStorage.setItem(profileKey('emoji-recents'), JSON.stringify(next));
+}
+function tonedEmoji(char) {
+  return emojiTone && EMOJI_TONED.has(char) ? char.replace(/\uFE0F$/, '') + emojiTone : char;
+}
+function emojiButtons() {
+  return [...$('#emoji-body').querySelectorAll('button[data-emoji]')];
+}
+function emojiMatches(query) {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return null;
+  return EMOJI.filter((char) => (emojiNames().get(char) || []).some((name) => name.includes(wanted)));
+}
+function paintEmoji() {
+  const searching = emojiQuery.trim().length > 0;
+  const tabs = [{ id: 'recent', label: t('Recent'), items: emojiRecents() }]
+    .filter((tab) => tab.items.length)
+    .concat(EMOJI_GROUPS.map((group) => ({ id: group.id, label: t(group.label), items: group.items })));
+  if (!tabs.some((tab) => tab.id === emojiTab)) emojiTab = tabs[0].id;
+  const strip = $('#emoji-tabs');
+  strip.hidden = searching;
+  strip.innerHTML = tabs.map((tab) =>
+    `<button type="button" role="tab" tabindex="-1" data-emoji-tab="${tab.id}" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
+  const items = searching ? emojiMatches(emojiQuery) : (tabs.find((tab) => tab.id === emojiTab)?.items || []);
+  $('#emoji-body').innerHTML = items.length
+    ? items.map((char) => `<button type="button" tabindex="-1" data-emoji="${esc(char)}" aria-label="${esc((emojiNames().get(char) || []).slice(0, 3).join(', ') || char)}">${esc(tonedEmoji(char))}</button>`).join('')
+    : `<p class="emoji-empty">${esc(t('No emoji found'))}</p>`;
+  $('#emoji-foot').innerHTML = EMOJI_TONES.map((tone, index) =>
+    `<button type="button" data-emoji-tone="${index}" aria-pressed="${String(tone === emojiTone)}" aria-label="${esc(t('Skin tone'))}" title="${esc(t('Skin tone'))}">\u270B${tone}</button>`).join('');
+}
 
 // A shortcode is the emoji's name between colons, typed where a word starts:
 // ":smi" offers smile, ":tada" offers tada. Telegram Desktop offers the same
@@ -5322,25 +5387,48 @@ function closeEmoji(restore = false) {
 
 function renderEmoji() {
   const pop = $('#emoji-pop');
-  if (pop.dataset.ready) return;
-  pop.innerHTML = EMOJI.map((e) => `<button type="button" tabindex="-1" data-emoji="${e}">${e}</button>`).join('');
+  if (pop.dataset.ready) { paintEmoji(); return; }
   pop.dataset.ready = '1';
+  paintEmoji();
   pop.addEventListener('click', (ev) => {
+    const tab = ev.target.closest('[data-emoji-tab]');
+    if (tab) {
+      emojiTab = tab.dataset.emojiTab;
+      emojiQuery = '';
+      $('#emoji-search').value = '';
+      paintEmoji();
+      emojiButtons()[0]?.focus({ preventScroll: true });
+      return;
+    }
+    const tone = ev.target.closest('[data-emoji-tone]');
+    if (tone) {
+      emojiTone = EMOJI_TONES[Number(tone.dataset.emojiTone)] || '';
+      if (emojiTone) localStorage.setItem(profileKey('emoji-tone'), emojiTone);
+      else localStorage.removeItem(profileKey('emoji-tone'));
+      paintEmoji();
+      return;
+    }
     const b = ev.target.closest('button[data-emoji]');
     if (!b) return;
     if (!emojiCurrent?.()) return closeEmoji();
+    rememberEmoji(b.dataset.emoji);
     closeEmoji();
-    insertAtCursor($('#composer'), b.dataset.emoji);
+    insertAtCursor($('#composer'), tonedEmoji(b.dataset.emoji));
     saveDraft();
   });
-  // Arrow keys follow the actual CSS grid, including after a resize. Native
-  // button activation inserts an emoji; Tab leaves the entire picker.
-  const buttons = [...pop.children];
+  $('#emoji-search').addEventListener('input', (event) => {
+    emojiQuery = event.target.value;
+    paintEmoji();
+  });
+  // Arrow keys follow the actual CSS grid, including after a resize and after
+  // the tab or the search repainted it. Native button activation inserts an
+  // emoji; Tab leaves the entire picker.
   pop.addEventListener('keydown', (event) => {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const buttons = emojiButtons();
     const i = buttons.indexOf(event.target);
     if (i < 0) return;
-    const style = getComputedStyle(pop);
+    const style = getComputedStyle($('#emoji-body'));
     const columns = style.gridTemplateColumns.split(' ').length;
     const forward = style.direction === 'rtl' ? -1 : 1;
     let next;
@@ -16554,10 +16642,13 @@ function bindApp() {
     renderEmoji();
     pop.hidden = false;
     e.currentTarget.setAttribute('aria-expanded', 'true');
-    pop.firstElementChild.focus();
+    (emojiButtons()[0] || $('#emoji-search')).focus();
   });
   function dismissOutsideEmoji(e) {
     const pop = $('#emoji-pop');
+    // A control that repaints itself while handling the click is detached by the
+    // time this listener sees it, and a detached node is not outside the picker.
+    if (!e.target.isConnected) return;
     if (!pop.hidden && !pop.contains(e.target) && !$('#btn-emoji').contains(e.target)) closeEmoji();
   }
   document.addEventListener('focusin', dismissOutsideEmoji);

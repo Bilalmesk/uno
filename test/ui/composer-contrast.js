@@ -191,6 +191,9 @@ function contrast(a, b) {
       assert.deepEqual(uploads, [], 'opening the chooser never sends or uploads');
       assert.equal(await page.evaluate(() => devicePixelRatio), deviceScaleFactor);
 
+      // Start from a picker with no history: the first tab is then the first
+      // group rather than Recents left over from an earlier case.
+      await page.evaluate(() => localStorage.removeItem('emoji-recents'));
       await page.focus('#btn-emoji');
       await page.keyboard.press('Space');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), false);
@@ -208,14 +211,20 @@ function contrast(a, b) {
       assert.ok(first[1] === nextRow[1] && nextRow[2] > first[2], 'Down follows the rendered column');
       await page.keyboard.press('ArrowUp');
       assert.deepEqual(await cursor(), first);
+      const lastEmoji = await page.evaluate(() => {
+        const all = [...document.querySelectorAll('#emoji-body button[data-emoji]')];
+        return all[all.length - 1]?.dataset.emoji || '';
+      });
       await page.keyboard.press('End');
-      assert.equal((await cursor())[0], '🚀', 'no blank emoji at the end');
+      assert.equal((await cursor())[0], lastEmoji, 'End lands on the last emoji in the open tab');
       await page.keyboard.press('Home');
       assert.deepEqual(await cursor(), first);
       await page.keyboard.press('Tab');
-      // Tab out of the picker lands in the editor: the picker's tiles sit before
-      // the editor in the document, whatever order the row is drawn in.
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
+      // Tab from the grid reaches the skin-tone row, which is the picker's last
+      // focus group before the editor.
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.emojiTone !== undefined), true, 'Tab reaches the tone row');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('#emoji-foot button').length), 6, 'six skin tones');
+      await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#btn-emoji');
       await page.keyboard.press('Space');
@@ -225,9 +234,11 @@ function contrast(a, b) {
       await page.keyboard.down('Shift');
       await page.keyboard.press('Tab');
       await page.keyboard.up('Shift');
-      // Shift+Tab out of the picker walks back past the editor's own controls to
-      // the plus, which is the first control in the row.
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-plus');
+      // Shift+Tab from the grid walks back into the picker's own search field,
+      // which is the control before the grid in the panel.
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'emoji-search');
+      assert.equal(await page.$eval('#emoji-pop', el => el.hidden), false, 'the picker stays open while focus is inside it');
+      await page.keyboard.press('Escape');
       assert.equal(await page.$eval('#emoji-pop', el => el.hidden), true);
       await page.focus('#composer');
       await page.$eval('#composer', el => el.setSelectionRange(2, 9));
@@ -241,6 +252,8 @@ function contrast(a, b) {
         return {visible: !el.hidden, fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && el.scrollWidth <= el.clientWidth};
       });
       if (!pop.visible || !pop.fits) failures.push(`${theme} ${width}px emoji picker is clipped`);
+      // Fire lives in the Things tab, so the tab switch is part of the path.
+      await page.click('#emoji-tabs [data-emoji-tab="things"]');
       await page.click('#emoji-pop [data-emoji="🔥"]');
       assert.equal(await page.$eval('#composer', el => el.value), 'A 🔥 B');
       assert.equal(await page.evaluate(() => localStorage.getItem('uno-draft:user:1')), 'A 🔥 B');

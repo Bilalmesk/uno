@@ -1378,6 +1378,11 @@ jobs:
             if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
           }
           if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the shell never showed a window"; exit 1 }
+          # An explicit size rather than the runner's screen: a maximised window is
+          # as tall as the screen, and the taskbar covers the bottom of it, which is
+          # where the composer sits. Both pictures are taken at a height the whole
+          # window fits in, so nothing is hidden behind the taskbar in either.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
           Start-Sleep -Seconds 6
           # Open the first chat the way a person does, so the photo in it is
           # asked for. A click that misses fails the gate rather than passing
@@ -1410,6 +1415,15 @@ jobs:
           }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          # The pointer is moved off the list before the picture: a hover highlight
+          # reads as a selection in a screenshot, and the next person should not have
+          # to ask which row is open.
+          [void][M]::SetCursorPos(990, 60)
+          Start-Sleep -Milliseconds 400
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($bmp)

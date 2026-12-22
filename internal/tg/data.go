@@ -30,18 +30,21 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
-	Kind        string `json:"kind"`
-	PhotoID     int64  `json:"photo_id,omitempty"`
-	DocID       int64  `json:"doc_id,omitempty"`
-	AccessHash  int64  `json:"access_hash,omitempty"`
-	FileRef     string `json:"file_ref,omitempty"`
-	DC          int    `json:"dc,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Mime        string `json:"mime,omitempty"`
-	Name        string `json:"name,omitempty"`
-	W           int    `json:"w,omitempty"`
-	H           int    `json:"h,omitempty"`
-	Duration    int    `json:"duration,omitempty"`
+	Kind       string `json:"kind"`
+	PhotoID    int64  `json:"photo_id,omitempty"`
+	DocID      int64  `json:"doc_id,omitempty"`
+	AccessHash int64  `json:"access_hash,omitempty"`
+	FileRef    string `json:"file_ref,omitempty"`
+	DC         int    `json:"dc,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Name       string `json:"name,omitempty"`
+	W          int    `json:"w,omitempty"`
+	H          int    `json:"h,omitempty"`
+	Duration   int    `json:"duration,omitempty"`
+	// Description is a link preview's own summary line. A card that shows only
+	// the site and the title is a headline with no sentence under it.
+	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
@@ -1024,6 +1027,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	switch v := media.(type) {
 	case nil:
 		return "", MediaInfo{}
+
 	case *tg.MessageMediaPhoto:
 		// A photo that is missing, or present as a typed nil, is a real shape
 		// in Telegram's replies and used to take the core down.
@@ -1154,8 +1158,17 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			if wp != nil {
 				// The URL is carried so a preview with no site name and no title
 				// still has something to say. Without it the page drew an empty
-				// bubble, which is the one thing a message must never do.
-				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL}
+				// bubble, which is the one thing a message must never do. The
+				// description and the picture are the rest of the card: the same
+				// flat fields a photo message carries, reached by the same
+				// thumbnail path rather than a second one.
+				info := MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL, Description: wp.Description}
+				if wp.Photo != nil {
+					if ph, ok := wp.Photo.AsNotEmpty(); ok && ph != nil {
+						info = withPhotoFields(info, ph)
+					}
+				}
+				return "page", info
 			}
 		case *tg.WebPagePending:
 			// Still being generated. The preview arrives later; until then this
@@ -2629,6 +2642,58 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	return nil
 }
 
+// onWebPage resolves a link preview that was still being generated when the
+// message arrived.
+//
+// Telegram sends the finished webpage on its own: the update carries the page and
+// nothing else - no peer and no message id - so the address is the only thing that
+// ties it to the messages waiting for it. Without this the card sits on its
+// loading state forever, because the preview it was promised never arrives
+// through any other door.
+func (m *Manager) onWebPage(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+	if update == nil {
+		return nil
+	}
+	page, ok := update.Webpage.(*tg.WebPage)
+	if !ok || page == nil || page.URL == "" {
+		return nil
+	}
+	waiting, err := m.st.PendingPageMessages(page.URL)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	users, chats := entitiesToSlices(e)
+	m.absorbEntities(users, chats)
+	// The same fields an incoming preview fills: what the card draws and the
+	// address it links to. The picture is the card's own half.
+	resolved, err := json.Marshal(MediaInfo{Kind: "page", Name: page.Title, Mime: page.SiteName, URL: page.URL})
+	if err != nil {
+		return err
+	}
+	for _, pending := range waiting {
+		_, applied, err := m.st.UpdateMessagePage(pending.PeerKey, pending.MsgID, func(string) (string, error) {
+			return string(resolved), nil
+		})
+		if err != nil {
+			return err
+		}
+		if !applied {
+			// Deleted, or its media changed, between the read and the write.
+			continue
+		}
+		saved, err := m.st.GetMessage(pending.PeerKey, pending.MsgID)
+		if err != nil {
+			continue
+		}
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{
+			"peer_key": pending.PeerKey,
+			"message":  saved,
+			"edited":   true,
+		}})
+	}
+	return nil
+}
+
 func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.MessageClass) error {
 	msg, ok := mc.(*tg.Message)
 	if !ok {
@@ -2790,3 +2855,31 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 
 // Now is used by the UI for relative timestamps.
 func Now() time.Time { return time.Now() }
+
+// withPhotoFields fills what a thumbnail fetch needs from a Telegram photo. A
+// link preview's picture travels exactly the way a photo message's does, so
+// /api/media-b64 and fileLocation already know what to do with these fields
+// without a second path for previews.
+func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
+	if ph == nil {
+		return info
+	}
+	info.PhotoID = ph.ID
+	info.AccessHash = ph.AccessHash
+	info.FileRef = base64.StdEncoding.EncodeToString(ph.FileReference)
+	info.DC = ph.DCID
+	previewArea := 0
+	for _, size := range ph.Sizes {
+		kind, w, h, bytes := downloadedPhotoSize(size)
+		if kind == "" {
+			continue
+		}
+		if w*h > info.W*info.H {
+			info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
+		}
+		if w <= 320 && h <= 320 && w*h > previewArea {
+			info.PreviewType, previewArea = kind, w*h
+		}
+	}
+	return info
+}

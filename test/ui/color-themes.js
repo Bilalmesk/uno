@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 function luminance(css) {
   const values = css.match(/[0-9.]+/g).slice(0, 3).map(x => {
@@ -50,7 +51,8 @@ function contrast(a, b) {
       assert.equal(await page.$eval('#theme option[value="' + theme + '"]', el => el.textContent.trim()), label);
       assert.deepEqual(await page.select('#theme', theme), [theme]);
       assert.equal(await page.$eval('html', el => getComputedStyle(el).colorScheme), scheme);
-      assert.equal(await page.$eval('#settings', el => el.scrollWidth <= el.clientWidth), true);
+      const settings = await overflow(page, '#settings');
+      assert.equal(settings.horizontal, false, JSON.stringify(settings));
       await page.reload({waitUntil: 'networkidle2'});
       assert.equal(await page.$eval('html', el => el.dataset.theme), theme);
       assert.equal(await page.$eval('html', el => el.dir), 'rtl');

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 (async () => {
   const browser = await puppeteer.launch({
@@ -22,8 +23,12 @@ const puppeteer = require('puppeteer-core');
       }
       await page.click('#btn-settings');
       await page.waitForSelector('#settings[open]');
-      assert.equal(await page.$eval('#settings', node => node.scrollWidth <= node.clientWidth), true);
-      assert.equal(await page.$eval('#settings .settings-body', node => node.scrollWidth <= node.clientWidth), true);
+      // Measured, not scrollWidth: in Arabic the overflow leaves past the box's
+      // start edge, which is the right, and scrollWidth does not grow for that.
+      const settings = await overflow(page, '#settings');
+      assert.equal(settings.horizontal, false, JSON.stringify(settings));
+      const body = await overflow(page, '#settings .settings-body');
+      assert.equal(body.horizontal, false, JSON.stringify(body));
       assert.equal(await page.$eval('html', node => node.dir), lang === 'ar' ? 'rtl' : 'ltr');
       assert.equal(await page.$eval('#settings-appearance', node => node.textContent), lang === 'ar' ? 'المظهر' : 'Appearance');
       if (lang === 'ar') {
@@ -58,7 +63,8 @@ const puppeteer = require('puppeteer-core');
           visible: ['settings-panel-' + key], selected: ['settings-tab-' + key], tabbable: ['settings-tab-' + key],
         });
         assert.equal(new URL(page.url()).hash, hash);
-        assert.equal(await page.$eval('#settings .settings-body', node => node.scrollWidth <= node.clientWidth), true);
+        const body = await overflow(page, '#settings .settings-body');
+        assert.equal(body.horizontal, false, JSON.stringify(body));
       };
       assert.equal(await page.$eval('#btn-settings', el => el.textContent.trim()), lang === 'ar' ? 'الإعدادات' : 'Settings');
       assert.equal(await page.$eval('#settings [role="tablist"]', el => el.getAttribute('aria-orientation')), width < 620 ? 'horizontal' : 'vertical');

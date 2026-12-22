@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Decide whether a pull_request `build` run exists for one head sha.
 #
+# What this guarantees: no head merges unless a build ran for that exact commit.
+# What it does not: that the build passed. Those are different checks, and the
+# required build jobs answer the second one; this answers only whether a run
+# existed at all, because a green check list can outlive the run behind it.
+#
 # Reads the GitHub "list workflow runs for a repository" JSON on stdin, filters
 # it to runs of build.yml for the given head, and exits:
 #   0  a build run exists and has not failed (successful, or still going)

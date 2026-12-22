@@ -1,5 +1,12 @@
 name: build-ran
 
+# What this guarantees: no head merges unless a build ran for that exact commit.
+# What it does not: that the build passed. That is what the required build jobs
+# are for, and they are checked separately. This job answers one question only -
+# did a `pull_request` build run exist for this head at all - because a green
+# check list can outlive the run that produced it when a pull request goes
+# conflicted and comes back without a push.
+
 # A pull request can show a full list of green checks and still have no build
 # behind it. GitHub creates no `pull_request` run for a conflicted pull request,
 # because it cannot build the merge commit - and `main` does not require a
@@ -37,20 +44,84 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           mkdir -p guard
-          # The guard's own logic comes from main so that a pull request cannot
-          # edit the check that is judging it. During the bootstrap pull request
-          # that first adds the guard, main has no copy yet; then, and only then,
-          # this falls back to the copy in the tree.
-          if gh api "repos/$REPO/contents/scripts/build-ran.sh?ref=main" --jq .content 2>/dev/null | base64 -d > guard/build-ran.sh; then
-            echo "guard taken from main"
-          else
-            echo "::warning::main has no scripts/build-ran.sh yet; using this pull request's copy (bootstrap only)"
-            gh api "repos/$REPO/contents/scripts/build-ran.sh?ref=${{ github.event.pull_request.head.sha }}" --jq .content | base64 -d > guard/build-ran.sh
+          # The guard's own logic, and its tests, come from main so that a pull
+          # request cannot edit the check that is judging it. Two files, one
+          # fetch each, and the failure mode is narrow on purpose: only "main
+          # does not have this file yet" falls back to the pull request's copy,
+          # which is true for exactly the bootstrap pull request that first adds
+          # it. Any other error - a rate limit, a 500, a network blip - fails
+          # closed, because a guard that turns green when GitHub hiccups is a
+          # guard that will one day bless a head that never built.
+          # The decision itself is a script, so it has cases rather than only a
+          # reading: a successful fetch uses main, the bootstrap 404 uses this
+          # pull request, and everything else fails closed. See
+          # scripts/guard-source-test.sh.
+          #
+          # This block is inline on purpose, not by oversight: the decider
+          # cannot bootstrap itself, because there is nothing to decide with
+          # until it exists. It is the one copy of the rule outside the tested
+          # script, it applies to guard-source.sh alone, and every other file
+          # goes through guard-source.sh.
+          err=$(mktemp)
+          set +e
+          gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=main" --jq .content 2>"$err" | base64 -d > guard/guard-source.sh
+          rc=$?
+          set -e
+          if [ "$rc" != 0 ]; then
+            if grep -q "HTTP 404" "$err"; then
+              echo "::warning::main has no scripts/guard-source.sh yet; using this pull request's copy (bootstrap only)"
+              if ! gh api "repos/$REPO/contents/scripts/guard-source.sh?ref=$HEAD" --jq .content | base64 -d > guard/guard-source.sh; then
+                echo "::error::scripts/guard-source.sh could not be read from this pull request either; nothing to decide with"
+                exit 1
+              fi
+            else
+              echo "::error::scripts/guard-source.sh could not be read from main and it is not missing: $(head -3 "$err")"
+              exit 1
+            fi
           fi
-          chmod +x guard/build-ran.sh
+
+          take_from_main() {
+            local name=$1 err rc source
+            err=$(mktemp)
+            set +e
+            gh api "repos/$REPO/contents/scripts/$name?ref=main" --jq .content 2>"$err" | base64 -d > "guard/$name"
+            rc=$?
+            set -e
+            if ! source=$(bash guard/guard-source.sh "$rc" "$err"); then
+              echo "::error::scripts/$name: $source"
+              return 1
+            fi
+            if [ "$source" = main ]; then
+              echo "guard: $name taken from main"
+              return 0
+            fi
+            echo "::warning::main has no scripts/$name yet; using this pull request's copy (bootstrap only)"
+            # The fallback checks its own exit code for the same reason the
+            # first fetch does: a fetch whose result is not checked hands the
+            # decision to whatever runs next.
+            if ! gh api "repos/$REPO/contents/scripts/$name?ref=$HEAD" --jq .content | base64 -d > "guard/$name"; then
+              echo "::error::scripts/$name could not be read from this pull request either"
+              return 1
+            fi
+          }
+          take_from_main build-ran.sh
+          take_from_main build-ran-test.sh
+          take_from_main guard-source-test.sh
+          chmod +x guard/*.sh
+
+      - name: Test the guard before trusting it
+        run: |
+          set -euo pipefail
+          # Thirteen cases, and the ones that matter are the failures: no run
+          # for the head, a cancelled run, and an empty run list. Without this
+          # step the tests would exist and run nowhere, which is how a guard goes
+          # blind without anyone noticing.
+          bash guard/build-ran-test.sh
+          bash guard/guard-source-test.sh
 
       - name: Ask whether a build run exists for this head
         env:

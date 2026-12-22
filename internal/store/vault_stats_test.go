@@ -73,3 +73,40 @@ func TestVaultIndexStatsQueryUsesPeerIndex(t *testing.T) {
 		t.Fatalf("expected an indexed lookup bounded by peer key without a temp sort, got %q", plan)
 	}
 }
+
+func TestVaultIndexStatsDistinguishesScanCompletion(t *testing.T) {
+	st := openTest(t)
+	const peer, other = "channel:9", "channel:10"
+	check := func(want VaultIndexStats) {
+		t.Helper()
+		got, err := st.VaultIndexStatsOf(peer)
+		if err != nil || got != want {
+			t.Fatalf("stats for %s: got %+v, err %v; want %+v", peer, got, err, want)
+		}
+	}
+	if err := st.SetScanWatermark(other, 7, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	check(VaultIndexStats{}) // another peer's completed scan does not count
+	if err := st.PutVaultItem(VaultItem{PeerKey: peer, MsgID: 1, Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetScanWatermark(peer, 0, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	check(VaultIndexStats{IndexedPosts: 1, IndexedVariants: 1, KnownBytes: 5})
+	if _, err := st.db.Exec("DELETE FROM vault_items WHERE peer_key = ?", peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetScanWatermark(peer, 7, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	check(VaultIndexStats{ScanCompleted: true})
+
+	if _, err := st.db.Exec("DROP TABLE vault_scans"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.VaultIndexStatsOf(peer); err == nil {
+		t.Fatalf("scan lookup error must not be reported as an unscanned or empty index: %+v", got)
+	}
+}

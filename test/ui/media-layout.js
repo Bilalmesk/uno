@@ -183,6 +183,14 @@ const puppeteer = require('puppeteer-core');
       }
       assert.match(video.dur, /0:02/, `${lang} ${width}: video length is not formatted as a clock`);
       assert.equal(await page.evaluate(() => mediaDuration(8045)), '2:14:05');
+      // The playback probe's report carries what the window says about a mouse,
+      // which is the only place that answer is real. Every key has to be there,
+      // or the log line the launch gate prints says nothing usable.
+      const note = await page.evaluate(() => windowMediaNote());
+      for (const key of ['hover=', 'hoverNone=', 'coarse=', 'fine=']) {
+        assert.ok(note.includes(key), `${lang} ${width}: the probe note is missing ${key}: ${note}`);
+      }
+      assert.match(note, /^ \(window hover=(yes|no) hoverNone=(yes|no) coarse=(yes|no) fine=(yes|no)\)$/, `${lang} ${width}: the probe note reads ${note}`);
       assert.equal(await page.evaluate(() => {
         const m = state.messages.find((row) => row.msg_id === 412);
         return bubbleContent({ ...m, media_json: '{"duration":8045}' }).includes('data-media=');

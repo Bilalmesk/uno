@@ -2,8 +2,9 @@ const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
 const url = process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1';
-const result = (posts, variants = posts, known = 1024, unknown = 1) => ({
+const result = (posts, variants = posts, known = 1024, unknown = 1, scanned = true) => ({
   indexed_posts: posts, indexed_variants: variants, known_bytes: known, unknown_size_variants: unknown,
+  scan_completed: scanned,
 });
 
 async function usePage(browser, lang, test) {
@@ -163,13 +164,51 @@ const open = async (page) => {
       assert.equal(await count(page), 10);
     });
 
+    await usePage(browser, 'en', async (page) => {
+      const cue = () => page.$eval('#vault-index-toggle', (el) => getComputedStyle(el, '::after').transform);
+      const hidden = () => page.$eval('#vault-index-totals', (el) => el.hidden);
+      await open(page);
+      assert.equal(await count(page), 0, 'opening Vault still does not read the summary');
+      const closedCue = await cue();
+      await page.click('#vault-index-toggle');
+      await waitCount(page, 1);
+      assert.equal(await page.$eval('#vault-index-toggle', (el) => el.getAttribute('aria-expanded')), 'true');
+      const openCue = await cue();
+      assert.notEqual(closedCue, 'none', 'collapsed state shows a chevron');
+      assert.notEqual(openCue, 'none', 'expanded state shows a chevron');
+      assert.notEqual(openCue, closedCue, 'chevron changes with the disclosure state');
+      await send(page, 0, result(0, 0, 0, 0, false));
+      await waitValue(page, '#vault-index-status', 'No scan has finished for this channel yet.');
+      assert.equal(await hidden(), true, 'unscanned zeroes are not shown as a result');
+      assert.equal(await value(page, '#vault-index-posts'), '');
+
+      await page.click('#vault-scan');
+      await page.waitForFunction(() => window.fixtureScans.length === 1);
+      await page.evaluate(() => window.fixtureScans[0].finish({ scanned: 0 }));
+      await waitCount(page, 2);
+      await send(page, 1, result(0, 0, 0, 0));
+      await waitValue(page, '#vault-index-status', 'No posts are indexed here.');
+      assert.equal(await hidden(), false, 'a completed empty index displays its totals');
+      assert.equal(await value(page, '#vault-index-posts'), '0');
+
+      await page.click('#vault-close');
+      await open(page);
+      await page.click('#vault-index-toggle');
+      await waitCount(page, 3);
+      await send(page, 2, result(2, 3, 1024, 1, false));
+      await waitValue(page, '#vault-index-status', 'Showing indexed posts before a scan has finished.');
+      assert.equal(await hidden(), false, 'partial rows stay visible');
+      assert.equal(await value(page, '#vault-index-posts'), '2');
+    });
+
     await usePage(browser, 'ar', async (page) => {
       assert.equal(await page.$eval('html', (el) => el.dir), 'rtl');
       await open(page);
       assert.equal(await value(page, '#vault-index-toggle'), 'المفهرس هنا');
       await page.click('#vault-index-toggle');
       await waitCount(page, 1);
-      await send(page, 0, result(1, 2, 1024, 1));
+      await send(page, 0, result(1, 2, 1024, 1, false));
+      await waitValue(page, '#vault-index-status', 'تُعرض المنشورات المفهرسة قبل اكتمال الفحص.');
       await page.waitForFunction(() => !document.querySelector('#vault-index-totals').hidden);
       const terms = await page.$$eval('#vault-index-totals dt', (els) => els.map((el) => el.textContent));
       assert.deepEqual(terms, ['المنشورات المفهرسة', 'النُسخ المفهرسة', 'إجمالي الأحجام المعروفة', 'النُسخ مجهولة الحجم']);

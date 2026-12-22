@@ -61,6 +61,10 @@ func TestVaultIndexStatsRouteUsesOnlySelectedAccountAndPeer(t *testing.T) {
 	call(s, http.MethodGet, "?peer=channel%3A1", http.StatusOK, store.VaultIndexStats{IndexedPosts: 1, IndexedVariants: 2, KnownBytes: 1024, UnknownSizeVariants: 1})
 	call(s, http.MethodGet, "?peer=channel%3A2", http.StatusOK, store.VaultIndexStats{IndexedPosts: 1, IndexedVariants: 1, KnownBytes: 9000})
 	call(s, http.MethodGet, "?peer=channel%3A404", http.StatusOK, store.VaultIndexStats{})
+	if err := st.SetScanWatermark("channel:404", 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	call(s, http.MethodGet, "?peer=channel%3A404", http.StatusOK, store.VaultIndexStats{ScanCompleted: true})
 	call(other, http.MethodGet, "?peer=channel%3A1", http.StatusOK, store.VaultIndexStats{IndexedPosts: 1, IndexedVariants: 1, KnownBytes: 8000})
 
 	watermark, err := st.ScanStateOf("channel:1")

@@ -79,10 +79,12 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$(open), null, 'an already active folder does not offer a redundant Open action');
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval('#settings', el => el.open), true);
-    assert.equal(await focused(), 'folder-position');
-    await page.select('#folder-position', 'side');
+    // The position switch went with the strip; the sidebar's width is its own
+    // control, so Folder layout settings now lands on the dialog's close button.
+    assert.equal(await focused(), 'settings-close');
     await page.keyboard.press('Escape');
-    assert.equal(await page.$eval('#folders', el => el.parentElement.id), 'folder-rail');
+    assert.equal(await page.$eval('#folders', el => el.parentElement.id), 'sidebar',
+      'the folder list is still in the sidebar after a settings round trip');
     assert.equal(await active(), 'groups');
     assert.equal(await focused(), 'groups');
 
@@ -102,14 +104,14 @@ const puppeteer = require('puppeteer-core');
     await contextKey();
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
-    assert.equal(await focused(), 'folder-position');
+    assert.equal(await focused(), 'settings-close');
     filters[1].title = 'Renamed projects';
     filters.splice(1, 0, ...Array.from({ length: 16 }, (_, i) => ({
       id: 50 + i, title: 'Extra folder ' + i, groups: true,
     })));
     await refreshFolders();
     await page.waitForFunction(sel => document.querySelector(sel)?.title === 'Renamed projects', {}, chip('telegram:9'));
-    assert.equal(await focused(), 'folder-position', 'refreshing folders leaves the open modal in control of focus');
+    assert.equal(await focused(), 'settings-close', 'refreshing folders leaves the open modal in control of focus');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings[open]', { hidden: true });
     assert.equal(await focused(), 'telegram:9', 'Escape restores the replacement button for the renamed folder');

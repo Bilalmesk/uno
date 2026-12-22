@@ -50,16 +50,19 @@ const puppeteer = require('puppeteer-core');
         });
         await page.goto(url, { waitUntil: 'networkidle2' });
         await page.waitForSelector(arabic, { visible: true });
+        // Below 520 the window forces the compact width. The expanded row is
+        // still reachable by hand, and that is the shape this pass measures.
+        if (await page.$eval('#sidebar', el => el.dataset.width) === 'compact') {
+          await page.click('#btn-sidebar-collapse');
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        }
         await page.focus(arabic);
         await page.keyboard.press('Enter');
         assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true');
-        for (const placement of ['top', 'side']) {
-          if (placement === 'side') {
-            await page.click('#btn-settings');
-            await page.select('#folder-position', 'side');
-            await page.keyboard.press('Escape');
-            assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-settings');
-          }
+        // One placement now. The strip above the chat list and the folder-position
+        // switch went with the rail; the sidebar is the only host, so this is a
+        // single pass rather than a matrix over a setting that no longer exists.
+        for (const placement of ['sidebar']) {
           const measure = sel => page.$eval(sel, chip => {
             const label = chip.querySelector('.folder-label');
             const icon = chip.querySelector('.folder-icon');
@@ -75,7 +78,7 @@ const puppeteer = require('puppeteer-core');
               const nums = value.match(/[\d.]+/g).map(Number);
               return value.startsWith('color(') ? nums.map((v, i) => (i < 3 ? v * 255 : v)) : nums;
             };
-            const base = rgb(getComputedStyle(document.querySelector(chip.closest('.folder-rail') ? '.rail' : '.list')).backgroundColor);
+            const base = rgb(getComputedStyle(document.querySelector('#sidebar')).backgroundColor);
             const comp = (front, back) => front.slice(0, 3).map((v, i) => v * (front[3] ?? 1) + back[i] * (1 - (front[3] ?? 1)));
             const l = color => color
               .map(x => x / 255)
@@ -98,8 +101,12 @@ const puppeteer = require('puppeteer-core');
                 ? Math.round(t.left - inline.left)
                 : Math.round(inline.right - t.right),
               // Logical, like the gap: in Arabic the trailing edge is the left one.
+              // The count column is part of the room now, and it is fixed: a row
+              // with a count and a row without one end their labels on the same
+              // axis, which is what the sidebar's row grid promises.
               trailRoom: Math.round(parseFloat(n.paddingInlineEnd || n.paddingRight) +
-                parseFloat(n.borderInlineEndWidth || n.borderRightWidth)),
+                parseFloat(n.borderInlineEndWidth || n.borderRightWidth) +
+                parseFloat(n.columnGap || n.gap || 0) + 28),
               chipBox: (() => {
                 const kids = Array.from(chip.children).filter((el) => {
                   const cs = getComputedStyle(el);
@@ -116,9 +123,15 @@ const puppeteer = require('puppeteer-core');
                   content + gap * Math.max(0, kids.length - 1);
                 return { expected: Math.round(expected), actual: Math.round(inline.width) };
               })(),
-              badgeDrawn: b.width > 1 || b.height > 1,
+              // The badge keeps its column at all times now, so its box always
+              // has size: what makes it drawn is being visible, not being laid out.
+              badgeDrawn: (b.width > 1 || b.height > 1) && getComputedStyle(badge).visibility !== 'hidden',
+              unread: chip.dataset.unread,
               visibleIcon: !!icon && getComputedStyle(icon).display !== 'none',
-              target: [inline.width, inline.height], labelLines: Math.round(t.height / parseFloat(m.lineHeight)),
+              target: [inline.width, inline.height],
+              // Line boxes, not height/line-height: the sidebar's label has no
+              // numeric line-height, and a NaN here read as "not one line".
+              labelLines: label.getClientRects().length,
               labelClipped: label.scrollWidth > label.clientWidth,
               labelEllipsis: m.textOverflow,
               marker: on.content !== 'none', markerContrast: ratio(marker, bg),
@@ -130,7 +143,7 @@ const puppeteer = require('puppeteer-core');
           const ar = await measure(arabic);
           const en = await measure(english);
           const name = lang + ' ' + theme + ' ' + width + ' ' + placement;
-          assert.equal(ar.parent, placement === 'side' ? 'folder-rail' : 'folder-header', name);
+          assert.equal(ar.parent, 'sidebar', name + ' the folder lives in the sidebar and nowhere else');
           assert.equal(ar.label, titles[0], 'folder icons never enter its text name');
           assert.equal(en.label, titles[1]);
           const dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -139,18 +152,27 @@ const puppeteer = require('puppeteer-core');
           assert.equal(ar.labelDir, 'rtl');
           assert.equal(en.labelDir, 'ltr');
           assert.ok(Math.abs(ar.trailGap - ar.trailRoom) <= 2 && Math.abs(en.trailGap - en.trailRoom) <= 2,
-            name + ' nothing is drawn after the label but the tab padding: ' +
+            name + ' nothing is drawn after the label but the fixed count column, its gap and the row padding: ' +
             JSON.stringify({ ar: [ar.trailGap, ar.trailRoom], en: [en.trailGap, en.trailRoom] }));
           assert.ok(Math.abs(ar.chipBox.expected - ar.chipBox.actual) <= 2 &&
             Math.abs(en.chipBox.expected - en.chipBox.actual) <= 2,
             name + ' the tab is exactly its box plus its content: ' +
             JSON.stringify({ ar: ar.chipBox, en: en.chipBox }));
-          assert.ok(!ar.badgeDrawn && !en.badgeDrawn, name + ' the unread count is not drawn');
+          // The strip deliberately said nothing about counts; the sidebar paints
+          // them. So the badge is drawn exactly when the row has unread chats,
+          // and it keeps its column either way.
+          assert.equal(ar.badgeDrawn, ar.unread === '1', name + ' the count is drawn exactly when the folder has unread chats');
+          assert.equal(en.badgeDrawn, en.unread === '1', name + ' the same for the second folder');
           const digits = new Intl.NumberFormat(lang);
           assert.equal(ar.count, digits.format(99) + '+');
           assert.equal(en.count, digits.format(1));
           assert.match(ar.aria, new RegExp(digits.format(102) + '$'), 'the exact unread chat count is announced');
-          assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge', el => el.hidden), true);
+          // The badge holds its column with visibility now, not `hidden`: the
+          // count column is fixed, so an element taken out of the layout would
+          // move the label it is supposed to line up with.
+          assert.equal(await page.$eval('#folders [data-folder="telegram:14"] .folder-badge',
+            el => getComputedStyle(el).visibility === 'hidden'), true,
+            'a folder with no unread chats shows no count');
           for (const m of [ar, en]) {
             assert.ok(m.target.every(n => n >= 24), name + ' keeps an adequate target');
             assert.ok(m.labelContrast >= 4.5 && m.badgeContrast >= 4.5,
@@ -158,7 +180,7 @@ const puppeteer = require('puppeteer-core');
             assert.equal(m.scrollWidth, width, name + ' does not introduce page overflow');
           }
           assert.ok(ar.marker && ar.markerContrast >= 3 && !en.marker, name + ' distinguishes the applied filter beyond a color tint');
-          if (placement === 'side') {
+          if (placement === 'sidebar') {
             assert.equal(en.labelLines, 1, name + ' keeps a long rail title on one line');
             // One, two and three digit counts must all hold the same width, so
             // the name never moves when the number grows.
@@ -173,19 +195,24 @@ const puppeteer = require('puppeteer-core');
               name + ' shows a long rail title clipped with a visible ellipsis rather than broken mid-word');
             // Every custom folder is drawn with an icon now, emoji or not
             // (#415), so the name shares the chip with one in both languages.
-            assert.equal(ar.visibleIcon, width >= 900);
-            assert.equal(en.visibleIcon, width >= 900, 'a custom folder is drawn with an icon');
-            assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, width >= 900);
+            // The glyph is drawn at every width: beside the label when the rail
+            // is open, and as the whole row once it is compact.
+            assert.equal(ar.visibleIcon, true, name + ' a custom folder is drawn with an icon');
+            assert.equal(en.visibleIcon, true, name + ' a custom folder is drawn with an icon');
+            assert.equal((await measure('#folders [data-folder="all"]')).visibleIcon, true,
+              name + ' a built-in row is drawn with an icon at every width');
           } else {
             assert.equal(en.labelLines, 1, name + ' keeps the top strip one line');
-            assert.equal(ar.visibleIcon, true);
-            // The top strip is text-only for every chip - the built-in tabs
-            // included - and that is unchanged: the glyph a custom folder now
-            // always has is drawn in the rail, where the icons live.
-            assert.equal(en.visibleIcon, false);
+            // The strip drew built-in tabs as text only and left the glyph to
+            // the rail. There is no strip and no second host now: the sidebar
+            // draws every row's icon, built-in tabs included.
+            assert.equal(ar.visibleIcon, true, name + ' a custom folder draws its glyph');
+            assert.equal(en.visibleIcon, true, name + ' a built-in tab draws its glyph in the sidebar too');
           }
+          // The rows are one Tab stop with a roving tabindex, so Tab leaves the
+          // list; the arrows are what move between rows now.
           await page.focus(arabic);
-          await page.keyboard.press('Tab');
+          await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowDown');
           assert.equal(await page.$eval(english, el => document.activeElement === el && el.matches(':focus-visible') &&
             parseFloat(getComputedStyle(el).outlineWidth) >= 2), true, name + ' exposes a distinct keyboard focus ring');
           assert.equal(await page.$eval(arabic, el => el.getAttribute('aria-pressed')), 'true', 'focusing a folder never applies it');
@@ -197,6 +224,86 @@ const puppeteer = require('puppeteer-core');
         }
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);
+      } finally {
+        await context.close();
+      }
+    }
+    // --text-meta is derived, so the derivation itself is checked per theme
+    // rather than once: every theme the app ships must clear 4.6:1 against its
+    // own --bg-2. A palette edit that breaks one fails here instead of quietly
+    // shipping a low-contrast count.
+    {
+      const themes = ['telegram-dark', 'telegram-light', 'daylight', 'uno', 'midnight',
+        'graphite', 'parchment', 'tideline', 'fern', 'uno-mint', 'cinema', 'oled', 'warm-light'];
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      try {
+        await page.setViewport({ width: 1120, height: 780 });
+        await page.evaluateOnNewDocument(theme => {
+          localStorage.setItem('uno-lang', 'en');
+          localStorage.setItem('uno-theme', theme);
+          localStorage.setItem('uno-theme-followed-default', '1');
+        }, themes[0]);
+        await page.setRequestInterception(true);
+        page.on('request', req => {
+          const dest = new URL(req.url());
+          if (dest.origin !== new URL(url).origin) return req.abort();
+          if (dest.pathname !== '/api/dialogs') return req.continue();
+          return req.respond({ contentType: 'application/json', body: JSON.stringify({
+            dialogs, chat_folders: { filters },
+          }) });
+        });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        await page.waitForSelector(arabic, { visible: true });
+        const measured = [];
+        for (const theme of themes) {
+          const row = await page.evaluate(name => {
+            document.documentElement.dataset.theme = name;
+            const cs = getComputedStyle(document.documentElement);
+            const meta = cs.getPropertyValue('--text-meta').trim();
+            const bg = cs.getPropertyValue('--bg-2').trim();
+            const toRgb = value => {
+              const hex = value.replace('#', '');
+              const full = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
+              return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16) / 255);
+            };
+            const channel = c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+            const luminance = value => {
+              const [r, g, b] = toRgb(value).map(channel);
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const a = luminance(meta), b = luminance(bg);
+            const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            // The count must actually use the token, not merely have it defined.
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--text-meta)';
+            document.body.append(probe);
+            const tokenColor = getComputedStyle(probe).color;
+            probe.remove();
+            const badge = document.querySelector('#folders [data-folder="telegram:12"] .folder-badge');
+            const badgeColor = badge ? getComputedStyle(badge).color : null;
+            const activeBadge = document.querySelector('#folders .chip.active .folder-badge');
+            const activeColor = activeBadge ? getComputedStyle(activeBadge).color : null;
+            const textProbe = document.createElement('span');
+            textProbe.style.color = 'var(--text)';
+            document.body.append(textProbe);
+            const textColor = getComputedStyle(textProbe).color;
+            textProbe.remove();
+            return { theme: name, meta, bg, ratio, tokenColor, badgeColor, activeColor, textColor };
+          }, theme);
+          measured.push(row);
+        }
+        const table = measured.map(m => m.theme + ' ' + m.meta + ' on ' + m.bg + ' ' + m.ratio.toFixed(2));
+        for (const m of measured) {
+          assert.ok(m.ratio >= 4.6, '--text-meta clears 4.6:1 against --bg-2 in ' + m.theme +
+            ' (measured ' + m.ratio.toFixed(2) + '); table: ' + table.join('; '));
+          assert.equal(m.badgeColor, m.tokenColor, m.theme + ' paints the folder count with --text-meta');
+          if (m.activeColor) {
+            assert.equal(m.activeColor, m.textColor,
+              m.theme + " paints the selected row's count with the row's own text colour");
+          }
+        }
+        console.log('--text-meta per theme: ' + table.join('; '));
       } finally {
         await context.close();
       }

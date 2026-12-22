@@ -81,7 +81,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await focused(), 'btn-chat-search', 'the in-chat button regains focus');
       assert.equal(await keyboard.$eval('#overlay', el => el.hidden), true);
 
-      if (lang === 'ar') await keyboard.click('[data-nav="chats"]');
+      if (lang === 'ar') await keyboard.$eval('#folders .chip.active', el => el.click());
       await keyboard.focus('#search');
       assert.equal(await focused(), 'search', 'focusing the sidebar field does not open search');
       assert.equal(await keyboard.$eval('#overlay', el => el.hidden), true);

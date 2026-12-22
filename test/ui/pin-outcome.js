@@ -126,7 +126,7 @@ async function runLanguage(context, width, height, lang) {
   const hidden = () => page.waitForSelector(menu, { hidden: true });
   const backToList = async () => {
     if (await page.$eval('#app', el => el.classList.contains('reading'))) {
-      await page.click('[data-nav="chats"]');
+      await page.click('.chip[data-folder="all"]');
       await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
     }
   };

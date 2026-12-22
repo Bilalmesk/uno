@@ -18,6 +18,16 @@ const puppeteer = require('puppeteer-core');
       await p.type('#composer', ' Unsent audit draft.');
       const draft = await p.$eval('#composer', el => el.value);
       assert.match(draft, /Unsent audit draft/);
+      // Reading view below 900 hides the sidebar, and the gear lives on it. The
+      // path is back to the list first; without it focus() lands nowhere and the
+      // Enter below would reach the composer and send the draft.
+      if (await p.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await p.click('#chat-back');
+        await p.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
       await p.focus(opener);
       await p.keyboard.press('Enter');
       await p.$eval('#tmdb-credential', el => { el.value = 'unsaved synthetic token'; });

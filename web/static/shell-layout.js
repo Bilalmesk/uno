@@ -3,8 +3,10 @@
   const app = document.querySelector('#app');
   const divider = document.querySelector('#chat-list-divider');
   const list = document.querySelector('#chat-list-pane');
-  const rail = app?.querySelector('.rail');
-  if (!app || !divider || !list || !rail) return;
+  // The rail is gone; the sidebar is the element whose width the chat list has
+  // to share, so it is what the bounds are measured against and observed.
+  const sidebar = app?.querySelector('.sidebar');
+  if (!app || !divider || !list || !sidebar) return;
 
   const key = 'uno-shell-chat-list-width';
   const desktop = matchMedia('(min-width: 901px)');
@@ -55,7 +57,7 @@
     setWidth(previous.preference);
   }
 
-  // Only viewport/rail resize recalculates bounds. Drag frames and list/history
+  // Only viewport/sidebar resize recalculates bounds. Drag frames and list/history
   // scrolling do not measure layout. A smaller viewport clamps the displayed
   // value but does not overwrite the user's wider preference.
   function syncBounds() {
@@ -67,7 +69,7 @@
     const nextMin = parseFloat(css.getPropertyValue('--uno-chat-list-min')) || storedMin;
     const ceiling = parseFloat(css.getPropertyValue('--uno-chat-list-max')) || storedMax;
     const room = parseFloat(css.getPropertyValue('--uno-conversation-min')) || 360;
-    const nextMax = Math.max(nextMin, Math.min(ceiling, app.clientWidth - rail.offsetWidth - room));
+    const nextMax = Math.max(nextMin, Math.min(ceiling, app.clientWidth - sidebar.offsetWidth - room));
     if (drag && (min !== nextMin || max !== nextMax)) cancelDrag();
     min = nextMin;
     max = nextMax;
@@ -146,7 +148,7 @@
   setWidth(preference);
   const observer = new ResizeObserver(syncBounds);
   observer.observe(app);
-  observer.observe(rail);
+  observer.observe(sidebar);
   desktop.addEventListener('change', syncBounds);
   syncBounds();
 })();

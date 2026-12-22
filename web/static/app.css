@@ -16,6 +16,9 @@
   --text: #ffffff;
   --text-2: #aaaaaa;
   --muted: #717579;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7f8387;
   --accent: #8774e1;
   --accent-2: #766ac8;
   --accent-soft: rgba(135, 116, 225, 0.16);
@@ -76,6 +79,9 @@
   --text: #000000;
   --text-2: #707579;
   --muted: #a2acb4;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #666f77;
   --control-text: #535d67;
   --control-focus: #285f9c;
   --composer-send: linear-gradient(135deg, #2370bd, #2953a8);
@@ -134,6 +140,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #727e93;
   --accent: #5b8cff;
   --accent-2: #8b5bff;
   --accent-soft: rgba(91, 140, 255, 0.14);
@@ -171,6 +180,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #748095;
   --accent: #ff9f43;
   --accent-2: #ff6b6b;
   --accent-soft: rgba(255, 159, 67, 0.13);
@@ -218,6 +230,9 @@
   --text: #2e221d;
   --text-2: #564339;
   --muted: #675043;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #675043;
   --accent: #853d2b;
   --accent-2: #653e70;
   --accent-soft: #f5dccc;
@@ -264,6 +279,9 @@
   --text: #ecf9fc;
   --text-2: #c0d7e0;
   --muted: #9bbac8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #9bbac8;
   --accent: #82def0;
   --accent-2: #6bc7df;
   --accent-soft: #214151;
@@ -312,6 +330,9 @@
   --text: #eff9ef;
   --text-2: #c6dfcb;
   --muted: #a5bfae;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #a5bfae;
   --accent: #c6df91;
   --accent-2: #9ac86e;
   --accent-soft: #354932;
@@ -363,6 +384,9 @@
   --text: #f2f7f8;
   --text-2: #a8b6bd;
   --muted: #7a8c95;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7a8c95;
   --accent: #63e5cb;
   --accent-2: #3fbfa7;
   --accent-soft: #163936;
@@ -412,6 +436,9 @@
   --text: #f3f1fb;
   --text-2: #b9b4cc;
   --muted: #918ba8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #918ba8;
   --accent: #b7a4ff;
   --accent-2: #9a83f0;
   --accent-soft: #2a2440;
@@ -537,6 +564,10 @@ a { color: var(--accent); }
 
 /* app shell */
 .app { display: grid; grid-template-columns: 68px 336px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* The sidebar's width, in one place: the grid column and the sidebar itself
+   must never disagree, or the sidebar paints over the chat list. */
+.app { --uno-sidebar-width: 184px; }
+.app[data-sidebar="compact"] { --uno-sidebar-width: 60px; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
@@ -594,6 +625,146 @@ a { color: var(--accent); }
 .search-field svg { width: 17px; height: 17px; }
 kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line); color: var(--muted); }
 
+/* The sidebar is one list at two widths. Expanded gives each row a 20px icon, a
+   flexible label and a fixed count column; compact keeps the same order as icons
+   and shows the name and count on hover or keyboard focus. Only the folder list
+   scrolls: Settings and the account stay pinned at the bottom. */
+.sidebar {
+  --uno-sidebar-row: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: var(--uno-sidebar-width, 184px);
+  min-block-size: 0;
+  padding: 12px 10px 10px;
+  background: var(--bg-2);
+  border-inline-end: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+.sidebar[data-width="compact"] { --uno-sidebar-width: 60px; padding-inline: 6px; align-items: center; }
+.sidebar-head { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 0 2px 10px; }
+.sidebar-logo { inline-size: 28px; block-size: 28px; flex: none; border-radius: 9px; background: url(mark.png) center / cover no-repeat; }
+.sidebar-wordmark { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+.sidebar-collapse { margin-inline-start: auto; }
+.sidebar-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; padding: 2px 6px 6px; }
+.sidebar-section { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sidebar-spacer { flex: 1; }
+.sidebar-sep { inline-size: 100%; block-size: 1px; background: var(--line-soft); margin: 6px 0; }
+.sidebar-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: start;
+}
+.sidebar-row svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.sidebar-row:hover { background: var(--panel); }
+.sidebar-account { grid-template-columns: 30px minmax(0, 1fr) auto; position: relative; }
+.sidebar-avatar { inline-size: 30px; block-size: 30px; border-radius: 50%; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 12px; font-weight: 650; color: var(--text-2); overflow: hidden; }
+.sidebar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sidebar-switch { inline-size: 16px; block-size: 16px; color: var(--muted); }
+.sidebar[data-width="compact"] :is(.sidebar-wordmark, .sidebar-label, .sidebar-section, .sidebar-add, .sidebar-name, .sidebar-switch) { display: none; }
+.sidebar[data-width="compact"] .sidebar-head { justify-content: center; padding-bottom: 12px; }
+.sidebar[data-width="compact"] .sidebar-collapse { display: none; }
+.sidebar[data-width="compact"] .sidebar-section-head { display: none; }
+.sidebar[data-width="compact"] .sidebar-row { grid-template-columns: 1fr; place-items: center; inline-size: 44px; padding: 0; }
+
+/* The folder list. Rows when expanded, icon-only buttons when compact, with the
+   name and unread count on hover or focus so nothing is lost by collapsing. */
+.folder-list { display: flex; flex-direction: column; gap: 2px; inline-size: 100%; min-block-size: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.folder-list .chip {
+  --folder-marker: var(--control-focus, var(--accent));
+  position: relative;
+  display: grid;
+  /* The count column is fixed, not auto: a row with a count and a row without
+     one have to end their labels on the same axis, or the list reads as two
+     shapes. 28px holds three digits and a plus; 18px clips a busy folder. */
+  grid-template-columns: 20px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  text-align: start;
+  transition: background .16s;
+}
+.folder-list .chip:hover { background: var(--panel); }
+.folder-list .chip.active { background: var(--accent-soft); font-weight: 700; transition: none; }
+.folder-list .chip.active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 8px;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: var(--folder-marker);
+}
+/* The icon, the label and the count keep fixed columns whether or not the folder
+   has an icon of its own, so a built-in folder never collapses its name into the
+   icon slot. */
+.folder-list .chip svg { grid-column: 1; grid-row: 1; }
+.folder-list .chip .folder-label { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-list .chip .folder-badge { grid-column: 3; grid-row: 1; }
+.folder-list .chip .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-list .chip .folder-icon svg { inline-size: 20px; block-size: 20px; }
+/* The built-in glyphs are the app's own drawings; the strip hid them and the
+   side rail showed them. The sidebar is the rail now, so it shows them. */
+.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--muted); }
+.folder-list .chip.active .folder-icon-default { color: var(--accent); }
+.folder-list .chip .folder-badge { inline-size: 100%; font-size: 12px; font-weight: 650; color: var(--text-meta); text-align: end; }
+/* On the selected row the count sits on the accent tint, where --text-meta does
+   not clear 4.5:1 in seven themes (worst 3.21 in graphite); the row's own text
+   colour does, at 8.65 or better everywhere. */
+.folder-list .chip.active .folder-badge { color: var(--text); }
+.folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.folder-tip { display: none; }
+
+.sidebar[data-width="compact"] .folder-list { align-items: center; overflow-x: visible; }
+.sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
+.sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
+.sidebar[data-width="compact"] .folder-list .chip .folder-label,
+.sidebar[data-width="compact"] .folder-list .chip .folder-badge { display: none; }
+.sidebar[data-width="compact"] .folder-list .chip[data-unread="1"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebar[data-width="compact"] .folder-list .chip:is(:hover, :focus-visible) .folder-tip {
+  display: block;
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
+  z-index: 70;
+  pointer-events: none;
+}
+
 /* Folders are filters. Keep names, unread counts and the selected marker
    separately legible instead of relying on tint or on the title's direction. */
 .folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
@@ -633,6 +804,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
+/* In the sidebar the count is drawn: the design gives every row a fixed count
+   column, and a folder list without its numbers cannot answer the question it is
+   there for. The tab strip kept the count for the screen reader only. */
+.folder-list .chip .folder-badge {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  display: inline-block;
+}
+
 /* The count is not drawn: AyuGram's folder-counter removal takes the number out
    of the tab. The element keeps its text and its hidden flag, so a screen reader
    still hears the count in the chip's name and the harnesses that read the count
@@ -651,9 +835,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   white-space: nowrap;
 }
 
-/* One set of folder buttons, whichever side of the chat list hosts it. */
-.app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
-.app[data-folder-position="side"] .rail { min-block-size: 0; }
 .folder-rail { display: flex; inline-size: 100%; min-block-size: 0; flex: 0 1 auto; padding-inline: 6px; }
 .folder-rail .folders {
   flex: 1;
@@ -695,6 +876,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   text-overflow: ellipsis;
 }
 .folders .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+/* The sidebar's rows are the folder list now, and they were drawn without a
+   focus ring: the rule above only ever matched the strip's container. */
+.folder-list .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .folder-list .chip:focus-visible { outline-color: Highlight; }
+}
 @media (forced-colors: active) {
   .folders .chip.active { border-color: Highlight; }
   .folders .chip:focus-visible { outline-color: Highlight; }
@@ -731,7 +918,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-name { font-weight: 600; font-size: 14px; line-height: 19px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.row-time { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.row-time { font-size: 11.5px; color: var(--text-meta); display: inline-flex; align-items: center; gap: 4px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 /* One-click way to move a chat into or out of the archive. Hidden until the
    row is hovered or focused on pointer devices, always reachable on touch. */
@@ -777,7 +964,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 .avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
-.avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The sidebar's account circle hydrates its photo the same way: without this
+   the picture draws at its natural size and the circle shows a corner of it. */
+.avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
 /* Context menus stay in the viewport, outside the scrolling lists. */
@@ -832,6 +1021,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .empty-chat h3 { margin: 6px 0 0; font-size: 16px; }
 .empty-chat p { margin: 0; max-width: 340px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 
+/* The way back from a chat at widths where the sidebar is hidden with it; the
+   narrow block below turns it on. */
+.chat-head .chat-back { display: none; }
 .chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; position: relative; }
 /* The list scrolls to the newest message, so the top edge cuts whatever was
    above it. A short fade makes that edge deliberate instead of a sliced bubble
@@ -1549,19 +1741,26 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 60px 1fr; }
-  .app[data-folder-position="side"] { grid-template-columns: 112px minmax(0, 1fr); }
-  .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
-  .app.reading .folder-rail { display: none; }
+  /* The column follows the sidebar's own width. A fixed 60px here left the
+     chat list under a 184px sidebar by 124px whenever it was expanded. */
+  .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
   /* In the compact side rail, text is more useful than a decorative icon. */
   /* Narrower window: the icon is dropped, the icon slot is not - the label
      stays on the same axis, so a row does not change shape when the window
      does. */
   .folder-rail .folder-icon { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
+  /* Exactly one pane below the breakpoint, and the one that is absent is
+     absent properly: a chat pane at zero width that is still displayed holds
+     focus and can be tabbed into. */
   .chat { display: none; }
-  .app.reading .list { display: none; }
+  .app.reading .list, .app.reading .sidebar { display: none; }
+  .app.reading { grid-template-columns: minmax(0, 1fr); }
   .app.reading .chat { display: flex; }
+  /* The way back, since the sidebar that carries the folder list is gone here. */
+  .app.reading .chat-back { display: inline-grid; }
+  /* Nothing to divide when the conversation is not on screen. */
+  #chat-list-divider { display: none; }
 }
 @media (max-width: 460px) {
   .app[data-folder-position="side"] .search-field kbd { display: none; }
@@ -3129,6 +3328,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #ffffff;
   --text-2: #b0b0b0;
   --muted: #808080;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #808080;
   --accent: #8f7cf0;
   --accent-2: #766ac8;
   --accent-soft: rgba(143, 124, 240, 0.18);
@@ -3176,6 +3378,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #1f1a16;
   --text-2: #665c52;
   --muted: #8f857a;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #73695f;
   --control-text: #55493f;
   --control-focus: #8a5a1e;
   --composer-send: linear-gradient(135deg, #d08a3c, #a8621c);

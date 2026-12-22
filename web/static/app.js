@@ -328,6 +328,7 @@ const AR = {
   'Things': 'الأشياء', 'No emoji found': 'لا توجد رموز مطابقة', 'Skin tone': 'لون البشرة',
   'Default': 'افتراضي', 'Light': 'فاتح', 'Light medium': 'فاتح متوسط',
   'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
+  'Folders': 'المجلدات', 'Expand folders': 'توسيع المجلدات', 'Collapse folders': 'طيّ المجلدات',
   'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
   'Send the voice message': 'إرسال الرسالة الصوتية',
   'Attach': 'إرفاق',
@@ -1948,23 +1949,34 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 
 // Moving or showing the strip must not hide the currently applied filter.
 function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
-  const axis = bar.parentElement.id === 'folder-rail' ? 'vertical' : 'horizontal';
-  revealStripItem(bar, chip, { axis });
+  // The list is one column in the sidebar, at both widths.
+  revealStripItem(bar, chip, { axis: 'vertical' });
 }
 
-function setFolderPosition(position) {
-  const side = position === 'side';
-  const rail = $('#folder-rail');
-  const folders = $('#folders');
-  const host = side ? rail : $('#folder-header');
-  if (folders.parentElement !== host) {
-    host.append(folders);
-    folders.scrollTop = 0;
-    folders.scrollLeft = 0;
+// The sidebar is one list at two widths. The header is the collapse control, and
+// the width is remembered per profile. A window that still holds the old
+// side-rail setting opens expanded: the strip above the chat list is gone, so
+// there is nothing left for that setting to mean.
+function setSidebarWidth(width, { remember = false } = {}) {
+  const compact = width === 'compact';
+  const sidebar = $('#sidebar');
+  if (sidebar) sidebar.dataset.width = compact ? 'compact' : 'expanded';
+  const app = $('#app');
+  if (app) app.dataset.sidebar = compact ? 'compact' : 'expanded';
+  const section = $('.sidebar-section');
+  if (section) section.textContent = t('Folders');
+  const head = $('#btn-sidebar-collapse');
+  if (head) {
+    head.setAttribute('aria-expanded', String(!compact));
+    head.title = compact ? t('Expand folders') : t('Collapse folders');
+    head.setAttribute('aria-label', head.title);
   }
-  rail.hidden = !side;
-  $('#app').dataset.folderPosition = side ? 'side' : 'top';
-  revealFolderChip(folders);
+  if (remember) {
+    try { localStorage.setItem(profileKey('uno-sidebar-width'), compact ? 'compact' : 'expanded'); }
+    catch (e) { /* keep this window's choice */ }
+  }
+  paintFolderTabs();
+  revealFolderChip($('#folders'));
 }
 
 // Static line icons for the side rail when Telegram did not supply an emoji.
@@ -2114,13 +2126,22 @@ function renderFolderChips() {
       badge.dir = 'ltr'; // Keep the capped count's trailing + after its digits.
       badge.setAttribute('aria-hidden', 'true');
       badge.hidden = true;
+      // Compact draws the name and the count on hover or focus: the same words
+      // the expanded row shows, so collapsing loses no information.
+      const tip = document.createElement('span');
+      tip.className = 'folder-tip';
+      tip.setAttribute('aria-hidden', 'true');
       const glyph = folderIcon(id, icon, title);
       if (glyph) chip.append(glyph);
-      chip.append(label, badge);
+      chip.append(label, badge, tip);
       return chip;
     }));
     bar.dataset.layout = layout;
     bar.scrollLeft = scroll;
+    // One row is in the Tab order and the arrows move between them, the same
+    // pattern the emoji categories use: a list of twelve folders is not twelve
+    // Tab stops before the chat list.
+    paintFolderTabs();
     if (focused) {
       const chips = $$('.chip', bar);
       (chips.find((chip) => chip.dataset.folder === focused)
@@ -2144,12 +2165,59 @@ function renderFolderChips() {
     chip.setAttribute('aria-pressed', String(active));
     const badge = chip.querySelector('.folder-badge');
     const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
-    badge.hidden = !count;
+    // The badge keeps its column whether or not this folder has unreads: the
+    // column is fixed so the labels end on one axis, and a hidden element would
+    // take its space with it.
+    badge.hidden = false;
+    badge.style.visibility = count ? '' : 'hidden';
     const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
     if (count && badge.textContent !== display) badge.textContent = display;
+    chip.dataset.unread = count ? '1' : '0';
+    const tip = chip.querySelector('.folder-tip');
+    const tipText = count ? `${chip.title} · ${numbers.format(count)}` : chip.title;
+    if (tip && tip.textContent !== tipText) tip.textContent = tipText;
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+}
+
+// One folder row is the list's Tab stop, and the arrows move between rows in the
+// reading direction. Home and End jump to the ends, Shift+F10 opens the row's menu
+// where a keyboard has no right-click, and the selected row keeps the stop so the
+// Tab order does not move under the reader when the filter changes.
+function paintFolderTabs() {
+  const bar = $('#folders');
+  if (!bar) return;
+  const chips = $$('.chip', bar);
+  if (!chips.length) return;
+  const active = chips.find((chip) => chip.dataset.folder === state.folder) || chips[0];
+  for (const chip of chips) chip.tabIndex = chip === active ? 0 : -1;
+}
+
+function folderListKeydown(event) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const bar = $('#folders');
+  const chip = event.target.closest('.chip');
+  if (!bar || !chip) return;
+  // Shift+F10 and the context-menu key belong to bindFolderMenu's own handler.
+  if (event.shiftKey) return;
+  const chips = $$('.chip', bar);
+  const at = chips.indexOf(chip);
+  const step = getComputedStyle(bar).direction === 'rtl' ? -1 : 1;
+  let to;
+  switch (event.key) {
+    case 'ArrowDown': to = at + 1; break;
+    case 'ArrowUp': to = at - 1; break;
+    case 'ArrowRight': to = at + step; break;
+    case 'ArrowLeft': to = at - step; break;
+    case 'Home': to = 0; break;
+    case 'End': to = chips.length - 1; break;
+    default: return;
+  }
+  const next = chips[to];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
 }
 
 let folderMenuTarget = null;
@@ -2419,6 +2487,7 @@ function bindFolderMenu() {
       event.preventDefault();
     }
   });
+  bar.addEventListener('keydown', folderListKeydown);
   menu.addEventListener('click', event => {
     const button = event.target.closest('[data-folder-action]');
     if (!event.isTrusted || !button) return;
@@ -2437,7 +2506,9 @@ function bindFolderMenu() {
       // Use its identity, not its DOM node, to return to the same folder.
       folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
-      $('#folder-position').focus();
+      // The position switch is gone with the strip: the sidebar's width is its own
+      // control, so this lands on the first control of the dialog that is left.
+      ($('#settings-close') || $('#settings')).focus();
     }
   });
   menu.addEventListener('keydown', event => {
@@ -12113,10 +12184,33 @@ function closeOverlays() {
   state.worldWaitTimer = null;
   $('#overlay').hidden = true;
   const settings = $('#settings');
-  const folderReturn = settings.open ? folderSettingsReturn : null;
+  const wasSettings = settings.open;
+  const folderReturn = wasSettings ? folderSettingsReturn : null;
   folderSettingsReturn = null;
   settings.close();
   restoreFolderSettingsFocus(folderReturn);
+  // The sidebar re-renders when the window crosses a width, which replaces the
+  // control that opened Settings; the browser's own restore then points at a
+  // detached node and focus stays inside a dialog that has closed. Restore by
+  // identity instead, with a defined fallback rather than nowhere.
+  if (wasSettings) {
+    const openerID = settingsOpenerID;
+    settingsOpenerID = '';
+    // The browser's own restore runs after close() returns and points at the
+    // node that opened the dialog, which a re-render may have replaced. Give it
+    // the frame, then put focus somewhere real if it landed nowhere.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && !settings.contains(active)) return;
+      const opener = openerID ? document.getElementById(openerID) : null;
+      // In order: the control that opened it, the gear, the way back to the list
+      // when the sidebar is not on screen, then the applied folder chip. Focus
+      // always lands on something real.
+      const target = [opener, $('#btn-settings'), $('#chat-back'), $('#folders .chip.active')]
+        .find(el => el && el.getClientRects().length);
+      if (target) target.focus({ preventScroll: true });
+    });
+  }
   invalidateSupportView();
   readTimeSettings.request++;
   invalidateAccountSessions();
@@ -12855,9 +12949,14 @@ function translateSettingsCaptions(root) {
   }
 }
 
+// Which control opened Settings, so closing it can return focus there even after
+// a re-render has replaced that control.
+let settingsOpenerID = '';
+
 function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   const dialog = $('#settings');
   if (dialog.open) return;
+  settingsOpenerID = document.activeElement?.id || '';
   // Settings opens unfiltered: a filter left from last time would hide the
   // section the reader was sent to.
   const search = $('#settings-search');
@@ -13921,16 +14020,18 @@ async function enterApp() {
       avatarAccount = key;
       avatarCache.clear();
     }
-    let face = el.querySelector('.rail-avatar-face');
+    let face = el.querySelector('.sidebar-avatar');
     if (!face) {
       face = document.createElement('span');
-      face.className = 'rail-avatar-face';
+      face.className = 'sidebar-avatar';
       face.setAttribute('aria-hidden', 'true');
       el.prepend(face);
     }
     face.dataset.avatar = key;
     if (face.dataset.avatarShown !== key) face.textContent = initials(name);
-    el.style.cssText = avatarStyle(key);
+    face.style.cssText = avatarStyle(key);
+    const nameLabel = $('#sidebar-name');
+    if (nameLabel) nameLabel.textContent = name;
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
@@ -17182,11 +17283,20 @@ function bindApp() {
     if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) void loadNewer();
   });
 
-  $('[data-nav="chats"]').addEventListener('click', () => {
+  // The rail's Chats button is gone: the sidebar is the list's own chrome now.
+  // Choosing the folder you are already in leaves the conversation and returns to
+  // the list, which is what that button did, and the draft stays where it was.
+  // Capture phase, deliberately: the bubble handlers below switch the folder, so
+  // by the time they have run the chip that was clicked always looks like the
+  // active one and choosing a DIFFERENT folder would also close the conversation.
+  // In the capture phase state.folder is still the folder the person was in.
+  $('#folders').addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip || chip.dataset.folder !== state.folder) return;
+    if (!$('#app').classList.contains('reading')) return;
     $('#app').classList.remove('reading');
-    // Returning to the list keeps the current conversation and its draft.
-    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]'))?.focus();
-  });
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || chip).focus();
+  }, true);
   $('#btn-chat-search').addEventListener('click', () => { if (state.active) openSearch(state.active); });
   const readRetry = document.createElement('button');
   readRetry.type = 'button';
@@ -17491,15 +17601,32 @@ function bindApp() {
     applyMessageTypography(messageFont.value, messageSize.value);
     try { localStorage.setItem(profileKey('uno-message-size'), messageSize.value); } catch (e) { /* keep for this window */ }
   });
-  const folderPosition = $('#folder-position');
+  const narrowSidebar = window.matchMedia('(max-width: 519.98px)');
+  const storedSidebarWidth = () => {
+    try { return localStorage.getItem(profileKey('uno-sidebar-width')) === 'compact' ? 'compact' : 'expanded'; }
+    catch (e) { return 'expanded'; }
+  };
   try {
-    if (localStorage.getItem(profileKey('uno-folder-position')) === 'side') folderPosition.value = 'side';
-  } catch (e) { /* use Above chats */ }
-  setFolderPosition(folderPosition.value);
-  folderPosition.addEventListener('change', () => {
-    setFolderPosition(folderPosition.value);
-    try { localStorage.setItem(profileKey('uno-folder-position'), folderPosition.value); }
-    catch (e) { /* keep the choice for this window */ }
+    // The old position setting chose between two shapes, one of which no longer
+    // exists; the width is its replacement, so the stale key goes.
+    localStorage.removeItem(profileKey('uno-folder-position'));
+  } catch (e) { /* nothing to clear */ }
+  // Below 520 the window decides the width, not the stored choice: the sidebar
+  // renders compact there and the choice is left untouched, so crossing back
+  // over the breakpoint puts what the person picked back on screen.
+  setSidebarWidth(narrowSidebar.matches ? 'compact' : storedSidebarWidth());
+  narrowSidebar.addEventListener('change', (event) => {
+    setSidebarWidth(event.matches ? 'compact' : storedSidebarWidth());
+  });
+  // The way back from a chat at widths where the sidebar is hidden with it.
+  $('#chat-back').addEventListener('click', () => {
+    $('#app').classList.remove('reading');
+    ($('#chatlist [aria-current="true"]') || $('#chatlist [tabindex="0"]') || $('#folders .chip')).focus();
+  });
+  $('#btn-sidebar-collapse').addEventListener('click', () => {
+    const compact = $('#sidebar').dataset.width === 'compact';
+    setSidebarWidth(compact ? 'expanded' : 'compact', { remember: true });
+    $('#btn-sidebar-collapse').focus({ preventScroll: true });
   });
 
   document.addEventListener('keydown', (e) => {

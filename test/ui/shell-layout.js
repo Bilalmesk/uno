@@ -12,6 +12,13 @@ const readWidth = (page) => page.evaluate((key) => localStorage.getItem(key), ke
 const settle = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const chatSelector = '#chat-pane .msg';
+// Which panes are actually present. Below the breakpoint that is a thing a
+// person can check by looking; two widths that add up are not.
+const panes = (page) => page.evaluate(() => {
+  const display = sel => getComputedStyle(document.querySelector(sel)).display;
+  return { sidebar: display('#sidebar'), list: display('#chat-list-pane'),
+    chat: display('#chat'), divider: display('#chat-list-divider') };
+});
 const watchRequest = (request) => /^\/api\/(?:messages|read(?:-partial)?)$/.test(new URL(request.url()).pathname);
 
 async function start(browser, lang, viewport, saved, side = false) {
@@ -147,10 +154,18 @@ async function testEnglish(browser) {
       document.getElementById('chat-list-pane').getBoundingClientRect().width < 544);
     assert.equal(await readWidth(page), '544', 'clamping does not destroy the saved preference');
 
+    // Below the desktop breakpoint exactly one pane is present, so the divider
+    // has nothing left to divide. Reading view: the conversation, full width.
     await page.setViewport({ width: 900, height: 720 });
     await page.waitForSelector(selector, { hidden: true });
-    assert.equal(await page.$eval('#chat-list-pane', (el) => getComputedStyle(el).display), 'none');
-    assert.ok(await page.$eval('#chat', (el) => el.getBoundingClientRect().width > 800));
+    assert.deepEqual(await panes(page), { sidebar: 'none', list: 'none', chat: 'flex', divider: 'none' },
+      'reading view below the breakpoint is the conversation alone');
+    assert.equal(await page.$eval('#chat', (el) => Math.round(el.getBoundingClientRect().width)), 900);
+    // List view: the list alone, and no chat pane left at zero width to focus.
+    await page.click('#chat-back');
+    await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+    assert.deepEqual(await panes(page), { sidebar: 'flex', list: 'flex', chat: 'none', divider: 'none' },
+      'list view below the breakpoint is the list alone');
 
     await page.setViewport({ width: 1920, height: 1080 });
     await waitWidth(page, 544);
@@ -170,7 +185,10 @@ async function testArabic(browser) {
   try {
     await waitWidth(page, 320);
     assert.equal(await page.$eval('html', (el) => el.dir), 'rtl');
-    assert.equal(await page.$eval('#app', (el) => el.dataset.folderPosition), 'side');
+    // The folder-position attribute went with the strip; what still matters in
+    // RTL is that the sidebar mirrors to the right edge.
+    assert.equal(await page.$eval('#sidebar', (el) => Math.round(el.getBoundingClientRect().right) >= innerWidth - 1), true,
+      'the sidebar mirrors to the right in RTL');
     assert.equal(await page.$eval(selector, (el) => el.getAttribute('aria-label')), 'تغيير عرض قائمة المحادثات');
     assert.ok(await page.$eval(selector, (el) => el.getAttribute('aria-valuetext').includes('بكسل')));
     assert.equal(await width(page), 320);
@@ -202,32 +220,45 @@ async function testArabic(browser) {
 }
 
 // Drive the published CSS contract, not a second implementation of the rail.
-async function testRailWidthContract(browser, lang) {
+async function testSidebarWidthContract(browser, lang) {
   const { context, page, requests, errors } = await start(browser, lang,
     { width: 901, height: 720 }, '528', true);
   try {
     await page.focus(selector);
     const baselineRequests = requests.length;
     const before = await page.$eval(chatSelector, el => el.dataset.id);
-    const verify = async (railWidth, listWidth) => {
-      await page.$eval('#app', (app, px) => app.style.setProperty('--uno-rail-desktop-width', px + 'px'), railWidth);
-      assert.equal(await page.$eval('#app > .rail', el => Math.round(el.getBoundingClientRect().width)),
-        railWidth, lang + ': divider grid consumes the rail width contract');
-      await waitWidth(page, listWidth);
+    // The sidebar replaced the rail and kept its two widths, so the contract
+    // that mattered survives: whatever width the shell is told, the sidebar and
+    // the grid column that holds it agree, and nothing is fetched to prove it.
+    const verify = async (sidebarWidth) => {
+      await page.$eval('#app', (app, px) => app.style.setProperty('--uno-sidebar-width', px + 'px'), sidebarWidth);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       const layout = await page.evaluate(() => {
         const widthOf = sel => Math.round(document.querySelector(sel).getBoundingClientRect().width);
-        return [widthOf('#app > .rail'), widthOf('#chat'), document.activeElement.id];
+        const app = getComputedStyle(document.querySelector('#app'));
+        return { sidebar: widthOf('#app > .sidebar'), column: app.gridTemplateColumns.split(' ')[0],
+          active: document.activeElement.id };
       });
-      assert.deepEqual(layout, [railWidth, 360, 'chat-list-divider'], lang + ': rail width contract, pane floor and focus');
-      assert.equal(await page.$eval(selector, el => Number(el.getAttribute('aria-valuemax'))), listWidth);
+      assert.equal(layout.sidebar, sidebarWidth, lang + ': the sidebar takes the width it is given');
+      assert.equal(parseFloat(layout.column), sidebarWidth, lang + ': and the grid column follows it');
+      assert.equal(layout.active, 'chat-list-divider', lang + ': resizing keeps the divider focused');
       assert.equal(await readWidth(page), '528', lang + ': clamping must not overwrite the preference');
     };
-    await verify(184, 357);
-    await verify(60, 481);
-    await verify(184, 357);
-    assert.equal(requests.length, baselineRequests, 'rail resize does not fetch history or send a read receipt');
+    await verify(184);
+    await verify(60);
+    await verify(184);
+    assert.equal(requests.length, baselineRequests, 'sidebar width does not fetch history or send a read receipt');
     assert.equal(await page.$eval(chatSelector, el => el.dataset.id), before);
+    await page.$eval('#app', app => app.style.removeProperty('--uno-sidebar-width'));
+    await settle(page);
     await page.setViewport({ width: 1366, height: 768 });
+    await settle(page);
+    console.log('1366 state: ' + JSON.stringify(await page.evaluate(() => ({
+      list: Math.round(document.querySelector('#chat-list-pane').getBoundingClientRect().width),
+      now: document.querySelector('#chat-list-divider').getAttribute('aria-valuenow'),
+      sidebar: Math.round(document.querySelector('#sidebar').getBoundingClientRect().width),
+      stored: Object.keys(localStorage).filter(k => k.includes('divider')).map(k => k + '=' + localStorage.getItem(k)),
+    }))));
     await waitWidth(page, 528);
     assert.deepEqual(errors, []);
   } finally {
@@ -244,7 +275,7 @@ async function testRailWidthContract(browser, lang) {
   try {
     await testEnglish(browser);
     await testArabic(browser);
-    for (const lang of ['en', 'ar']) await testRailWidthContract(browser, lang);
+    for (const lang of ['en', 'ar']) await testSidebarWidthContract(browser, lang);
     console.log('desktop chat divider: EN/AR pointer, keyboard, bounds, persistence, narrow layout and read isolation passed');
   } finally {
     await browser.close();

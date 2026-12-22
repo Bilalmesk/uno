@@ -10696,7 +10696,11 @@ function paintVoiceTimer() {
 async function startVoice() {
   if (voiceRecording || !voiceCapable()) return;
   try {
-    // A discarded grant resolves normally after releasing its own tracks.
+    // The destination can change while the permission prompt is open, and a
+    // grant that resolves into a different chat must not start a recording: the
+    // recorder would run in the chat the person left, with its timer and focus
+    // following it there. A discarded grant resolves normally after releasing
+    // its own tracks, so it is told apart by its answer rather than by an error.
     if (await voiceCapture.start() === null) return;
   } catch (error) {
     return;

@@ -424,17 +424,15 @@ const CAPTURE = () => {
     await page.waitForFunction(() => document.querySelector('#voice-bar').hidden);
     const uploadsBeforeStaleGrant = (await uploads()).length;
     await page.evaluate(() => {
-      window.__late = { constructed: 0, started: 0, timers: 0, focus: [] };
+      window.__late = { constructed: 0, started: 0, focus: [] };
       const LateRecorder = window.MediaRecorder;
       window.MediaRecorder = class extends LateRecorder {
         constructor(...args) { super(...args); window.__late.constructed++; }
         start() { window.__late.started++; super.start(); }
       };
-      const originalInterval = window.setInterval;
-      window.setInterval = (callback, ...args) => {
-        if (callback === paintVoiceTimer) window.__late.timers++;
-        return originalInterval.call(window, callback, ...args);
-      };
+      // The timer is observed in the DOM, not by counting a function's calls:
+      // a renamed timer would make a name-based counter pass for the wrong
+      // reason, while a running timer still writes into #voice-time.
     });
     await page.click('#btn-mic');
     await page.waitForFunction(() => window.__grants.length === 3);
@@ -451,13 +449,21 @@ const CAPTURE = () => {
     const stale = await page.evaluate(() => ({
       ...window.__late,
       hidden: document.querySelector('#voice-bar').hidden,
+      timer: document.querySelector('#voice-time').textContent,
       active: document.activeElement.id,
     }));
     check('a grant for the departed chat releases its stream without constructing or starting a recorder',
       stale.constructed === 0 && stale.started === 0, JSON.stringify(stale));
+    // The timer repaints every 200 ms, so a recording that started shows up in
+    // #voice-time within a second - whoever paints it, and whatever it is called.
+    const timerLater = await page.evaluate(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      return { hidden: document.querySelector('#voice-bar').hidden, timer: document.querySelector('#voice-time').textContent };
+    });
     check('a stale grant leaves the new chat focus, timer, and composer untouched',
-      stale.hidden && stale.active === 'btn-peer-profile' && stale.focus.length === 0 && stale.timers === 0,
-      JSON.stringify(stale));
+      stale.hidden && stale.active === 'btn-peer-profile' && stale.focus.length === 0 &&
+      timerLater.hidden && timerLater.timer === stale.timer,
+      JSON.stringify({ ...stale, later: timerLater }));
     check('a stale grant never uploads', (await uploads()).length === uploadsBeforeStaleGrant);
     await page.click('#btn-mic');
     await page.waitForFunction(() => window.__grants.length === 4);

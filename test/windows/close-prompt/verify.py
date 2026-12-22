@@ -306,6 +306,7 @@ class LoopbackWebSocket:
         # take longer to open its debug port than any DOM query; five seconds
         # stays the default so every existing caller is unchanged.
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=connect_timeout)
+        self.connect_timeout = connect_timeout
         self.stream = self.sock.makefile("rb")
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -332,6 +333,16 @@ class LoopbackWebSocket:
         except BaseException:
             self.close()
             raise
+
+    def set_timeout(self, seconds):
+        """The socket timeout is the deadline for every read, not only the connect.
+
+        A call that may legitimately wait longer than the connect bound has to
+        widen it, or it dies as "timed out" before its own deadline: the control
+        did exactly that, waiting on a getUserMedia that never resolves because
+        the build has no permission handler to answer it.
+        """
+        self.sock.settimeout(seconds)
 
     def _write(self, opcode, payload):
         require(len(payload) <= 1 << 20, "oversized CDP frame")
@@ -484,15 +495,23 @@ class Cdp:
         timeout = params.pop("timeout", 8)
         self.counter += 1
         i = self.counter
-        self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            msg = json.loads(self.ws.recv())
-            if msg.get("id") != i:
-                continue
-            # Do not print CDP URLs or payloads: the document query has an IPC token.
-            require("error" not in msg, f"CDP {method} refused")
-            return msg.get("result", {})
+        # The socket's own timeout has to cover the call's whole bound. Without
+        # this the socket dies at the connect bound - five seconds - and a call
+        # that was allowed twenty-five reports "timed out", which is a harness
+        # fault wearing the costume of a result.
+        self.ws.set_timeout(timeout + 1)
+        try:
+            self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                msg = json.loads(self.ws.recv())
+                if msg.get("id") != i:
+                    continue
+                # Do not print CDP URLs or payloads: the document query has an IPC token.
+                require("error" not in msg, f"CDP {method} refused")
+                return msg.get("result", {})
+        finally:
+            self.ws.set_timeout(self.ws.connect_timeout)
         raise TimeoutError(f"CDP reply timeout: {method}")
 
     def js(self, expression):
